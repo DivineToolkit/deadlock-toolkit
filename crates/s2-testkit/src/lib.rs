@@ -37,12 +37,14 @@ impl Corpus {
     }
 
     /// Calls `f` for every entry `filter` selects, archive by archive, extension by extension, in path order.
+    /// Panics after the walk if any archive or entry could not be read.
     pub fn for_each(&self, filter: &Filter, mut f: impl FnMut(&Item<'_>)) {
+        let mut failures: Vec<String> = Vec::new();
         for archive in self.archives() {
             let vpk = match VpkArchive::open(&archive) {
                 Ok(v) => v,
                 Err(e) => {
-                    eprintln!("{}: {e}", archive.display());
+                    failures.push(format!("{}: {e}", archive.display()));
                     continue;
                 }
             };
@@ -58,11 +60,18 @@ impl Corpus {
                 for e in picked {
                     match vpk.read(e) {
                         Ok(bytes) => f(&Item { archive: &archive, path: &e.path, extension: ext, bytes: &bytes }),
-                        Err(err) => eprintln!("{}: {err}", e.path),
+                        Err(err) => failures.push(format!("{}: {}: {err}", archive.display(), e.path)),
                     }
                 }
             }
         }
+        const SHOWN: usize = 10;
+        assert!(
+            failures.is_empty(),
+            "{} entries could not be read (showing up to {SHOWN}):\n{}",
+            failures.len(),
+            failures.iter().take(SHOWN).map(String::as_str).collect::<Vec<_>>().join("\n")
+        );
     }
 }
 
@@ -123,6 +132,7 @@ impl Report {
 
     pub fn assert_all_pass(&self) {
         assert!(self.failed() == 0, "{} failed\n{}", self.failed(), self.table());
+        assert!(self.passed() > 0, "no items were checked\n{}", self.table());
     }
 
     /// Panics if the groups starting with `group_prefix` pass less than `rate` (0..=1), or are empty.
@@ -209,5 +219,18 @@ mod tests {
     #[should_panic(expected = "no items")]
     fn empty_group_is_not_a_pass() {
         Report::default().assert_rate_at_least("vpcf_c", 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "no items were checked")]
+    fn assert_all_pass_rejects_an_empty_report() {
+        Report::default().assert_all_pass();
+    }
+
+    #[test]
+    fn assert_all_pass_accepts_passes_only() {
+        let mut r = Report::default();
+        r.pass("a");
+        r.assert_all_pass();
     }
 }

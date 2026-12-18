@@ -89,3 +89,34 @@ fn extension_census() {
         assert!(!vpk.entries().is_empty());
     }
 }
+
+// Chops the last byte so the final data entry of the archive reads short.
+fn truncate_one_byte(path: &Path) {
+    let len = std::fs::metadata(path).unwrap().len();
+    std::fs::OpenOptions::new().write(true).open(path).unwrap().set_len(len - 1).unwrap();
+}
+
+#[test]
+fn unreadable_entry_panics_after_delivering_the_rest() {
+    let (c, root) = corpus("unreadable");
+    truncate_one_byte(&root.join("game/citadel/pak01_dir.vpk"));
+    let seen = std::cell::Cell::new(0usize);
+    let walk = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        c.for_each(&Filter { every_nth: 1, ..Filter::default() }, |_| seen.set(seen.get() + 1));
+    }));
+    let msg = match walk {
+        Ok(()) => panic!("walk passed despite an unreadable entry"),
+        Err(p) => p.downcast_ref::<String>().cloned().unwrap_or_default(),
+    };
+    assert_eq!(seen.get(), 6, "{msg}");
+    assert!(msg.contains("1 entries could not be read") && msg.contains("particles/d.vpcf_c"), "{msg}");
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+#[should_panic(expected = "could not be read")]
+fn corrupt_archive_panics() {
+    let (c, root) = corpus("corrupt");
+    std::fs::write(root.join("game/core/pak01_dir.vpk"), b"not a vpk").unwrap();
+    c.for_each(&Filter::default(), |_| {});
+}
