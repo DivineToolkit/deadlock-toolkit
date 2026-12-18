@@ -224,39 +224,3 @@ struct BaseListing<'a> {
     folders: BTreeMap<String, usize>,
     files: Vec<&'a VpkEntry>,
 }
-
-/// Look for the game's `pak01_dir.vpk` near an opened VPK or in the usual Steam
-/// folders. Returns `None` when `opened` is itself that file or nothing is found.
-pub fn guess_game_vpk(opened: &Path) -> Option<PathBuf> {
-    let same = |p: &Path| match (p.canonicalize(), opened.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => p == opened,
-    };
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    // A mod usually sits in <game>/citadel/addons or a mod-manager folder under it.
-    for dir in opened.ancestors().skip(1) {
-        candidates.push(dir.join("pak01_dir.vpk"));
-        candidates.push(dir.join("game").join("citadel").join("pak01_dir.vpk"));
-    }
-    let steam_tail = ["steamapps", "common", "Deadlock", "game", "citadel", "pak01_dir.vpk"];
-    let mut roots: Vec<PathBuf> = Vec::new();
-    for var in ["ProgramFiles(x86)", "ProgramFiles"] {
-        if let Some(v) = std::env::var_os(var) {
-            roots.push(PathBuf::from(v).join("Steam"));
-        }
-    }
-    if let Some(home) = std::env::var_os("HOME") {
-        let h = PathBuf::from(home);
-        roots.push(h.join(".steam").join("steam"));
-        roots.push(h.join(".local").join("share").join("Steam"));
-    }
-    for drive in ["C", "D", "E", "F"] {
-        roots.push(PathBuf::from(format!("{drive}:\\Steam")));
-        roots.push(PathBuf::from(format!("{drive}:\\SteamLibrary")));
-        roots.push(PathBuf::from(format!("{drive}:\\Program Files (x86)\\Steam")));
-    }
-    for r in roots {
-        candidates.push(steam_tail.iter().fold(r, |p, s| p.join(s)));
-    }
-    candidates.into_iter().find(|p| p.is_file() && !same(p))
-}

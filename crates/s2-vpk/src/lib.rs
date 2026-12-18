@@ -12,7 +12,7 @@ use std::path::{Component, Path, PathBuf};
 
 mod layers;
 mod writer;
-pub use layers::{guess_game_vpk, LayeredListing, Layers, Origin};
+pub use layers::{LayeredListing, Layers, Origin};
 pub use writer::write_vpk;
 
 pub const VPK_SIGNATURE: u32 = 0x55AA_1234;
@@ -721,20 +721,6 @@ mod tests {
         // and it can be put back
         let l = l.with_base(Some(VpkArchive::open(&g).unwrap()));
         assert_eq!(l.total(), 4);
-        std::fs::remove_dir_all(root).ok();
-    }
-
-    #[test]
-    fn guess_finds_game_vpk_above_a_mod() {
-        let root = tmp_dir("guess");
-        let citadel = root.join("citadel");
-        let addons = citadel.join("addons").join("mymod");
-        std::fs::create_dir_all(&addons).unwrap();
-        let game = build(&citadel, &[tf("a.txt", b"x")], 2);
-        let modv = build(&addons, &[tf("b.txt", b"y")], 2);
-        assert_eq!(guess_game_vpk(&modv).unwrap().canonicalize().unwrap(), game.canonicalize().unwrap());
-        // the game VPK itself has nothing above it to fall back to
-        assert!(guess_game_vpk(&game).map_or(true, |p| p.canonicalize().unwrap() != game.canonicalize().unwrap()));
         std::fs::remove_dir_all(root).ok();
     }
 

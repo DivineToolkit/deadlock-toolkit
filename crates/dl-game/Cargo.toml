@@ -1,0 +1,14 @@
+[package]
+name = "dl-game"
+description = "Find the Deadlock install and know its folders and addon slots"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+winreg.workspace = true
+
+[lints]
+workspace = true
