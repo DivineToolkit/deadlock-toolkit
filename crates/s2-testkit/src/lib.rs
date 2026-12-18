@@ -1,0 +1,213 @@
+//! Corpus tests: walk the installed game's VPKs and count what passes and fails.
+
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+use dl_game::GameInstall;
+use s2_vpk::VpkArchive;
+
+pub struct Corpus {
+    install: GameInstall,
+}
+
+impl Corpus {
+    /// `DEADLOCK_GAME_DIR` (the install root), else the discovered install. `None` means skip the test.
+    pub fn open() -> Option<Self> {
+        let found = match std::env::var_os("DEADLOCK_GAME_DIR") {
+            Some(dir) => GameInstall::at(PathBuf::from(dir)).ok(),
+            None => GameInstall::discover().ok(),
+        };
+        if found.is_none() {
+            eprintln!("skipped: no Deadlock install (set DEADLOCK_GAME_DIR)");
+        }
+        found.map(Self::at)
+    }
+
+    pub fn at(install: GameInstall) -> Self {
+        Self { install }
+    }
+
+    pub fn install(&self) -> &GameInstall {
+        &self.install
+    }
+
+    /// `citadel/pak01_dir.vpk` and `core/pak01_dir.vpk`, those that exist.
+    pub fn archives(&self) -> Vec<PathBuf> {
+        [self.install.game_vpk(), self.install.core_vpk()].into_iter().filter(|p| p.is_file()).collect()
+    }
+
+    /// Calls `f` for every entry `filter` selects, archive by archive, extension by extension, in path order.
+    pub fn for_each(&self, filter: &Filter, mut f: impl FnMut(&Item<'_>)) {
+        for archive in self.archives() {
+            let vpk = match VpkArchive::open(&archive) {
+                Ok(v) => v,
+                Err(e) => {
+                    eprintln!("{}: {e}", archive.display());
+                    continue;
+                }
+            };
+            let mut by_ext: BTreeMap<&str, Vec<&s2_vpk::VpkEntry>> = BTreeMap::new();
+            for e in vpk.entries() {
+                if filter.wants(e.extension()) {
+                    by_ext.entry(e.extension()).or_default().push(e);
+                }
+            }
+            for (ext, mut entries) in by_ext {
+                entries.sort_by(|a, b| a.path.cmp(&b.path));
+                let picked = entries.into_iter().step_by(filter.every_nth.max(1)).take(filter.max_per_extension.unwrap_or(usize::MAX));
+                for e in picked {
+                    match vpk.read(e) {
+                        Ok(bytes) => f(&Item { archive: &archive, path: &e.path, extension: ext, bytes: &bytes }),
+                        Err(err) => eprintln!("{}: {err}", e.path),
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Which entries to visit. Empty `extensions` = all; `every_nth` 0 or 1 = every entry.
+#[derive(Debug, Clone, Default)]
+pub struct Filter {
+    pub extensions: Vec<String>,
+    pub every_nth: usize,
+    pub max_per_extension: Option<usize>,
+}
+
+impl Filter {
+    fn wants(&self, ext: &str) -> bool {
+        self.extensions.is_empty() || self.extensions.iter().any(|x| x.eq_ignore_ascii_case(ext))
+    }
+}
+
+pub struct Item<'a> {
+    pub archive: &'a Path,
+    pub path: &'a str,
+    pub extension: &'a str,
+    pub bytes: &'a [u8],
+}
+const EXAMPLES: usize = 5;
+
+/// Pass and fail counts per group (`vpcf_c/v4/lz4`), and failures by reason.
+#[derive(Default)]
+pub struct Report {
+    groups: BTreeMap<String, (usize, usize)>,
+    reasons: BTreeMap<String, (usize, Vec<String>)>,
+}
+
+impl Report {
+    pub fn pass(&mut self, group: &str) {
+        self.groups.entry(group.to_owned()).or_default().0 += 1;
+    }
+
+    pub fn fail(&mut self, group: &str, path: &str, reason: &str) {
+        self.groups.entry(group.to_owned()).or_default().1 += 1;
+        let r = self.reasons.entry(format!("{group}: {reason}")).or_default();
+        r.0 += 1;
+        if r.1.len() < EXAMPLES {
+            r.1.push(path.to_owned());
+        }
+    }
+
+    pub fn passed(&self) -> usize {
+        self.groups.values().map(|g| g.0).sum()
+    }
+
+    pub fn failed(&self) -> usize {
+        self.groups.values().map(|g| g.1).sum()
+    }
+
+    pub fn print(&self) {
+        println!("{}", self.table());
+    }
+
+    pub fn assert_all_pass(&self) {
+        assert!(self.failed() == 0, "{} failed\n{}", self.failed(), self.table());
+    }
+
+    /// Panics if the groups starting with `group_prefix` pass less than `rate` (0..=1), or are empty.
+    pub fn assert_rate_at_least(&self, group_prefix: &str, rate: f64) {
+        let (pass, fail) = self.groups.iter().filter(|(g, _)| g.starts_with(group_prefix)).fold((0, 0), |(p, f), (_, c)| (p + c.0, f + c.1));
+        assert!(pass + fail > 0, "no items in groups {group_prefix:?}\n{}", self.table());
+        let got = pass as f64 / (pass + fail) as f64;
+        assert!(got >= rate, "{group_prefix:?}: {:.2}% < {:.2}%\n{}", got * 100.0, rate * 100.0, self.table());
+    }
+
+    fn table(&self) -> String {
+        let mut out = format!("{:<40} {:>8} {:>8} {:>8}\n", "group", "pass", "fail", "rate");
+        let row = |name: &str, p: usize, f: usize| format!("{name:<40} {p:>8} {f:>8} {:>7.2}%\n", 100.0 * p as f64 / (p + f).max(1) as f64);
+        for (g, &(p, f)) in &self.groups {
+            out += &row(g, p, f);
+        }
+        out += &row("total", self.passed(), self.failed());
+        let mut reasons: Vec<_> = self.reasons.iter().collect();
+        reasons.sort_by(|a, b| b.1 .0.cmp(&a.1 .0).then(a.0.cmp(b.0)));
+        if !reasons.is_empty() {
+            out += "\nfailures by reason:\n";
+        }
+        for (reason, (n, examples)) in reasons {
+            out += &format!("{n:>8}  {reason}\n");
+            for e in examples {
+                out += &format!("          {e}\n");
+            }
+        }
+        out
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn counts_per_group_and_in_total() {
+        let mut r = Report::default();
+        r.pass("vpcf_c/v4/lz4");
+        r.pass("vpcf_c/v4/lz4");
+        r.pass("vpcf_c/v5/lz4");
+        r.fail("vmdl_c/v4/lz4", "models/a.vmdl_c", "blob size mismatch");
+        assert_eq!((r.passed(), r.failed()), (3, 1));
+        r.assert_rate_at_least("vpcf_c", 1.0);
+        r.assert_rate_at_least("", 0.75);
+        let t = r.table();
+        assert!(t.contains("vmdl_c/v4/lz4"), "{t}");
+        assert!(t.contains("       1  vmdl_c/v4/lz4: blob size mismatch\n          models/a.vmdl_c\n"), "{t}");
+    }
+
+    #[test]
+    fn keeps_five_examples_per_reason_and_sorts_reasons_by_count() {
+        let mut r = Report::default();
+        for i in 0..7 {
+            r.fail("vmat_c", &format!("m{i}.vmat_c"), "bad");
+        }
+        r.fail("vmat_c", "z.vmat_c", "rare");
+        let t = r.table();
+        assert!(t.contains("m4.vmat_c") && !t.contains("m5.vmat_c"), "{t}");
+        assert!(t.find("vmat_c: bad").unwrap() < t.find("vmat_c: rare").unwrap(), "{t}");
+    }
+
+    #[test]
+    #[should_panic(expected = "8 failed")]
+    fn assert_all_pass_panics_with_the_table() {
+        let mut r = Report::default();
+        r.pass("a");
+        for _ in 0..8 {
+            r.fail("a", "p", "x");
+        }
+        r.assert_all_pass();
+    }
+
+    #[test]
+    #[should_panic(expected = "50.00% < 60.00%")]
+    fn rate_below_threshold_panics() {
+        let mut r = Report::default();
+        r.pass("a");
+        r.fail("a", "p", "x");
+        r.assert_rate_at_least("a", 0.6);
+    }
+
+    #[test]
+    #[should_panic(expected = "no items")]
+    fn empty_group_is_not_a_pass() {
+        Report::default().assert_rate_at_least("vpcf_c", 0.0);
+    }
+}

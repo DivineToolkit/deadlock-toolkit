@@ -1,0 +1,91 @@
+#![expect(clippy::unwrap_used, reason = "setup failures should fail the test")]
+
+use std::path::Path;
+
+use dl_game::GameInstall;
+use s2_testkit::{Corpus, Filter};
+
+fn tmp_dir(tag: &str) -> std::path::PathBuf {
+    let d = std::env::temp_dir().join(format!("s2-testkit-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    d
+}
+
+fn vpk(path: &Path, files: &[&str]) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let files: Vec<(String, Vec<u8>)> = files.iter().map(|f| (f.to_string(), f.as_bytes().to_vec())).collect();
+    s2_vpk::write_vpk(path, &files).unwrap();
+}
+
+// A fake install with a game VPK and a core VPK.
+fn corpus(tag: &str) -> (Corpus, std::path::PathBuf) {
+    let root = tmp_dir(tag);
+    vpk(
+        &root.join("game/citadel/pak01_dir.vpk"),
+        &["particles/c.vpcf_c", "particles/a.vpcf_c", "particles/b.vpcf_c", "particles/d.vpcf_c", "models/m.vmdl_c", "readme.txt"],
+    );
+    vpk(&root.join("game/core/pak01_dir.vpk"), &["materials/x.vmat_c"]);
+    (Corpus::at(GameInstall::at(&root).unwrap()), root)
+}
+
+fn visit(c: &Corpus, filter: &Filter) -> Vec<String> {
+    let mut seen = Vec::new();
+    c.for_each(filter, |item| {
+        assert_eq!(item.bytes, item.path.as_bytes());
+        assert!(item.path.ends_with(item.extension));
+        seen.push(format!("{}:{}", item.archive.parent().unwrap().file_name().unwrap().to_string_lossy(), item.path));
+    });
+    seen
+}
+
+#[test]
+fn walks_both_archives_by_extension_in_path_order() {
+    let (c, root) = corpus("all");
+    assert_eq!(c.archives().len(), 2);
+    let all = visit(&c, &Filter { every_nth: 1, ..Filter::default() });
+    assert_eq!(
+        all,
+        [
+            "citadel:readme.txt",
+            "citadel:models/m.vmdl_c",
+            "citadel:particles/a.vpcf_c",
+            "citadel:particles/b.vpcf_c",
+            "citadel:particles/c.vpcf_c",
+            "citadel:particles/d.vpcf_c",
+            "core:materials/x.vmat_c",
+        ]
+    );
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn filters_and_samples_the_same_way_every_time() {
+    let (c, root) = corpus("sample");
+    let only = |every_nth, max| Filter { extensions: vec!["VPCF_C".into()], every_nth, max_per_extension: max };
+    assert_eq!(visit(&c, &only(2, None)), ["citadel:particles/a.vpcf_c", "citadel:particles/c.vpcf_c"]);
+    assert_eq!(visit(&c, &only(1, Some(1))), ["citadel:particles/a.vpcf_c"]);
+    assert_eq!(visit(&c, &only(0, None)).len(), 4);
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn extension_census() {
+    let Some(c) = Corpus::open() else { return };
+    for archive in c.archives() {
+        let vpk = s2_vpk::VpkArchive::open(&archive).unwrap();
+        let mut by_ext: std::collections::BTreeMap<&str, (usize, u64)> = std::collections::BTreeMap::new();
+        for e in vpk.entries() {
+            let x = by_ext.entry(e.extension()).or_default();
+            x.0 += 1;
+            x.1 += e.size();
+        }
+        println!("{} ({} entries)", archive.display(), vpk.entries().len());
+        println!("{:<16} {:>8} {:>14}", "extension", "files", "bytes");
+        for (ext, (n, bytes)) in &by_ext {
+            println!("{ext:<16} {n:>8} {bytes:>14}");
+        }
+        assert!(!vpk.entries().is_empty());
+    }
+}

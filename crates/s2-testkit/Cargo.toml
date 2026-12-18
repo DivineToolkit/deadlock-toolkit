@@ -1,0 +1,13 @@
+[package]
+name = "s2-testkit"
+description = "Corpus tests over the installed game: iterate its VPKs and report pass and fail"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+dl-game.workspace = true
+s2-vpk.workspace = true
+
+[lints]
+workspace = true
