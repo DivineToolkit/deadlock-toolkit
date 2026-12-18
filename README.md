@@ -1,0 +1,9 @@
+# deadlock-toolkit
+
+Rust crates for Deadlock and Source 2 files.
+
+- `s2-vpk`: read and write VPK archives.
+- `dl-game`: find the Deadlock install, its build and its addon slots.
+- `s2-testkit`: corpus tests over the installed game (not published).
+
+Corpus tests are `#[ignore]` and read the game at run time: `cargo test -- --ignored`, with `DEADLOCK_GAME_DIR` set to the install root or a Steam install that can be discovered.

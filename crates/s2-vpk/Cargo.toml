@@ -1,0 +1,10 @@
+[package]
+name = "s2-vpk"
+description = "Reader and writer for Valve VPK (v1/v2) archives"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
