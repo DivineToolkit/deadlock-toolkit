@@ -22,8 +22,18 @@ impl ExtRef {
 const SEED: u64 = 0xEDAB_CDEF;
 const ENTRY_LEN: usize = 16;
 
+// The engine's name rules: ASCII lowercase, `\` to `/`, runs of `/` collapsed, `./` segments removed.
 fn normalize(name: &str) -> String {
-    name.replace('\\', "/").to_ascii_lowercase()
+    let mut slashed = String::with_capacity(name.len());
+    for c in name.to_ascii_lowercase().chars().map(|c| if c == '\\' { '/' } else { c }) {
+        if c != '/' || !slashed.ends_with('/') {
+            slashed.push(c);
+        }
+    }
+    let parts: Vec<&str> = slashed.split('/').collect();
+    let last = parts.len() - 1;
+    let kept: Vec<&str> = parts.iter().enumerate().filter(|&(i, &p)| p != "." || i == last).map(|(_, &p)| p).collect();
+    kept.join("/")
 }
 
 /// The id the game gives a resource name: MurmurHash64B over the name, lowercase with `/`.
@@ -77,7 +87,7 @@ fn u64_at(b: &[u8], at: usize) -> Option<u64> {
 pub fn read(block: &[u8]) -> Result<Vec<ExtRef>> {
     let (offset, count) = (u32_at(block, 0).unwrap_or(0), u32_at(block, 4).unwrap_or(0));
     let table_end = u64::from(offset) + u64::from(count) * ENTRY_LEN as u64;
-    if block.len() < 8 || table_end > block.len() as u64 {
+    if block.len() < 8 || offset < 8 || table_end > block.len() as u64 {
         return Err(ResourceError::RerlTable { offset, count, len: block.len() });
     }
     let mut refs = Vec::with_capacity(count as usize);
@@ -117,14 +127,18 @@ pub fn write(refs: &[ExtRef]) -> Vec<u8> {
 /// Point the list from `old` at `new`. `old` stays listed when the file still names it; the list
 /// ends sorted by name.
 pub fn repoint(refs: &mut Vec<ExtRef>, old: &str, new: &str, old_still_named: bool) {
-    let old_at = refs.iter().position(|r| r.name.eq_ignore_ascii_case(old));
-    let has_new = refs.iter().any(|r| r.name.eq_ignore_ascii_case(new));
+    let (old, new) = (normalize(old), normalize(new));
+    if old == new {
+        return;
+    }
+    let old_at = refs.iter().position(|r| normalize(&r.name) == old);
+    let has_new = refs.iter().any(|r| normalize(&r.name) == new);
     match (old_at, has_new, old_still_named) {
-        (Some(i), false, false) => refs[i] = ExtRef::named(new),
+        (Some(i), false, false) => refs[i] = ExtRef::named(&new),
         (Some(i), true, false) => {
             refs.remove(i);
         }
-        (_, false, _) => refs.push(ExtRef::named(new)),
+        (_, false, _) => refs.push(ExtRef::named(&new)),
         (_, true, _) => {}
     }
     refs.sort_by(|a, b| a.name.cmp(&b.name));
@@ -235,5 +249,64 @@ mod tests {
         let mut r = list();
         repoint(&mut r, "x.vnmclip", "c.vnmclip", false);
         assert_eq!(names(&r), ["b.vnmclip", "c.vnmclip", "d.vnmclip"]);
+    }
+
+    #[test]
+    fn normalising_follows_the_engine() {
+        let id = resource_id("a/b.vmat");
+        for name in ["a//b.vmat", "./a/b.vmat", "a/./b.vmat", "A\\\\B.VMAT", "A\\B.VMAT", ".\\a\\.\\b.vmat", "././a///./b.vmat"] {
+            assert_eq!(resource_id(name), id, "{name}");
+            assert_eq!(ExtRef::named(name), ExtRef { id, name: "a/b.vmat".into() }, "{name}");
+        }
+        assert_eq!(normalize("a/b.vmat"), "a/b.vmat");
+        assert_eq!(normalize("\u{c9}A.vmat"), "\u{c9}a.vmat");
+    }
+
+    #[test]
+    fn an_entry_table_inside_the_header_is_an_error() {
+        let mut b = vec![0, 0, 0, 0, 1, 0, 0, 0];
+        b.extend_from_slice(&[0; 16]);
+        assert!(matches!(read(&b), Err(ResourceError::RerlTable { offset: 0, count: 1, .. })));
+        b[0] = 4;
+        assert!(matches!(read(&b), Err(ResourceError::RerlTable { offset: 4, .. })));
+        b[0] = 7;
+        assert!(matches!(read(&b), Err(ResourceError::RerlTable { offset: 7, .. })));
+    }
+
+    #[test]
+    fn hand_written_blocks_read_with_the_table_at_8_or_12() {
+        let want = [ExtRef { id: 0xe2c9_38c2_debb_d292, name: "a.vmat".into() }];
+        let at8: &[u8] = b"\x08\0\0\0\x01\0\0\0\x92\xd2\xbb\xde\xc2\x38\xc9\xe2\x08\0\0\0\0\0\0\0a.vmat\0";
+        let at12: &[u8] = b"\x0c\0\0\0\x01\0\0\0\0\0\0\0\x92\xd2\xbb\xde\xc2\x38\xc9\xe2\x08\0\0\0\0\0\0\0a.vmat\0";
+        assert_eq!(read(at8).unwrap(), want);
+        assert_eq!(read(at12).unwrap(), want);
+    }
+
+    #[test]
+    fn repoint_to_the_same_resource_changes_nothing() {
+        for new in ["a.vnmclip", "A.vnmclip", "./a.vnmclip", ".\\a.vnmclip"] {
+            for still in [false, true] {
+                let mut r = vec![ExtRef::named("a.vnmclip"), ExtRef::named("b.vnmclip")];
+                let before = r.clone();
+                repoint(&mut r, "a.vnmclip", new, still);
+                assert_eq!(r, before, "{new} {still}");
+            }
+        }
+        let mut r = vec![ExtRef::named("x/a.vnmclip")];
+        repoint(&mut r, "x/a.vnmclip", "X\\A.vnmclip", false);
+        assert_eq!(r, [ExtRef::named("x/a.vnmclip")]);
+    }
+
+    #[test]
+    fn repoint_compares_normalised_names() {
+        let mut r = vec![ExtRef::named("a/b.vmat")];
+        repoint(&mut r, "x.vmat", "a\\b.vmat", true);
+        assert_eq!(names(&r), ["a/b.vmat"]);
+        let mut r = vec![ExtRef::named("a/b.vmat"), ExtRef::named("c.vmat")];
+        repoint(&mut r, "A\\B.vmat", "d.vmat", false);
+        assert_eq!(names(&r), ["c.vmat", "d.vmat"]);
+        let mut r = vec![ExtRef::named("a/b.vmat"), ExtRef::named("c.vmat")];
+        repoint(&mut r, "./a//b.VMAT", "C.vmat", false);
+        assert_eq!(names(&r), ["c.vmat"]);
     }
 }

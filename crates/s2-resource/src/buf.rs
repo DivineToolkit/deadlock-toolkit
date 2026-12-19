@@ -175,7 +175,7 @@ mod tests {
     use super::*;
     use crate::header::SLACK;
     use crate::rerl::{self, ExtRef};
-    use crate::testutil::{null_between, only_nulls, valve_file};
+    use crate::testutil::{null_between, only_nulls, valve_file, valve_rerl};
     use crate::Resource;
 
     fn offsets(f: &[u8]) -> Vec<(FourCC, usize, usize)> {
@@ -362,5 +362,72 @@ mod tests {
         let r = Resource::parse(&g).unwrap();
         assert_eq!((r.block(1), r.find(FourCC(*b"MDAT")).map(|(i, _)| i)), (Some(&b"now real"[..]), Some(1)));
         assert_eq!(Resource::parse(&only_nulls()).unwrap().to_buf().encode(), only_nulls());
+    }
+
+    // Absolute file offset of a RERL block's entry table, read by hand from the block's first word.
+    fn table_at(f: &[u8], block_at: usize) -> usize {
+        block_at + u32::from_le_bytes([f[block_at], f[block_at + 1], f[block_at + 2], f[block_at + 3]]) as usize
+    }
+
+    #[test]
+    fn two_rerl_blocks_round_trip_and_keep_their_tables_on_8() {
+        let mut buf = ResourceBuf::new(1);
+        buf.push(FourCC::RERL, rerl::write(&[ExtRef::named("a.vmat")])).unwrap();
+        buf.push(FourCC::RERL, rerl::write(&[ExtRef::named("b.vmat")])).unwrap();
+        buf.push(FourCC::DATA, *b"d").unwrap();
+        let f = buf.encode();
+        // Table ends at 52: first block there (tables at 64), second on 4 after 87 (88, tables at 96).
+        assert_eq!(offsets(&f), [(FourCC::RERL, 52, 35), (FourCC::RERL, 88, 31), (FourCC::DATA, 128, 1)]);
+        assert_eq!((table_at(&f, 52), table_at(&f, 88)), (64, 96));
+        assert_eq!(Resource::parse(&f).unwrap().to_buf().encode(), f);
+    }
+
+    #[test]
+    fn replacing_rerl_with_the_other_table_position_lands_on_8() {
+        let want = [ExtRef::named("a.vmat")];
+        // RERL first: it lands at 52 (4 mod 8), so a list written for 8 gets its table at 12.
+        let mut buf = ResourceBuf::new(1);
+        buf.push(FourCC::RERL, valve_rerl()).unwrap();
+        buf.push(FourCC::RED2, *b"red2").unwrap();
+        buf.push(FourCC::DATA, *b"d").unwrap();
+        assert_eq!(buf.replace_kind(FourCC::RERL, rerl::write(&want)).unwrap(), 0);
+        let f = buf.encode();
+        assert_eq!((offsets(&f)[0].1, table_at(&f, 52)), (52, 64));
+        assert_eq!(rerl::read(Resource::parse(&f).unwrap().block(0).unwrap()).unwrap(), want);
+        // After an 8-byte RED2 at 48 the block lands at 56 (0 mod 8), so a list written for 12 moves to 8.
+        let mut buf = ResourceBuf::new(1);
+        buf.push(FourCC::RED2, *b"12345678").unwrap();
+        buf.push(FourCC::RERL, rerl::write(&want)).unwrap();
+        buf.replace_kind(FourCC::RERL, valve_rerl()).unwrap();
+        let f = buf.encode();
+        assert_eq!((offsets(&f)[1].1, table_at(&f, 56)), (56, 64));
+        assert_eq!(rerl::read(Resource::parse(&f).unwrap().block(1).unwrap()).unwrap(), want);
+    }
+
+    #[test]
+    fn a_zero_size_block_between_two_blocks_is_stable() {
+        let mut buf = ResourceBuf::new(1);
+        buf.push(FourCC::RED2, *b"red2").unwrap();
+        buf.push(FourCC::PHYS, Vec::new()).unwrap();
+        buf.push(FourCC::DATA, *b"data!").unwrap();
+        let f = buf.encode();
+        let r = Resource::parse(&f).unwrap();
+        assert_eq!(r.block(1), Some(&[][..]));
+        assert_eq!(r.to_buf().encode(), f);
+        assert_eq!(Resource::parse(&r.to_buf().encode()).unwrap().to_buf().encode(), f);
+    }
+
+    #[test]
+    fn redi_first_after_the_table_sits_on_8() {
+        let mut buf = ResourceBuf::new(1);
+        buf.push(FourCC::REDI, *b"abc").unwrap();
+        let f = buf.encode();
+        // Table 16..28, so REDI goes to 32; its offset field at 20 holds 32 - 20.
+        assert_eq!(&f[16..20], b"REDI");
+        assert_eq!(&f[20..24], &12u32.to_le_bytes());
+        assert_eq!(&f[24..28], &3u32.to_le_bytes());
+        assert!(f[28..32].iter().all(|&b| b == 0));
+        assert_eq!(&f[32..], b"abc");
+        assert_eq!(&f[..4], &35u32.to_le_bytes());
     }
 }
