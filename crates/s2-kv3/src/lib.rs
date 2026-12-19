@@ -8,6 +8,7 @@ mod hostile_tests;
 mod lz4;
 mod path;
 mod read;
+mod shape;
 mod types;
 mod value;
 mod write;

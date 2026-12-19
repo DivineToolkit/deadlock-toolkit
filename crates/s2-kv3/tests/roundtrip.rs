@@ -1,7 +1,7 @@
 //! Documents built in code, covering every type code, flag and array kind, in both versions and
 //! all three compressions.
 
-use s2_kv3::{decode, Compression, Document, EncodeOptions, Flag, Guid, Header, Node, Typed, Val, Version, WireType};
+use s2_kv3::{decode, Compression, Document, EncodeOptions, Flag, Guid, Header, Node, Typed, Val, Value, Version, WireType, MAX_DEPTH};
 
 fn header(version: Version, compression: Compression) -> Header {
     Header { version, format: Guid::GENERIC, compression, dict_id: 0 }
@@ -131,4 +131,167 @@ fn version_and_compression_can_be_changed() {
     let v5 = sample(Version::V5, Compression::None);
     let err = v5.encode_with(EncodeOptions { version: Some(Version::V4), compression: None }).unwrap_err();
     assert!(matches!(err, s2_kv3::Error::NotInVersion { version: 4, .. }), "{err}");
+}
+
+#[test]
+fn from_value_is_stable() {
+    let doc = sample(Version::V5, Compression::Lz4 { frame_size: 16384 });
+    let built = Document::new(doc.header, Node::from_value(&doc.to_value(), Version::V5).unwrap());
+    let back = decode(&built.encode().unwrap()).unwrap();
+    assert_eq!(back.to_value(), doc.to_value());
+    assert_eq!(back.root, built.root);
+}
+
+/// Equality that compares doubles by bits, so NaN and the sign of zero count.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Double(x), Value::Double(y)) => x.to_bits() == y.to_bits(),
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y).all(|(p, q)| same(p, q)),
+        (Value::Object(x), Value::Object(y)) => x.len() == y.len() && x.iter().zip(y).all(|((k, p), (l, q))| k == l && same(p, q)),
+        _ => a == b,
+    }
+}
+
+/// Builds, encodes, decodes and returns the node and the decoded value.
+#[expect(clippy::unwrap_used, reason = "test helper")]
+fn through(v: &Value, version: Version, compression: Compression) -> (Node, Value) {
+    let node = Node::from_value(v, version).unwrap();
+    let doc = Document::new(header(version, compression), node.clone());
+    let back = decode(&doc.encode().unwrap()).unwrap();
+    assert_eq!(back.root, node);
+    (node, back.to_value())
+}
+
+fn check(v: &Value) {
+    for version in [Version::V4, Version::V5] {
+        for compression in [Compression::None, Compression::Lz4 { frame_size: 16384 }] {
+            let (_, back) = through(v, version, compression);
+            assert!(same(&back, v), "{version:?} {compression:?}: {back:?} != {v:?}");
+        }
+    }
+}
+
+#[test]
+fn from_value_scalar_edges_round_trip() {
+    let ints = [0, 1, -1, i64::from(i32::MIN), i64::from(i32::MAX), i64::from(i32::MAX) + 1, i64::MIN, i64::MAX];
+    let uints = [0, 1, u64::from(u32::MAX), u64::from(u32::MAX) + 1, u64::MAX];
+    let doubles = [0.0, 1.0, 0.5, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MIN_POSITIVE, f64::MAX];
+    let mut all = vec![Value::Null, Value::Bool(true), Value::Bool(false)];
+    all.extend(ints.map(Value::Int));
+    all.extend(uints.map(Value::UInt));
+    all.extend(doubles.map(Value::Double));
+    for v in &all {
+        check(v);
+        // Alone, and as the member of an object and the items of an array.
+        check(&Value::Object(vec![("k".into(), v.clone())]));
+        check(&Value::Array(vec![v.clone(), v.clone()]));
+    }
+    check(&Value::Array(all.clone()));
+    check(&Value::Array(all.iter().filter(|v| matches!(v, Value::Int(_))).cloned().collect()));
+    check(&Value::Array(all.iter().filter(|v| matches!(v, Value::UInt(_))).cloned().collect()));
+    check(&Value::Array(all.iter().filter(|v| matches!(v, Value::Double(_))).cloned().collect()));
+}
+
+#[test]
+fn from_value_negative_zero_and_nan() {
+    // A scalar -0.0 takes the zero constant and comes back as +0.0; inside a typed array it keeps its sign.
+    let (n, back) = through(&Value::Double(-0.0), Version::V5, Compression::None);
+    assert_eq!(n.ty, WireType::DoubleZero);
+    assert!(same(&back, &Value::Double(0.0)));
+    let (n, back) = through(&Value::Double(f64::NAN), Version::V5, Compression::None);
+    assert_eq!(n.ty, WireType::Double);
+    assert!(matches!(back, Value::Double(d) if d.is_nan()));
+    let arr = Value::Array(vec![Value::Double(-0.0), Value::Double(0.0)]);
+    assert!(same(&through(&arr, Version::V5, Compression::None).1, &arr));
+}
+
+#[test]
+fn from_value_arrays_at_the_255_256_boundary() {
+    type Make = fn(usize) -> Value;
+    let kinds: [(&str, Make, bool); 6] = [
+        ("int", |i| Value::Int(i as i64 - 100), true),
+        ("uint", |i| Value::UInt(i as u64), true),
+        ("double", |i| Value::Double(i as f64 + 0.25), true),
+        ("string", |i| Value::String(format!("s{i}é")), false),
+        ("object", |i| Value::Object(vec![("k".into(), Value::Int(i as i64))]), false),
+        ("blob", |i| Value::Blob(vec![i as u8; 3]), false),
+    ];
+    for (name, make, numeric) in kinds {
+        for len in [1, 2, 254, 255, 256, 257] {
+            let arr = Value::Array((0..len).map(make).collect());
+            for version in [Version::V4, Version::V5] {
+                let (node, back) = through(&arr, version, Compression::Lz4 { frame_size: 16384 });
+                let want = if len > 255 {
+                    WireType::ArrayTyped
+                } else if numeric && version == Version::V5 {
+                    WireType::ArrayTypedAux
+                } else {
+                    WireType::ArrayTypedByteLength
+                };
+                assert_eq!(node.ty, want, "{name} {len} {version:?}");
+                assert!(same(&back, &arr), "{name} {len} {version:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn from_value_arrays_of_bools_and_mixes() {
+    let t = Value::Bool(true);
+    let f = Value::Bool(false);
+    for items in [vec![t.clone(); 5], vec![f.clone(); 5], vec![t.clone(), f.clone(), t.clone()], vec![Value::Null; 3]] {
+        check(&Value::Array(items));
+    }
+    let big_bools: Vec<Value> = (0..300).map(|i| Value::Bool(i % 3 == 0)).collect();
+    check(&Value::Array(big_bools));
+    // Not uniform: plain arrays, whatever the size.
+    check(&Value::Array(vec![Value::Int(1), Value::UInt(1), Value::Double(1.0), Value::String("x".into()), Value::Null]));
+    check(&Value::Array((0..300).map(|i| if i % 2 == 0 { Value::Int(i) } else { Value::Double(0.5) }).collect()));
+    // The width follows the widest item.
+    check(&Value::Array(vec![Value::Int(1), Value::Int(i64::from(i32::MAX) + 1), Value::Int(-1)]));
+    check(&Value::Array(vec![Value::UInt(1), Value::UInt(u64::from(u32::MAX) + 1)]));
+}
+
+#[test]
+fn from_value_empty_nested_and_unicode() {
+    let one = Value::Array(vec![Value::Int(1), Value::Int(2)]);
+    let words = Value::Array(vec![Value::String("naïve ñ 日本語 🦀".into()), Value::String(String::new())]);
+    check(&Value::Array(Vec::new()));
+    check(&Value::Object(Vec::new()));
+    check(&Value::Array(vec![Value::Array(Vec::new()), Value::Array(Vec::new())]));
+    check(&Value::Array(vec![Value::Array(Vec::new()), one.clone()]));
+    check(&Value::Array(vec![one.clone(), one.clone()]));
+    check(&Value::Array(vec![one.clone(), words.clone()]));
+    check(&Value::Array(vec![words.clone(), words.clone()]));
+    check(&Value::Array(vec![Value::Array(vec![one.clone(), one.clone()]), Value::Array(vec![one.clone()])]));
+    check(&Value::Array(vec![Value::Array((0..300).map(Value::Int).collect()), Value::Array(vec![Value::Int(1)])]));
+    check(&Value::Array(vec![Value::Array(vec![Value::Array(Vec::new())]), Value::Array(Vec::new())]));
+    check(&Value::Array(vec![Value::Object(vec![("é".into(), words.clone())]), Value::Object(Vec::new())]));
+    check(&Value::Object(vec![
+        ("naïve".into(), Value::String("日本語".into())),
+        ("a".into(), one),
+        ("b".into(), Value::Object(vec![("c".into(), Value::Array(vec![words]))])),
+        ("".into(), Value::Null),
+    ]));
+}
+
+#[test]
+fn from_value_accepts_the_deepest_encodable_nesting() {
+    let nest = |n: usize| (0..n).fold(Value::Int(7), |v, _| Value::Array(vec![v]));
+    let objs = |n: usize| (0..n).fold(Value::Int(7), |v, _| Value::Object(vec![("k".into(), v)]));
+    let strs = |n: usize| (0..n).fold(Value::String("s".into()), |v, _| Value::Array(vec![v]));
+    // Run on a small stack like the reader's own depth test.
+    std::thread::Builder::new()
+        .stack_size(1 << 20)
+        .spawn(move || {
+            for v in [nest(MAX_DEPTH), objs(MAX_DEPTH), strs(MAX_DEPTH)] {
+                check(&v);
+            }
+            for v in [nest(MAX_DEPTH + 1), objs(MAX_DEPTH + 1), strs(MAX_DEPTH + 1)] {
+                assert!(matches!(Node::from_value(&v, Version::V5), Err(s2_kv3::Error::TooDeep(_))));
+            }
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
