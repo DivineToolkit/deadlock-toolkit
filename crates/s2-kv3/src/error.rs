@@ -1,3 +1,5 @@
+use crate::edit::Number;
+use crate::path::Path;
 use crate::types::{Flag, WireType};
 
 /// Decode and encode failures.
@@ -57,3 +59,23 @@ pub enum Error {
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// Failures of edits on a [`crate::Document`].
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum EditError {
+    #[error("{path}: no such node")]
+    NotFound { path: Path },
+    #[error("{path}: a {ty:?} node is not a number")]
+    NotANumber { path: Path, ty: WireType },
+    #[error("{path}: a {ty:?} node is not a string")]
+    NotAString { path: Path, ty: WireType },
+    #[error("{path}: a {ty:?} node is not an array")]
+    NotAnArray { path: Path, ty: WireType },
+    #[error("{path}: {value:?} does not fit a {ty:?} node without loss")]
+    Lossy { path: Path, value: Number, ty: WireType },
+    #[error("{path}: a {got:?} item cannot join an array of {elem:?}")]
+    ElementType { path: Path, elem: WireType, got: WireType },
+    #[error("{path}: index {index} is past the {len} items")]
+    Index { path: Path, index: usize, len: usize },
+}

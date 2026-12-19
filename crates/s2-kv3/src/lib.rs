@@ -1,6 +1,7 @@
 //! Binary KeyValues3 (versions 4 and 5): lossless decode, byte-exact encode, edits by path.
 
 mod budget;
+mod edit;
 mod error;
 mod header;
 #[cfg(test)]
@@ -14,7 +15,8 @@ mod value;
 mod write;
 mod zstd;
 
-pub use error::{Error, Result};
+pub use edit::{NodeRef, Number};
+pub use error::{EditError, Error, Result};
 pub use lz4::liblz4_version;
 pub use path::{Path, PathError, Seg};
 pub use read::{decode, payload, Payload, MAX_DEPTH};
