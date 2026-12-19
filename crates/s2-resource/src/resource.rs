@@ -1,5 +1,5 @@
 use crate::header::{BlockInfo, Header};
-use crate::{FourCC, ResourceError, Result};
+use crate::{FourCC, ResourceBuf, ResourceError, Result};
 
 /// A compiled resource read in place.
 #[derive(Debug, Clone)]
@@ -50,6 +50,12 @@ impl<'a> Resource<'a> {
     pub fn trailing(&self) -> &'a [u8] {
         self.bytes.get(self.header.end()..).unwrap_or_default()
     }
+
+    /// An owned copy to edit and write back.
+    pub fn to_buf(&self) -> ResourceBuf {
+        let blocks = (0..self.header.blocks.len()).map(|i| (self.header.blocks[i].kind, self.block(i).unwrap_or_default().to_vec()));
+        ResourceBuf::from_parts(self.version(), blocks.collect(), self.trailing().to_vec())
+    }
 }
 
 #[cfg(test)]
@@ -94,7 +100,7 @@ mod tests {
                 for i in 0..r.blocks().len() {
                     assert!(r.block(i).is_some());
                 }
-                let _ = (r.data(), r.trailing());
+                let _ = (r.data(), r.trailing(), r.to_buf().encode());
             }
         };
         for n in 0..f.len() {

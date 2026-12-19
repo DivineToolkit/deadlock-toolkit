@@ -1,5 +1,7 @@
 //! `RERL`: the list of resources a file names, each with the id the game gives that name.
 
+use std::borrow::Cow;
+
 use crate::{ResourceError, Result};
 
 /// One entry: a resource name as stored (lowercase, uncompiled: `materials/x.vtex`) and its id.
@@ -112,6 +114,28 @@ pub fn write(refs: &[ExtRef]) -> Vec<u8> {
     out
 }
 
+/// The block as Valve stores it at file offset `at`: its entry table on an 8-byte boundary.
+pub(crate) fn place(block: &[u8], at: usize) -> Cow<'_, [u8]> {
+    let want: u32 = if at.is_multiple_of(8) { 8 } else { 12 };
+    let now = u32_at(block, 0);
+    let movable = match now {
+        Some(8) => block.len() >= 8,
+        Some(12) => block.get(8..12) == Some(&[0; 4]),
+        _ => false,
+    };
+    match now {
+        Some(now) if movable && now != want => {
+            let mut out = Vec::with_capacity(block.len() + 4);
+            out.extend_from_slice(&want.to_le_bytes());
+            out.extend_from_slice(&block[4..8]);
+            out.resize(want as usize, 0);
+            out.extend_from_slice(&block[now as usize..]);
+            Cow::Owned(out)
+        }
+        _ => Cow::Borrowed(block),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,6 +155,22 @@ mod tests {
         let refs = read(valve_rerl()).unwrap();
         assert_eq!(refs, [ExtRef::named("a.vmat")]);
         assert_eq!(read(&write(&refs)).unwrap(), refs);
+    }
+
+    #[test]
+    fn entries_move_to_an_8_byte_file_boundary() {
+        let at12 = valve_rerl();
+        let at8 = write(&read(at12).unwrap());
+        assert_eq!(place(&at8, 52), at12);
+        assert_eq!(place(at12, 64), at8.as_slice());
+        assert_eq!(place(at12, 52), at12);
+    }
+
+    #[test]
+    fn odd_blocks_are_left_in_place() {
+        for b in [&b"\x10\0\0\0\0\0\0\0"[..], b"\x0c\0\0\0\0\0\0\0\x01\0\0\0", b"\x08\0"] {
+            assert_eq!(place(b, 52), b);
+        }
     }
 
     #[test]

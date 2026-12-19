@@ -27,6 +27,15 @@ impl FourCC {
     pub const SRMA: Self = Self(*b"SrMa");
     pub const STAT: Self = Self(*b"STAT");
     pub const TBUF: Self = Self(*b"TBUF");
+
+    /// The boundary Valve's compiler starts a block of this kind on.
+    pub(crate) fn alignment(self) -> usize {
+        match self {
+            Self::RERL => 4,
+            Self::REDI => 8,
+            _ => 16,
+        }
+    }
 }
 
 impl fmt::Display for FourCC {
@@ -56,5 +65,10 @@ mod tests {
     fn prints_as_text() {
         assert_eq!(FourCC::SRMA.to_string(), "SrMa");
         assert_eq!(format!("{:?}", FourCC(*b"A\0\x7fB")), "FourCC(A\\x00\\x7fB)");
+    }
+
+    #[test]
+    fn alignment_follows_valve() {
+        assert_eq!((FourCC::RERL.alignment(), FourCC::REDI.alignment(), FourCC::DATA.alignment(), FourCC(*b"NEW!").alignment()), (4, 8, 16, 16));
     }
 }
