@@ -9,5 +9,8 @@ lz4-sys.workspace = true
 thiserror.workspace = true
 zstd-safe.workspace = true
 
+[dev-dependencies]
+s2-testkit.workspace = true
+
 [lints]
 workspace = true

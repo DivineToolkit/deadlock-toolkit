@@ -229,6 +229,7 @@ name = "s2-kv3"
 version = "0.1.0"
 dependencies = [
  "lz4-sys",
+ "s2-testkit",
  "thiserror",
  "zstd-safe",
 ]
