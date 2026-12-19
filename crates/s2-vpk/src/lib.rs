@@ -10,6 +10,7 @@ mod entry;
 mod error;
 mod index;
 mod layers;
+mod search;
 mod tree;
 mod writer;
 

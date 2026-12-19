@@ -7,6 +7,7 @@ use crate::dirs::{DirListing, DirTree};
 use crate::entry::{Entries, EntryTable, VpkEntry};
 use crate::error::{Result, VpkError};
 use crate::index::PathIndex;
+use crate::search::SearchIndex;
 use crate::tree::parse_tree;
 use crate::{crc32, EMBEDDED_ARCHIVE, VPK_SIGNATURE};
 
@@ -20,6 +21,7 @@ pub struct VpkArchive {
     entries: EntryTable,
     index: PathIndex,
     dirs: DirTree,
+    search: SearchIndex,
 }
 
 impl fmt::Debug for VpkArchive {
@@ -60,7 +62,8 @@ impl VpkArchive {
         let entries = parse_tree(tree)?;
         let index = PathIndex::build(&entries);
         let dirs = DirTree::build(&entries);
-        Ok(Self { dir_path, file: std::sync::Mutex::new(f), version, data_offset: header_size + tree_size, entries, index, dirs })
+        let search = SearchIndex::build(&entries);
+        Ok(Self { dir_path, file: std::sync::Mutex::new(f), version, data_offset: header_size + tree_size, entries, index, dirs, search })
     }
 
     pub fn version(&self) -> u32 {
@@ -81,8 +84,7 @@ impl VpkArchive {
 
     /// Case-insensitive substring search over entry paths.
     pub fn search<'a>(&'a self, query: &str) -> impl Iterator<Item = VpkEntry<'a>> + use<'a> {
-        let q = query.to_lowercase();
-        self.entries().iter().filter(move |e| q.is_empty() || e.path().to_lowercase().contains(&q))
+        self.search.find(query).map(move |i| self.entries.entry(i))
     }
 
     /// List one folder level. `dir` is `""` for the root, else e.g. `"sounds/vo"`

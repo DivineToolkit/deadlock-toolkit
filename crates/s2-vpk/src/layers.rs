@@ -182,8 +182,9 @@ impl Layers {
 
     /// Case-insensitive substring search over merged paths.
     pub fn search<'a>(&'a self, query: &str) -> impl Iterator<Item = (Origin, VpkEntry<'a>)> + use<'a> {
-        let q = query.to_lowercase();
-        self.entries().filter(move |(_, e)| q.is_empty() || e.path().to_lowercase().contains(&q))
+        let top = self.top.search(query).map(|e| (Origin::Mod, e));
+        let base: Vec<VpkEntry<'a>> = self.base.iter().flat_map(|b| b.search(query)).collect();
+        top.chain(base.into_iter().filter(move |e| self.top.get(e.path()).is_none()).map(|e| (Origin::Game, e)))
     }
 
     /// One folder level of the merged view.

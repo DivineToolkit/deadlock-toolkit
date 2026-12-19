@@ -1,4 +1,4 @@
-//! The folder tree against the old full-scan version.
+//! The folder tree and search index against the old full-scan versions.
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
@@ -20,6 +20,12 @@ fn old_read_dir(v: &VpkArchive, dir: &str) -> (Vec<FolderInfo>, Vec<String>) {
     }
     files.sort();
     (folders.into_iter().map(|(name, file_count)| FolderInfo { name: name.to_owned(), file_count }).collect(), files.into_iter().map(str::to_owned).collect())
+}
+
+/// The O(N) `search` from before the lowercase index.
+fn old_search(v: &VpkArchive, query: &str) -> Vec<String> {
+    let q = query.to_lowercase();
+    v.entries().iter().filter(|e| q.is_empty() || e.path().to_lowercase().contains(&q)).map(|e| e.path().to_owned()).collect()
 }
 
 /// The O(N) `Layers::read_dir` from before the folder tree.
@@ -77,12 +83,25 @@ const PATHS: &[&str] = &[
 const DIRS: &[&str] =
     &["", "/", "sounds", "sounds/", "/sounds/vo", "sounds/vo/abrams", "sound", "particles/abilities", "particles/abilities/deep", "nope", "ui", "sounds//vo"];
 
+const QUERIES: &[&str] = &["", "ABRAMS", "vo/", "a", ".vpcf_c", "s/vo/h", "\u{e4}", "\u{c4}RGER", "zzz", "txtsounds"];
+
 #[test]
 fn read_dir_matches_the_full_scan() {
     let (dir, out) = archive("dirs", PATHS);
     let v = VpkArchive::open(&out).unwrap();
     for d in DIRS {
         assert_eq!(new_read_dir(&v, d), old_read_dir(&v, d), "{d:?}");
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn search_matches_the_full_scan() {
+    let (dir, out) = archive("search", PATHS);
+    let v = VpkArchive::open(&out).unwrap();
+    for q in QUERIES {
+        let new: Vec<String> = v.search(q).map(|e| e.path().to_owned()).collect();
+        assert_eq!(new, old_search(&v, q), "{q:?}");
     }
     std::fs::remove_dir_all(dir).ok();
 }
@@ -98,6 +117,9 @@ fn layered_read_dir_matches_the_full_scan() {
         let got = (got.folders, got.files.iter().map(|(o, e)| (*o, e.path().to_owned())).collect::<Vec<_>>());
         assert_eq!(got, old_layers_read_dir(&t, &b, d), "{d:?}");
     }
+    let old: Vec<(Origin, String)> = l.entries().filter(|(_, e)| e.path().contains("vo/")).map(|(o, e)| (o, e.path().to_owned())).collect();
+    let new: Vec<(Origin, String)> = l.search("VO/").map(|(o, e)| (o, e.path().to_owned())).collect();
+    assert_eq!(new, old);
     std::fs::remove_dir_all(dir_a).ok();
     std::fs::remove_dir_all(dir_b).ok();
 }
@@ -124,6 +146,14 @@ fn pak01_matches_the_full_scan() {
             report.pass("read_dir");
         } else {
             report.fail("read_dir", d, "differs from the full scan");
+        }
+    }
+    for q in ["abrams", "VPCF", "/", "", "hero.vnmgraph+", "zzz_nope"] {
+        let new: Vec<String> = v.search(q).map(|e| e.path().to_owned()).collect();
+        if new == old_search(&v, q) {
+            report.pass("search");
+        } else {
+            report.fail("search", q, "differs from the full scan");
         }
     }
     report.print();
