@@ -83,6 +83,7 @@ fn encode_decode_encode_is_stable() {
             assert_eq!(back.header, doc.header, "{version:?} {compression:?}");
             assert_eq!(back.root, doc.root, "{version:?} {compression:?}");
             assert_eq!(back.encode().unwrap(), bytes, "{version:?} {compression:?}");
+            assert_eq!(back.to_value(), doc.to_value());
         }
     }
 }
