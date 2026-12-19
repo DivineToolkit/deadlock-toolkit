@@ -11,6 +11,7 @@ mod error;
 mod index;
 mod layers;
 mod search;
+mod sections;
 mod tree;
 mod writer;
 
@@ -22,6 +23,7 @@ pub use dirs::{DirListing, FolderInfo};
 pub use entry::{Entries, EntryIter, VpkEntry};
 pub use error::{Result, VpkError};
 pub use layers::{LayeredListing, Layers, Origin, PackedFiles};
+pub use sections::{ChunkHash, HashKind, Header, Sections, Trailer, TrailerCheck};
 pub use writer::write_vpk;
 
 pub const VPK_SIGNATURE: u32 = 0x55AA_1234;

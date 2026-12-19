@@ -1,6 +1,6 @@
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -9,8 +9,9 @@ use crate::entry::{Entries, EntryTable, VpkEntry};
 use crate::error::{Result, VpkError};
 use crate::index::PathIndex;
 use crate::search::SearchIndex;
+use crate::sections::{Header, Sections, TrailerCheck};
 use crate::tree::parse_tree;
-use crate::{crc32, EMBEDDED_ARCHIVE, VPK_SIGNATURE};
+use crate::{crc32, EMBEDDED_ARCHIVE};
 
 pub struct VpkArchive {
     dir_path: PathBuf,
@@ -18,18 +19,18 @@ pub struct VpkArchive {
     dir_file: File,
     /// Numbered data archives, opened on first read and then kept.
     archives: Vec<OnceLock<File>>,
-    version: u32,
     /// Where embedded data starts inside the dir file (header + tree).
     data_offset: u64,
     entries: EntryTable,
     index: PathIndex,
     dirs: DirTree,
     search: SearchIndex,
+    sections: Sections,
 }
 
 impl fmt::Debug for VpkArchive {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("VpkArchive").field("dir_path", &self.dir_path).field("version", &self.version).field("entries", &self.entries.len()).finish()
+        f.debug_struct("VpkArchive").field("dir_path", &self.dir_path).field("version", &self.version()).field("entries", &self.entries.len()).finish()
     }
 }
 
@@ -37,42 +38,34 @@ impl VpkArchive {
     /// Open a `*_dir.vpk` file and parse its tree. File data is read lazily.
     pub fn open(dir_path: impl AsRef<Path>) -> Result<Self> {
         let dir_path = dir_path.as_ref().to_path_buf();
-        let mut f = File::open(&dir_path)?;
-
-        let mut head = [0u8; 12];
-        read_exact_or_truncated(&mut f, &mut head)?;
-        let word = |i: usize| u32::from_le_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]);
-        let sig = word(0);
-        if sig != VPK_SIGNATURE {
-            return Err(VpkError::BadSignature(sig));
+        let mut dir_file = File::open(&dir_path)?;
+        let header = Header::read(&mut dir_file)?;
+        let file_len = dir_file.metadata()?.len();
+        // A declared tree size beyond the file is an error before any allocation.
+        if header.byte_len() + u64::from(header.tree_size) > file_len {
+            return Err(VpkError::Truncated);
         }
-        let version = word(4);
-        let tree_size = u64::from(word(8));
-
-        let header_size: u64 = match version {
-            1 => 12,
-            2 => {
-                // 4 extra u32 fields we do not need, but must skip.
-                let mut extra = [0u8; 16];
-                read_exact_or_truncated(&mut f, &mut extra)?;
-                28
-            }
-            v => return Err(VpkError::UnsupportedVersion(v)),
-        };
-
-        let mut tree = vec![0u8; tree_size as usize];
-        read_exact_or_truncated(&mut f, &mut tree)?;
+        let mut tree = vec![0u8; header.tree_size as usize];
+        read_exact_or_truncated(&mut dir_file, &mut tree)?;
         let entries = parse_tree(tree)?;
+        let sections = Sections::read(&dir_file, header, file_len)?;
         let last = entries.records.iter().map(|r| r.archive).filter(|&a| a != EMBEDDED_ARCHIVE).max();
         let archives = (0..last.map_or(0, |a| usize::from(a) + 1)).map(|_| OnceLock::new()).collect();
-        let index = PathIndex::build(&entries);
-        let dirs = DirTree::build(&entries);
-        let search = SearchIndex::build(&entries);
-        Ok(Self { dir_path, dir_file: f, archives, version, data_offset: header_size + tree_size, entries, index, dirs, search })
+        Ok(Self {
+            index: PathIndex::build(&entries),
+            dirs: DirTree::build(&entries),
+            search: SearchIndex::build(&entries),
+            data_offset: header.byte_len() + u64::from(header.tree_size),
+            dir_path,
+            dir_file,
+            archives,
+            entries,
+            sections,
+        })
     }
 
     pub fn version(&self) -> u32 {
-        self.version
+        self.sections.header.version
     }
 
     pub fn dir_path(&self) -> &Path {
@@ -104,6 +97,16 @@ impl VpkArchive {
 
     pub(crate) fn table(&self) -> &EntryTable {
         &self.entries
+    }
+
+    /// Header fields and the v2 sections after the data.
+    pub fn sections(&self) -> &Sections {
+        &self.sections
+    }
+
+    /// Recompute the trailer's MD5s. Reads the whole dir file.
+    pub fn verify_trailer(&self) -> Result<TrailerCheck> {
+        self.sections.verify(&self.dir_file, &self.entries.tree)
     }
 
     /// Path of numbered data archive `index`, derived from the dir file name.
@@ -163,7 +166,7 @@ impl VpkArchive {
     }
 }
 
-fn read_exact_or_truncated(r: &mut impl Read, buf: &mut [u8]) -> Result<()> {
+pub(crate) fn read_exact_or_truncated(r: &mut impl io::Read, buf: &mut [u8]) -> Result<()> {
     r.read_exact(buf).map_err(|e| if e.kind() == io::ErrorKind::UnexpectedEof { VpkError::Truncated } else { VpkError::Io(e) })
 }
 
