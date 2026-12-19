@@ -115,3 +115,27 @@ pub fn sample() -> Vec<TestFile> {
 pub fn tf(path: &'static str, data: &[u8]) -> TestFile {
     TestFile { path, data: data.to_vec(), loc: Loc::Embedded, preload: 0 }
 }
+
+/// A v1 `pak01_dir.vpk` whose tree holds one entry per `(name, archive, offset, length)`, no preload.
+pub fn raw_v1(dir: &Path, entries: &[(&str, u16, u32, u32)]) -> PathBuf {
+    let mut t = b" \0 \0".to_vec();
+    for (name, archive, offset, length) in entries {
+        t.extend_from_slice(name.as_bytes());
+        t.push(0);
+        t.extend_from_slice(&[0; 4]);
+        t.extend_from_slice(&0u16.to_le_bytes());
+        t.extend_from_slice(&archive.to_le_bytes());
+        t.extend_from_slice(&offset.to_le_bytes());
+        t.extend_from_slice(&length.to_le_bytes());
+        t.extend_from_slice(&ENTRY_TERMINATOR.to_le_bytes());
+    }
+    t.extend_from_slice(&[0, 0, 0]);
+    let mut f = Vec::new();
+    f.extend_from_slice(&VPK_SIGNATURE.to_le_bytes());
+    f.extend_from_slice(&1u32.to_le_bytes());
+    f.extend_from_slice(&(t.len() as u32).to_le_bytes());
+    f.extend_from_slice(&t);
+    let p = dir.join("pak01_dir.vpk");
+    std::fs::write(&p, f).unwrap();
+    p
+}

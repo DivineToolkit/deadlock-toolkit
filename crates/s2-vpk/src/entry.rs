@@ -51,6 +51,10 @@ impl<'a> VpkEntry<'a> {
         &self.table.records[self.index]
     }
 
+    pub(crate) fn table(&self) -> &'a EntryTable {
+        self.table
+    }
+
     pub(crate) fn index(&self) -> usize {
         self.index
     }

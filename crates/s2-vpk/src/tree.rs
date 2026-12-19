@@ -2,6 +2,7 @@
 
 use crate::entry::{EntryTable, Record};
 use crate::error::{Result, VpkError};
+use crate::writer::{MAX_DIRECTORY, MAX_EXTENSION, MAX_FILE_NAME};
 
 pub(crate) const ENTRY_TERMINATOR: u16 = 0xFFFF;
 
@@ -25,9 +26,12 @@ impl<'a> Cursor<'a> {
         let b = self.take(4)?;
         Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
     }
-    /// A NUL-terminated string that must be valid UTF-8 on its own.
-    fn text(&mut self) -> Result<&'a [u8]> {
+    /// A NUL-terminated string of at most `max` bytes that must be valid UTF-8 on its own.
+    fn text(&mut self, max: usize) -> Result<&'a [u8]> {
         let s = self.cstr()?;
+        if s.len() > max {
+            return Err(VpkError::BadTree("string too long"));
+        }
         std::str::from_utf8(s).map_err(|_| VpkError::BadTree("non-utf8 string"))?;
         Ok(s)
     }
@@ -39,7 +43,7 @@ impl<'a> Cursor<'a> {
     }
 }
 
-fn arena_u32(n: usize) -> Result<u32> {
+pub(crate) fn arena_u32(n: usize) -> Result<u32> {
     u32::try_from(n).map_err(|_| VpkError::BadTree("tree over 4 GB"))
 }
 
@@ -49,19 +53,19 @@ pub(crate) fn parse_tree(tree: Vec<u8>) -> Result<EntryTable> {
     let mut paths: Vec<u8> = Vec::with_capacity(tree.len() * 3 / 2);
     let mut c = Cursor { buf: &tree, pos: 0 };
     loop {
-        let ext = c.text()?;
+        let ext = c.text(MAX_EXTENSION)?;
         if ext.is_empty() {
             break;
         }
         let ext: &[u8] = if ext == b" " { b"" } else { ext };
         loop {
-            let dir = c.text()?;
+            let dir = c.text(MAX_DIRECTORY)?;
             if dir.is_empty() {
                 break;
             }
             let dir: &[u8] = if dir == b" " { b"" } else { dir };
             loop {
-                let name = c.text()?;
+                let name = c.text(MAX_FILE_NAME)?;
                 if name.is_empty() {
                     break;
                 }
@@ -175,5 +179,35 @@ mod tests {
         assert_eq!(hits, ["\u{e9}", "d/\u{e9}.t"]);
         assert_eq!(v.search("\u{fc}").count(), 2);
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    fn assert_too_long(r: Result<VpkArchive>) {
+        let e = r.expect_err("must be rejected");
+        assert_eq!(e.to_string(), "corrupt VPK tree: string too long");
+    }
+
+    #[test]
+    fn extension_limit_is_128_bytes() {
+        assert!(open_raw("ext-128", &[b'e'; 128], b" ", &[b"a"]).is_ok());
+        assert_too_long(open_raw("ext-129", &[b'e'; 129], b" ", &[b"a"]));
+    }
+
+    #[test]
+    fn directory_limit_is_128_bytes() {
+        assert!(open_raw("dir-128", b" ", &[b'd'; 128], &[b"a"]).is_ok());
+        assert_too_long(open_raw("dir-129", b" ", &[b'd'; 129], &[b"a"]));
+    }
+
+    #[test]
+    fn file_name_limit_is_260_bytes() {
+        assert!(open_raw("name-260", b" ", b" ", &[&[b'n'; 260]]).is_ok());
+        assert_too_long(open_raw("name-261", b" ", b" ", &[&[b'n'; 261]]));
+    }
+
+    #[test]
+    fn one_huge_directory_with_many_names_is_rejected() {
+        let names: Vec<Vec<u8>> = (0..5000).map(|i| format!("n{i}").into_bytes()).collect();
+        let refs: Vec<&[u8]> = names.iter().map(Vec::as_slice).collect();
+        assert_too_long(open_raw("hostile", b"txt", &[b'd'; 30_000], &refs));
     }
 }

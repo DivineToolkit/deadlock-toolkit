@@ -18,7 +18,9 @@ pub struct VpkArchive {
     /// Kept open: the dir file can be renamed or replaced and still be read.
     dir_file: File,
     /// Numbered data archives, opened on first read and then kept.
-    archives: Vec<OnceLock<File>>,
+    archives: Vec<OnceLock<(File, u64)>>,
+    /// Length of the dir file, the end of its embedded data.
+    dir_len: u64,
     /// Where embedded data starts inside the dir file (header + tree).
     data_offset: u64,
     entries: EntryTable,
@@ -54,10 +56,11 @@ impl VpkArchive {
         Ok(Self {
             index: PathIndex::build(&entries),
             dirs: DirTree::build(&entries),
-            search: SearchIndex::build(&entries),
+            search: SearchIndex::build(&entries)?,
             data_offset: header.byte_len() + u64::from(header.tree_size),
             dir_path,
             dir_file,
+            dir_len: file_len,
             archives,
             entries,
             sections,
@@ -116,29 +119,45 @@ impl VpkArchive {
         Ok(self.dir_path.with_file_name(format!("{stem}_{index:03}.vpk")))
     }
 
-    fn data_file(&self, index: u16) -> Result<&File> {
+    /// The file an entry reads from and its length.
+    fn data_file(&self, index: u16) -> Result<(&File, u64)> {
         if index == EMBEDDED_ARCHIVE {
-            return Ok(&self.dir_file);
+            return Ok((&self.dir_file, self.dir_len));
         }
         let cell = self.archives.get(usize::from(index)).ok_or(VpkError::BadTree("archive index out of range"))?;
-        if let Some(f) = cell.get() {
-            return Ok(f);
+        if let Some((f, len)) = cell.get() {
+            return Ok((f, *len));
         }
         let path = self.archive_path(index)?;
         let f = File::open(&path).map_err(|e| if e.kind() == io::ErrorKind::NotFound { VpkError::MissingArchive(path) } else { VpkError::Io(e) })?;
-        Ok(cell.get_or_init(|| f))
+        let len = f.metadata()?.len();
+        let (f, len) = cell.get_or_init(|| (f, len));
+        Ok((f, *len))
     }
 
     /// Read a whole file (preload + archive data) into memory.
     pub fn read(&self, entry: VpkEntry<'_>) -> Result<Vec<u8>> {
+        if !std::ptr::eq(entry.table(), &self.entries) {
+            return Err(VpkError::ForeignEntry { path: entry.path().to_owned() });
+        }
+        // The range is checked against the real file before anything is allocated.
+        let source = if entry.length() > 0 {
+            let base = if entry.archive_index() == EMBEDDED_ARCHIVE { self.data_offset } else { 0 };
+            let (file, file_len) = self.data_file(entry.archive_index())?;
+            let start = base + u64::from(entry.offset());
+            if start + u64::from(entry.length()) > file_len {
+                return Err(VpkError::Truncated);
+            }
+            Some((file, start))
+        } else {
+            None
+        };
         let mut out = Vec::with_capacity(entry.size() as usize);
         out.extend_from_slice(entry.preload());
-        if entry.length() > 0 {
-            let base = if entry.archive_index() == EMBEDDED_ARCHIVE { self.data_offset } else { 0 };
-            let file = self.data_file(entry.archive_index())?;
+        if let Some((file, at)) = source {
             let start = out.len();
             out.resize(start + entry.length() as usize, 0);
-            read_at(file, &mut out[start..], base + u64::from(entry.offset()))?;
+            read_at(file, &mut out[start..], at)?;
         }
         Ok(out)
     }
@@ -194,4 +213,69 @@ fn positional_read(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize
 #[cfg(unix)]
 fn positional_read(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
     std::os::unix::fs::FileExt::read_at(file, buf, offset)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::testutil::{build, raw_v1, sample, tmp_dir};
+    use crate::{VpkArchive, VpkError};
+
+    #[test]
+    fn huge_declared_length_is_truncated_without_reading() {
+        let dir = tmp_dir("read-huge");
+        let v = VpkArchive::open(raw_v1(&dir, &[("a", 0x7FFF, 0, 0xFFFF_FFFF)])).unwrap();
+        let e = v.get("a").unwrap();
+        let start = std::time::Instant::now();
+        assert!(matches!(v.read(e), Err(VpkError::Truncated)));
+        assert!(matches!(v.read_verified(e), Err(VpkError::Truncated)));
+        assert!(matches!(v.extract(e, dir.join("out")), Err(VpkError::Truncated)));
+        assert!(start.elapsed().as_secs() < 5, "must fail before allocating the declared length");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn huge_offset_in_a_numbered_archive_is_truncated() {
+        let dir = tmp_dir("read-huge-chunk");
+        std::fs::write(dir.join("pak01_000.vpk"), b"tiny").unwrap();
+        let v = VpkArchive::open(raw_v1(&dir, &[("a", 0, 0xFFFF_FFF0, 0x20)])).unwrap();
+        assert!(matches!(v.read(v.get("a").unwrap()), Err(VpkError::Truncated)));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn entry_ending_exactly_at_end_of_file_reads() {
+        let dir = tmp_dir("read-exact-end");
+        let v = VpkArchive::open(raw_v1(&dir, &[("a", 0x7FFF, 0, 0)])).unwrap();
+        assert!(v.read(v.get("a").unwrap()).unwrap().is_empty());
+        let v = VpkArchive::open(build(&dir, &sample(), 2)).unwrap();
+        assert_eq!(v.read(v.get("sounds/vo/abrams/hello.vsnd_c").unwrap()).unwrap(), b"HELLO-AUDIO");
+        assert_eq!(v.read(v.get("readme").unwrap()).unwrap(), b"no extension");
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn chunk_file_shorter_than_the_entry_is_truncated() {
+        let dir = tmp_dir("read-short-chunk");
+        let p = build(&dir, &sample(), 2);
+        let chunk = dir.join("pak01_000.vpk");
+        let len = std::fs::metadata(&chunk).unwrap().len();
+        std::fs::OpenOptions::new().write(true).open(&chunk).unwrap().set_len(len - 1).unwrap();
+        let v = VpkArchive::open(p).unwrap();
+        assert!(matches!(v.read(v.get("particles/ult.vpcf_c").unwrap()), Err(VpkError::Truncated)));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn entry_from_another_archive_is_refused() {
+        let (da, db) = (tmp_dir("foreign-a"), tmp_dir("foreign-b"));
+        let a = VpkArchive::open(build(&da, &sample(), 2)).unwrap();
+        let b = VpkArchive::open(build(&db, &sample(), 2)).unwrap();
+        let e = a.get("readme").unwrap();
+        assert!(matches!(b.read(e), Err(VpkError::ForeignEntry { .. })));
+        assert!(matches!(b.read_verified(e), Err(VpkError::ForeignEntry { .. })));
+        assert!(matches!(b.extract(e, db.join("out")), Err(VpkError::ForeignEntry { .. })));
+        assert_eq!(a.read(e).unwrap(), b"no extension");
+        std::fs::remove_dir_all(da).ok();
+        std::fs::remove_dir_all(db).ok();
+    }
 }

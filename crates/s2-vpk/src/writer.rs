@@ -202,6 +202,10 @@ pub(crate) fn split_entry(path: &str) -> Result<(&str, &str, &str)> {
         Some((n, e)) if !n.is_empty() => (n, e),
         _ => (file, ""),
     };
+    // A trailing dot or a lone space would read back as a different path.
+    if file.ends_with('.') || [ext, dir, name].contains(&" ") {
+        return Err(VpkError::BadPath { path: path.to_owned() });
+    }
     let ext = if ext.is_empty() { " " } else { ext };
     let dir = if dir.is_empty() { " " } else { dir };
     for (part, s, max) in [(NamePart::Extension, ext, MAX_EXTENSION), (NamePart::Directory, dir, MAX_DIRECTORY), (NamePart::FileName, name, MAX_FILE_NAME)] {
@@ -470,6 +474,56 @@ mod tests {
         for p in ["A.txt", "a/B.txt", "A/b.txt", "a/b.TXT"] {
             assert!(matches!(add_err(p), VpkError::NotLowercase { .. }), "{p:?}");
         }
+    }
+
+    #[test]
+    fn rejects_paths_that_would_not_read_back() {
+        for p in ["a/b.", "a.", "a/b..", "a. ", "x/y. ", " /a.txt", " /a", " .txt", "a/ .txt", " "] {
+            assert!(matches!(add_err(p), VpkError::BadPath { .. }), "{p:?}");
+        }
+    }
+
+    #[test]
+    fn accepted_paths_read_back_identically() {
+        let paths = [
+            "a.txt",
+            "noext",
+            "a/b.txt",
+            "a/b/c/d.vmdl_c",
+            "a.b/c.txt",
+            "a/b.c.d",
+            "x/.gitignore",
+            ".hidden",
+            ".a.b",
+            "my file.txt",
+            "a/my dir/my file.txt",
+            "a/ b.txt",
+            "a/ /b.txt",
+            "a/b. c",
+            "\u{e9}/\u{fc}.\u{df}",
+            "\u{65e5}\u{672c}/\u{8a9e}.txt",
+            "a-b_c/d+e(1).txt",
+            "sounds/vo/abrams/hello.vsnd_c",
+            "1/2/3.4",
+            "a/b/c/d/e/f/g/h/i/j/k.l",
+        ];
+        let dir = tmp_dir("writer-roundtrip-paths");
+        let out = dir.join("pak01_dir.vpk");
+        let mut w = VpkWriter::create(&out).unwrap();
+        for p in paths {
+            w.add(p, p.as_bytes()).unwrap();
+        }
+        w.finish().unwrap();
+        let v = VpkArchive::open(&out).unwrap();
+        let mut got: Vec<&str> = v.entries().iter().map(|e| e.path()).collect();
+        got.sort_unstable();
+        let mut want = paths.to_vec();
+        want.sort_unstable();
+        assert_eq!(got, want);
+        for p in paths {
+            assert_eq!(v.read_verified(v.get(p).unwrap()).unwrap(), p.as_bytes(), "{p:?}");
+        }
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

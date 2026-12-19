@@ -330,6 +330,20 @@ mod tests {
     }
 
     #[test]
+    fn layers_read_and_extract_each_entry_from_its_own_archive() {
+        let (l, root, _) = layered("layers-own");
+        let out = root.join("out");
+        for (path, bytes) in [("sounds/vo/a.vsnd_c", &b"MOD-A"[..]), ("sounds/vo/b.vsnd_c", b"GAME-B")] {
+            assert_eq!(std::fs::read(l.extract(path, &out).unwrap()).unwrap(), bytes);
+        }
+        for (origin, entry) in l.entries() {
+            let archive = if origin == Origin::Mod { Some(l.top()) } else { l.base() };
+            assert!(archive.unwrap().read(entry).is_ok(), "{}", entry.path());
+        }
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn layers_entries_search_and_dirs_merge() {
         let (l, root, _) = layered("layers-merge");
         assert_eq!(l.entries().count(), 4);
