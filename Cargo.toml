@@ -8,6 +8,7 @@ version = "0.1.0"
 
 [workspace.dependencies]
 dl-game = { path = "crates/dl-game" }
+s2-testkit = { path = "crates/s2-testkit" }
 s2-vpk = { path = "crates/s2-vpk" }
 thiserror = "2"
 winreg = "0.56"

@@ -6,5 +6,9 @@ version.workspace = true
 
 [dependencies]
 
+[dev-dependencies]
+dl-game.workspace = true
+s2-testkit.workspace = true
+
 [lints]
 workspace = true
