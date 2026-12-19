@@ -1,10 +1,9 @@
-use std::collections::BTreeMap;
 use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use crate::dirs::{DirListing, FolderInfo};
+use crate::dirs::{DirListing, DirTree};
 use crate::entry::{Entries, EntryTable, VpkEntry};
 use crate::error::{Result, VpkError};
 use crate::index::PathIndex;
@@ -20,6 +19,7 @@ pub struct VpkArchive {
     data_offset: u64,
     entries: EntryTable,
     index: PathIndex,
+    dirs: DirTree,
 }
 
 impl fmt::Debug for VpkArchive {
@@ -59,7 +59,8 @@ impl VpkArchive {
         read_exact_or_truncated(&mut f, &mut tree)?;
         let entries = parse_tree(tree)?;
         let index = PathIndex::build(&entries);
-        Ok(Self { dir_path, file: std::sync::Mutex::new(f), version, data_offset: header_size + tree_size, entries, index })
+        let dirs = DirTree::build(&entries);
+        Ok(Self { dir_path, file: std::sync::Mutex::new(f), version, data_offset: header_size + tree_size, entries, index, dirs })
     }
 
     pub fn version(&self) -> u32 {
@@ -87,19 +88,15 @@ impl VpkArchive {
     /// List one folder level. `dir` is `""` for the root, else e.g. `"sounds/vo"`
     /// (leading/trailing `/` tolerated). Folders carry a recursive file count.
     pub fn read_dir(&self, dir: &str) -> DirListing<'_> {
-        let dir = dir.trim_matches('/');
-        let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
-        let mut folders: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut files: Vec<VpkEntry<'_>> = Vec::new();
-        for e in self.entries() {
-            let Some(rest) = e.path().strip_prefix(prefix.as_str()) else { continue };
-            match rest.split_once('/') {
-                Some((name, _)) => *folders.entry(name).or_insert(0) += 1,
-                None => files.push(e),
-            }
-        }
-        files.sort_by(|a, b| a.path().cmp(b.path()));
-        DirListing { folders: folders.into_iter().map(|(name, file_count)| FolderInfo { name: name.to_string(), file_count }).collect(), files }
+        self.dirs.listing(&self.entries, dir)
+    }
+
+    pub(crate) fn dir_tree(&self) -> &DirTree {
+        &self.dirs
+    }
+
+    pub(crate) fn table(&self) -> &EntryTable {
+        &self.entries
     }
 
     /// Path of numbered data archive `index`, derived from the dir file name.

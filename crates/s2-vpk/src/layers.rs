@@ -44,16 +44,33 @@ pub struct Layers {
     base: Option<VpkArchive>,
     /// Entries of `base` that `top` does not have (indexes into `base.entries()`).
     base_only: Vec<usize>,
+    /// Per folder of `base`: files below it that `top` also has.
+    shadowed: Vec<u32>,
 }
 
 impl Layers {
     /// `top` is what the user opened. `base` is the game VPK under it, if any.
     pub fn new(top: VpkArchive, base: Option<VpkArchive>) -> Self {
-        let base_only = match &base {
-            Some(b) => b.entries().iter().filter(|e| top.get(e.path()).is_none()).map(|e| e.index()).collect(),
-            None => Vec::new(),
-        };
-        Self { top, base, base_only }
+        let (mut base_only, mut shadowed) = (Vec::new(), Vec::new());
+        if let Some(b) = &base {
+            let tree = b.dir_tree();
+            shadowed = vec![0u32; tree.nodes.len()];
+            for e in b.entries() {
+                if top.get(e.path()).is_none() {
+                    base_only.push(e.index());
+                    continue;
+                }
+                let mut node = tree.entry_node[e.index()];
+                loop {
+                    shadowed[node as usize] += 1;
+                    if node == crate::dirs::ROOT {
+                        break;
+                    }
+                    node = tree.nodes[node as usize].parent;
+                }
+            }
+        }
+        Self { top, base, base_only, shadowed }
     }
 
     pub fn top(&self) -> &VpkArchive {
@@ -178,33 +195,28 @@ impl Layers {
         }
         let mut files: Vec<(Origin, VpkEntry<'_>)> = top.files.into_iter().map(|e| (Origin::Mod, e)).collect();
         if let Some(base) = &self.base {
-            let seen: HashSet<&str> = files.iter().map(|(_, e)| e.path()).collect();
-            let BaseListing { folders: bf, files: bfiles } = self.base_level(base, dir);
-            let extra: Vec<VpkEntry<'_>> = bfiles.into_iter().filter(|e| !seen.contains(e.path())).collect();
-            files.extend(extra.into_iter().map(|e| (Origin::Game, e)));
-            for (name, n) in bf {
-                // counts of base-only files below each folder
-                *folders.entry(name).or_insert(0) += n;
+            let tree = base.dir_tree();
+            if let Some(node) = tree.find(base.table(), dir) {
+                let seen: HashSet<&str> = files.iter().map(|(_, e)| e.path()).collect();
+                let level = &tree.nodes[node as usize];
+                let extra: Vec<VpkEntry<'_>> = level
+                    .files
+                    .iter()
+                    .filter_map(|&i| base.entries().get(i as usize))
+                    .filter(|e| self.top.get(e.path()).is_none() && !seen.contains(e.path()))
+                    .collect();
+                files.extend(extra.into_iter().map(|e| (Origin::Game, e)));
+                for &k in &level.folders {
+                    // counts of base-only files below each folder
+                    let n = tree.nodes[k as usize].count - self.shadowed[k as usize];
+                    if n > 0 {
+                        *folders.entry(tree.name(base.table(), k).to_owned()).or_insert(0) += n as usize;
+                    }
+                }
             }
         }
         files.sort_by(|a, b| a.1.path().cmp(b.1.path()));
         LayeredListing { folders: folders.into_iter().map(|(name, file_count)| FolderInfo { name, file_count }).collect(), files }
-    }
-
-    /// Game-only files at one level, and per-folder counts of game-only files below.
-    fn base_level<'a>(&'a self, base: &'a VpkArchive, dir: &str) -> BaseListing<'a> {
-        let dir = dir.trim_matches('/');
-        let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
-        let mut folders: BTreeMap<String, usize> = BTreeMap::new();
-        let mut files = Vec::new();
-        for e in self.base_only.iter().filter_map(|&i| base.entries().get(i)) {
-            let Some(rest) = e.path().strip_prefix(prefix.as_str()) else { continue };
-            match rest.split_once('/') {
-                Some((name, _)) => *folders.entry(name.to_string()).or_insert(0) += 1,
-                None => files.push(e),
-            }
-        }
-        BaseListing { folders, files }
     }
 
     /// Read the winning copy of `path`.
@@ -224,11 +236,6 @@ impl Layers {
             _ => Err(not_in_archive(path)),
         }
     }
-}
-
-struct BaseListing<'a> {
-    folders: BTreeMap<String, usize>,
-    files: Vec<VpkEntry<'a>>,
 }
 
 fn not_in_archive(path: &str) -> VpkError {
