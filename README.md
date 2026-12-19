@@ -3,6 +3,7 @@
 Rust crates for Deadlock and Source 2 files.
 
 - `s2-vpk`: read and write VPK archives.
+- `s2-resource`: read and write the container around every compiled (`*_c`) file.
 - `dl-game`: find the Deadlock install, its build and its addon slots.
 - `s2-testkit`: corpus tests over the installed game (not published).
 
