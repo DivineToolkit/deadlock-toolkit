@@ -1,7 +1,10 @@
 //! Binary KeyValues3 (versions 4 and 5): lossless decode, byte-exact encode, edits by path.
 
+mod budget;
 mod error;
 mod header;
+#[cfg(test)]
+mod hostile_tests;
 mod lz4;
 mod read;
 mod types;

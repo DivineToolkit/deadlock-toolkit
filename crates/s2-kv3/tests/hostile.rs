@@ -2,7 +2,20 @@
 
 #![expect(clippy::unwrap_used, reason = "setup failures should fail the test")]
 
-use s2_kv3::{decode, Compression, Document, Error, Flag, Guid, Header, Node, Typed, Val, Version, WireType};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::time::{Duration, Instant};
+
+use s2_kv3::{decode, Compression, Document, Error, Flag, Guid, Header, Node, Result, Typed, Val, Version, WireType, MAX_DEPTH};
+
+const LIMIT: Duration = Duration::from_secs(2);
+
+/// Decodes without a panic and within the time bound.
+fn timed(block: &[u8], case: &str) -> Result<Document> {
+    let start = Instant::now();
+    let r = catch_unwind(AssertUnwindSafe(|| decode(block))).unwrap_or_else(|_| panic!("decode panicked: {case}"));
+    assert!(start.elapsed() < LIMIT, "decode took {:?}: {case}", start.elapsed());
+    r
+}
 
 fn doc(version: Version, compression: Compression, root: Node) -> Document {
     Document::new(Header { version, format: Guid::GENERIC, compression, dict_id: 0 }, root)
@@ -41,7 +54,8 @@ fn every_truncation_is_an_error() {
         let block = small(v, c);
         assert!(decode(&block).is_ok());
         for len in 0..block.len() {
-            assert!(decode(&block[..len]).is_err(), "{v:?} {c:?} cut at {len} of {}", block.len());
+            let case = format!("{v:?} {c:?} cut at {len} of {}", block.len());
+            assert!(timed(&block[..len], &case).is_err(), "{case}");
         }
     }
 }
@@ -54,7 +68,7 @@ fn every_corrupted_byte_is_handled() {
             for x in [0x00, 0x7F, 0xFF] {
                 let mut b = block.clone();
                 b[at] = x;
-                let _ = decode(&b);
+                let _ = timed(&b, &format!("{v:?} {c:?} byte {at} = {x:#04x}"));
             }
         }
     }
@@ -82,7 +96,7 @@ fn huge_counts_of_constants_hit_the_value_budget() {
     let mut b = doc(Version::V4, Compression::None, root).encode().unwrap();
     // v4 buffer: string count then the typed count in the 4-byte lane.
     b[72 + 4..72 + 8].copy_from_slice(&u32::MAX.to_le_bytes());
-    assert!(matches!(decode(&b), Err(Error::TooLarge { what: "values in the block", .. })));
+    assert!(matches!(timed(&b, "constants"), Err(Error::TooLarge { what: "decoded heap bytes", .. })));
 }
 
 #[test]
@@ -98,14 +112,77 @@ fn decompression_bombs_are_rejected() {
     assert!(decode(&blobs).is_err());
 }
 
-#[test]
-fn deep_nesting_is_rejected() {
+/// `depth` containers of `kind` around one constant.
+fn nested(kind: WireType, depth: usize) -> Node {
     let mut node = Node::new(WireType::Int64One, Val::None);
-    for _ in 0..s2_kv3::MAX_DEPTH + 1 {
-        node = Node::new(WireType::Array, Val::Array(vec![node]));
+    for _ in 0..depth {
+        node = match kind {
+            WireType::Array => Node::new(kind, Val::Array(vec![node])),
+            WireType::Object => Node::new(kind, Val::Object(vec![("k".into(), node)])),
+            _ => Node::new(kind, Val::Typed(Typed { elem: node.ty, flag: None, items: vec![node.value] })),
+        };
     }
-    let b = doc(Version::V5, Compression::None, node).encode().unwrap();
-    assert!(matches!(decode(&b), Err(Error::TooDeep(_))));
+    node
+}
+
+/// A v4 uncompressed block of `depth` nested arrays, written by hand so it can pass the limit.
+fn nested_arrays_v4(depth: usize) -> Vec<u8> {
+    let mut buf: Vec<u8> = 0u32.to_le_bytes().to_vec();
+    (0..depth).for_each(|_| buf.extend_from_slice(&1u32.to_le_bytes()));
+    // The empty 8-byte lane is still aligned.
+    buf.resize(buf.len().next_multiple_of(8), 0);
+    buf.extend(std::iter::repeat_n(WireType::Array.code(), depth));
+    buf.push(WireType::Int64One.code());
+    buf.extend_from_slice(&[0x00, 0xDD, 0xEE, 0xFF]);
+    let len = buf.len() as u32;
+    let words = [0, 0, 0, depth as u32 + 1, 0, depth as u32 + 1, (depth as u32).min(0xFFFF) << 16, len, len, 0, 0, 0, 0];
+    let mut out = vec![4, 0x33, 0x56, 0x4B];
+    out.extend_from_slice(&Guid::GENERIC.0);
+    words.iter().for_each(|w| out.extend_from_slice(&w.to_le_bytes()));
+    out.extend_from_slice(&buf);
+    out
+}
+
+#[test]
+fn nesting_is_limited_in_decode_and_encode() {
+    assert!(timed(&nested_arrays_v4(MAX_DEPTH), "at the limit").is_ok());
+    assert!(matches!(timed(&nested_arrays_v4(MAX_DEPTH + 1), "past the limit"), Err(Error::TooDeep(MAX_DEPTH))));
+    for kind in [WireType::Array, WireType::Object, WireType::ArrayTypedByteLength] {
+        let d = doc(Version::V5, Compression::None, nested(kind, MAX_DEPTH + 1));
+        assert!(matches!(d.encode(), Err(Error::TooDeep(MAX_DEPTH))), "{kind:?}");
+    }
+}
+
+#[test]
+fn the_depth_limit_fits_a_1_mib_stack() {
+    let run = || {
+        for kind in [WireType::Array, WireType::Object, WireType::ArrayTypedByteLength] {
+            let d = doc(Version::V5, Compression::None, nested(kind, MAX_DEPTH));
+            let b = d.encode().unwrap();
+            assert!(decode(&b).unwrap().root == d.root, "{kind:?}");
+        }
+        assert!(decode(&nested_arrays_v4(MAX_DEPTH)).is_ok());
+        assert!(matches!(decode(&nested_arrays_v4(MAX_DEPTH + 1)), Err(Error::TooDeep(_))));
+    };
+    std::thread::Builder::new().stack_size(1 << 20).spawn(run).unwrap().join().unwrap();
+}
+
+#[test]
+fn nul_bytes_in_strings_are_refused_by_encode() {
+    let member =
+        |name: &str, value: &str| Node::new(WireType::Object, Val::Object(vec![(name.into(), Node::new(WireType::String, Val::String(value.into())))]));
+    for v in [Version::V4, Version::V5] {
+        let name = doc(v, Compression::None, member("a\0zz", "x"));
+        assert!(matches!(name.encode(), Err(Error::NulInString { what: "member name" })), "{v:?}");
+        let value = doc(v, Compression::None, member("a", "x\0"));
+        assert!(matches!(value.encode(), Err(Error::NulInString { what: "string value" })), "{v:?}");
+        let items = Typed { elem: WireType::String, flag: None, items: vec![Val::String("\0".into())] };
+        let typed = doc(v, Compression::None, Node::new(WireType::ArrayTypedByteLength, Val::Typed(items)));
+        assert!(matches!(typed.encode(), Err(Error::NulInString { what: "string value" })), "{v:?}");
+        let mut table = doc(v, Compression::None, member("a", "x"));
+        table.strings = vec!["a".to_string(), "b\0c".to_string()].into();
+        assert!(matches!(table.encode(), Err(Error::NulInString { what: "string table entry" })), "{v:?}");
+    }
 }
 
 #[test]

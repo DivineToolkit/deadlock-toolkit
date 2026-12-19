@@ -88,6 +88,29 @@ fn encode_decode_encode_is_stable() {
 }
 
 #[test]
+fn every_string_flag_round_trips() {
+    for version in [Version::V4, Version::V5] {
+        for compression in COMPRESSIONS {
+            let flagged = |flag, s: &str| Node { ty: WireType::String, flag: Some(flag), value: Val::String(s.into()) };
+            let root = n(
+                WireType::Object,
+                Val::Object(vec![
+                    ("name".into(), flagged(Flag::ResourceName, "models/a.vmdl")),
+                    ("panel".into(), flagged(Flag::Panorama, "file://{resources}/a.xml")),
+                    ("entity".into(), flagged(Flag::EntityName, "door_1")),
+                    ("text".into(), flagged(Flag::Localize, "#Citadel_Hero")),
+                ]),
+            );
+            let doc = Document::new(header(version, compression), root);
+            let bytes = doc.encode().unwrap();
+            let back = decode(&bytes).unwrap();
+            assert_eq!(back.root, doc.root, "{version:?} {compression:?}");
+            assert_eq!(back.encode().unwrap(), bytes, "{version:?} {compression:?}");
+        }
+    }
+}
+
+#[test]
 fn strings_are_interned_in_first_use_order() {
     let doc = sample(Version::V5, Compression::None);
     let back = decode(&doc.encode().unwrap()).unwrap();

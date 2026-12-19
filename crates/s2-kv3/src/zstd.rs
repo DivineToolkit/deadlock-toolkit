@@ -1,8 +1,9 @@
 //! ZSTD with the saver's settings: level 7, checksum, worker threads above 1 MiB.
 
 use zstd_safe::zstd_sys::ZSTD_EndDirective;
-use zstd_safe::{CCtx, CParameter, DCtx, InBuffer, OutBuffer};
+use zstd_safe::{CCtx, CParameter, DCtx, DParameter, InBuffer, OutBuffer};
 
+use crate::budget;
 use crate::error::{Error, Result};
 
 const LEVEL: i32 = 7;
@@ -10,6 +11,8 @@ const MT_ABOVE: usize = 0x10_0000;
 const OUT_CHUNK: usize = 0x1_0000;
 // RLE blocks reach 32768:1; a larger declared size cannot come from this input.
 const MAX_RATIO: u64 = 32768;
+// Game frames use windows up to 2^21; the streaming decoder allocates one window.
+const WINDOW_LOG_MAX: u32 = 23;
 
 /// The libzstd version linked in; a change can change compressed bytes.
 pub fn libzstd_version() -> u32 {
@@ -33,12 +36,68 @@ pub(crate) fn frame_len(src: &[u8], what: &'static str) -> Result<usize> {
 /// Decompresses one frame into exactly `size` bytes.
 pub(crate) fn decompress(frame: &[u8], size: usize, what: &'static str) -> Result<Vec<u8>> {
     check_size(frame.len(), size, what)?;
-    let mut out = Vec::with_capacity(size);
-    let n = DCtx::create().decompress(&mut out, frame).map_err(|_| Error::Decompress { what })?;
-    if n != size {
-        return Err(Error::DecompressedSize { what, got: n as u64, want: size as u64 });
+    match zstd_safe::get_frame_content_size(frame) {
+        // Buffer frames record their size: it must match before anything is allocated.
+        Ok(Some(n)) if n != size as u64 => Err(Error::DecompressedSize { what, got: n, want: size as u64 }),
+        Ok(Some(_)) => {
+            let mut out = budget::vec_for(size, what)?;
+            let n = dctx(what)?.decompress(&mut out, frame).map_err(|_| Error::Decompress { what })?;
+            if n != size {
+                return Err(Error::DecompressedSize { what, got: n as u64, want: size as u64 });
+            }
+            Ok(out)
+        }
+        // The blob frame is streamed without a size: grow as output arrives, never past `size`.
+        Ok(None) => streamed(frame, size, what),
+        Err(_) => Err(Error::Decompress { what }),
     }
-    Ok(out)
+}
+
+fn dctx(what: &'static str) -> Result<DCtx<'static>> {
+    let mut cx = DCtx::create();
+    cx.set_parameter(DParameter::WindowLogMax(WINDOW_LOG_MAX)).map_err(|_| Error::Decompress { what })?;
+    Ok(cx)
+}
+
+fn streamed(frame: &[u8], size: usize, what: &'static str) -> Result<Vec<u8>> {
+    let mut cx = dctx(what)?;
+    let mut input = InBuffer::around(frame);
+    let mut out = Vec::new();
+    loop {
+        if out.len() == size {
+            // Full: the frame must end here without producing another byte.
+            let mut probe = [0u8; 1];
+            let mut o = OutBuffer::around(&mut probe[..]);
+            let left = cx.decompress_stream(&mut o, &mut input).map_err(|_| Error::Decompress { what })?;
+            if o.pos() > 0 {
+                return Err(Error::DecompressedSize { what, got: size as u64 + 1, want: size as u64 });
+            }
+            if left != 0 {
+                return Err(Error::Decompress { what });
+            }
+            return Ok(out);
+        }
+        let more = OUT_CHUNK.min(size - out.len());
+        budget::grow(&mut out, more, size, what)?;
+        let (in_before, len_before) = (input.pos(), out.len());
+        let left = {
+            let pos = out.len();
+            let mut o = OutBuffer::around_pos(&mut out, pos);
+            cx.decompress_stream(&mut o, &mut input).map_err(|_| Error::Decompress { what })?
+        };
+        if out.len() > size {
+            return Err(Error::DecompressedSize { what, got: out.len() as u64, want: size as u64 });
+        }
+        if left == 0 {
+            if out.len() != size {
+                return Err(Error::DecompressedSize { what, got: out.len() as u64, want: size as u64 });
+            }
+            return Ok(out);
+        }
+        if input.pos() == in_before && out.len() == len_before {
+            return Err(Error::Decompress { what });
+        }
+    }
 }
 
 /// One context for the whole block, as the saver uses.
@@ -118,6 +177,35 @@ mod tests {
         assert_eq!(decompress(&two, a.len(), "t").unwrap(), a);
         // Checksum on both; only the buffer frame records its size.
         assert_eq!((one[4], two[4]), (0x64, 0x04));
+    }
+
+    #[test]
+    fn a_frame_must_produce_exactly_the_declared_size() {
+        let a: Vec<u8> = (0..200_000u32).map(|i| (i % 251) as u8).collect();
+        let mut e = Encoder::new(a.len()).unwrap();
+        let sized = e.buffer(&a).unwrap();
+        let streamed = e.blobs(&[&a[..]]).unwrap();
+        let n = a.len();
+        assert!(matches!(decompress(&sized, n - 1, "t"), Err(Error::DecompressedSize { got, .. }) if got == n as u64));
+        assert!(matches!(decompress(&sized, n + 1, "t"), Err(Error::DecompressedSize { got, .. }) if got == n as u64));
+        assert!(matches!(decompress(&streamed, n - 1, "t"), Err(Error::DecompressedSize { got, .. }) if got == n as u64));
+        assert!(matches!(decompress(&streamed, n + 1, "t"), Err(Error::DecompressedSize { got, .. }) if got == n as u64));
+        assert!(matches!(decompress(&streamed[..streamed.len() - 1], n, "t"), Err(Error::Decompress { .. })));
+        assert_eq!(decompress(&streamed, n, "t").unwrap(), a);
+    }
+
+    #[test]
+    fn a_frame_with_a_huge_window_is_refused() {
+        let a = vec![5u8; 1000];
+        let mut cx = CCtx::create();
+        cx.set_parameter(CParameter::WindowLog(27)).unwrap();
+        let mut out = vec![0u8; 4096];
+        let mut o = OutBuffer::around(&mut out[..]);
+        cx.compress_stream2(&mut o, &mut InBuffer::around(&a), ZSTD_EndDirective::ZSTD_e_continue).unwrap();
+        while cx.compress_stream2(&mut o, &mut InBuffer::around(&[]), ZSTD_EndDirective::ZSTD_e_end).unwrap() != 0 {}
+        let n = o.pos();
+        assert_eq!(out[4] & 0x20, 0, "the frame carries a window descriptor");
+        assert!(matches!(decompress(&out[..n], a.len(), "t"), Err(Error::Decompress { .. })));
     }
 
     #[test]

@@ -1,19 +1,15 @@
 //! Decoding: header checks, buffers, lanes and blobs, then the node tree.
 
+use crate::budget::{self, Budget};
 use crate::error::{Error, Result};
 use crate::header::*;
 use crate::types::{Compression, Document, Flag, Guid, Header, Node, Strings, Typed, Val, Version, WireType};
 use crate::{lz4, zstd};
 
-/// Containers nested deeper than this are rejected; game files stay far below.
-pub const MAX_DEPTH: usize = 256;
-// Values per decompressed byte (game files reach 0.29); bounds constant-only arrays.
-const VALUES_PER_BYTE: usize = 64;
-const VALUES_FLOOR: usize = 0x1_0000;
+/// Containers nested deeper than this are rejected by decode and encode; game files reach 34.
+pub const MAX_DEPTH: usize = 64;
 // LZ4 cannot expand one input byte into more than 255 output bytes.
 const LZ4_RATIO: u64 = 255;
-// Declared item counts reserve at most this many slots up front; the vectors grow as items are read.
-const RESERVE: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Codec {
@@ -148,7 +144,7 @@ fn layout<'a>(raw: &Raw, buf1: &'a [u8], buf2: &'a [u8]) -> Result<Layout<'a>> {
             let (main, end) = lanes(buf2, objects, counts, false, ["1-byte lane", "2-byte lane", "4-byte lane", "8-byte lane"])?;
             let types = slice(buf2, end, raw.get(TYPES), "type stream")?;
             let types_end = end + types.len();
-            let tail_len = raw.get(BLOB_COUNT).checked_mul(4).and_then(|n| n.checked_add(4 + raw.get(CHUNK_LIST)));
+            let tail_len = raw.get(BLOB_COUNT).checked_mul(4).and_then(|n| n.checked_add(4)).and_then(|n| n.checked_add(raw.get(CHUNK_LIST)));
             if tail_len.and_then(|t| types_end.checked_add(t)) != Some(buf2.len()) {
                 return Err(Error::Layout { what: "buffer 2 type stream", got: types_end as u64, want: buf2.len() as u64 });
             }
@@ -159,16 +155,18 @@ fn layout<'a>(raw: &Raw, buf1: &'a [u8], buf2: &'a [u8]) -> Result<Layout<'a>> {
 }
 
 /// Reads `count` NUL-terminated strings from the front of `src`; returns them and the bytes used.
-fn strings(src: &[u8], count: usize) -> Result<(Vec<String>, usize)> {
+fn strings(src: &[u8], count: usize, budget: &mut Budget) -> Result<(Vec<String>, usize)> {
     if count > src.len() {
         return Err(Error::TooLarge { what: "string count", value: count as u64, limit: src.len() as u64 });
     }
-    let mut out = Vec::with_capacity(count);
+    budget.items::<String>(count)?;
+    let mut out = budget::vec_for(count, "string table")?;
     let mut at = 0;
     for i in 0..count {
         let len = src[at..].iter().position(|&b| b == 0).ok_or(Error::OutOfRange { what: "string table" })?;
         let s = std::str::from_utf8(&src[at..at + len]).map_err(|_| Error::NotUtf8(i))?;
-        out.push(s.to_owned());
+        budget.charge(len as u64)?;
+        out.push(budget::string(s, "string table")?);
         at += len + 1;
     }
     Ok((out, at))
@@ -184,50 +182,61 @@ pub(crate) struct Unpacked {
     pub(crate) list_len: usize,
 }
 
-fn buffer(input: &mut Input<'_>, codec: Codec, unc: usize, comp: usize, what: &'static str) -> Result<Vec<u8>> {
+fn buffer(input: &mut Input<'_>, codec: Codec, unc: usize, comp: usize, what: &'static str, budget: &mut Budget) -> Result<Vec<u8>> {
     match codec {
-        Codec::None => Ok(input.take(unc, what)?.to_vec()),
+        Codec::None => {
+            let src = input.take(unc, what)?;
+            budget.charge(unc as u64)?;
+            budget::copy(src, what)
+        }
         Codec::Lz4 => {
             let limit = (comp as u64).saturating_mul(LZ4_RATIO).saturating_add(64);
             if unc as u64 > limit {
                 return Err(Error::TooLarge { what, value: unc as u64, limit });
             }
-            lz4::decompress(input.take(comp, what)?, unc, what)
+            let src = input.take(comp, what)?;
+            budget.charge(unc as u64)?;
+            lz4::decompress(src, unc, what)
         }
         Codec::Zstd => {
             let n = zstd::frame_len(input.rest(), what)?;
             if n > comp {
                 return Err(Error::Layout { what, got: n as u64, want: comp as u64 });
             }
-            zstd::decompress(input.take(n, what)?, unc, what)
+            let src = input.take(n, what)?;
+            budget.charge(unc as u64)?;
+            zstd::decompress(src, unc, what)
         }
     }
 }
 
-pub(crate) fn unpack(block: &[u8]) -> Result<Unpacked> {
+pub(crate) fn unpack(block: &[u8], budget: &mut Budget) -> Result<Unpacked> {
     let raw = Raw::parse(block)?;
     let body = &block[Raw::len(raw.version)..];
     if raw.get(COMP_TOTAL) > body.len() {
-        return Err(Error::Truncated { len: block.len(), need: Raw::len(raw.version) + raw.get(COMP_TOTAL) });
+        return Err(Error::Truncated { len: block.len(), need: Raw::len(raw.version).saturating_add(raw.get(COMP_TOTAL)) });
     }
     let codec = Codec::of(raw.h[METHOD]);
     let mut input = Input { data: body, pos: 0 };
     let (buf1, buf2) = match raw.version {
-        Version::V4 => (buffer(&mut input, codec, raw.get(UNC_TOTAL), raw.get(COMP_TOTAL), "buffer")?, Vec::new()),
+        Version::V4 => (buffer(&mut input, codec, raw.get(UNC_TOTAL), raw.get(COMP_TOTAL), "buffer", budget)?, Vec::new()),
         Version::V5 => {
-            let b1 = buffer(&mut input, codec, raw.get(UNC1), raw.get(COMP1), "buffer 1")?;
-            let b2 = buffer(&mut input, codec, raw.get(UNC2), raw.get(COMP2), "buffer 2")?;
+            let b1 = buffer(&mut input, codec, raw.get(UNC1), raw.get(COMP1), "buffer 1", budget)?;
+            let b2 = buffer(&mut input, codec, raw.get(UNC2), raw.get(COMP2), "buffer 2", budget)?;
             (b1, b2)
         }
     };
     let lay = layout(&raw, &buf1, &buf2)?;
     let mut tail = Lane::new(lay.tail, "blob sizes");
     let count = raw.get(BLOB_COUNT);
-    let mut sizes = Vec::with_capacity(count.min(lay.tail.len() / 4));
+    // Every size is read from the tail, so the tail bounds the count.
+    let slots = count.min(lay.tail.len() / 4);
+    budget.items::<usize>(slots)?;
+    let mut sizes = budget::vec_for(slots, "blob sizes")?;
     let mut sum = 0u64;
     for _ in 0..count {
         let n = tail.u32()?;
-        sum += u64::from(n);
+        sum = sum.saturating_add(u64::from(n));
         sizes.push(n as usize);
     }
     if sum != u64::from(raw.h[BLOB_TOTAL]) {
@@ -238,49 +247,63 @@ pub(crate) fn unpack(block: &[u8]) -> Result<Unpacked> {
     }
     let list = tail.data;
     let list_len = list.len();
-    let blobs = if count == 0 { Vec::new() } else { blobs(&mut input, codec, &sizes, sum, list, raw.frame())? };
+    let blobs = if count == 0 { Vec::new() } else { blobs(&mut input, codec, &sizes, sum, list, raw.frame(), budget)? };
     if count > 0 && input.take(4, "end trailer").ok() != Some(&TRAILER.to_le_bytes()[..]) {
         return Err(Error::MissingTrailer { at: "after the blobs" });
     }
     Ok(Unpacked { raw, buf1, buf2, blobs, list_len })
 }
 
-fn blobs(input: &mut Input<'_>, codec: Codec, sizes: &[usize], total: u64, list: &[u8], frame: u16) -> Result<Vec<Vec<u8>>> {
+fn blobs(input: &mut Input<'_>, codec: Codec, sizes: &[usize], total: u64, list: &[u8], frame: u16, budget: &mut Budget) -> Result<Vec<Vec<u8>>> {
+    let total = usize::try_from(total).map_err(|_| Error::TooLarge { what: "blob bytes", value: total, limit: usize::MAX as u64 })?;
+    budget.items::<Vec<u8>>(sizes.len())?;
+    let mut out = budget::vec_for(sizes.len(), "blobs")?;
+    if codec == Codec::None {
+        let all = input.take(total, "blob data")?;
+        split(all, sizes, &mut out, budget)?;
+        return Ok(out);
+    }
+    // The whole blob stream is decoded first, then split; both are charged.
+    budget.charge(total as u64)?;
     let all = match codec {
-        Codec::None => input.take(total as usize, "blob data")?.to_vec(),
         Codec::Zstd => {
             let n = zstd::frame_len(input.rest(), "blob frame")?;
-            zstd::decompress(input.take(n, "blob frame")?, total as usize, "blob frame")?
+            zstd::decompress(input.take(n, "blob frame")?, total, "blob frame")?
         }
-        Codec::Lz4 => {
+        _ => {
             let frame = usize::from(frame);
             let limit = (list.len() / 2) as u64 * frame as u64;
-            if total > limit {
-                return Err(Error::TooLarge { what: "blob bytes", value: total, limit });
+            if total as u64 > limit {
+                return Err(Error::TooLarge { what: "blob bytes", value: total as u64, limit });
             }
             let mut chunks = Lane::new(list, "blob chunk sizes");
-            let mut out = Vec::with_capacity(total as usize);
+            let mut all = Vec::new();
             for &size in sizes {
-                let end = out.len() + size;
-                while out.len() < end {
+                let end = all.len().checked_add(size).ok_or(Error::OutOfRange { what: "blob data" })?;
+                while all.len() < end {
                     let n = u16::from_le_bytes(chunks.take()?);
                     let src = input.take(usize::from(n), "blob chunk")?;
-                    let max = frame.min(end - out.len());
-                    lz4::decompress_chunk(src, &mut out, max)?;
+                    let max = frame.min(end - all.len());
+                    budget::grow(&mut all, max, total, "blob data")?;
+                    lz4::decompress_chunk(src, &mut all, max)?;
                 }
             }
-            out
+            all
         }
     };
-    let mut at = 0;
-    Ok(sizes
-        .iter()
-        .map(|&n| {
-            let b = all[at..at + n].to_vec();
-            at += n;
-            b
-        })
-        .collect())
+    split(&all, sizes, &mut out, budget)?;
+    Ok(out)
+}
+
+fn split(all: &[u8], sizes: &[usize], out: &mut Vec<Vec<u8>>, budget: &mut Budget) -> Result<()> {
+    let mut at = 0usize;
+    for &n in sizes {
+        let b = at.checked_add(n).and_then(|end| all.get(at..end)).ok_or(Error::OutOfRange { what: "blob data" })?;
+        budget.charge(n as u64)?;
+        out.push(budget::copy(b, "blob")?);
+        at += n;
+    }
+    Ok(())
 }
 
 /// Walks the type stream and lanes in the loader's order.
@@ -293,7 +316,7 @@ struct Tree<'a> {
     strings: &'a [String],
     blobs: std::vec::IntoIter<Vec<u8>>,
     blob_count: usize,
-    budget: usize,
+    budget: &'a mut Budget,
 }
 
 impl Tree<'_> {
@@ -321,16 +344,12 @@ impl Tree<'_> {
         Ok((ty, flag))
     }
 
-    fn room(&mut self, n: usize) -> Result<()> {
-        if n > self.budget {
-            return Err(Error::TooLarge { what: "values in the block", value: n as u64, limit: self.budget as u64 });
-        }
-        Ok(())
-    }
-
-    fn string(&self, id: i32) -> String {
+    /// Every node owns a copy of its table entry; each copy is charged.
+    fn string(&mut self, id: i32) -> Result<String> {
         // The loader reads -1 and ids past the table as the empty string.
-        usize::try_from(id).ok().and_then(|i| self.strings.get(i)).cloned().unwrap_or_default()
+        let s = usize::try_from(id).ok().and_then(|i| self.strings.get(i)).map_or("", String::as_str);
+        self.budget.charge(s.len() as u64)?;
+        budget::string(s, "string")
     }
 
     fn node(&mut self, depth: usize) -> Result<Node> {
@@ -342,8 +361,6 @@ impl Tree<'_> {
     /// `aux`: direct scalar items of a type 25 array come from the aux lanes.
     fn val(&mut self, ty: WireType, aux: bool, depth: usize) -> Result<Val> {
         use WireType as T;
-        self.room(1)?;
-        self.budget -= 1;
         let l = if aux { &mut self.aux } else { &mut self.main };
         Ok(match ty {
             T::Null | T::True | T::False | T::Int64Zero | T::Int64One | T::DoubleZero | T::DoubleOne | T::UInt32Zero | T::UInt32One => Val::None,
@@ -360,14 +377,14 @@ impl Tree<'_> {
             T::Double => Val::Double(f64::from_le_bytes(l.b8.take()?)),
             T::String => {
                 let id = i32::from_le_bytes(self.main.b4.take()?);
-                Val::String(self.string(id))
+                Val::String(self.string(id)?)
             }
             T::Blob => Val::Blob(self.blobs.next().ok_or(Error::BlobCount(self.blob_count))?),
             T::Array => {
                 let n = self.main.b4.u32()? as usize;
-                self.room(n)?;
                 let depth = deeper(depth)?;
-                let mut items = Vec::with_capacity(n.min(RESERVE));
+                self.budget.items::<Node>(n)?;
+                let mut items = budget::vec_for(n, "array")?;
                 for _ in 0..n {
                     items.push(self.node(depth)?);
                 }
@@ -378,13 +395,13 @@ impl Tree<'_> {
                     Version::V4 => self.main.b4.u32()?,
                     Version::V5 => self.objlen.u32()?,
                 } as usize;
-                self.room(n)?;
                 let depth = deeper(depth)?;
-                let mut members = Vec::with_capacity(n.min(RESERVE));
+                self.budget.items::<(String, Node)>(n)?;
+                let mut members = budget::vec_for(n, "object")?;
                 for _ in 0..n {
                     let (ty, flag) = self.ty()?;
                     let id = i32::from_le_bytes(self.main.b4.take()?);
-                    let name = self.string(id);
+                    let name = self.string(id)?;
                     let value = self.val(ty, false, depth)?;
                     members.push((name, Node { ty, flag, value }));
                 }
@@ -395,10 +412,10 @@ impl Tree<'_> {
                 if n == 0 {
                     return Err(Error::EmptyTypedArray);
                 }
-                self.room(n)?;
                 let depth = deeper(depth)?;
                 let (elem, flag) = self.ty()?;
-                let mut items = Vec::with_capacity(n.min(RESERVE));
+                self.budget.items::<Val>(n)?;
+                let mut items = budget::vec_for(n, "typed array")?;
                 for _ in 0..n {
                     items.push(self.val(elem, ty == T::ArrayTypedAux, depth)?);
                 }
@@ -426,14 +443,19 @@ pub(crate) fn header_of(raw: &Raw) -> Header {
 
 /// Decodes a binary KV3 block (v4 or v5, any compression) without losing wire detail.
 pub fn decode(block: &[u8]) -> Result<Document> {
-    let u = unpack(block)?;
+    decode_in(block, &mut Budget::for_block(block.len()))
+}
+
+/// [`decode`] against a given budget, which holds what was charged afterwards.
+pub(crate) fn decode_in(block: &[u8], budget: &mut Budget) -> Result<Document> {
+    let u = unpack(block, budget)?;
     let lay = layout(&u.raw, &u.buf1, &u.buf2)?;
     let mut count_lane = match u.raw.version {
         Version::V4 => lay.main.b4,
         Version::V5 => lay.aux.b4,
     };
     let count = count_lane.u32()? as usize;
-    let (table, used) = strings(lay.strings, count)?;
+    let (table, used) = strings(lay.strings, count, budget)?;
     let (mut main, mut aux, types) = (lay.main, lay.aux, lay.types);
     let types = match u.raw.version {
         Version::V4 => {
@@ -446,7 +468,6 @@ pub fn decode(block: &[u8]) -> Result<Document> {
             types
         }
     };
-    let total = u.buf1.len() + u.buf2.len() + u.blobs.len();
     let blob_count = u.blobs.len();
     let mut tree = Tree {
         version: u.raw.version,
@@ -457,8 +478,9 @@ pub fn decode(block: &[u8]) -> Result<Document> {
         strings: &table,
         blobs: u.blobs.into_iter(),
         blob_count,
-        budget: total.saturating_mul(VALUES_PER_BYTE).saturating_add(VALUES_FLOOR),
+        budget,
     };
+    tree.budget.items::<Node>(1)?;
     let root = tree.node(0)?;
     Ok(Document { header: header_of(&u.raw), strings: Strings::from(table), root })
 }
@@ -477,7 +499,7 @@ pub struct Payload {
 
 /// Decompresses a block for comparing two encodings of the same tree.
 pub fn payload(block: &[u8]) -> Result<Payload> {
-    let mut u = unpack(block)?;
+    let mut u = unpack(block, &mut Budget::for_block(block.len()))?;
     let mut counts = u.raw.h[..Raw::words(u.raw.version)].to_vec();
     for i in [METHOD, DICT_FRAME, UNC_TOTAL, COMP_TOTAL, CHUNK_LIST, UNC2, COMP1, COMP2] {
         if let Some(c) = counts.get_mut(i) {

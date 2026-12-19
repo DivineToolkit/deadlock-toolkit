@@ -50,6 +50,10 @@ pub enum Error {
     NotInVersion { ty: WireType, version: u32 },
     #[error("{what} failed to compress")]
     Compress { what: &'static str },
+    #[error("{what}: could not allocate {bytes} bytes")]
+    Alloc { what: &'static str, bytes: u64 },
+    #[error("{what} contains a NUL byte, which the string table cannot store")]
+    NulInString { what: &'static str },
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

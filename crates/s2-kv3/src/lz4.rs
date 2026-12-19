@@ -2,6 +2,7 @@
 
 use std::ffi::{c_char, c_int, c_void};
 
+use crate::budget;
 use crate::error::{Error, Result};
 
 // HC streaming and dictionary decoding are compiled into lz4-sys but not declared there.
@@ -28,7 +29,7 @@ fn int(n: usize, what: &'static str) -> Result<c_int> {
 }
 
 pub(crate) fn bound(n: usize) -> usize {
-    n + n / 255 + 16
+    n.saturating_add(n / 255).saturating_add(16)
 }
 
 /// The liblz4 version linked in; a change can change compressed bytes.
@@ -52,7 +53,7 @@ pub(crate) fn compress(src: &[u8]) -> Result<Vec<u8>> {
 
 /// Decompresses `src` into exactly `size` bytes.
 pub(crate) fn decompress(src: &[u8], size: usize, what: &'static str) -> Result<Vec<u8>> {
-    let mut dst = vec![0u8; size];
+    let mut dst = budget::zeroed(size, what)?;
     // SAFETY: both slices are valid for the lengths passed; liblz4 never writes past `size`.
     let n = unsafe { lz4_sys::LZ4_decompress_safe(src.as_ptr().cast(), dst.as_mut_ptr().cast(), int(src.len(), what)?, int(size, what)?) };
     if n < 0 {
@@ -67,6 +68,7 @@ pub(crate) fn decompress(src: &[u8], size: usize, what: &'static str) -> Result<
 /// Decompresses one blob chunk to the end of `out`, with the last 64 KiB of `out` as history.
 pub(crate) fn decompress_chunk(src: &[u8], out: &mut Vec<u8>, max: usize) -> Result<usize> {
     let start = out.len();
+    out.try_reserve_exact(max).map_err(|_| Error::Alloc { what: "blob chunk", bytes: max as u64 })?;
     out.resize(start + max, 0);
     let dict = start.min(WINDOW);
     let base = out.as_mut_ptr();

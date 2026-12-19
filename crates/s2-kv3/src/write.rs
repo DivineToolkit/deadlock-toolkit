@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use crate::error::{Error, Result};
 use crate::header::*;
+use crate::read::MAX_DEPTH;
 use crate::types::{Compression, Document, Flag, Node, Typed, Val, Version, WireType};
 use crate::{lz4, zstd};
 
@@ -36,6 +37,7 @@ struct Writer<'a> {
     arrays: usize,
     main_arrays: usize,
     main_slots: usize,
+    depth: usize,
 }
 
 fn fit<T: TryFrom<i128>>(v: i128, what: &'static str) -> Result<T> {
@@ -63,6 +65,7 @@ impl<'a> Writer<'a> {
     fn new(version: Version, table: &'a [String]) -> Result<Self> {
         let mut ids = HashMap::with_capacity(table.len());
         for (i, s) in table.iter().enumerate() {
+            no_nul(s, "string table entry")?;
             ids.entry(s.as_str()).or_insert(fit(i as i128, "string count")?);
         }
         Ok(Writer {
@@ -79,17 +82,19 @@ impl<'a> Writer<'a> {
             arrays: 0,
             main_arrays: 0,
             main_slots: 0,
+            depth: 0,
         })
     }
 
     /// The saver interns by exact bytes in first-use order; the empty string is -1.
-    fn string_id(&mut self, s: &'a str) -> Result<i32> {
+    fn string_id(&mut self, s: &'a str, what: &'static str) -> Result<i32> {
         if let Some(&id) = self.ids.get(s) {
             return Ok(id);
         }
         if s.is_empty() {
             return Ok(-1);
         }
+        no_nul(s, what)?;
         let id = fit(self.strings.len() as i128, "string count")?;
         self.strings.push(s);
         self.ids.insert(s, id);
@@ -140,19 +145,26 @@ impl<'a> Writer<'a> {
             (T::UInt64, Val::UInt(u)) => l.b8.extend_from_slice(&u.to_le_bytes()),
             (T::Double, Val::Double(d)) => l.b8.extend_from_slice(&d.to_le_bytes()),
             (T::String, Val::String(s)) => {
-                let id = self.string_id(s)?;
+                let id = self.string_id(s, "string value")?;
                 self.main.b4.extend_from_slice(&id.to_le_bytes());
             }
             (T::Blob, Val::Blob(b)) => self.blobs.push(b),
             (T::Array, Val::Array(items)) => {
+                self.enter()?;
                 self.count_array(ty, items.len());
                 self.main.b4.extend_from_slice(&fit::<u32>(items.len() as i128, "array length")?.to_le_bytes());
                 for n in items {
                     self.node(n)?;
                 }
+                self.depth -= 1;
             }
-            (T::ArrayTyped | T::ArrayTypedByteLength | T::ArrayTypedAux, Val::Typed(t)) => self.typed(ty, t)?,
+            (T::ArrayTyped | T::ArrayTypedByteLength | T::ArrayTypedAux, Val::Typed(t)) => {
+                self.enter()?;
+                self.typed(ty, t)?;
+                self.depth -= 1;
+            }
             (T::Object, Val::Object(members)) => {
+                self.enter()?;
                 self.objects += 1;
                 let n = fit::<u32>(members.len() as i128, "object length")?.to_le_bytes();
                 match self.version {
@@ -162,13 +174,23 @@ impl<'a> Writer<'a> {
                 for (name, n) in members {
                     self.nodes += 1;
                     self.ty(n.ty, n.flag)?;
-                    let id = self.string_id(name)?;
+                    let id = self.string_id(name, "member name")?;
                     self.main.b4.extend_from_slice(&id.to_le_bytes());
                     self.val(n.ty, &n.value, false)?;
                 }
+                self.depth -= 1;
             }
             (ty, v) => return Err(mismatch(ty, v)),
         }
+        Ok(())
+    }
+
+    /// The reader's nesting limit, so every encoded block decodes.
+    fn enter(&mut self) -> Result<()> {
+        if self.depth >= MAX_DEPTH {
+            return Err(Error::TooDeep(MAX_DEPTH));
+        }
+        self.depth += 1;
         Ok(())
     }
 
@@ -187,6 +209,14 @@ impl<'a> Writer<'a> {
         }
         Ok(())
     }
+}
+
+/// The table stores NUL-terminated strings.
+fn no_nul(s: &str, what: &'static str) -> Result<()> {
+    if s.as_bytes().contains(&0) {
+        return Err(Error::NulInString { what });
+    }
+    Ok(())
 }
 
 /// Appends `lane` at its natural alignment; zero padding.
@@ -340,7 +370,7 @@ impl Document {
             raw.h[COMP1] = word(c1.len(), "buffer 1")?;
             raw.h[COMP2] = word(c2.len(), "buffer 2")?;
         }
-        let mut out = Vec::with_capacity(Raw::len(version) + comp + blob_data.len() + 4);
+        let mut out = Vec::with_capacity(Raw::len(version).saturating_add(comp).saturating_add(blob_data.len()).saturating_add(4));
         raw.write(&mut out);
         out.extend_from_slice(&c1);
         out.extend_from_slice(&c2);
@@ -409,6 +439,59 @@ mod tests {
             0x00, 0xDD, 0xEE, 0xFF,
         ];
         assert_eq!(doc(Version::V4, Compression::None, small()).encode().unwrap(), block(4, &words, &body));
+    }
+
+    /// Encodes to exactly `bytes` and decodes back to the same tree.
+    fn both_ways(d: &Document, bytes: &[u8]) {
+        assert_eq!(d.encode().unwrap(), bytes);
+        assert_eq!(crate::read::decode(bytes).unwrap().root, d.root);
+    }
+
+    #[test]
+    fn v5_packed_array_in_the_aux_lanes() {
+        let items = vec![Val::Int(7), Val::Int(9)];
+        let root = Node::new(
+            WireType::Object,
+            Val::Object(vec![("a".into(), Node::new(WireType::ArrayTypedAux, Val::Typed(Typed { elem: WireType::Int32, flag: None, items })))]),
+        );
+        let words = [0, 0, 2, 3, 0, 3, 0x1_0001, 35, 35, 0, 0, 0, 0, 16, 0, 19, 0, 1, 0, 1, 0, 2, 1, 0, 0];
+        #[rustfmt::skip]
+        let body = [
+            // Buffer 1: strings, padding, then string count and both items in the aux 4-byte lane.
+            b'a', 0, 0, 0, 1, 0, 0, 0, 7, 0, 0, 0, 9, 0, 0, 0,
+            // Buffer 2: object length, item count, padding, member name id, types, trailer.
+            1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 9, 25, 11, 0x00, 0xDD, 0xEE, 0xFF,
+        ];
+        both_ways(&doc(Version::V5, Compression::None, root), &block(5, &words, &body));
+    }
+
+    #[test]
+    fn v5_blob_after_the_buffers() {
+        let root = Node::new(WireType::Blob, Val::Blob(vec![0xAA, 0xBB, 0xCC]));
+        let words = [0, 0, 0, 1, 0, 1, 0, 13, 13, 1, 3, 0, 0, 4, 0, 9, 0, 0, 0, 0, 0, 1, 0, 0, 0];
+        #[rustfmt::skip]
+        let body = [
+            // Buffer 1: the string count; buffer 2: type, blob size, trailer.
+            0, 0, 0, 0, 7, 3, 0, 0, 0, 0x00, 0xDD, 0xEE, 0xFF,
+            // The blob, then the end trailer.
+            0xAA, 0xBB, 0xCC, 0x00, 0xDD, 0xEE, 0xFF,
+        ];
+        both_ways(&doc(Version::V5, Compression::None, root), &block(5, &words, &body));
+    }
+
+    #[test]
+    fn v5_lz4_blob_with_its_chunk_list() {
+        let root = Node::new(WireType::Blob, Val::Blob(vec![1, 2, 3, 4, 5]));
+        let words = [1, 16384 << 16, 0, 1, 0, 1, 0, 15, 17, 1, 5, 0, 2, 4, 5, 11, 12, 0, 0, 0, 0, 1, 0, 0, 0];
+        #[rustfmt::skip]
+        let body = [
+            // Buffer 1 and buffer 2 as single LZ4 literal runs (token = length << 4).
+            0x40, 0, 0, 0, 0,
+            0xB0, 7, 5, 0, 0, 0, 0x00, 0xDD, 0xEE, 0xFF, 6, 0,
+            // The one blob chunk (6 bytes, as the list says), then the end trailer.
+            0x50, 1, 2, 3, 4, 5, 0x00, 0xDD, 0xEE, 0xFF,
+        ];
+        both_ways(&doc(Version::V5, Compression::Lz4 { frame_size: 16384 }, root), &block(5, &words, &body));
     }
 
     #[test]
