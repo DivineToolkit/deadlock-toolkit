@@ -6,6 +6,7 @@ mod header;
 #[cfg(test)]
 mod hostile_tests;
 mod lz4;
+mod path;
 mod read;
 mod types;
 mod value;
@@ -14,6 +15,7 @@ mod zstd;
 
 pub use error::{Error, Result};
 pub use lz4::liblz4_version;
+pub use path::{Path, PathError, Seg};
 pub use read::{decode, payload, Payload, MAX_DEPTH};
 pub use types::{Compression, Document, Flag, Guid, Header, Node, Strings, Typed, Val, Version, WireType};
 pub use value::Value;
