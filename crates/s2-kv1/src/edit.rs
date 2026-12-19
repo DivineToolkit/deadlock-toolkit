@@ -106,8 +106,7 @@ fn indent(b: &[u8]) -> Option<&[u8]> {
     Breaks::new(b).last().map(|n| &b[n + 1..])
 }
 
-/// The lead of a pair that goes before the text `t`: what `t` has before its first line break stays on the line above,
-/// and the rest of `t` stays with the pair it was written for.
+/// The lead of a pair placed before the text `t`: `t` up to its first line break stays above, the rest stays with its pair.
 fn split_line(t: &mut Vec<u8>, fresh: Vec<u8>, line: Option<&[u8]>) -> Vec<u8> {
     match first_break(t) {
         Some(at) => {
@@ -201,6 +200,10 @@ impl Block {
             Some(p) => &mut p.lead,
             None => &mut self.end,
         };
+        // A comment that runs to the end of the file belongs to the last pair's line.
+        if !on_a_pair && first_break(next).is_none() && Breaks::new(next).ends_in_comment() {
+            next.clear();
+        }
         if let Some(at) = last_break(&pair.lead) {
             match first_break(next) {
                 // The rest of the removed pair's line goes with it.
@@ -220,6 +223,10 @@ impl Block {
                     *next = kept;
                 }
             }
+        } else if let Some(first) = first_break(next) {
+            // The pair started its line, so its own trailing comment goes with it, and the file's first line with it.
+            let eol = if next[first] == b'\r' { 2 } else { 1 };
+            next.drain(..if index == 0 && self.top { first + eol } else { first });
         }
         Some(pair)
     }

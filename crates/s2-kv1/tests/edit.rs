@@ -253,3 +253,37 @@ fn an_empty_block_gets_the_indentation_of_the_file() {
     doc.block_mut(&["a", "f"]).unwrap().push("k", New::Text("v")).unwrap();
     assert_eq!(text(&doc), "\"a\"\n{\n  \"b\" \"1\"\n  \"e\" { }\n  \"f\"\n  {\n    \"k\"\t\"v\"\n  }\n}\n");
 }
+
+#[test]
+fn removing_a_first_pair_takes_its_trailing_comment_with_it() {
+    let cases = [
+        ("x 1 // c\\\ny 2\nz 3", "z 3"),
+        ("x 1 // c\ny 2", "y 2"),
+        ("\"a\" { x 1 // c\\\ny 2\n\tz 3\n}\n", "\"a\" {\n\tz 3\n}\n"),
+        ("\"a\" { x 1 // c\n\ty 2\n}\n", "\"a\" {\n\ty 2\n}\n"),
+        ("x 1 // c\r\ny 2\r\n", "y 2\r\n"),
+    ];
+    for (src, want) in cases {
+        let mut doc = Document::parse(src.as_bytes()).unwrap();
+        doc.remove(if src.starts_with('"') { &["a", "x"] } else { &["x"] }).unwrap();
+        assert_eq!(text(&doc), want, "{src:?}");
+    }
+}
+
+#[test]
+fn pushing_after_a_continued_comment_at_the_end_needs_the_line_break_that_ends_it() {
+    let mut doc = Document::parse(b"x 1 // c\\\n").unwrap();
+    doc.root_mut().push("z", New::Text("3")).unwrap();
+    assert_eq!(text(&doc), "x 1 // c\\\n\n\"z\" \"3\"");
+    assert_eq!(keys(&Document::parse(&doc.to_bytes()).unwrap(), &[]), ["x", "z"]);
+}
+
+#[test]
+fn removing_the_last_pair_takes_a_comment_that_runs_to_the_end_of_the_file() {
+    let cases = [("a 1\nb 2 // c", "a 1"), ("a 1\nb 2 // c\\\nmore", "a 1"), ("b 2 // c", ""), ("a 1\r\nb 2 // c", "a 1")];
+    for (src, want) in cases {
+        let mut doc = Document::parse(src.as_bytes()).unwrap();
+        doc.remove(&["b"]).unwrap();
+        assert_eq!(text(&doc), want, "{src:?}");
+    }
+}
