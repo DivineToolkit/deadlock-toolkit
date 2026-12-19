@@ -1,3 +1,4 @@
+use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
@@ -20,6 +21,32 @@ pub enum VpkError {
     MissingArchive(PathBuf),
     #[error("crc mismatch for {path}: expected {expected:#010x}, got {actual:#010x}")]
     CrcMismatch { path: String, expected: u32, actual: u32 },
+    #[error("bad path inside VPK: {path:?}")]
+    BadPath { path: String },
+    #[error("path is not lowercase, the game cannot find it: {path}")]
+    NotLowercase { path: String },
+    #[error("{part} of {path} is {len} characters, the game allows {max}")]
+    NameTooLong { path: String, part: NamePart, len: usize, max: usize },
+    #[error("{what} is {size} bytes, the game reads at most {max}")]
+    TooLarge { what: String, size: u64, max: u64 },
+}
+
+/// Which tree string broke a length limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamePart {
+    Extension,
+    Directory,
+    FileName,
+}
+
+impl fmt::Display for NamePart {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            NamePart::Extension => "the extension",
+            NamePart::Directory => "the directory",
+            NamePart::FileName => "the file name",
+        })
+    }
 }
 
 pub type Result<T> = std::result::Result<T, VpkError>;

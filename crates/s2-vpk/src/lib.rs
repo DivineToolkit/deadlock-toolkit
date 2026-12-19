@@ -1,4 +1,4 @@
-//! Reader for Valve VPK archives (versions 1 and 2).
+//! Reader for Valve VPK archives (versions 1 and 2) and a writer for addon VPKs.
 //!
 //! A VPK set is one `*_dir.vpk` file (header + file tree) plus numbered data
 //! archives (`*_000.vpk`, `*_001.vpk`, ...). Small files may be embedded in the
@@ -21,10 +21,10 @@ mod testutil;
 pub use archive::VpkArchive;
 pub use dirs::{DirListing, FolderInfo};
 pub use entry::{Entries, EntryIter, VpkEntry};
-pub use error::{Result, VpkError};
+pub use error::{NamePart, Result, VpkError};
 pub use layers::{LayeredListing, Layers, Origin, PackedFiles};
 pub use sections::{ChunkHash, HashKind, Header, Sections, Trailer, TrailerCheck};
-pub use writer::write_vpk;
+pub use writer::{write_vpk, VpkWriter, WriteSummary};
 
 pub const VPK_SIGNATURE: u32 = 0x55AA_1234;
 /// `archive_index` value meaning "data lives in the dir file after the tree".

@@ -90,10 +90,10 @@ fn extension_census() {
     }
 }
 
-// Chops the last byte so the final data entry of the archive reads short.
+// Drops the 48-byte MD5 trailer and one more byte, so the last file written (`readme.txt`) reads short.
 fn truncate_one_byte(path: &Path) {
     let len = std::fs::metadata(path).unwrap().len();
-    std::fs::OpenOptions::new().write(true).open(path).unwrap().set_len(len - 1).unwrap();
+    std::fs::OpenOptions::new().write(true).open(path).unwrap().set_len(len - 48 - 1).unwrap();
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn unreadable_entry_panics_after_delivering_the_rest() {
         Err(p) => p.downcast_ref::<String>().cloned().unwrap_or_default(),
     };
     assert_eq!(seen.get(), 6, "{msg}");
-    assert!(msg.contains("1 entries could not be read") && msg.contains("particles/d.vpcf_c"), "{msg}");
+    assert!(msg.contains("1 entries could not be read") && msg.contains("readme.txt"), "{msg}");
     std::fs::remove_dir_all(root).ok();
 }
 
