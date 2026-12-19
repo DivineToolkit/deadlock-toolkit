@@ -8,12 +8,19 @@ pub(crate) const SLACK: u64 = 12 + 15 + 4;
 /// Offsets are signed 32-bit fields, so the header, table and blocks stay below 2 GiB.
 pub(crate) const MAX_REGION: u64 = i32::MAX as u64;
 
-/// Where a block's bytes are in the file.
+/// Where a block's bytes are in the file; `offset` is `None` for a null block, `size` as declared.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BlockInfo {
     pub kind: FourCC,
-    pub offset: usize,
+    pub offset: Option<usize>,
     pub size: usize,
+}
+
+impl BlockInfo {
+    /// A zero offset is a null block in the game: no bytes, whatever size is declared.
+    pub fn is_null(&self) -> bool {
+        self.offset.is_none()
+    }
 }
 
 /// The header and block table of a resource.
@@ -30,6 +37,11 @@ impl Header {
     /// Read the header and block table from `head`, the first bytes of a file of `len` bytes.
     /// Every block is checked against `len`; nothing after the table is read.
     pub fn parse(head: &[u8], len: usize) -> Result<Self> {
+        Self::parse_with_limit(head, len, MAX_REGION)
+    }
+
+    /// [`parse`](Self::parse) with the largest region the writer may be asked for set by the caller.
+    pub(crate) fn parse_with_limit(head: &[u8], len: usize, limit: u64) -> Result<Self> {
         let len = len.max(head.len());
         let word = |at: usize| head.get(at..at + 4).map(|b| [b[0], b[1], b[2], b[3]]);
         let (Some(size), Some(versions), Some(table_offset), Some(count)) = (word(0), word(4), word(8), word(12)) else {
@@ -58,29 +70,41 @@ impl Header {
         for (index, entry) in head[table as usize..table_end as usize].as_chunks::<ENTRY_LEN>().0.iter().enumerate() {
             let kind = FourCC([entry[0], entry[1], entry[2], entry[3]]);
             let field = table as usize + ENTRY_LEN * index + 4;
-            let offset = field as i64 + i64::from(i32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]));
+            let relative = i32::from_le_bytes([entry[4], entry[5], entry[6], entry[7]]);
             let size = u32::from_le_bytes([entry[8], entry[9], entry[10], entry[11]]);
+            if relative == 0 {
+                blocks.push(BlockInfo { kind, offset: None, size: size as usize });
+                continue;
+            }
+            let offset = field as i64 + i64::from(relative);
             if offset < 0 || offset + i64::from(size) > len as i64 {
                 return Err(ResourceError::BlockRange { index, kind, offset, size, len });
             }
             total += u64::from(size);
-            blocks.push(BlockInfo { kind, offset: offset as usize, size: size as usize });
+            blocks.push(BlockInfo { kind, offset: Some(offset as usize), size: size as usize });
         }
         // Blocks that overlap too much would grow without bound when copied out.
         if total > len as u64 {
             return Err(ResourceError::Overlap { total, len });
         }
-        let room = HEADER_LEN as u64 + total + SLACK * blocks.len() as u64;
-        if room > MAX_REGION {
-            return Err(ResourceError::TooLarge { total: room, max: MAX_REGION });
-        }
+        admit(limit, blocks.iter().map(|b| if b.is_null() { 0 } else { b.size }))?;
         Ok(Self { size, version: u16::from_le_bytes([versions[2], versions[3]]), blocks, table_end: table_end as usize })
     }
 
     /// Where the table and the blocks end; the tail starts here.
     pub fn end(&self) -> usize {
-        self.blocks.iter().map(|b| b.offset + b.size).fold(self.table_end, usize::max)
+        self.blocks.iter().filter_map(|b| Some(b.offset? + b.size)).fold(self.table_end, usize::max)
     }
+}
+
+/// The one size check: the header, a table entry and the writer's padding for each block must fit in `limit`.
+/// Reading, `to_buf` and every edit of a `ResourceBuf` go through it, so the layout's 32-bit fields cannot overflow.
+pub(crate) fn admit(limit: u64, sizes: impl Iterator<Item = usize>) -> Result<()> {
+    let total = sizes.fold(HEADER_LEN as u64, |t, s| t.saturating_add(s as u64).saturating_add(SLACK));
+    if total > limit {
+        return Err(ResourceError::TooLarge { total, max: limit });
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -97,7 +121,7 @@ mod tests {
         let h = parse(&valve_file()).unwrap();
         assert_eq!((h.size, h.version, h.end()), (117, 1, 117));
         let at: Vec<_> = h.blocks.iter().map(|b| (b.kind, b.offset, b.size)).collect();
-        assert_eq!(at, [(FourCC::RERL, 52, 35), (FourCC::RED2, 96, 4), (FourCC::DATA, 112, 5)]);
+        assert_eq!(at, [(FourCC::RERL, Some(52), 35), (FourCC::RED2, Some(96), 4), (FourCC::DATA, Some(112), 5)]);
     }
 
     #[test]
@@ -162,7 +186,7 @@ mod tests {
         // DATA pointing back at the table entry of RED2: odd, but inside the file.
         put(&mut f, 44, -16i32 as u32);
         let h = parse(&f).unwrap();
-        assert_eq!((h.blocks[2].offset, h.blocks[2].size), (28, 5));
+        assert_eq!((h.blocks[2].offset, h.blocks[2].size), (Some(28), 5));
     }
 
     // `n` blocks that each cover the whole file, header included.
@@ -183,7 +207,7 @@ mod tests {
 
     #[test]
     fn overlapping_blocks_are_read_until_they_outgrow_the_file() {
-        assert_eq!(parse(&covering(1)).unwrap().blocks, [BlockInfo { kind: FourCC::DATA, offset: 0, size: 28 }]);
+        assert_eq!(parse(&covering(1)).unwrap().blocks, [BlockInfo { kind: FourCC::DATA, offset: Some(0), size: 28 }]);
         assert!(matches!(parse(&covering(2)), Err(ResourceError::Overlap { total: 80, len: 40 })));
     }
 

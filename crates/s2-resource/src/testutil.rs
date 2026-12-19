@@ -52,3 +52,25 @@ pub fn packed(blocks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
 pub fn put(file: &mut [u8], at: usize, value: u32) {
     file[at..at + 4].copy_from_slice(&value.to_le_bytes());
 }
+
+/// A real block, a null entry (offset 0, declared size 200) and a second real block; no tail.
+pub fn null_between() -> Vec<u8> {
+    let mut f = vec![85, 0, 0, 0, 12, 0, 1, 0, 8, 0, 0, 0, 3, 0, 0, 0];
+    // Offsets count from their own field: 64 - 20, none, 80 - 44.
+    f.extend_from_slice(b"RED2\x2c\0\0\0\x04\0\0\0");
+    f.extend_from_slice(b"MDAT\0\0\0\0\xc8\0\0\0");
+    f.extend_from_slice(b"DATA\x24\0\0\0\x05\0\0\0");
+    f.resize(64, 0);
+    f.extend_from_slice(b"red2");
+    f.resize(80, 0);
+    f.extend_from_slice(b"data!");
+    f
+}
+
+/// Only null entries: a table and nothing else.
+pub fn only_nulls() -> Vec<u8> {
+    let mut f = vec![40, 0, 0, 0, 12, 0, 1, 0, 8, 0, 0, 0, 2, 0, 0, 0];
+    f.extend_from_slice(b"DATA\0\0\0\0\xff\xff\0\0");
+    f.extend_from_slice(b"RED2\0\0\0\0\x07\0\0\0");
+    f
+}

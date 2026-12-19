@@ -1,52 +1,80 @@
 use std::borrow::Cow;
 use std::io::{self, Write};
 
-use crate::header::{HEADER_LEN, MAX_REGION, SLACK};
+use crate::header::{admit, HEADER_LEN, MAX_REGION};
 use crate::{rerl, FourCC, ResourceError, Result, HEADER_VERSION};
 
-/// Each block's start and the bytes written there.
-type Placed<'a> = Vec<(usize, Cow<'a, [u8]>)>;
+/// What a table entry points at: bytes, or nothing (a null block that keeps its declared size).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Body {
+    Bytes(Vec<u8>),
+    Null(u32),
+}
+
+impl Body {
+    fn len(&self) -> usize {
+        match self {
+            Self::Bytes(b) => b.len(),
+            Self::Null(_) => 0,
+        }
+    }
+}
+
+/// Each block's start and the bytes written there; `None` for a null block.
+type Placed<'a> = Vec<Option<(usize, Cow<'a, [u8]>)>>;
+
+/// The table, the placed blocks and where the last one ends.
+type Layout<'a> = (Vec<u8>, Placed<'a>, usize);
 
 /// An owned resource, written in Valve's layout: blocks in table order, RERL on a 4-byte
 /// boundary, REDI on 8, every other block on 16, zero padding, the size field at the end of the
-/// last block, then the tail.
+/// last block, then the tail. Null blocks keep their table entry and take no space.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceBuf {
     version: u16,
-    blocks: Vec<(FourCC, Vec<u8>)>,
+    blocks: Vec<(FourCC, Body)>,
     tail: Vec<u8>,
+    // Every change is admitted against this, so the layout's 32-bit fields cannot overflow.
+    limit: u64,
 }
 
 impl ResourceBuf {
     /// An empty resource with this resource version.
     pub fn new(version: u16) -> Self {
-        Self { version, blocks: Vec::new(), tail: Vec::new() }
+        Self::with_limit(version, MAX_REGION)
     }
 
-    pub(crate) fn from_parts(version: u16, blocks: Vec<(FourCC, Vec<u8>)>, tail: Vec<u8>) -> Self {
-        Self { version, blocks, tail }
+    pub(crate) fn with_limit(version: u16, limit: u64) -> Self {
+        Self { version, blocks: Vec::new(), tail: Vec::new(), limit }
+    }
+
+    // Only `Resource::to_buf` builds from parts, and parsing has admitted the same sizes.
+    pub(crate) fn from_parts(version: u16, blocks: Vec<(FourCC, Body)>, tail: Vec<u8>, limit: u64) -> Self {
+        debug_assert!(admit(limit, blocks.iter().map(|b| b.1.len())).is_ok());
+        Self { version, blocks, tail, limit }
     }
 
     pub fn version(&self) -> u16 {
         self.version
     }
 
-    /// Index of the first block of this kind.
+    /// Index of the first block of this kind that has bytes; null entries are skipped.
     pub fn find(&self, kind: FourCC) -> Option<usize> {
-        self.blocks.iter().position(|b| b.0 == kind)
+        self.blocks.iter().position(|b| b.0 == kind && matches!(b.1, Body::Bytes(_)))
     }
 
+    /// Replace a block's bytes; a null entry becomes a real block of that size.
     pub fn replace(&mut self, index: usize, bytes: impl Into<Vec<u8>>) -> Result<()> {
         let bytes = bytes.into();
         let count = self.blocks.len();
         let sizes = self.blocks.iter().enumerate().map(|(i, b)| if i == index { bytes.len() } else { b.1.len() });
-        check(sizes)?;
+        admit(self.limit, sizes)?;
         let slot = self.blocks.get_mut(index).ok_or(ResourceError::NoBlock { index, count })?;
-        slot.1 = bytes;
+        slot.1 = Body::Bytes(bytes);
         Ok(())
     }
 
-    /// Replace the first block of this kind; returns its index.
+    /// Replace the first block of this kind that has bytes; returns its index.
     pub fn replace_kind(&mut self, kind: FourCC, bytes: impl Into<Vec<u8>>) -> Result<usize> {
         let index = self.find(kind).ok_or(ResourceError::MissingBlock(kind))?;
         self.replace(index, bytes)?;
@@ -56,8 +84,8 @@ impl ResourceBuf {
     /// Add a block after the others; returns its index.
     pub fn push(&mut self, kind: FourCC, bytes: impl Into<Vec<u8>>) -> Result<usize> {
         let bytes = bytes.into();
-        check(self.blocks.iter().map(|b| b.1.len()).chain([bytes.len()]))?;
-        self.blocks.push((kind, bytes));
+        admit(self.limit, self.blocks.iter().map(|b| b.1.len()).chain([bytes.len()]))?;
+        self.blocks.push((kind, Body::Bytes(bytes)));
         Ok(self.blocks.len() - 1)
     }
 
@@ -76,11 +104,10 @@ impl ResourceBuf {
     }
 
     pub fn encode(&self) -> Vec<u8> {
-        let (head, blocks) = self.lay_out();
-        let end = blocks.last().map_or(head.len(), |(at, b)| at + b.len());
+        let (head, blocks, end) = self.lay_out();
         let mut out = Vec::with_capacity(end + self.tail.len());
         out.extend_from_slice(&head);
-        for (at, bytes) in &blocks {
+        for (at, bytes) in blocks.iter().flatten() {
             out.resize(*at, 0);
             out.extend_from_slice(bytes);
         }
@@ -90,10 +117,10 @@ impl ResourceBuf {
 
     /// Write the same bytes as [`encode`](Self::encode); returns how many.
     pub fn write_to(&self, w: &mut impl Write) -> io::Result<u64> {
-        let (head, blocks) = self.lay_out();
+        let (head, blocks, _) = self.lay_out();
         w.write_all(&head)?;
         let mut done = head.len();
-        for (at, bytes) in &blocks {
+        for (at, bytes) in blocks.iter().flatten() {
             w.write_all(&[0; 16][..at - done])?;
             w.write_all(bytes)?;
             done = at + bytes.len();
@@ -103,49 +130,56 @@ impl ResourceBuf {
     }
 
     // Header and table, then where each block goes and the bytes it gets there.
-    fn lay_out(&self) -> (Vec<u8>, Placed<'_>) {
+    fn lay_out(&self) -> Layout<'_> {
         let mut end = HEADER_LEN + 12 * self.blocks.len();
         let mut placed = Vec::with_capacity(self.blocks.len());
-        for (kind, bytes) in &self.blocks {
+        for (kind, body) in &self.blocks {
+            let Body::Bytes(bytes) = body else {
+                placed.push(None);
+                continue;
+            };
             let at = end.next_multiple_of(kind.alignment());
             let bytes = if *kind == FourCC::RERL { rerl::place(bytes, at) } else { Cow::Borrowed(bytes.as_slice()) };
             end = at + bytes.len();
-            placed.push((at, bytes));
+            placed.push(Some((at, bytes)));
         }
         let mut head = Vec::with_capacity(HEADER_LEN + 12 * self.blocks.len());
-        head.extend_from_slice(&(end as u32).to_le_bytes());
+        head.extend_from_slice(&field(end).to_le_bytes());
         head.extend_from_slice(&HEADER_VERSION.to_le_bytes());
         head.extend_from_slice(&self.version.to_le_bytes());
         head.extend_from_slice(&8u32.to_le_bytes());
-        head.extend_from_slice(&(self.blocks.len() as u32).to_le_bytes());
-        for (i, ((kind, _), (at, bytes))) in self.blocks.iter().zip(&placed).enumerate() {
-            let field = HEADER_LEN + 12 * i + 4;
+        head.extend_from_slice(&field(self.blocks.len()).to_le_bytes());
+        for (i, ((kind, body), slot)) in self.blocks.iter().zip(&placed).enumerate() {
+            let own = HEADER_LEN + 12 * i + 4;
+            let (relative, size) = match (slot, body) {
+                (Some((at, bytes)), _) => (field(at - own), field(bytes.len())),
+                (None, Body::Null(size)) => (0, *size),
+                (None, Body::Bytes(_)) => (0, 0),
+            };
             head.extend_from_slice(&kind.0);
-            head.extend_from_slice(&((at - field) as u32).to_le_bytes());
-            head.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+            head.extend_from_slice(&relative.to_le_bytes());
+            head.extend_from_slice(&size.to_le_bytes());
         }
-        (head, placed)
+        (head, placed, end)
     }
 }
 
-// The 32-bit offset and size fields must still reach every block.
-fn check(sizes: impl Iterator<Item = usize>) -> Result<()> {
-    let total = sizes.fold(HEADER_LEN as u64, |t, s| t.saturating_add(s as u64).saturating_add(SLACK));
-    if total > MAX_REGION {
-        return Err(ResourceError::TooLarge { total, max: MAX_REGION });
-    }
-    Ok(())
+// Every layout number is below the admitted limit, which is below 2 GiB.
+fn field(n: usize) -> u32 {
+    debug_assert!(u32::try_from(n).is_ok());
+    u32::try_from(n).unwrap_or(u32::MAX)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::header::SLACK;
     use crate::rerl::{self, ExtRef};
-    use crate::testutil::valve_file;
+    use crate::testutil::{null_between, only_nulls, valve_file};
     use crate::Resource;
 
     fn offsets(f: &[u8]) -> Vec<(FourCC, usize, usize)> {
-        Resource::parse(f).unwrap().blocks().iter().map(|b| (b.kind, b.offset, b.size)).collect()
+        Resource::parse(f).unwrap().blocks().iter().map(|b| (b.kind, b.offset.unwrap(), b.size)).collect()
     }
 
     #[test]
@@ -227,8 +261,106 @@ mod tests {
 
     #[test]
     fn blocks_past_the_32_bit_fields_are_refused() {
-        assert!(check([1 << 20, 1 << 20].into_iter()).is_ok());
-        assert!(matches!(check([i32::MAX as usize - 40].into_iter()), Err(ResourceError::TooLarge { .. })));
-        assert!(matches!(check([usize::MAX, usize::MAX].into_iter()), Err(ResourceError::TooLarge { total: u64::MAX, .. })));
+        assert!(admit(MAX_REGION, [1 << 20, 1 << 20].into_iter()).is_ok());
+        assert!(matches!(admit(MAX_REGION, [i32::MAX as usize - 40].into_iter()), Err(ResourceError::TooLarge { .. })));
+        assert!(matches!(admit(MAX_REGION, [usize::MAX, usize::MAX].into_iter()), Err(ResourceError::TooLarge { total: u64::MAX, .. })));
+    }
+
+    // What the writer needs for blocks of these sizes.
+    fn need(sizes: &[usize]) -> u64 {
+        HEADER_LEN as u64 + sizes.iter().map(|&s| s as u64 + SLACK).sum::<u64>()
+    }
+
+    // Parse the output back and check every header field against the bytes written.
+    fn agrees(buf: &ResourceBuf, blocks: &[(FourCC, Vec<u8>)]) {
+        let f = buf.encode();
+        let r = Resource::parse(&f).unwrap();
+        let end = r.blocks().iter().filter_map(|b| Some(b.offset? + b.size)).max().unwrap_or(16);
+        assert_eq!(u32::from_le_bytes([f[0], f[1], f[2], f[3]]) as usize, end);
+        assert_eq!((u32::from_le_bytes([f[8], f[9], f[10], f[11]]), u32::from_le_bytes([f[12], f[13], f[14], f[15]]) as usize), (8, blocks.len()));
+        assert_eq!(r.blocks().len(), blocks.len());
+        for (i, (kind, bytes)) in blocks.iter().enumerate() {
+            assert_eq!(r.blocks()[i].kind, *kind);
+            if *kind == FourCC::RERL {
+                assert_eq!(rerl::read(r.block(i).unwrap()).unwrap(), rerl::read(bytes).unwrap());
+            } else {
+                assert_eq!(r.block(i), Some(&bytes[..]));
+            }
+        }
+        let mut written = Vec::new();
+        assert_eq!(buf.write_to(&mut written).unwrap(), f.len() as u64);
+        assert_eq!(written, f);
+    }
+
+    #[test]
+    fn every_mutator_is_accepted_at_the_limit_and_the_layout_agrees() {
+        let rerl_bytes = rerl::write(&[ExtRef::named("a.vmat")]);
+        let sizes = [5, rerl_bytes.len(), 7, 9];
+        let mut buf = ResourceBuf::with_limit(2, need(&sizes));
+        let mut blocks = vec![(FourCC::RED2, b"12345".to_vec()), (FourCC::RERL, rerl_bytes.clone()), (FourCC::DATA, b"7777777".to_vec())];
+        for (kind, bytes) in &blocks {
+            buf.push(*kind, bytes.clone()).unwrap();
+        }
+        buf.push(FourCC::PHYS, b"999999999".to_vec()).unwrap();
+        blocks.push((FourCC::PHYS, b"999999999".to_vec()));
+        agrees(&buf, &blocks);
+        // Same sizes again: replace by index and by kind stay at the limit.
+        buf.replace(0, b"abcde".to_vec()).unwrap();
+        blocks[0].1 = b"abcde".to_vec();
+        buf.replace_kind(FourCC::DATA, b"1234567".to_vec()).unwrap();
+        blocks[2].1 = b"1234567".to_vec();
+        buf.set_tail(vec![1; 100]);
+        agrees(&buf, &blocks);
+        buf.remove(3).unwrap();
+        blocks.pop();
+        agrees(&buf, &blocks);
+        // The freed room takes a block of 9 again.
+        buf.push(FourCC::PHYS, b"999999999".to_vec()).unwrap();
+        blocks.push((FourCC::PHYS, b"999999999".to_vec()));
+        agrees(&buf, &blocks);
+    }
+
+    #[test]
+    fn one_byte_over_the_limit_is_refused_and_changes_nothing() {
+        let mut buf = ResourceBuf::with_limit(2, need(&[4, 4]));
+        buf.push(FourCC::RED2, *b"1234").unwrap();
+        buf.push(FourCC::DATA, *b"abcd").unwrap();
+        let before = buf.clone();
+        assert!(matches!(buf.push(FourCC::PHYS, *b""), Err(ResourceError::TooLarge { .. })));
+        assert!(matches!(buf.replace(0, *b"12345"), Err(ResourceError::TooLarge { .. })));
+        assert!(matches!(buf.replace_kind(FourCC::DATA, *b"abcde"), Err(ResourceError::TooLarge { .. })));
+        assert_eq!(buf, before);
+    }
+
+    #[test]
+    fn a_parsed_file_at_the_readers_limit_can_be_edited_and_written() {
+        let f = valve_file();
+        let limit = need(&[35, 4, 5]);
+        assert!(matches!(Resource::parse_with_limit(&f, limit - 1), Err(ResourceError::TooLarge { .. })));
+        let buf = Resource::parse_with_limit(&f, limit).unwrap().to_buf();
+        assert_eq!(buf.encode(), f);
+        let mut same = buf.clone();
+        same.replace(1, *b"red2").unwrap();
+        assert!(matches!(same.replace(1, *b"red22"), Err(ResourceError::TooLarge { .. })));
+    }
+
+    #[test]
+    fn null_entries_keep_their_place_and_size_and_take_no_room() {
+        let f = null_between();
+        let mut buf = Resource::parse(&f).unwrap().to_buf();
+        assert_eq!(buf.find(FourCC(*b"MDAT")), None);
+        assert!(matches!(buf.replace_kind(FourCC(*b"MDAT"), *b"x"), Err(ResourceError::MissingBlock(_))));
+        // Removing a real block moves the null entry down; its size stays as stored.
+        buf.remove(0).unwrap();
+        let g = buf.encode();
+        let r = Resource::parse(&g).unwrap();
+        assert_eq!((r.blocks()[0].is_null(), r.blocks()[0].size, r.block(1)), (true, 200, Some(&b"data!"[..])));
+        // Replacing the null entry makes it a real block.
+        let mut buf = Resource::parse(&f).unwrap().to_buf();
+        buf.replace(1, *b"now real").unwrap();
+        let g = buf.encode();
+        let r = Resource::parse(&g).unwrap();
+        assert_eq!((r.block(1), r.find(FourCC(*b"MDAT")).map(|(i, _)| i)), (Some(&b"now real"[..]), Some(1)));
+        assert_eq!(Resource::parse(&only_nulls()).unwrap().to_buf().encode(), only_nulls());
     }
 }

@@ -19,6 +19,7 @@ impl FourCC {
     pub const MIDX: Self = Self(*b"MIDX");
     pub const MRPH: Self = Self(*b"MRPH");
     pub const MVTX: Self = Self(*b"MVTX");
+    pub const NTRO: Self = Self(*b"NTRO");
     pub const PHYS: Self = Self(*b"PHYS");
     pub const RED2: Self = Self(*b"RED2");
     pub const REDI: Self = Self(*b"REDI");
@@ -27,6 +28,7 @@ impl FourCC {
     pub const SRMA: Self = Self(*b"SrMa");
     pub const STAT: Self = Self(*b"STAT");
     pub const TBUF: Self = Self(*b"TBUF");
+    pub const VBIB: Self = Self(*b"VBIB");
 
     /// The boundary Valve's compiler starts a block of this kind on.
     pub(crate) fn alignment(self) -> usize {
@@ -64,6 +66,7 @@ mod tests {
     #[test]
     fn prints_as_text() {
         assert_eq!(FourCC::SRMA.to_string(), "SrMa");
+        assert_eq!(FourCC::VBIB.to_string() + &FourCC::NTRO.to_string(), "VBIBNTRO");
         assert_eq!(format!("{:?}", FourCC(*b"A\0\x7fB")), "FourCC(A\\x00\\x7fB)");
     }
 
