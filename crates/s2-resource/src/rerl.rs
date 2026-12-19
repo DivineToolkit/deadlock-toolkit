@@ -114,6 +114,22 @@ pub fn write(refs: &[ExtRef]) -> Vec<u8> {
     out
 }
 
+/// Point the list from `old` at `new`. `old` stays listed when the file still names it; the list
+/// ends sorted by name.
+pub fn repoint(refs: &mut Vec<ExtRef>, old: &str, new: &str, old_still_named: bool) {
+    let old_at = refs.iter().position(|r| r.name.eq_ignore_ascii_case(old));
+    let has_new = refs.iter().any(|r| r.name.eq_ignore_ascii_case(new));
+    match (old_at, has_new, old_still_named) {
+        (Some(i), false, false) => refs[i] = ExtRef::named(new),
+        (Some(i), true, false) => {
+            refs.remove(i);
+        }
+        (_, false, _) => refs.push(ExtRef::named(new)),
+        (_, true, _) => {}
+    }
+    refs.sort_by(|a, b| a.name.cmp(&b.name));
+}
+
 /// The block as Valve stores it at file offset `at`: its entry table on an 8-byte boundary.
 pub(crate) fn place(block: &[u8], at: usize) -> Cow<'_, [u8]> {
     let want: u32 = if at.is_multiple_of(8) { 8 } else { 12 };
@@ -194,5 +210,30 @@ mod tests {
         let mut b = write(&[ExtRef::named("x")]);
         b[24] = 0xFF;
         assert!(matches!(read(&b), Err(ResourceError::RerlName { index: 0, reason: "name is not UTF-8" })));
+    }
+
+    fn names(refs: &[ExtRef]) -> Vec<&str> {
+        refs.iter().map(|r| r.name.as_str()).collect()
+    }
+
+    #[test]
+    fn repoint_follows_what_the_file_still_names() {
+        let list = || vec![ExtRef::named("b.vnmclip"), ExtRef::named("d.vnmclip")];
+        let mut r = list();
+        repoint(&mut r, "d.vnmclip", "a.vnmclip", false);
+        assert_eq!(names(&r), ["a.vnmclip", "b.vnmclip"]);
+        assert_eq!(r[0].id, resource_id("a.vnmclip"));
+        let mut r = list();
+        repoint(&mut r, "D.vnmclip", "b.vnmclip", false);
+        assert_eq!(names(&r), ["b.vnmclip"]);
+        let mut r = list();
+        repoint(&mut r, "d.vnmclip", "c.vnmclip", true);
+        assert_eq!(names(&r), ["b.vnmclip", "c.vnmclip", "d.vnmclip"]);
+        let mut r = list();
+        repoint(&mut r, "d.vnmclip", "b.vnmclip", true);
+        assert_eq!(names(&r), ["b.vnmclip", "d.vnmclip"]);
+        let mut r = list();
+        repoint(&mut r, "x.vnmclip", "c.vnmclip", false);
+        assert_eq!(names(&r), ["b.vnmclip", "c.vnmclip", "d.vnmclip"]);
     }
 }
