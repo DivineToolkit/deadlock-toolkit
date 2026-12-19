@@ -48,6 +48,36 @@ impl Value {
             _ => None,
         }
     }
+
+    pub fn as_bool(&self) -> Option<bool> {
+        match *self {
+            Value::Bool(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    pub fn as_u64(&self) -> Option<u64> {
+        match *self {
+            Value::UInt(u) => Some(u),
+            Value::Int(i) => u64::try_from(i).ok(),
+            _ => None,
+        }
+    }
+
+    pub fn as_array(&self) -> Option<&[Value]> {
+        match self {
+            Value::Array(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// The members of an object, in stored order.
+    pub fn as_object(&self) -> Option<&[(String, Value)]> {
+        match self {
+            Value::Object(m) => Some(m),
+            _ => None,
+        }
+    }
 }
 
 pub(crate) fn of(ty: WireType, v: &Val) -> Value {
@@ -307,6 +337,24 @@ mod tests {
         assert_eq!(v.get("f").and_then(Value::as_str), Some("x.vmat"));
         assert_eq!(v.get("g"), Some(&Value::Bool(true)));
         assert_eq!(v.get("zz"), None);
+    }
+
+    #[test]
+    fn plain_accessors_match_their_variant() {
+        let v = Value::Object(vec![
+            ("b".into(), Value::Bool(true)),
+            ("u".into(), Value::UInt(7)),
+            ("i".into(), Value::Int(-2)),
+            ("a".into(), Value::Array(vec![Value::Int(1)])),
+        ]);
+        assert_eq!(v.get("b").and_then(Value::as_bool), Some(true));
+        assert_eq!(v.get("u").and_then(Value::as_u64), Some(7));
+        assert_eq!(v.get("i").and_then(Value::as_u64), None);
+        assert_eq!(Value::Int(5).as_u64(), Some(5));
+        assert_eq!(Value::Double(5.0).as_u64(), None);
+        assert_eq!(v.get("a").and_then(Value::as_array), Some(&[Value::Int(1)][..]));
+        assert_eq!(v.as_object().map(|m| m.len()), Some(4));
+        assert_eq!((Value::Int(1).as_bool(), Value::Null.as_array(), Value::Bool(false).as_object()), (None, None, None));
     }
 
     #[cfg(feature = "serde")]
