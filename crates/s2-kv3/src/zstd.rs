@@ -1,7 +1,5 @@
 //! ZSTD with the saver's settings: level 7, checksum, worker threads above 1 MiB.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the reader and writer arrive in the next tasks"))]
-
 use zstd_safe::zstd_sys::ZSTD_EndDirective;
 use zstd_safe::{CCtx, CParameter, DCtx, InBuffer, OutBuffer};
 

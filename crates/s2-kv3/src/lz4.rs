@@ -1,7 +1,5 @@
 //! liblz4 block API: HC level 12 buffers and the saver's chained blob chunks.
 
-#![cfg_attr(not(test), expect(dead_code, reason = "the reader and writer arrive in the next tasks"))]
-
 use std::ffi::{c_char, c_int, c_void};
 
 use crate::error::{Error, Result};

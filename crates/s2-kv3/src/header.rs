@@ -1,7 +1,5 @@
 //! The fixed header after the magic and format id: 13 dwords in v4, 25 in v5.
 
-#![expect(dead_code, reason = "the reader and writer arrive in the next tasks")]
-
 use crate::error::{Error, Result};
 use crate::types::{Guid, Version};
 

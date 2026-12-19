@@ -3,12 +3,14 @@
 mod error;
 mod header;
 mod lz4;
+mod read;
 mod types;
 mod write;
 mod zstd;
 
 pub use error::{Error, Result};
 pub use lz4::liblz4_version;
+pub use read::{decode, payload, Payload, MAX_DEPTH};
 pub use types::{Compression, Document, Flag, Guid, Header, Node, Strings, Typed, Val, Version, WireType};
 pub use write::EncodeOptions;
 pub use zstd::libzstd_version;
