@@ -24,7 +24,7 @@ fn timed(text: &[u8], options: Options, case: &str) -> Result<Document> {
 #[test]
 fn every_truncation_is_handled() {
     for escapes in [true, false] {
-        let options = Options { escapes, ..Options::default() };
+        let options = Options::default().with_escapes(escapes);
         for len in 0..SAMPLE.len() {
             let _ = timed(&SAMPLE[..len], options, &format!("cut at {len}, escapes {escapes}"));
         }
@@ -49,13 +49,13 @@ fn nesting_is_bounded() {
     assert!(matches!(timed(nest(MAX_DEPTH + 1).as_bytes(), Options::default(), "one past"), Err(Error::TooDeep { max: MAX_DEPTH, .. })));
     let deep = "\"k\" {".repeat(1_000_000);
     assert!(matches!(timed(deep.as_bytes(), Options::default(), "a million opens"), Err(Error::TooDeep { line: 1, .. })));
-    let three = Options { max_depth: 3, ..Options::default() };
+    let three = Options::default().with_max_depth(3);
     assert!(matches!(timed(nest(4).as_bytes(), three, "own limit"), Err(Error::TooDeep { max: 3, .. })));
 }
 
 #[test]
 fn size_is_bounded() {
-    let small = Options { max_len: 16, ..Options::default() };
+    let small = Options::default().with_max_len(16);
     assert_eq!(timed(&[b' '; 17], small, "17 bytes").err(), Some(Error::TooLarge { len: 17, max: 16 }));
     assert!(timed(&[b' '; 16], small, "16 bytes").is_ok());
 }
@@ -92,13 +92,13 @@ fn errors_name_the_line() {
 fn a_backslash_does_not_hide_a_nul() {
     assert_eq!(Document::parse(b"\"a\\\0\" b").err(), Some(Error::Nul { line: 1 }));
     assert_eq!(Document::parse(b"\"a\" \"b\n\\\0\"").err(), Some(Error::Nul { line: 2 }));
-    let off = Options { escapes: false, ..Options::default() };
+    let off = Options::default().with_escapes(false);
     assert_eq!(Document::parse_with(b"\"a\\\0\" b", off).err(), Some(Error::Nul { line: 1 }));
 }
 
 #[test]
 fn the_heap_budget_stops_dense_input_while_parsing() {
-    let small = Options { max_heap_bytes: 64 << 10, ..Options::default() };
+    let small = Options::default().with_max_heap_bytes(64 << 10);
     let dense = "a{}".repeat(200_000);
     assert_eq!(timed(dense.as_bytes(), small, "dense blocks").err(), Some(Error::OverBudget { max: 64 << 10 }));
     let pairs = "a b ".repeat(200_000);
@@ -117,7 +117,7 @@ fn the_budget_is_a_real_bound_on_parsed_size() {
     let mut hi = 64 << 20;
     while hi - lo > 1 {
         let mid = (lo + hi) / 2;
-        let options = Options { max_heap_bytes: mid, ..Options::default() };
+        let options = Options::default().with_max_heap_bytes(mid);
         if Document::parse_with(dense.as_bytes(), options).is_ok() {
             hi = mid;
         } else {
@@ -131,7 +131,7 @@ fn the_budget_is_a_real_bound_on_parsed_size() {
 #[test]
 fn max_depth_is_clamped_to_a_fixed_limit() {
     let nest = |n: usize| format!("{}{}", "\"k\" { ".repeat(n), "} ".repeat(n));
-    let huge = Options { max_depth: usize::MAX, ..Options::default() };
+    let huge = Options::default().with_max_depth(usize::MAX);
     let at = std::thread::Builder::new()
         .spawn(move || Document::parse_with(nest(MAX_DEPTH_LIMIT).as_bytes(), huge).map(|d| d.to_bytes().len()))
         .unwrap()
@@ -155,4 +155,21 @@ fn utf16_documents_write_every_edit_back_unchanged() {
     let again = Document::parse(&doc.to_bytes()).unwrap();
     assert_eq!(again.text(&["a", "n"]).unwrap(), text);
     assert_eq!(again.text(&["a", "k"]).unwrap(), "\u{1f600}");
+}
+
+#[test]
+fn the_deepest_tree_can_be_written_cloned_compared_printed_and_dropped_on_a_small_stack() {
+    let text = format!("{}{}", "\"k\" { ".repeat(MAX_DEPTH_LIMIT), "} ".repeat(MAX_DEPTH_LIMIT));
+    let deep = Options::default().with_max_depth(usize::MAX);
+    let ok = std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            let doc = Document::parse_with(text.as_bytes(), deep).unwrap();
+            let copy = doc.clone();
+            assert_eq!(doc.to_bytes(), text.as_bytes());
+            assert!(doc == copy && !format!("{doc:?}").is_empty());
+        })
+        .unwrap()
+        .join();
+    assert!(ok.is_ok());
 }

@@ -1,8 +1,9 @@
 //! Edits that keep the layout around them: new pairs copy their neighbours' indentation and line endings.
 
+use crate::doc::MAX_DEPTH_LIMIT;
 use crate::doc::{Block, Document, Pair, Token, Value};
 use crate::error::EditError;
-use crate::lex::{is_space, quoted_end};
+use crate::lex::{is_space, quoted_end, Breaks};
 
 /// The value of a new pair.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,6 +17,9 @@ impl Token {
     /// `text` in quotes. With escapes, `\`, `"`, line feeds, tabs and carriage returns are escaped;
     /// without, `text` must not hold a quote.
     pub(crate) fn quote(text: &str, escapes: bool) -> Result<Token, EditError> {
+        if text.contains('\0') {
+            return Err(EditError::Nul(text.to_owned()));
+        }
         let mut raw = Vec::with_capacity(text.len() + 2);
         raw.push(b'"');
         if escapes {
@@ -67,6 +71,9 @@ impl Pair {
     pub fn set_raw(&mut self, raw: &str) -> Result<(), EditError> {
         let key = self.key().into_owned();
         let Value::Text(t) = &mut self.value else { return Err(EditError::NotText { path: vec![key] }) };
+        if raw.contains('\0') {
+            return Err(EditError::Nul(raw.to_owned()));
+        }
         let quoted = [b"\"", raw.as_bytes(), b"\""].concat();
         if quoted_end(&quoted, 0, t.escapes) != Some(quoted.len()) {
             return Err(EditError::BadRaw(raw.to_owned()));
@@ -85,17 +92,38 @@ fn break_start(b: &[u8], n: usize) -> usize {
     }
 }
 
+// Line breaks are those a comment does not continue over, as the lexer sees them.
 fn first_break(b: &[u8]) -> Option<usize> {
-    b.iter().position(|&c| c == b'\n').map(|n| break_start(b, n))
+    Breaks::new(b).next().map(|n| break_start(b, n))
 }
 
 fn last_break(b: &[u8]) -> Option<usize> {
-    b.iter().rposition(|&c| c == b'\n').map(|n| break_start(b, n))
+    Breaks::new(b).last().map(|n| break_start(b, n))
 }
 
 /// What follows the last line break: the indentation of the next token.
 fn indent(b: &[u8]) -> Option<&[u8]> {
-    b.iter().rposition(|&c| c == b'\n').map(|n| &b[n + 1..])
+    Breaks::new(b).last().map(|n| &b[n + 1..])
+}
+
+/// The lead of a pair that goes before the text `t`: what `t` has before its first line break stays on the line above,
+/// and the rest of `t` stays with the pair it was written for.
+fn split_line(t: &mut Vec<u8>, fresh: Vec<u8>, line: Option<&[u8]>) -> Vec<u8> {
+    match first_break(t) {
+        Some(at) => {
+            let rest = t.split_off(at);
+            let mut lead = std::mem::replace(t, rest);
+            lead.extend(fresh);
+            lead
+        }
+        // A comment with no line break after it would swallow the new pair.
+        None if Breaks::new(t).ends_in_comment() => {
+            let mut lead = std::mem::take(t);
+            lead.extend(line.unwrap_or(b"\n"));
+            lead
+        }
+        None => fresh,
+    }
 }
 
 impl Block {
@@ -109,7 +137,7 @@ impl Block {
         } else if let Some(i) = self.pairs.iter().find_map(|p| indent(&p.lead)) {
             i.to_vec()
         } else {
-            [indent(&self.end).unwrap_or_default(), b"\t"].concat()
+            [indent(&self.end).unwrap_or_default(), self.unit.bytes()].concat()
         };
         Some([nl, &ind].concat())
     }
@@ -130,11 +158,15 @@ impl Block {
         let (gap, value) = match value {
             New::Text(text) => (self.text_gap(), Value::Text(Token::quote(text, self.escapes)?)),
             New::Block => {
+                if usize::from(self.depth) >= MAX_DEPTH_LIMIT {
+                    return Err(EditError::TooDeep { max: MAX_DEPTH_LIMIT });
+                }
                 let (gap, end) = match &line {
                     Some(l) => (l.clone(), l.clone()),
                     None => (b" ".to_vec(), Vec::new()),
                 };
-                (gap, Value::Block(Block { pairs: Vec::new(), end, top: false, escapes: self.escapes }))
+                let (depth, unit) = (self.depth + 1, self.unit);
+                (gap, Value::Block(Block { pairs: Vec::new(), end, top: false, escapes: self.escapes, depth, unit }))
             }
         };
         let fresh = match &line {
@@ -142,10 +174,9 @@ impl Block {
             None if self.top && self.pairs.is_empty() => Vec::new(),
             None => b" ".to_vec(),
         };
-        // The new pair takes the place, comments included, of the pair it goes before.
         let lead = match self.pairs.get_mut(index) {
-            Some(next) => std::mem::replace(&mut next.lead, fresh),
-            None => fresh,
+            Some(next) => split_line(&mut next.lead, fresh, line.as_deref()),
+            None => split_line(&mut self.end, fresh, line.as_deref()),
         };
         if line.is_none() && !self.top && self.end.is_empty() {
             self.end = b" ".to_vec();
@@ -165,17 +196,30 @@ impl Block {
             return None;
         }
         let mut pair = self.pairs.remove(index);
+        let on_a_pair = index < self.pairs.len();
         let next = match self.pairs.get_mut(index) {
             Some(p) => &mut p.lead,
             None => &mut self.end,
         };
         if let Some(at) = last_break(&pair.lead) {
-            let mut kept: Vec<u8> = pair.lead.drain(..at).collect();
-            if let Some(first) = first_break(next) {
-                next.drain(..first);
+            match first_break(next) {
+                // The rest of the removed pair's line goes with it.
+                Some(first) => {
+                    let mut kept: Vec<u8> = pair.lead.drain(..at).collect();
+                    next.drain(..first);
+                    kept.append(next);
+                    *next = kept;
+                }
+                // The next pair was on the same line, so it takes the place of the one removed.
+                None if on_a_pair => *next = std::mem::take(&mut pair.lead),
+                // A comment above the pair must not run into what follows.
+                None if Breaks::new(&pair.lead[..at]).ends_in_comment() => *next = [pair.lead.as_slice(), next.as_slice()].concat(),
+                None => {
+                    let mut kept: Vec<u8> = pair.lead.drain(..at).collect();
+                    kept.append(next);
+                    *next = kept;
+                }
             }
-            kept.append(next);
-            *next = kept;
         }
         Some(pair)
     }

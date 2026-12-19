@@ -98,7 +98,7 @@ fn quoted_text_may_span_lines_and_hold_braces() {
 fn without_escapes_a_backslash_is_text() {
     let text = b"\"m\" { \"\\cfg\\\" { \"mod\" \"csgo\" } }";
     assert!(matches!(Document::parse(text), Err(Error::Unclosed { .. })));
-    let doc = Document::parse_with(text, Options { escapes: false, ..Options::default() }).unwrap();
+    let doc = Document::parse_with(text, Options::default().with_escapes(false)).unwrap();
     assert_eq!(doc.get(&["m"]).unwrap().block().unwrap().pairs()[0].key(), "\\cfg\\");
     assert_eq!(doc.to_bytes(), text);
 }

@@ -56,6 +56,48 @@ fn comment_end(src: &[u8], at: usize) -> usize {
     i
 }
 
+/// The line feeds in whitespace and comments that end a line: a comment goes on past one that follows a backslash.
+pub(crate) struct Breaks<'a> {
+    b: &'a [u8],
+    i: usize,
+    in_comment: bool,
+}
+
+impl<'a> Breaks<'a> {
+    pub(crate) fn new(b: &'a [u8]) -> Self {
+        Breaks { b, i: 0, in_comment: false }
+    }
+
+    /// Whether `b` ends inside a comment, so that anything appended to it would be part of the comment.
+    pub(crate) fn ends_in_comment(mut self) -> bool {
+        self.by_ref().for_each(drop);
+        self.in_comment
+    }
+}
+
+impl Iterator for Breaks<'_> {
+    type Item = usize;
+
+    fn next(&mut self) -> Option<usize> {
+        while let Some(&c) = self.b.get(self.i) {
+            let at = self.i;
+            self.i += 1;
+            if self.in_comment {
+                if c == b'\n' && at.checked_sub(1).and_then(|p| self.b.get(p)) != Some(&b'\\') {
+                    self.in_comment = false;
+                    return Some(at);
+                }
+            } else if c == b'\n' {
+                return Some(at);
+            } else if c == b'/' && self.b.get(self.i) == Some(&b'/') {
+                self.in_comment = true;
+                self.i += 1;
+            }
+        }
+        None
+    }
+}
+
 /// A bare token; one holding `[...]` is a condition and may have spaces inside the brackets.
 fn bare_end(src: &[u8], at: usize) -> (Kind, usize) {
     let (mut open, mut cond, mut i) = (false, false, at);
@@ -143,6 +185,16 @@ mod tests {
     fn without_escapes_a_backslash_ends_nothing() {
         assert_eq!(kinds(b"\"\\\" x", false), vec![(Kind::Quoted, &b"\"\\\""[..]), (Kind::Space, b" "), (Kind::Bare, b"x")]);
         assert!(matches!(token_at(b"\"\\\" x", 0, true), Err(Error::Unclosed { line: 1, .. })));
+    }
+
+    #[test]
+    fn breaks_skip_the_line_feeds_a_comment_continues_over() {
+        let b = b"\n // a\\\nb\\\nc\n\t// d\n";
+        assert_eq!(Breaks::new(b).collect::<Vec<_>>(), [0, 12, 18]);
+        assert!(!Breaks::new(b).ends_in_comment());
+        assert!(Breaks::new(b" // x").ends_in_comment());
+        assert!(Breaks::new(b" // x\\\n").ends_in_comment());
+        assert!(!Breaks::new(b" /").ends_in_comment());
     }
 
     #[test]

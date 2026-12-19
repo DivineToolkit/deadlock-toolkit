@@ -6,6 +6,7 @@ use crate::error::{Error, Result};
 
 /// How a file stores its text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Encoding {
     /// No byte order mark. The bytes need not be valid UTF-8.
     Utf8,

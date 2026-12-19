@@ -1,13 +1,18 @@
 //! Tokens into pairs and blocks, as the engine reads them. Whitespace and comments go to the next key, or to the
 //! block's end.
 
-use crate::doc::{Block, Cond, Options, Pair, Token, Value, MAX_DEPTH_LIMIT};
+use crate::doc::{Block, Cond, Options, Pair, Token, Unit, Value, MAX_DEPTH_LIMIT};
 use crate::error::{Error, Result};
-use crate::lex::{line_at, token_at, Kind, Tok};
+use crate::lex::{line_at, token_at, Breaks, Kind, Tok};
 
 /// The top level of a file.
 pub(crate) fn top(src: &[u8], options: Options) -> Result<Block> {
-    Parser { src, pos: 0, options, spent: 0, max_heap: options.max_heap_bytes, max_depth: options.max_depth.min(MAX_DEPTH_LIMIT) }.block(0, None)
+    let mut parser = Parser::new(src, options);
+    let mut root = parser.block(0, None)?;
+    if let Some(unit) = parser.unit {
+        root.set_unit(unit);
+    }
+    Ok(root)
 }
 
 // Allocator bookkeeping and slack per owned byte string.
@@ -21,9 +26,15 @@ struct Parser<'a> {
     spent: u64,
     max_heap: u64,
     max_depth: usize,
+    /// The indentation step of the first block that shows one.
+    unit: Option<Unit>,
 }
 
-impl Parser<'_> {
+impl<'a> Parser<'a> {
+    fn new(src: &'a [u8], options: Options) -> Self {
+        Parser { src, pos: 0, options, spent: 0, max_heap: options.max_heap_bytes, max_depth: options.max_depth.min(MAX_DEPTH_LIMIT), unit: None }
+    }
+
     /// Whitespace and comments from here to the next other token.
     fn trivia(&mut self) -> Result<Vec<u8>> {
         let start = self.pos;
@@ -69,8 +80,12 @@ impl Parser<'_> {
         line_at(self.src, at)
     }
 
-    fn finish(&self, pairs: Vec<Pair>, end: Vec<u8>, top: bool) -> Block {
-        Block { pairs, end, top, escapes: self.options.escapes }
+    fn finish(&mut self, pairs: Vec<Pair>, end: Vec<u8>, depth: usize) -> Block {
+        if self.unit.is_none() {
+            self.unit = unit_of(&pairs, &end);
+        }
+        let depth = u8::try_from(depth).unwrap_or(u8::MAX);
+        Block { pairs, end, top: depth == 0, escapes: self.options.escapes, depth, unit: Unit::default() }
     }
 
     /// Pairs up to the `}` of a block whose `{` is at byte `open`, or to the end of the text when `open` is `None`.
@@ -81,19 +96,22 @@ impl Parser<'_> {
             let Some(t) = self.peek()? else {
                 return match open {
                     Some(at) => Err(Error::Unclosed { line: self.line(at), what: "a block" }),
-                    None => Ok(self.finish(pairs, lead, true)),
+                    None => Ok(self.finish(pairs, lead, depth)),
                 };
             };
             let found = match t.kind {
                 Kind::Close if open.is_some() => {
                     self.pos = t.end;
-                    return Ok(self.finish(pairs, lead, false));
+                    return Ok(self.finish(pairs, lead, depth));
                 }
                 Kind::Close => return Err(Error::StrayClose { line: self.line(t.start) }),
                 Kind::Quoted | Kind::Bare => {
                     let key = self.token(t)?;
                     let pair = self.pair(lead, key, t.start, depth)?;
+                    // The vector's growth is the memory a pair costs, whatever its size.
+                    let before = pairs.capacity();
                     pairs.push(pair);
+                    self.spend((pairs.capacity() - before) as u64 * size_of::<Pair>() as u64)?;
                     continue;
                 }
                 Kind::Open => "`{`",
@@ -143,7 +161,37 @@ impl Parser<'_> {
                 _ => self.pos = before,
             }
         }
-        self.spend(2 * size_of::<Pair>() as u64)?;
         Ok(Pair { lead, key, pre, gap, value, post })
+    }
+}
+
+/// The step between the indentation of a block's first pair and of its closing brace.
+fn unit_of(pairs: &[Pair], end: &[u8]) -> Option<Unit> {
+    let after_break = |b: &[u8]| Breaks::new(b).last().map(|at| b[at + 1..].to_vec());
+    let child = after_break(&pairs.first()?.lead)?;
+    let parent = after_break(end)?;
+    Unit::new(child.strip_prefix(parent.as_slice())?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Bytes the pair vectors of `b` and of every block below it have reserved.
+    fn reserved(b: &Block) -> u64 {
+        let own = b.pairs.capacity() as u64 * size_of::<Pair>() as u64;
+        own + b.pairs.iter().filter_map(Pair::block).map(reserved).sum::<u64>()
+    }
+
+    #[test]
+    fn the_heap_estimate_tracks_the_reserved_pair_vectors() {
+        let chain = format!("{}{}", "a{".repeat(64), "}".repeat(64));
+        let cases = [chain, "a{}".repeat(500), "a{b c}".repeat(300), "a{b c d e}".repeat(100), "a b ".repeat(3), "a b ".repeat(1000)];
+        for src in &cases {
+            let mut parser = Parser::new(src.as_bytes(), Options::default());
+            let root = parser.block(0, None).unwrap_or_else(|e| panic!("{e} for {src:.20}"));
+            let real = reserved(&root);
+            assert!(parser.spent >= real, "estimate {} is under the {real} bytes of pair vectors for {:.20}", parser.spent, src);
+        }
     }
 }

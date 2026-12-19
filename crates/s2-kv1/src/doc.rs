@@ -16,6 +16,7 @@ pub const MAX_LEN: usize = 64 << 20;
 
 /// How to parse: bounds, and whether a backslash in quotes escapes the next byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Options {
     pub max_len: usize,
     /// Clamped to [`MAX_DEPTH_LIMIT`].
@@ -29,6 +30,32 @@ pub struct Options {
 impl Default for Options {
     fn default() -> Self {
         Options { max_len: MAX_LEN, max_depth: MAX_DEPTH, max_heap_bytes: DEFAULT_MAX_HEAP, escapes: true }
+    }
+}
+
+impl Options {
+    #[must_use]
+    pub fn with_max_len(mut self, max_len: usize) -> Self {
+        self.max_len = max_len;
+        self
+    }
+
+    #[must_use]
+    pub fn with_max_depth(mut self, max_depth: usize) -> Self {
+        self.max_depth = max_depth;
+        self
+    }
+
+    #[must_use]
+    pub fn with_max_heap_bytes(mut self, max_heap_bytes: u64) -> Self {
+        self.max_heap_bytes = max_heap_bytes;
+        self
+    }
+
+    #[must_use]
+    pub fn with_escapes(mut self, escapes: bool) -> Self {
+        self.escapes = escapes;
+        self
     }
 }
 
@@ -182,14 +209,54 @@ impl Pair {
     }
 }
 
+/// One level of the file's indentation (up to 8 bytes of spaces or tabs), for blocks that have no pair to copy it from.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Unit {
+    len: u8,
+    bytes: [u8; 8],
+}
+
+impl Unit {
+    pub(crate) fn new(bytes: &[u8]) -> Option<Self> {
+        let mut unit = Unit::default();
+        let ok = !bytes.is_empty() && bytes.len() <= unit.bytes.len() && bytes.iter().all(|&b| b == b' ' || b == b'\t');
+        ok.then(|| {
+            unit.bytes[..bytes.len()].copy_from_slice(bytes);
+            unit.len = bytes.len() as u8;
+            unit
+        })
+    }
+
+    /// The step, a tab when no file has shown one.
+    pub(crate) fn bytes(&self) -> &[u8] {
+        if self.len == 0 {
+            b"\t"
+        } else {
+            &self.bytes[..usize::from(self.len)]
+        }
+    }
+}
+
 /// Pairs in file order, duplicates kept, and the bytes before the closing `}` (or the end of the file).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct Block {
     pub(crate) pairs: Vec<Pair>,
     pub(crate) end: Vec<u8>,
     pub(crate) top: bool,
     pub(crate) escapes: bool,
+    /// Blocks around this one; the top level is 0.
+    pub(crate) depth: u8,
+    pub(crate) unit: Unit,
 }
+
+// Layout hints are not part of what a block holds.
+impl PartialEq for Block {
+    fn eq(&self, other: &Self) -> bool {
+        self.pairs == other.pairs && self.end == other.end && self.top == other.top && self.escapes == other.escapes
+    }
+}
+
+impl Eq for Block {}
 
 impl Block {
     pub fn pairs(&self) -> &[Pair] {
@@ -234,6 +301,15 @@ impl Block {
     /// The text of the first pair named `key`.
     pub fn text(&self, key: &str) -> Option<Cow<'_, str>> {
         self.get(key).and_then(Pair::text)
+    }
+
+    pub(crate) fn set_unit(&mut self, unit: Unit) {
+        self.unit = unit;
+        for p in &mut self.pairs {
+            if let Value::Block(b) = &mut p.value {
+                b.set_unit(unit);
+            }
+        }
     }
 
     pub(crate) fn write(&self, out: &mut Vec<u8>) {

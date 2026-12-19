@@ -40,6 +40,10 @@ pub enum EditError {
     Index { index: usize, len: usize },
     #[error("{0:?} would end its quotes early")]
     BadRaw(String),
+    #[error("{0:?} has a NUL byte, which a file cannot hold")]
+    Nul(String),
+    #[error("blocks nested deeper than {max} levels cannot be read back")]
+    TooDeep { max: usize },
     #[error("{0:?} has a quote, which text without escapes cannot hold")]
     Unquotable(String),
 }
