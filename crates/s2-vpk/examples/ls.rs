@@ -6,11 +6,14 @@ use s2_vpk::VpkArchive;
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let extract_to = args.iter().position(|a| a == "--extract").map(|i| {
-        let dir = args.get(i + 1).cloned().expect("--extract needs a folder");
-        args.drain(i..=i + 1);
-        dir
-    });
+    let extract_to = match args.iter().position(|a| a == "--extract") {
+        Some(i) if i + 1 < args.len() => Some(args.drain(i..=i + 1).nth(1).unwrap_or_default()),
+        Some(_) => {
+            eprintln!("--extract needs a folder");
+            std::process::exit(2);
+        }
+        None => None,
+    };
 
     let Some(path) = args.first() else {
         eprintln!("usage: ls <pak01_dir.vpk> [filter] [--extract <out_dir>]");

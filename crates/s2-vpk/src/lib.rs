@@ -110,6 +110,17 @@ mod tests {
     }
 
     #[test]
+    fn extension_comes_from_the_file_name_only() {
+        let dir = tmp_dir("ext");
+        let out = dir.join("pak01_dir.vpk");
+        write_vpk(&out, &[("a.b/readme".into(), vec![1]), ("a.b/c.txt".into(), vec![2]), ("top.vpcf_c".into(), vec![3])]).unwrap();
+        let v = VpkArchive::open(&out).unwrap();
+        let ext = |p: &str| v.get(p).unwrap().extension();
+        assert_eq!((ext("a.b/readme"), ext("a.b/c.txt"), ext("top.vpcf_c")), ("", "txt", "vpcf_c"));
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn reads_v1_header() {
         let dir = tmp_dir("v1");
         let vpk = VpkArchive::open(build(&dir, &sample(), 1)).unwrap();

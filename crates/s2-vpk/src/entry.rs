@@ -90,8 +90,10 @@ impl<'a> VpkEntry<'a> {
         u64::from(self.record().preload_len) + u64::from(self.record().length)
     }
 
+    /// Text after the last `.` of the file name; `""` when it has none.
     pub fn extension(&self) -> &'a str {
-        self.path().rsplit_once('.').map_or("", |(_, e)| e)
+        let name = self.path().rsplit('/').next().unwrap_or_default();
+        name.rsplit_once('.').map_or("", |(_, e)| e)
     }
 
     /// Relative path that is safe to join onto an output directory.
