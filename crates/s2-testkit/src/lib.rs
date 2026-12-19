@@ -58,19 +58,19 @@ impl Corpus {
                     continue;
                 }
             };
-            let mut by_ext: BTreeMap<&str, Vec<&s2_vpk::VpkEntry>> = BTreeMap::new();
+            let mut by_ext: BTreeMap<&str, Vec<s2_vpk::VpkEntry<'_>>> = BTreeMap::new();
             for e in vpk.entries() {
                 if filter.wants(e.extension()) {
                     by_ext.entry(e.extension()).or_default().push(e);
                 }
             }
             for (ext, mut entries) in by_ext {
-                entries.sort_by(|a, b| a.path.cmp(&b.path));
+                entries.sort_by(|a, b| a.path().cmp(b.path()));
                 let picked = entries.into_iter().step_by(filter.every_nth.max(1)).take(filter.max_per_extension.unwrap_or(usize::MAX));
                 for e in picked {
                     match vpk.read_verified(e) {
-                        Ok(bytes) => f(&Item { archive: &archive, path: &e.path, extension: ext, bytes: &bytes }),
-                        Err(err) => failures.push(format!("{}: {}: {err}", archive.display(), e.path)),
+                        Ok(bytes) => f(&Item { archive: &archive, path: e.path(), extension: ext, bytes: &bytes }),
+                        Err(err) => failures.push(format!("{}: {}: {err}", archive.display(), e.path())),
                     }
                 }
             }

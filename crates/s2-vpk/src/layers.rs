@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 
 use crate::{FolderInfo, Result, VpkArchive, VpkEntry, VpkError};
 
+/// Files to pack: path inside the VPK and bytes.
+pub type PackedFiles = Vec<(String, Vec<u8>)>;
+
 /// Which archive a file comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Origin {
@@ -32,7 +35,7 @@ impl Origin {
 #[derive(Debug)]
 pub struct LayeredListing<'a> {
     pub folders: Vec<FolderInfo>,
-    pub files: Vec<(Origin, &'a VpkEntry)>,
+    pub files: Vec<(Origin, VpkEntry<'a>)>,
 }
 
 #[derive(Debug)]
@@ -47,7 +50,7 @@ impl Layers {
     /// `top` is what the user opened. `base` is the game VPK under it, if any.
     pub fn new(top: VpkArchive, base: Option<VpkArchive>) -> Self {
         let base_only = match &base {
-            Some(b) => b.entries().iter().enumerate().filter(|(_, e)| top.get(&e.path).is_none()).map(|(i, _)| i).collect(),
+            Some(b) => b.entries().iter().filter(|e| top.get(e.path()).is_none()).map(|e| e.index()).collect(),
             None => Vec::new(),
         };
         Self { top, base, base_only }
@@ -73,7 +76,7 @@ impl Layers {
 
     /// The game supplies its own unchanged files. Only compare at the same
     /// virtual path: a copy under a new name can be a required mod dependency.
-    pub fn mod_files(&self, edits: BTreeMap<String, Vec<u8>>, only_edits: bool) -> Result<(Vec<(String, Vec<u8>)>, usize)> {
+    pub fn mod_files(&self, edits: BTreeMap<String, Vec<u8>>, only_edits: bool) -> Result<(PackedFiles, usize)> {
         self.mod_files_with(edits, only_edits, |_, _, _, _| false)
     }
 
@@ -83,14 +86,14 @@ impl Layers {
         &self,
         edits: BTreeMap<String, Vec<u8>>,
         only_edits: bool,
-        skip: impl Fn(&VpkArchive, &VpkEntry, &[u8], bool) -> bool,
-    ) -> Result<(Vec<(String, Vec<u8>)>, usize)> {
+        skip: impl Fn(&VpkArchive, VpkEntry<'_>, &[u8], bool) -> bool,
+    ) -> Result<(PackedFiles, usize)> {
         let direct = self.opened_game();
         let game = if direct { Some(&self.top) } else { self.base() };
         let is_default = |path: &str, data: &[u8], edited: bool| -> Result<bool> {
             let Some(game) = game else { return Ok(false) };
             let Some(entry) = game.get(path) else { return Ok(false) };
-            if entry.size() == data.len() as u64 && entry.crc == crate::crc32(data) && game.read(entry)? == data {
+            if entry.size() == data.len() as u64 && entry.crc() == crate::crc32(data) && game.read(entry)? == data {
                 return Ok(true);
             }
             Ok(skip(game, entry, data, edited))
@@ -100,12 +103,12 @@ impl Layers {
         if !only_edits && !direct {
             for entry in self.top.entries() {
                 // A reset to stock must also suppress the old mod override.
-                if edits.contains_key(&entry.path) {
+                if edits.contains_key(entry.path()) {
                     continue;
                 }
                 let data = self.top.read(entry)?;
-                if !is_default(&entry.path, &data, false)? {
-                    files.push((entry.path.clone(), data));
+                if !is_default(entry.path(), &data, false)? {
+                    files.push((entry.path().to_owned(), data));
                 }
             }
         }
@@ -135,7 +138,7 @@ impl Layers {
     }
 
     /// The winning copy of `path`: the mod's, else the game's.
-    pub fn get(&self, path: &str) -> Option<(Origin, &VpkEntry)> {
+    pub fn get(&self, path: &str) -> Option<(Origin, VpkEntry<'_>)> {
         if let Some(e) = self.top.get(path) {
             return Some((Origin::Mod, e));
         }
@@ -151,15 +154,19 @@ impl Layers {
     }
 
     /// Every file in the merged view: the mod's first, then the game-only ones.
-    pub fn entries(&self) -> impl Iterator<Item = (Origin, &VpkEntry)> + '_ {
+    pub fn entries(&self) -> impl Iterator<Item = (Origin, VpkEntry<'_>)> + '_ {
         let base = self.base.as_ref();
-        self.top.entries().iter().map(|e| (Origin::Mod, e)).chain(self.base_only.iter().filter_map(move |&i| base.map(|b| (Origin::Game, &b.entries()[i]))))
+        self.top
+            .entries()
+            .iter()
+            .map(|e| (Origin::Mod, e))
+            .chain(self.base_only.iter().filter_map(move |&i| base.and_then(|b| b.entries().get(i)).map(|e| (Origin::Game, e))))
     }
 
     /// Case-insensitive substring search over merged paths.
-    pub fn search<'a>(&'a self, query: &str) -> impl Iterator<Item = (Origin, &'a VpkEntry)> + 'a {
+    pub fn search<'a>(&'a self, query: &str) -> impl Iterator<Item = (Origin, VpkEntry<'a>)> + use<'a> {
         let q = query.to_lowercase();
-        self.entries().filter(move |(_, e)| q.is_empty() || e.path.to_lowercase().contains(&q))
+        self.entries().filter(move |(_, e)| q.is_empty() || e.path().to_lowercase().contains(&q))
     }
 
     /// One folder level of the merged view.
@@ -169,18 +176,18 @@ impl Layers {
         for f in top.folders {
             *folders.entry(f.name).or_insert(0) += f.file_count;
         }
-        let mut files: Vec<(Origin, &VpkEntry)> = top.files.into_iter().map(|e| (Origin::Mod, e)).collect();
+        let mut files: Vec<(Origin, VpkEntry<'_>)> = top.files.into_iter().map(|e| (Origin::Mod, e)).collect();
         if let Some(base) = &self.base {
-            let seen: HashSet<&str> = files.iter().map(|(_, e)| e.path.as_str()).collect();
+            let seen: HashSet<&str> = files.iter().map(|(_, e)| e.path()).collect();
             let BaseListing { folders: bf, files: bfiles } = self.base_level(base, dir);
-            let extra: Vec<&VpkEntry> = bfiles.into_iter().filter(|e| !seen.contains(e.path.as_str())).collect();
+            let extra: Vec<VpkEntry<'_>> = bfiles.into_iter().filter(|e| !seen.contains(e.path())).collect();
             files.extend(extra.into_iter().map(|e| (Origin::Game, e)));
             for (name, n) in bf {
                 // counts of base-only files below each folder
                 *folders.entry(name).or_insert(0) += n;
             }
         }
-        files.sort_by(|a, b| a.1.path.cmp(&b.1.path));
+        files.sort_by(|a, b| a.1.path().cmp(b.1.path()));
         LayeredListing { folders: folders.into_iter().map(|(name, file_count)| FolderInfo { name, file_count }).collect(), files }
     }
 
@@ -190,9 +197,8 @@ impl Layers {
         let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
         let mut folders: BTreeMap<String, usize> = BTreeMap::new();
         let mut files = Vec::new();
-        for &i in &self.base_only {
-            let e = &base.entries()[i];
-            let Some(rest) = e.path.strip_prefix(prefix.as_str()) else { continue };
+        for e in self.base_only.iter().filter_map(|&i| base.entries().get(i)) {
+            let Some(rest) = e.path().strip_prefix(prefix.as_str()) else { continue };
             match rest.split_once('/') {
                 Some((name, _)) => *folders.entry(name.to_string()).or_insert(0) += 1,
                 None => files.push(e),
@@ -203,24 +209,28 @@ impl Layers {
 
     /// Read the winning copy of `path`.
     pub fn read(&self, path: &str) -> Result<Vec<u8>> {
-        match self.get(path) {
-            Some((Origin::Mod, e)) => self.top.read(e),
-            Some((Origin::Game, e)) => self.base.as_ref().expect("game entry needs base").read(e),
-            None => Err(VpkError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("not in archive: {path}")))),
+        match (self.get(path), &self.base) {
+            (Some((Origin::Mod, e)), _) => self.top.read(e),
+            (Some((Origin::Game, e)), Some(base)) => base.read(e),
+            _ => Err(not_in_archive(path)),
         }
     }
 
     /// Write the winning copy of `path` under `out_dir`, keeping folders.
     pub fn extract(&self, path: &str, out_dir: impl AsRef<Path>) -> Result<PathBuf> {
-        match self.get(path) {
-            Some((Origin::Mod, e)) => self.top.extract(e, out_dir),
-            Some((Origin::Game, e)) => self.base.as_ref().expect("game entry needs base").extract(e, out_dir),
-            None => Err(VpkError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("not in archive: {path}")))),
+        match (self.get(path), &self.base) {
+            (Some((Origin::Mod, e)), _) => self.top.extract(e, out_dir),
+            (Some((Origin::Game, e)), Some(base)) => base.extract(e, out_dir),
+            _ => Err(not_in_archive(path)),
         }
     }
 }
 
 struct BaseListing<'a> {
     folders: BTreeMap<String, usize>,
-    files: Vec<&'a VpkEntry>,
+    files: Vec<VpkEntry<'a>>,
+}
+
+fn not_in_archive(path: &str) -> VpkError {
+    VpkError::Io(std::io::Error::new(std::io::ErrorKind::NotFound, format!("not in archive: {path}")))
 }

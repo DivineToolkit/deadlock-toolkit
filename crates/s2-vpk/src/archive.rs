@@ -1,15 +1,16 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
+use std::fmt;
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use crate::dirs::{DirListing, FolderInfo};
-use crate::entry::VpkEntry;
+use crate::entry::{Entries, EntryTable, VpkEntry};
 use crate::error::{Result, VpkError};
+use crate::index::PathIndex;
 use crate::tree::parse_tree;
 use crate::{crc32, EMBEDDED_ARCHIVE, VPK_SIGNATURE};
 
-#[derive(Debug)]
 pub struct VpkArchive {
     dir_path: PathBuf,
     /// The dir file, kept open: it can be renamed or moved (a mod turned off) and still be read.
@@ -17,9 +18,14 @@ pub struct VpkArchive {
     version: u32,
     /// Where embedded data starts inside the dir file (header + tree).
     data_offset: u64,
-    entries: Vec<VpkEntry>,
-    /// path -> index into `entries`, so `get` is O(1) on archives with 100k+ files.
-    index: HashMap<String, usize>,
+    entries: EntryTable,
+    index: PathIndex,
+}
+
+impl fmt::Debug for VpkArchive {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("VpkArchive").field("dir_path", &self.dir_path).field("version", &self.version).field("entries", &self.entries.len()).finish()
+    }
 }
 
 impl VpkArchive {
@@ -51,13 +57,8 @@ impl VpkArchive {
 
         let mut tree = vec![0u8; tree_size as usize];
         read_exact_or_truncated(&mut f, &mut tree)?;
-        let entries = parse_tree(&tree)?;
-
-        let mut index = HashMap::with_capacity(entries.len());
-        for (i, e) in entries.iter().enumerate() {
-            index.entry(e.path.clone()).or_insert(i);
-        }
-
+        let entries = parse_tree(tree)?;
+        let index = PathIndex::build(&entries);
         Ok(Self { dir_path, file: std::sync::Mutex::new(f), version, data_offset: header_size + tree_size, entries, index })
     }
 
@@ -69,18 +70,18 @@ impl VpkArchive {
         &self.dir_path
     }
 
-    pub fn entries(&self) -> &[VpkEntry] {
-        &self.entries
+    pub fn entries(&self) -> Entries<'_> {
+        Entries::new(&self.entries)
     }
 
-    pub fn get(&self, path: &str) -> Option<&VpkEntry> {
-        self.index.get(path).map(|&i| &self.entries[i])
+    pub fn get(&self, path: &str) -> Option<VpkEntry<'_>> {
+        self.index.get(&self.entries, path).map(|i| self.entries.entry(i))
     }
 
     /// Case-insensitive substring search over entry paths.
-    pub fn search<'a>(&'a self, query: &str) -> impl Iterator<Item = &'a VpkEntry> + 'a {
+    pub fn search<'a>(&'a self, query: &str) -> impl Iterator<Item = VpkEntry<'a>> + use<'a> {
         let q = query.to_lowercase();
-        self.entries.iter().filter(move |e| q.is_empty() || e.path.to_lowercase().contains(&q))
+        self.entries().iter().filter(move |e| q.is_empty() || e.path().to_lowercase().contains(&q))
     }
 
     /// List one folder level. `dir` is `""` for the root, else e.g. `"sounds/vo"`
@@ -89,15 +90,15 @@ impl VpkArchive {
         let dir = dir.trim_matches('/');
         let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
         let mut folders: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut files: Vec<&VpkEntry> = Vec::new();
-        for e in &self.entries {
-            let Some(rest) = e.path.strip_prefix(prefix.as_str()) else { continue };
+        let mut files: Vec<VpkEntry<'_>> = Vec::new();
+        for e in self.entries() {
+            let Some(rest) = e.path().strip_prefix(prefix.as_str()) else { continue };
             match rest.split_once('/') {
                 Some((name, _)) => *folders.entry(name).or_insert(0) += 1,
                 None => files.push(e),
             }
         }
-        files.sort_by(|a, b| a.path.cmp(&b.path));
+        files.sort_by(|a, b| a.path().cmp(b.path()));
         DirListing { folders: folders.into_iter().map(|(name, file_count)| FolderInfo { name: name.to_string(), file_count }).collect(), files }
     }
 
@@ -109,42 +110,40 @@ impl VpkArchive {
     }
 
     /// Read a whole file (preload + archive data) into memory.
-    pub fn read(&self, entry: &VpkEntry) -> Result<Vec<u8>> {
+    pub fn read(&self, entry: VpkEntry<'_>) -> Result<Vec<u8>> {
         let mut out = Vec::with_capacity(entry.size() as usize);
-        out.extend_from_slice(&entry.preload);
-        if entry.length > 0 {
-            if entry.archive_index == EMBEDDED_ARCHIVE {
+        out.extend_from_slice(entry.preload());
+        if entry.length() > 0 {
+            let start = out.len();
+            out.resize(start + entry.length() as usize, 0);
+            if entry.archive_index() == EMBEDDED_ARCHIVE {
                 let mut f = self.file.lock().unwrap_or_else(|e| e.into_inner());
-                f.seek(SeekFrom::Start(self.data_offset + entry.offset as u64))?;
-                let start = out.len();
-                out.resize(start + entry.length as usize, 0);
+                f.seek(SeekFrom::Start(self.data_offset + u64::from(entry.offset())))?;
                 read_exact_or_truncated(&mut *f, &mut out[start..])?;
                 return Ok(out);
             }
-            let path = self.archive_path(entry.archive_index)?;
+            let path = self.archive_path(entry.archive_index())?;
             let mut f =
                 File::open(&path).map_err(|e| if e.kind() == io::ErrorKind::NotFound { VpkError::MissingArchive(path.clone()) } else { VpkError::Io(e) })?;
-            f.seek(SeekFrom::Start(entry.offset as u64))?;
-            let start = out.len();
-            out.resize(start + entry.length as usize, 0);
+            f.seek(SeekFrom::Start(u64::from(entry.offset())))?;
             read_exact_or_truncated(&mut f, &mut out[start..])?;
         }
         Ok(out)
     }
 
     /// Like [`read`](Self::read) but also checks the stored CRC32.
-    pub fn read_verified(&self, entry: &VpkEntry) -> Result<Vec<u8>> {
+    pub fn read_verified(&self, entry: VpkEntry<'_>) -> Result<Vec<u8>> {
         let data = self.read(entry)?;
         let actual = crc32(&data);
-        if actual != entry.crc {
-            return Err(VpkError::CrcMismatch { path: entry.path.clone(), expected: entry.crc, actual });
+        if actual != entry.crc() {
+            return Err(VpkError::CrcMismatch { path: entry.path().to_owned(), expected: entry.crc(), actual });
         }
         Ok(data)
     }
 
     /// Extract one entry under `out_dir`, keeping its folder structure.
     /// Returns the written path. Refuses paths that would escape `out_dir`.
-    pub fn extract(&self, entry: &VpkEntry, out_dir: impl AsRef<Path>) -> Result<PathBuf> {
+    pub fn extract(&self, entry: VpkEntry<'_>, out_dir: impl AsRef<Path>) -> Result<PathBuf> {
         let rel = entry.safe_relative_path().ok_or(VpkError::BadTree("entry path escapes output directory"))?;
         let dest = out_dir.as_ref().join(rel);
         if let Some(parent) = dest.parent() {

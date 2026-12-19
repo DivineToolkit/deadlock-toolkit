@@ -8,6 +8,7 @@ mod archive;
 mod dirs;
 mod entry;
 mod error;
+mod index;
 mod layers;
 mod tree;
 mod writer;
@@ -17,9 +18,9 @@ mod testutil;
 
 pub use archive::VpkArchive;
 pub use dirs::{DirListing, FolderInfo};
-pub use entry::VpkEntry;
+pub use entry::{Entries, EntryIter, VpkEntry};
 pub use error::{Result, VpkError};
-pub use layers::{LayeredListing, Layers, Origin};
+pub use layers::{LayeredListing, Layers, Origin, PackedFiles};
 pub use writer::write_vpk;
 
 pub const VPK_SIGNATURE: u32 = 0x55AA_1234;
@@ -65,6 +66,22 @@ mod tests {
     }
 
     #[test]
+    fn entries_are_views_into_one_table() {
+        let dir = tmp_dir("views");
+        let vpk = VpkArchive::open(build(&dir, &sample(), 2)).unwrap();
+        let e = vpk.get("particles/ult.vpcf_c").unwrap();
+        assert_eq!((e.preload(), e.length(), e.archive_index(), e.extension()), (&b"PRELOAD"[..], 4, 0, "vpcf_c"));
+        assert_eq!(e.crc(), crc32(b"PRELOADbody"));
+        let all = vpk.entries();
+        assert_eq!(all.iter().len(), 4);
+        assert!(all.get(all.len()).is_none());
+        for e in all {
+            assert_eq!(vpk.get(e.path()).map(|x| x.path()), Some(e.path()));
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
     fn reads_v1_header() {
         let dir = tmp_dir("v1");
         let vpk = VpkArchive::open(build(&dir, &sample(), 1)).unwrap();
@@ -78,7 +95,7 @@ mod tests {
     fn search_is_case_insensitive() {
         let dir = tmp_dir("search");
         let vpk = VpkArchive::open(build(&dir, &sample(), 2)).unwrap();
-        let hits: Vec<_> = vpk.search("ABRAMS").map(|e| e.path.as_str()).collect();
+        let hits: Vec<_> = vpk.search("ABRAMS").map(|e| e.path()).collect();
         assert_eq!(hits.len(), 2);
         assert_eq!(vpk.search("").count(), 4);
         assert_eq!(vpk.search("vpcf").count(), 1);
@@ -92,7 +109,7 @@ mod tests {
 
         let root = vpk.read_dir("");
         assert_eq!(root.folders, vec![FolderInfo { name: "particles".into(), file_count: 1 }, FolderInfo { name: "sounds".into(), file_count: 2 },]);
-        assert_eq!(root.files.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["readme"]);
+        assert_eq!(root.files.iter().map(|e| e.path()).collect::<Vec<_>>(), ["readme"]);
 
         let vo = vpk.read_dir("sounds/vo/");
         assert_eq!(vo.folders, vec![FolderInfo { name: "abrams".into(), file_count: 2 }]);
@@ -100,7 +117,7 @@ mod tests {
 
         let abrams = vpk.read_dir("/sounds/vo/abrams");
         assert!(abrams.folders.is_empty());
-        assert_eq!(abrams.files.iter().map(|e| e.path.as_str()).collect::<Vec<_>>(), ["sounds/vo/abrams/bye.vsnd_c", "sounds/vo/abrams/hello.vsnd_c"]);
+        assert_eq!(abrams.files.iter().map(|e| e.path()).collect::<Vec<_>>(), ["sounds/vo/abrams/bye.vsnd_c", "sounds/vo/abrams/hello.vsnd_c"]);
 
         // a folder name that is only a prefix of another must not match
         assert!(vpk.read_dir("sound").folders.is_empty());
@@ -123,11 +140,9 @@ mod tests {
     #[test]
     fn rejects_path_traversal() {
         for bad in ["../evil.txt", "/abs/evil.txt", "a/../../evil.txt", ""] {
-            let e = VpkEntry { path: bad.into(), crc: 0, archive_index: 0, offset: 0, length: 0, preload: vec![] };
-            assert!(e.safe_relative_path().is_none(), "{bad:?} should be rejected");
+            assert!(crate::entry::safe_relative_path(bad).is_none(), "{bad:?} should be rejected");
         }
-        let ok = VpkEntry { path: "a/b.txt".into(), crc: 0, archive_index: 0, offset: 0, length: 0, preload: vec![] };
-        assert_eq!(ok.safe_relative_path().unwrap(), PathBuf::from("a/b.txt"));
+        assert_eq!(crate::entry::safe_relative_path("a/b.txt").unwrap(), PathBuf::from("a/b.txt"));
     }
 
     #[test]
@@ -237,8 +252,8 @@ mod tests {
         let asked = std::cell::RefCell::new(Vec::new());
         let (files, count) = layers
             .mod_files_with(edits, false, |_, entry, data, edited| {
-                asked.borrow_mut().push((entry.path.clone(), data.to_vec(), edited));
-                !edited && entry.path.starts_with("sounds/vo/")
+                asked.borrow_mut().push((entry.path().to_owned(), data.to_vec(), edited));
+                !edited && entry.path().starts_with("sounds/vo/")
             })
             .unwrap();
         let mut asked = asked.into_inner();
@@ -276,13 +291,13 @@ mod tests {
     fn layers_entries_search_and_dirs_merge() {
         let (l, root, _) = layered("layers-merge");
         assert_eq!(l.entries().count(), 4);
-        let vo: Vec<_> = l.search("VO/").map(|(o, e)| (o, e.path.clone())).collect();
+        let vo: Vec<_> = l.search("VO/").map(|(o, e)| (o, e.path().to_owned())).collect();
         assert_eq!(vo.len(), 2);
         let top = l.read_dir("");
         let names: Vec<_> = top.folders.iter().map(|f| (f.name.as_str(), f.file_count)).collect();
         assert_eq!(names, vec![("models", 1), ("particles", 1), ("sounds", 2)]);
         let vo = l.read_dir("sounds/vo");
-        let rows: Vec<_> = vo.files.iter().map(|(o, e)| (*o, e.path.as_str())).collect();
+        let rows: Vec<_> = vo.files.iter().map(|(o, e)| (*o, e.path())).collect();
         assert_eq!(rows, vec![(Origin::Mod, "sounds/vo/a.vsnd_c"), (Origin::Game, "sounds/vo/b.vsnd_c"),]);
         std::fs::remove_dir_all(root).ok();
     }

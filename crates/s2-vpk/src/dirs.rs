@@ -13,5 +13,5 @@ pub struct FolderInfo {
 #[derive(Debug)]
 pub struct DirListing<'a> {
     pub folders: Vec<FolderInfo>,
-    pub files: Vec<&'a VpkEntry>,
+    pub files: Vec<VpkEntry<'a>>,
 }

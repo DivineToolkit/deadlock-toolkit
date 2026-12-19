@@ -29,10 +29,10 @@ fn main() {
         n += 1;
         match &extract_to {
             Some(out) => match vpk.extract(e, out) {
-                Ok(p) => println!("{} -> {}", e.path, p.display()),
-                Err(err) => eprintln!("{}: {err}", e.path),
+                Ok(p) => println!("{} -> {}", e.path(), p.display()),
+                Err(err) => eprintln!("{}: {err}", e.path()),
             },
-            None => println!("{:>10}  {}", e.size(), e.path),
+            None => println!("{:>10}  {}", e.size(), e.path()),
         }
     }
     eprintln!("{n} match(es)");

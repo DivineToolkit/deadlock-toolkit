@@ -39,10 +39,10 @@ fn timing_on_pak01() {
     row("read_dir(\"particles/abilities\")", d, format!("{n} files"));
     let (d, n) = best(|| v.search("abrams").count());
     row("search(\"abrams\")", d, format!("{n} hits"));
-    let paths: Vec<String> = v.entries().iter().map(|e| e.path.clone()).collect();
+    let paths: Vec<String> = v.entries().iter().map(|e| e.path().to_owned()).collect();
     let (d, n) = best(|| paths.iter().filter(|p| v.get(p).is_some()).count());
     row("get() every path", d, format!("{n} found"));
-    let sample: Vec<_> = v.entries().iter().filter(|e| e.length > 0).step_by(397).take(400).collect();
-    let (d, n) = best(|| sample.iter().map(|e| v.read_verified(e).unwrap().len()).sum::<usize>());
+    let sample: Vec<_> = v.entries().iter().filter(|e| e.length() > 0).step_by(397).take(400).collect();
+    let (d, n) = best(|| sample.iter().map(|&e| v.read_verified(e).unwrap().len()).sum::<usize>());
     row("read + CRC of 400 files", d, format!("{n} bytes"));
 }
