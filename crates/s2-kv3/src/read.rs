@@ -317,6 +317,7 @@ struct Tree<'a> {
     blobs: std::vec::IntoIter<Vec<u8>>,
     blob_count: usize,
     budget: &'a mut Budget,
+    keep_empty_typed: bool,
 }
 
 impl Tree<'_> {
@@ -409,7 +410,7 @@ impl Tree<'_> {
             }
             T::ArrayTyped | T::ArrayTypedByteLength | T::ArrayTypedAux => {
                 let n = if ty == T::ArrayTyped { self.main.b4.u32()? as usize } else { usize::from(self.main.b1.u8()?) };
-                if n == 0 {
+                if n == 0 && !self.keep_empty_typed {
                     return Err(Error::EmptyTypedArray);
                 }
                 let depth = deeper(depth)?;
@@ -446,11 +447,13 @@ pub(crate) fn header_of(raw: &Raw) -> Header {
 pub struct DecodeOptions {
     /// The most heap bytes this call may use; `None` keeps the default of 4096 per input byte plus 1 MiB, at most [`crate::DEFAULT_MAX_HEAP`].
     pub max_heap_bytes: Option<u64>,
+    /// Read a typed array with no items, which the game refuses, so that [`Document::normalize`] can repair it.
+    pub keep_empty_typed: bool,
 }
 
-/// [`decode`] with the caller's heap limit; going over it is `Error::TooLarge` carrying that limit.
+/// [`decode`] with the caller's options; going over the heap limit is `Error::TooLarge` carrying that limit.
 pub fn decode_with(block: &[u8], options: DecodeOptions) -> Result<Document> {
-    decode_in(block, &mut Budget::for_options(block.len(), options.max_heap_bytes))
+    decode_opts(block, &mut Budget::for_options(block.len(), options.max_heap_bytes), options.keep_empty_typed)
 }
 
 /// [`payload`] with the caller's heap limit.
@@ -465,6 +468,10 @@ pub fn decode(block: &[u8]) -> Result<Document> {
 
 /// [`decode`] against a given budget, which holds what was charged afterwards.
 pub(crate) fn decode_in(block: &[u8], budget: &mut Budget) -> Result<Document> {
+    decode_opts(block, budget, false)
+}
+
+pub(crate) fn decode_opts(block: &[u8], budget: &mut Budget, keep_empty_typed: bool) -> Result<Document> {
     let u = unpack(block, budget)?;
     let lay = layout(&u.raw, &u.buf1, &u.buf2)?;
     let mut count_lane = match u.raw.version {
@@ -496,6 +503,7 @@ pub(crate) fn decode_in(block: &[u8], budget: &mut Budget) -> Result<Document> {
         blobs: u.blobs.into_iter(),
         blob_count,
         budget,
+        keep_empty_typed,
     };
     tree.budget.items::<Node>(1)?;
     let root = tree.node(0)?;

@@ -246,7 +246,7 @@ fn a_decode_fits_the_limit_it_needs_and_not_one_byte_less() {
             let mut budget = Budget::for_block(block.len());
             let doc = decode_in(&block, &mut budget).unwrap();
             let need = budget.used();
-            let with = |n: u64| decode_with(&block, DecodeOptions { max_heap_bytes: Some(n) });
+            let with = |n: u64| decode_with(&block, DecodeOptions { max_heap_bytes: Some(n), ..Default::default() });
             assert_eq!(with(need).unwrap(), doc, "{version:?} {compression:?}");
             match with(need - 1) {
                 Err(Error::TooLarge { what: "decoded heap bytes", limit, .. }) => assert_eq!(limit, need - 1),
@@ -264,7 +264,60 @@ fn a_payload_takes_the_same_limit() {
     let mut budget = Budget::for_block(block.len());
     crate::read::unpack(&block, &mut budget).unwrap();
     let need = budget.used();
-    let with = |n: u64| payload_with(&block, DecodeOptions { max_heap_bytes: Some(n) });
+    let with = |n: u64| payload_with(&block, DecodeOptions { max_heap_bytes: Some(n), ..Default::default() });
     assert_eq!(with(need).unwrap(), crate::payload(&block).unwrap());
     assert!(matches!(with(need - 1), Err(Error::TooLarge { what: "decoded heap bytes", limit, .. }) if limit == need - 1));
+}
+
+/// A root typed array of `true` whose count byte is zeroed.
+fn empty_typed_block(version: Version) -> Vec<u8> {
+    let ty = if version == Version::V5 { WireType::ArrayTypedAux } else { WireType::ArrayTypedByteLength };
+    let build = |count: usize| {
+        let node = Node::new(ty, Val::Typed(Typed { elem: WireType::True, flag: None, items: vec![Val::None; count] }));
+        Document::new(header(version, Compression::None), node).encode().unwrap()
+    };
+    let (one, two) = (build(1), build(2));
+    let at: Vec<usize> = (0..one.len()).filter(|&i| one[i] != two[i]).collect();
+    assert_eq!(at.len(), 1);
+    let mut empty = one;
+    empty[at[0]] = 0;
+    empty
+}
+
+#[test]
+fn an_accepted_empty_typed_array_is_charged_and_still_bound_by_depth() {
+    let on = DecodeOptions { keep_empty_typed: true, ..Default::default() };
+    for version in [Version::V4, Version::V5] {
+        let block = empty_typed_block(version);
+        assert!(matches!(decode_with(&block, DecodeOptions::default()), Err(Error::EmptyTypedArray)));
+        let mut budget = Budget::for_block(block.len());
+        crate::read::decode_opts(&block, &mut budget, true).unwrap();
+        let need = budget.used();
+        assert!(need > 0);
+        assert!(decode_with(&block, DecodeOptions { max_heap_bytes: Some(need), ..on }).is_ok());
+        assert!(matches!(decode_with(&block, DecodeOptions { max_heap_bytes: Some(need - 1), ..on }), Err(Error::TooLarge { .. })));
+    }
+    // The typed array sits at depth `wrap`: the last depth that passes is MAX_DEPTH - 1.
+    assert!(decode_with(&deep_empty_typed_v4(crate::MAX_DEPTH - 1), on).is_ok());
+    assert!(matches!(decode_with(&deep_empty_typed_v4(crate::MAX_DEPTH), on), Err(Error::TooDeep(_))));
+}
+
+/// A v4 uncompressed block of `wrap` nested arrays around an empty typed array, written by hand so it can pass the limit.
+fn deep_empty_typed_v4(wrap: usize) -> Vec<u8> {
+    let mut buf = vec![0u8; 4];
+    buf.extend_from_slice(&0u32.to_le_bytes());
+    (0..wrap).for_each(|_| buf.extend_from_slice(&1u32.to_le_bytes()));
+    buf.resize(buf.len().next_multiple_of(8), 0);
+    buf.extend(std::iter::repeat_n(WireType::Array.code(), wrap));
+    buf.extend_from_slice(&[WireType::ArrayTypedByteLength.code(), WireType::True.code()]);
+    buf.extend_from_slice(&[0x00, 0xDD, 0xEE, 0xFF]);
+    let (len, types) = (buf.len() as u32, wrap as u32 + 2);
+    let mut words = [0u32; 13];
+    (words[B1], words[B4], words[TYPES], words[UNC_TOTAL], words[COMP_TOTAL]) = (1, wrap as u32 + 1, types, len, len);
+    words[DICT_FRAME] = (wrap as u32).min(0xFFFF) << 16;
+    let mut out = vec![4, 0x33, 0x56, 0x4B];
+    out.extend_from_slice(&Guid::GENERIC.0);
+    words.iter().for_each(|w| out.extend_from_slice(&w.to_le_bytes()));
+    out.extend_from_slice(&buf);
+    out
 }

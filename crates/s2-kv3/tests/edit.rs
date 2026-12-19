@@ -159,6 +159,31 @@ fn normalize_turns_emptied_typed_arrays_into_plain_ones() {
     assert_eq!(decode(&d.encode().unwrap()).unwrap().get(&p("m_Color")).unwrap().to_value(), Value::Array(Vec::new()));
 }
 
+// `{ a = [true; n] }` as a typed array in its own lanes.
+fn typed_trues(version: Version, ty: WireType, count: usize) -> Vec<u8> {
+    let header = Header { version, format: Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+    let root = n(WireType::Object, Val::Object(vec![("a".into(), typed(ty, WireType::True, vec![Val::None; count]))]));
+    Document::new(header, root).encode().unwrap()
+}
+
+#[test]
+fn an_empty_typed_array_is_read_only_when_asked_and_normalize_repairs_it() {
+    for (version, ty) in [(Version::V5, WireType::ArrayTypedAux), (Version::V4, WireType::ArrayTypedByteLength)] {
+        // The only byte that differs between one and two items is the count: zero it.
+        let (one, two) = (typed_trues(version, ty, 1), typed_trues(version, ty, 2));
+        let at: Vec<usize> = (0..one.len()).filter(|&i| one[i] != two[i]).collect();
+        assert_eq!(at.len(), 1, "{version:?}");
+        let mut empty = one.clone();
+        empty[at[0]] = 0;
+        assert!(matches!(decode(&empty), Err(s2_kv3::Error::EmptyTypedArray)));
+        let mut d = s2_kv3::decode_with(&empty, s2_kv3::DecodeOptions { keep_empty_typed: true, ..Default::default() }).unwrap();
+        assert_eq!(d.get(&p("a")).unwrap().len(), 0);
+        assert!(matches!(d.encode(), Err(s2_kv3::Error::EmptyTypedArray)));
+        d.normalize();
+        assert_eq!(decode(&d.encode().unwrap()).unwrap().get(&p("a")).unwrap().to_value(), Value::Array(Vec::new()));
+    }
+}
+
 #[test]
 fn get_never_panics_on_odd_paths() {
     let d = particle(Version::V5);
