@@ -3,6 +3,7 @@
 mod error;
 mod fourcc;
 mod header;
+mod resource;
 
 #[cfg(test)]
 mod testutil;
@@ -10,6 +11,7 @@ mod testutil;
 pub use error::{ResourceError, Result};
 pub use fourcc::FourCC;
 pub use header::{BlockInfo, Header};
+pub use resource::Resource;
 
 /// The only header version the game reads.
 pub const HEADER_VERSION: u16 = 12;
