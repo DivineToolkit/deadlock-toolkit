@@ -4,6 +4,8 @@
 pub enum Error {
     #[error("text is {len} bytes, more than the {max} allowed")]
     TooLarge { len: usize, max: usize },
+    #[error("the parsed text would take more than the {max} bytes of memory allowed")]
+    OverBudget { max: u64 },
     #[error("line {line}: blocks nest deeper than {max}")]
     TooDeep { line: usize, max: usize },
     #[error("line {line}: {what} is never closed")]

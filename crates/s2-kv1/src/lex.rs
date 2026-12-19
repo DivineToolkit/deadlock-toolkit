@@ -81,7 +81,12 @@ pub(crate) fn quoted_end(src: &[u8], open: usize, escapes: bool) -> Option<usize
     while let Some(&b) = src.get(i) {
         match b {
             0 => return None,
-            b'\\' if escapes => i += 2,
+            b'\\' if escapes => {
+                if src.get(i + 1) == Some(&0) {
+                    return None;
+                }
+                i += 2;
+            }
             b'"' => return Some(i + 1),
             _ => i += 1,
         }

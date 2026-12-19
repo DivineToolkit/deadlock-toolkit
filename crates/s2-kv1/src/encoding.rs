@@ -47,7 +47,7 @@ impl Encoding {
             }
             Encoding::Utf16Le => {
                 out.extend_from_slice(BOM16);
-                // Text decoded from UTF-16 and text from edits are always valid UTF-8.
+                // Valid UTF-8 by construction: decoded from UTF-16, and every edit takes a `&str`.
                 for u in String::from_utf8_lossy(body).encode_utf16() {
                     out.extend_from_slice(&u.to_le_bytes());
                 }

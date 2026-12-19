@@ -3,7 +3,7 @@
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::time::{Duration, Instant};
 
-use s2_kv1::{Document, Error, Options, Result, MAX_DEPTH};
+use s2_kv1::{Document, Error, New, Options, Result, DEFAULT_MAX_HEAP, MAX_DEPTH, MAX_DEPTH_LIMIT};
 
 const LIMIT: Duration = Duration::from_secs(5);
 
@@ -86,4 +86,73 @@ fn errors_name_the_line() {
     assert_eq!(parse(b"\"a\"\n\0"), Some(Error::Nul { line: 2 }));
     assert_eq!(parse(b"\xFF\xFE\"\0a"), Some(Error::OddUtf16));
     assert_eq!(parse(b"\xFF\xFE\"\0\x00\xD8\"\0"), Some(Error::BadUtf16 { at: 4 }));
+}
+
+#[test]
+fn a_backslash_does_not_hide_a_nul() {
+    assert_eq!(Document::parse(b"\"a\\\0\" b").err(), Some(Error::Nul { line: 1 }));
+    assert_eq!(Document::parse(b"\"a\" \"b\n\\\0\"").err(), Some(Error::Nul { line: 2 }));
+    let off = Options { escapes: false, ..Options::default() };
+    assert_eq!(Document::parse_with(b"\"a\\\0\" b", off).err(), Some(Error::Nul { line: 1 }));
+}
+
+#[test]
+fn the_heap_budget_stops_dense_input_while_parsing() {
+    let small = Options { max_heap_bytes: 64 << 10, ..Options::default() };
+    let dense = "a{}".repeat(200_000);
+    assert_eq!(timed(dense.as_bytes(), small, "dense blocks").err(), Some(Error::OverBudget { max: 64 << 10 }));
+    let pairs = "a b ".repeat(200_000);
+    assert!(matches!(timed(pairs.as_bytes(), small, "dense pairs"), Err(Error::OverBudget { .. })));
+    let bare = "a ".repeat(200_000);
+    assert!(matches!(timed(bare.as_bytes(), small, "keys only"), Err(Error::OverBudget { .. }) | Err(Error::MissingValue { .. })));
+    assert!(timed(b"a{} b c", small, "small input").is_ok());
+    assert_eq!(Options::default().max_heap_bytes, DEFAULT_MAX_HEAP);
+    assert_eq!(DEFAULT_MAX_HEAP, 256 << 20);
+}
+
+#[test]
+fn the_budget_is_a_real_bound_on_parsed_size() {
+    let dense = "a{}".repeat(100_000);
+    let mut lo = 0;
+    let mut hi = 64 << 20;
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        let options = Options { max_heap_bytes: mid, ..Options::default() };
+        if Document::parse_with(dense.as_bytes(), options).is_ok() {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    // 100k pairs cost at least their struct size each, and the budget must see that.
+    assert!(hi >= 100_000 * 100, "{hi}");
+}
+
+#[test]
+fn max_depth_is_clamped_to_a_fixed_limit() {
+    let nest = |n: usize| format!("{}{}", "\"k\" { ".repeat(n), "} ".repeat(n));
+    let huge = Options { max_depth: usize::MAX, ..Options::default() };
+    let at = std::thread::Builder::new()
+        .spawn(move || Document::parse_with(nest(MAX_DEPTH_LIMIT).as_bytes(), huge).map(|d| d.to_bytes().len()))
+        .unwrap()
+        .join()
+        .unwrap();
+    assert!(at.is_ok(), "{at:?}");
+    let over = format!("{}{}", "\"k\" { ".repeat(MAX_DEPTH_LIMIT + 1), "} ".repeat(MAX_DEPTH_LIMIT + 1));
+    assert_eq!(Document::parse_with(over.as_bytes(), huge).err(), Some(Error::TooDeep { line: 1, max: MAX_DEPTH_LIMIT }));
+    let million = "\"k\" {".repeat(1_000_000);
+    assert!(matches!(Document::parse_with(million.as_bytes(), huge), Err(Error::TooDeep { max: MAX_DEPTH_LIMIT, .. })));
+}
+
+#[test]
+fn utf16_documents_write_every_edit_back_unchanged() {
+    let mut bytes = vec![0xFF, 0xFE];
+    bytes.extend("\"a\" { \"k\" \"v\" }".encode_utf16().flat_map(u16::to_le_bytes));
+    let mut doc = Document::parse(&bytes).unwrap();
+    let text = "caf\u{e9} \u{1f600} \u{fffd}";
+    doc.block_mut(&["a"]).unwrap().push("n", New::Text(text)).unwrap();
+    doc.get_mut(&["a", "k"]).unwrap().set_raw("\u{1f600}").unwrap();
+    let again = Document::parse(&doc.to_bytes()).unwrap();
+    assert_eq!(again.text(&["a", "n"]).unwrap(), text);
+    assert_eq!(again.text(&["a", "k"]).unwrap(), "\u{1f600}");
 }

@@ -7,7 +7,7 @@ mod error;
 mod lex;
 mod parse;
 
-pub use doc::{Block, Document, Options, Pair, Token, Value, MAX_DEPTH, MAX_LEN};
+pub use doc::{Block, Document, Options, Pair, Token, Value, DEFAULT_MAX_HEAP, MAX_DEPTH, MAX_DEPTH_LIMIT, MAX_LEN};
 pub use edit::New;
 pub use encoding::Encoding;
 pub use error::{EditError, Error, Result};

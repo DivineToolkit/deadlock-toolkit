@@ -7,6 +7,10 @@ use crate::error::{Error, Result};
 
 /// Deepest nesting of blocks accepted by default.
 pub const MAX_DEPTH: usize = 64;
+/// Deepest nesting ever accepted: `Options::max_depth` is clamped to it, so the parser's recursion fits a 2 MiB stack.
+pub const MAX_DEPTH_LIMIT: usize = 128;
+/// Estimated heap a parse may build by default, in bytes; the game's largest file needs a few MiB.
+pub const DEFAULT_MAX_HEAP: u64 = 256 << 20;
 /// Largest file accepted by default, in bytes.
 pub const MAX_LEN: usize = 64 << 20;
 
@@ -14,14 +18,17 @@ pub const MAX_LEN: usize = 64 << 20;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
     pub max_len: usize,
+    /// Clamped to [`MAX_DEPTH_LIMIT`].
     pub max_depth: usize,
+    /// Estimated bytes of heap the parsed tree may take, counted while parsing.
+    pub max_heap_bytes: u64,
     /// On for the game's files; off for files that end quoted paths with a backslash (`"\cfg\"`).
     pub escapes: bool,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { max_len: MAX_LEN, max_depth: MAX_DEPTH, escapes: true }
+        Options { max_len: MAX_LEN, max_depth: MAX_DEPTH, max_heap_bytes: DEFAULT_MAX_HEAP, escapes: true }
     }
 }
 
