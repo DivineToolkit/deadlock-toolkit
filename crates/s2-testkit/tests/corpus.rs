@@ -166,3 +166,87 @@ fn walks_loose_files_by_extension_in_path_order() {
     assert_eq!(n, 1);
     std::fs::remove_dir_all(root).ok();
 }
+
+fn write_loose(root: &Path, files: &[&str]) {
+    for p in files {
+        let path = root.join("game").join(p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, p.as_bytes()).unwrap();
+    }
+}
+
+fn read_message(c: &Corpus, filter: &Filter) -> (Vec<String>, String) {
+    let seen = std::cell::RefCell::new(Vec::new());
+    let walk = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        c.for_each_loose(filter, |item| seen.borrow_mut().push(item.path.to_owned()));
+    }));
+    let msg = match walk {
+        Ok(()) => String::new(),
+        Err(p) => p.downcast_ref::<String>().cloned().unwrap_or_default(),
+    };
+    (seen.into_inner(), msg)
+}
+
+#[test]
+fn loose_walk_with_no_filter_visits_extensionless_files() {
+    let (c, root) = corpus("loose-all");
+    write_loose(&root, &["bin/noext", "a.txt"]);
+    let (seen, msg) = read_message(&c, &Filter::default());
+    assert_eq!(msg, "");
+    assert_eq!(seen, ["bin/noext", "a.txt", "citadel/pak01_dir.vpk", "core/pak01_dir.vpk"].map(String::from));
+    let (seen, _) = read_message(&c, &Filter { extensions: vec!["txt".into()], ..Filter::default() });
+    assert_eq!(seen, ["a.txt"].map(String::from));
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[cfg(any(unix, windows))]
+fn link(target: &Path, at: &Path, dir: bool) -> bool {
+    #[cfg(unix)]
+    let made = std::os::unix::fs::symlink(target, at);
+    #[cfg(windows)]
+    let made = if dir { std::os::windows::fs::symlink_dir(target, at) } else { std::os::windows::fs::symlink_file(target, at) };
+    #[cfg(unix)]
+    let _ = dir;
+    made.is_ok()
+}
+
+#[test]
+fn loose_walk_visits_a_linked_file_and_reports_a_linked_folder() {
+    let (c, root) = corpus("loose-links");
+    write_loose(&root, &["real/a.txt", "real/sub/b.txt"]);
+    let game = root.join("game");
+    if !link(&game.join("real/a.txt"), &game.join("linked.txt"), false) || !link(&game.join("real/sub"), &game.join("linked_dir"), true) {
+        std::fs::remove_dir_all(root).ok();
+        return;
+    }
+    let (seen, msg) = read_message(&c, &Filter { extensions: vec!["txt".into()], ..Filter::default() });
+    assert_eq!(seen, ["linked.txt", "real/a.txt", "real/sub/b.txt"].map(String::from));
+    assert!(msg.contains("1 entries could not be read") && msg.contains("linked_dir"), "{msg}");
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn loose_walk_reports_names_that_are_not_utf8_when_nothing_filters_them() {
+    let (c, root) = corpus("loose-utf8");
+    write_loose(&root, &["a.txt"]);
+    #[cfg(unix)]
+    let odd = {
+        use std::os::unix::ffi::OsStringExt;
+        std::ffi::OsString::from_vec(b"b.t\xFFt".to_vec())
+    };
+    #[cfg(windows)]
+    let odd = {
+        use std::os::windows::ffi::OsStringExt;
+        std::ffi::OsString::from_wide(&[0x62, 0x2E, 0xD800])
+    };
+    if std::fs::write(root.join("game").join(&odd), b"x").is_err() {
+        std::fs::remove_dir_all(root).ok();
+        return;
+    }
+    let (seen, msg) = read_message(&c, &Filter::default());
+    assert_eq!(seen, ["a.txt", "citadel/pak01_dir.vpk", "core/pak01_dir.vpk"].map(String::from));
+    assert!(msg.contains("1 entries could not be read") && msg.contains("not valid UTF-8"), "{msg}");
+    let (seen, msg) = read_message(&c, &Filter { extensions: vec!["txt".into()], ..Filter::default() });
+    assert_eq!((seen, msg), (["a.txt"].map(String::from).to_vec(), String::new()));
+    std::fs::remove_dir_all(root).ok();
+}

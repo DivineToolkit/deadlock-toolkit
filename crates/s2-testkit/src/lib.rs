@@ -79,7 +79,8 @@ impl Corpus {
     }
 
     /// Like [`Corpus::for_each`] for the files on disk under the install's `game` folder: `archive` is that
-    /// folder and `path` is relative to it, with `/`. Symbolic links are not followed.
+    /// folder and `path` is relative to it, with `/`. Files without an extension count as extension `""`. A link to a file is
+    /// read; a link to a folder is not followed and is reported with the unreadable entries, as is a name that is not UTF-8.
     pub fn for_each_loose(&self, filter: &Filter, mut f: impl FnMut(&Item<'_>)) {
         let game = self.install.root().join("game");
         let mut failures: Vec<String> = Vec::new();
@@ -105,8 +106,24 @@ impl Corpus {
                     dirs.push(path);
                     continue;
                 }
+                let Some(name) = path.to_str() else {
+                    // A name that is not UTF-8 matches no extension a filter can name.
+                    if filter.extensions.is_empty() {
+                        failures.push(format!("{}: not valid UTF-8", path.display()));
+                    }
+                    continue;
+                };
                 let ext = path.extension().and_then(OsStr::to_str).unwrap_or_default();
-                if !kind.is_file() || ext.is_empty() || !filter.wants(ext) {
+                // A link to a folder is not followed, whatever its name.
+                if kind.is_symlink() && std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
+                    failures.push(format!("{name}: a link to a folder is not followed"));
+                    continue;
+                }
+                if !filter.wants(ext) {
+                    continue;
+                }
+                if !kind.is_file() && !kind.is_symlink() {
+                    failures.push(format!("{name}: neither a file nor a link"));
                     continue;
                 }
                 if let Ok(rel) = path.strip_prefix(&game) {
