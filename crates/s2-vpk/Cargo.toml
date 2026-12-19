@@ -5,6 +5,7 @@ edition.workspace = true
 version.workspace = true
 
 [dependencies]
+thiserror.workspace = true
 
 [dev-dependencies]
 dl-game.workspace = true

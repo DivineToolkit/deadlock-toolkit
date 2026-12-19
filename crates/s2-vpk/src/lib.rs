@@ -4,346 +4,33 @@
 //! archives (`*_000.vpk`, `*_001.vpk`, ...). Small files may be embedded in the
 //! dir file itself, and any file may carry a "preload" blob inside the tree.
 
-use std::collections::{BTreeMap, HashMap};
-use std::fmt;
-use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
-use std::path::{Component, Path, PathBuf};
-
+mod archive;
+mod dirs;
+mod entry;
+mod error;
 mod layers;
+mod tree;
 mod writer;
+
+#[cfg(test)]
+mod testutil;
+
+pub use archive::VpkArchive;
+pub use dirs::{DirListing, FolderInfo};
+pub use entry::VpkEntry;
+pub use error::{Result, VpkError};
 pub use layers::{LayeredListing, Layers, Origin};
 pub use writer::write_vpk;
 
 pub const VPK_SIGNATURE: u32 = 0x55AA_1234;
 /// `archive_index` value meaning "data lives in the dir file after the tree".
 pub const EMBEDDED_ARCHIVE: u16 = 0x7FFF;
-const ENTRY_TERMINATOR: u16 = 0xFFFF;
-
-#[derive(Debug)]
-pub enum VpkError {
-    Io(io::Error),
-    BadSignature(u32),
-    UnsupportedVersion(u32),
-    Truncated,
-    BadTree(&'static str),
-    BadDirName(PathBuf),
-    MissingArchive(PathBuf),
-    CrcMismatch { path: String, expected: u32, actual: u32 },
-}
-
-impl fmt::Display for VpkError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            VpkError::Io(e) => write!(f, "io error: {e}"),
-            VpkError::BadSignature(s) => write!(f, "not a VPK file (signature {s:#010x})"),
-            VpkError::UnsupportedVersion(v) => write!(f, "unsupported VPK version {v}"),
-            VpkError::Truncated => write!(f, "VPK file is truncated"),
-            VpkError::BadTree(why) => write!(f, "corrupt VPK tree: {why}"),
-            VpkError::BadDirName(p) => {
-                write!(f, "dir file must be named *_dir.vpk: {}", p.display())
-            }
-            VpkError::MissingArchive(p) => write!(f, "data archive not found: {}", p.display()),
-            VpkError::CrcMismatch { path, expected, actual } => write!(f, "crc mismatch for {path}: expected {expected:#010x}, got {actual:#010x}"),
-        }
-    }
-}
-
-impl std::error::Error for VpkError {}
-
-impl From<io::Error> for VpkError {
-    fn from(e: io::Error) -> Self {
-        VpkError::Io(e)
-    }
-}
-
-pub type Result<T> = std::result::Result<T, VpkError>;
-
-#[derive(Debug, Clone)]
-pub struct VpkEntry {
-    /// Full path inside the archive, `/`-separated, e.g. `sounds/vo/abrams/hello.vsnd_c`.
-    pub path: String,
-    pub crc: u32,
-    pub archive_index: u16,
-    /// Offset inside the data archive (or embedded data block).
-    pub offset: u32,
-    /// Bytes stored in the data archive (excludes preload).
-    pub length: u32,
-    /// Bytes stored directly in the tree.
-    pub preload: Vec<u8>,
-}
-
-impl VpkEntry {
-    /// Total file size in bytes.
-    pub fn size(&self) -> u64 {
-        self.preload.len() as u64 + self.length as u64
-    }
-
-    pub fn extension(&self) -> &str {
-        self.path.rsplit_once('.').map(|(_, e)| e).unwrap_or("")
-    }
-
-    /// Relative path that is safe to join onto an output directory.
-    /// Returns `None` if the entry path would escape it (`..`, absolute, drive prefix).
-    pub fn safe_relative_path(&self) -> Option<PathBuf> {
-        let mut out = PathBuf::new();
-        for comp in Path::new(&self.path).components() {
-            match comp {
-                Component::Normal(c) => out.push(c),
-                _ => return None,
-            }
-        }
-        if out.as_os_str().is_empty() {
-            None
-        } else {
-            Some(out)
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FolderInfo {
-    pub name: String,
-    /// Number of files below this folder, counting subfolders.
-    pub file_count: usize,
-}
-
-/// One level of the archive's folder tree.
-#[derive(Debug)]
-pub struct DirListing<'a> {
-    pub folders: Vec<FolderInfo>,
-    pub files: Vec<&'a VpkEntry>,
-}
-
-#[derive(Debug)]
-pub struct VpkArchive {
-    dir_path: PathBuf,
-    /// The dir file, kept open: it can be renamed or moved (a mod turned off) and still be read.
-    file: std::sync::Mutex<File>,
-    version: u32,
-    /// Where embedded data starts inside the dir file (header + tree).
-    data_offset: u64,
-    entries: Vec<VpkEntry>,
-    /// path -> index into `entries`, so `get` is O(1) on archives with 100k+ files.
-    index: HashMap<String, usize>,
-}
-
-impl VpkArchive {
-    /// Open a `*_dir.vpk` file and parse its tree. File data is read lazily.
-    pub fn open(dir_path: impl AsRef<Path>) -> Result<Self> {
-        let dir_path = dir_path.as_ref().to_path_buf();
-        let mut f = File::open(&dir_path)?;
-
-        let mut head = [0u8; 12];
-        read_exact_or_truncated(&mut f, &mut head)?;
-        let sig = u32::from_le_bytes(head[0..4].try_into().unwrap());
-        if sig != VPK_SIGNATURE {
-            return Err(VpkError::BadSignature(sig));
-        }
-        let version = u32::from_le_bytes(head[4..8].try_into().unwrap());
-        let tree_size = u32::from_le_bytes(head[8..12].try_into().unwrap()) as u64;
-
-        let header_size: u64 = match version {
-            1 => 12,
-            2 => {
-                // 4 extra u32 fields we do not need, but must skip.
-                let mut extra = [0u8; 16];
-                read_exact_or_truncated(&mut f, &mut extra)?;
-                28
-            }
-            v => return Err(VpkError::UnsupportedVersion(v)),
-        };
-
-        let mut tree = vec![0u8; tree_size as usize];
-        read_exact_or_truncated(&mut f, &mut tree)?;
-        let entries = parse_tree(&tree)?;
-
-        let mut index = HashMap::with_capacity(entries.len());
-        for (i, e) in entries.iter().enumerate() {
-            index.entry(e.path.clone()).or_insert(i);
-        }
-
-        Ok(Self { dir_path, file: std::sync::Mutex::new(f), version, data_offset: header_size + tree_size, entries, index })
-    }
-
-    pub fn version(&self) -> u32 {
-        self.version
-    }
-
-    pub fn dir_path(&self) -> &Path {
-        &self.dir_path
-    }
-
-    pub fn entries(&self) -> &[VpkEntry] {
-        &self.entries
-    }
-
-    pub fn get(&self, path: &str) -> Option<&VpkEntry> {
-        self.index.get(path).map(|&i| &self.entries[i])
-    }
-
-    /// Case-insensitive substring search over entry paths.
-    pub fn search<'a>(&'a self, query: &str) -> impl Iterator<Item = &'a VpkEntry> + 'a {
-        let q = query.to_lowercase();
-        self.entries.iter().filter(move |e| q.is_empty() || e.path.to_lowercase().contains(&q))
-    }
-
-    /// List one folder level. `dir` is `""` for the root, else e.g. `"sounds/vo"`
-    /// (leading/trailing `/` tolerated). Folders carry a recursive file count.
-    pub fn read_dir(&self, dir: &str) -> DirListing<'_> {
-        let dir = dir.trim_matches('/');
-        let prefix = if dir.is_empty() { String::new() } else { format!("{dir}/") };
-        let mut folders: BTreeMap<&str, usize> = BTreeMap::new();
-        let mut files: Vec<&VpkEntry> = Vec::new();
-        for e in &self.entries {
-            let Some(rest) = e.path.strip_prefix(prefix.as_str()) else { continue };
-            match rest.split_once('/') {
-                Some((name, _)) => *folders.entry(name).or_insert(0) += 1,
-                None => files.push(e),
-            }
-        }
-        files.sort_by(|a, b| a.path.cmp(&b.path));
-        DirListing { folders: folders.into_iter().map(|(name, file_count)| FolderInfo { name: name.to_string(), file_count }).collect(), files }
-    }
-
-    /// Path of numbered data archive `index`, derived from the dir file name.
-    pub fn archive_path(&self, index: u16) -> Result<PathBuf> {
-        let name = self.dir_path.file_name().and_then(|n| n.to_str()).ok_or_else(|| VpkError::BadDirName(self.dir_path.clone()))?;
-        let stem = name.strip_suffix("_dir.vpk").ok_or_else(|| VpkError::BadDirName(self.dir_path.clone()))?;
-        Ok(self.dir_path.with_file_name(format!("{stem}_{index:03}.vpk")))
-    }
-
-    /// Read a whole file (preload + archive data) into memory.
-    pub fn read(&self, entry: &VpkEntry) -> Result<Vec<u8>> {
-        let mut out = Vec::with_capacity(entry.size() as usize);
-        out.extend_from_slice(&entry.preload);
-        if entry.length > 0 {
-            if entry.archive_index == EMBEDDED_ARCHIVE {
-                let mut f = self.file.lock().unwrap_or_else(|e| e.into_inner());
-                f.seek(SeekFrom::Start(self.data_offset + entry.offset as u64))?;
-                let start = out.len();
-                out.resize(start + entry.length as usize, 0);
-                read_exact_or_truncated(&mut *f, &mut out[start..])?;
-                return Ok(out);
-            }
-            let path = self.archive_path(entry.archive_index)?;
-            let mut f =
-                File::open(&path).map_err(|e| if e.kind() == io::ErrorKind::NotFound { VpkError::MissingArchive(path.clone()) } else { VpkError::Io(e) })?;
-            f.seek(SeekFrom::Start(entry.offset as u64))?;
-            let start = out.len();
-            out.resize(start + entry.length as usize, 0);
-            read_exact_or_truncated(&mut f, &mut out[start..])?;
-        }
-        Ok(out)
-    }
-
-    /// Like [`read`](Self::read) but also checks the stored CRC32.
-    pub fn read_verified(&self, entry: &VpkEntry) -> Result<Vec<u8>> {
-        let data = self.read(entry)?;
-        let actual = crc32(&data);
-        if actual != entry.crc {
-            return Err(VpkError::CrcMismatch { path: entry.path.clone(), expected: entry.crc, actual });
-        }
-        Ok(data)
-    }
-
-    /// Extract one entry under `out_dir`, keeping its folder structure.
-    /// Returns the written path. Refuses paths that would escape `out_dir`.
-    pub fn extract(&self, entry: &VpkEntry, out_dir: impl AsRef<Path>) -> Result<PathBuf> {
-        let rel = entry.safe_relative_path().ok_or(VpkError::BadTree("entry path escapes output directory"))?;
-        let dest = out_dir.as_ref().join(rel);
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
-        std::fs::write(&dest, self.read(entry)?)?;
-        Ok(dest)
-    }
-}
-
-fn read_exact_or_truncated(r: &mut impl Read, buf: &mut [u8]) -> Result<()> {
-    r.read_exact(buf).map_err(|e| if e.kind() == io::ErrorKind::UnexpectedEof { VpkError::Truncated } else { VpkError::Io(e) })
-}
-
-struct Cursor<'a> {
-    buf: &'a [u8],
-    pos: usize,
-}
-
-impl<'a> Cursor<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8]> {
-        let end = self.pos.checked_add(n).ok_or(VpkError::Truncated)?;
-        let s = self.buf.get(self.pos..end).ok_or(VpkError::Truncated)?;
-        self.pos = end;
-        Ok(s)
-    }
-    fn u16(&mut self) -> Result<u16> {
-        Ok(u16::from_le_bytes(self.take(2)?.try_into().unwrap()))
-    }
-    fn u32(&mut self) -> Result<u32> {
-        Ok(u32::from_le_bytes(self.take(4)?.try_into().unwrap()))
-    }
-    fn cstr(&mut self) -> Result<&'a str> {
-        let rest = &self.buf[self.pos.min(self.buf.len())..];
-        let len = rest.iter().position(|&b| b == 0).ok_or(VpkError::BadTree("unterminated string"))?;
-        let s = std::str::from_utf8(&rest[..len]).map_err(|_| VpkError::BadTree("non-utf8 string"))?;
-        self.pos += len + 1;
-        Ok(s)
-    }
-}
-
-fn parse_tree(tree: &[u8]) -> Result<Vec<VpkEntry>> {
-    let mut c = Cursor { buf: tree, pos: 0 };
-    let mut entries = Vec::new();
-
-    loop {
-        let ext = c.cstr()?;
-        if ext.is_empty() {
-            break;
-        }
-        loop {
-            let dir = c.cstr()?;
-            if dir.is_empty() {
-                break;
-            }
-            loop {
-                let name = c.cstr()?;
-                if name.is_empty() {
-                    break;
-                }
-                let crc = c.u32()?;
-                let preload_len = c.u16()? as usize;
-                let archive_index = c.u16()?;
-                let offset = c.u32()?;
-                let length = c.u32()?;
-                if c.u16()? != ENTRY_TERMINATOR {
-                    return Err(VpkError::BadTree("bad entry terminator"));
-                }
-                let preload = c.take(preload_len)?.to_vec();
-
-                let ext = if ext == " " { "" } else { ext };
-                let dir = if dir == " " { "" } else { dir };
-                let mut path = String::new();
-                if !dir.is_empty() {
-                    path.push_str(dir);
-                    path.push('/');
-                }
-                path.push_str(name);
-                if !ext.is_empty() {
-                    path.push('.');
-                    path.push_str(ext);
-                }
-                entries.push(VpkEntry { path, crc, archive_index, offset, length, preload });
-            }
-        }
-    }
-    Ok(entries)
-}
 
 /// CRC-32 (IEEE), the checksum VPK stores per file.
 pub fn crc32(data: &[u8]) -> u32 {
     let mut crc = !0u32;
     for &b in data {
-        crc ^= b as u32;
+        crc ^= u32::from(b);
         for _ in 0..8 {
             crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
         }
@@ -354,111 +41,8 @@ pub fn crc32(data: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeMap;
-
-    enum Loc {
-        Embedded,
-        Archive(u16),
-    }
-
-    struct TestFile {
-        path: &'static str,
-        data: Vec<u8>,
-        loc: Loc,
-        preload: usize,
-    }
-
-    fn tmp_dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("s2-vpk-test-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
-
-    /// Build a v2 VPK set named `pak01_dir.vpk` (+ `pak01_000.vpk`) inside `dir`.
-    fn build(dir: &Path, files: &[TestFile], version: u32) -> PathBuf {
-        let mut embedded = Vec::new();
-        let mut archive0 = Vec::new();
-        // ext -> dir -> [(name, entry bytes, preload)]
-        let mut groups: BTreeMap<String, BTreeMap<String, Vec<(String, Vec<u8>)>>> = BTreeMap::new();
-
-        for f in files {
-            let (stem, ext) = f.path.rsplit_once('.').unwrap_or((f.path, ""));
-            let (d, name) = stem.rsplit_once('/').unwrap_or(("", stem));
-            let ext = if ext.is_empty() { " ".to_string() } else { ext.to_string() };
-            let d = if d.is_empty() { " ".to_string() } else { d.to_string() };
-
-            let preload = &f.data[..f.preload];
-            let rest = &f.data[f.preload..];
-            let (idx, offset) = match f.loc {
-                Loc::Embedded => (EMBEDDED_ARCHIVE, embedded.len()),
-                Loc::Archive(i) => {
-                    assert_eq!(i, 0);
-                    (i, archive0.len())
-                }
-            };
-            match f.loc {
-                Loc::Embedded => embedded.extend_from_slice(rest),
-                Loc::Archive(_) => archive0.extend_from_slice(rest),
-            }
-
-            let mut e = Vec::new();
-            e.extend_from_slice(&crc32(&f.data).to_le_bytes());
-            e.extend_from_slice(&(preload.len() as u16).to_le_bytes());
-            e.extend_from_slice(&idx.to_le_bytes());
-            e.extend_from_slice(&(offset as u32).to_le_bytes());
-            e.extend_from_slice(&(rest.len() as u32).to_le_bytes());
-            e.extend_from_slice(&ENTRY_TERMINATOR.to_le_bytes());
-            e.extend_from_slice(preload);
-            groups.entry(ext).or_default().entry(d).or_default().push((name.to_string(), e));
-        }
-
-        let mut tree = Vec::new();
-        let cs = |t: &mut Vec<u8>, s: &str| {
-            t.extend_from_slice(s.as_bytes());
-            t.push(0);
-        };
-        for (ext, dirs) in &groups {
-            cs(&mut tree, ext);
-            for (d, names) in dirs {
-                cs(&mut tree, d);
-                for (name, e) in names {
-                    cs(&mut tree, name);
-                    tree.extend_from_slice(e);
-                }
-                tree.push(0);
-            }
-            tree.push(0);
-        }
-        tree.push(0);
-
-        let mut out = Vec::new();
-        out.extend_from_slice(&VPK_SIGNATURE.to_le_bytes());
-        out.extend_from_slice(&version.to_le_bytes());
-        out.extend_from_slice(&(tree.len() as u32).to_le_bytes());
-        if version == 2 {
-            out.extend_from_slice(&(embedded.len() as u32).to_le_bytes());
-            out.extend_from_slice(&[0u8; 12]);
-        }
-        out.extend_from_slice(&tree);
-        out.extend_from_slice(&embedded);
-
-        let dir_path = dir.join("pak01_dir.vpk");
-        std::fs::write(&dir_path, out).unwrap();
-        if !archive0.is_empty() {
-            std::fs::write(dir.join("pak01_000.vpk"), archive0).unwrap();
-        }
-        dir_path
-    }
-
-    fn sample() -> Vec<TestFile> {
-        vec![
-            TestFile { path: "sounds/vo/abrams/hello.vsnd_c", data: b"HELLO-AUDIO".to_vec(), loc: Loc::Archive(0), preload: 0 },
-            TestFile { path: "sounds/vo/abrams/bye.vsnd_c", data: b"BYE-AUDIO!!".to_vec(), loc: Loc::Embedded, preload: 0 },
-            TestFile { path: "particles/ult.vpcf_c", data: b"PRELOADbody".to_vec(), loc: Loc::Archive(0), preload: 7 },
-            TestFile { path: "readme", data: b"no extension".to_vec(), loc: Loc::Embedded, preload: 0 },
-        ]
-    }
+    use crate::testutil::{build, sample, tf, tmp_dir};
+    use std::path::PathBuf;
 
     #[test]
     fn crc32_known_value() {
@@ -575,10 +159,6 @@ mod tests {
         std::fs::write(&cut, &full[..40]).unwrap();
         assert!(matches!(VpkArchive::open(&cut), Err(VpkError::Truncated)));
         std::fs::remove_dir_all(dir).ok();
-    }
-
-    fn tf(path: &'static str, data: &[u8]) -> TestFile {
-        TestFile { path, data: data.to_vec(), loc: Loc::Embedded, preload: 0 }
     }
 
     /// game: model + 2 voice files + a particle; mod: swapped model + one edited voice file.
