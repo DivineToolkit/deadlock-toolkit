@@ -96,6 +96,11 @@ fn family(ty: WireType) -> Option<Family> {
     }
 }
 
+/// Whether the type holds numbers.
+pub(crate) fn is_numeric(ty: WireType) -> bool {
+    family(ty).is_some()
+}
+
 /// The number a numeric node holds.
 fn number(ty: WireType, v: &Val) -> Option<Number> {
     use WireType as T;
@@ -180,9 +185,23 @@ fn wider(ty: WireType) -> Option<WireType> {
     })
 }
 
+// An integer must survive the trip into an f32; a double may round.
+fn float_refuses(ty: WireType, n: Number) -> bool {
+    let exact = |i: i128| (i as f32) as i128 == i;
+    ty == WireType::Float
+        && match n {
+            Number::Int(i) => !exact(i.into()),
+            Number::UInt(u) => !exact(u.into()),
+            Number::Double(_) => false,
+        }
+}
+
 /// A lone node: constants change code as the saver would, others keep or widen their width.
-fn scalar(ty: WireType, n: Number, version: Version) -> Option<(WireType, Val)> {
+pub(crate) fn scalar(ty: WireType, n: Number, version: Version) -> Option<(WireType, Val)> {
     let fam = family(ty)?;
+    if float_refuses(ty, n) {
+        return None;
+    }
     if ty.is_constant() {
         let ty = match fam {
             Family::Int => shape::int(as_i64(n)?),
@@ -206,25 +225,39 @@ fn scalar(ty: WireType, n: Number, version: Version) -> Option<(WireType, Val)> 
     }
 }
 
+/// Items stored under `elem`, widened to the saver's element type when one no longer fits.
+pub(crate) fn typed_numbers(elem: WireType, nums: &[Number]) -> Option<(WireType, Vec<Val>)> {
+    let fam = family(elem)?;
+    if nums.iter().any(|&n| float_refuses(elem, n)) {
+        return None;
+    }
+    if let Some(items) = nums.iter().map(|&n| fit(elem, n)).collect::<Option<Vec<_>>>() {
+        return Some((elem, items));
+    }
+    let mut wide = match fam {
+        Family::Int => WireType::Int32,
+        Family::UInt => WireType::UInt32,
+        Family::Real => WireType::Double,
+    };
+    while !nums.iter().all(|&x| fit(wide, x).is_some()) {
+        wide = wider(wide)?;
+    }
+    Some((wide, nums.iter().map(|&x| fit(wide, x)).collect::<Option<_>>()?))
+}
+
 /// Puts `n` at `index` of a typed array; widens every item when one no longer fits.
 fn typed_set(t: &mut Typed, index: usize, n: Number) -> Option<()> {
-    let fam = family(t.elem)?;
+    family(t.elem)?;
+    if float_refuses(t.elem, n) {
+        return None;
+    }
     if let Some(v) = fit(t.elem, n) {
         t.items[index] = v;
         return Some(());
     }
     let mut nums: Vec<Number> = t.items.iter().map(|v| number(t.elem, v)).collect::<Option<_>>()?;
     nums[index] = n;
-    let mut elem = match fam {
-        Family::Int => WireType::Int32,
-        Family::UInt => WireType::UInt32,
-        Family::Real => WireType::Double,
-    };
-    while !nums.iter().all(|&x| fit(elem, x).is_some()) {
-        elem = wider(elem)?;
-    }
-    t.items = nums.into_iter().map(|x| fit(elem, x)).collect::<Option<_>>()?;
-    t.elem = elem;
+    (t.elem, t.items) = typed_numbers(t.elem, &nums)?;
     Some(())
 }
 
@@ -277,6 +310,26 @@ fn get_ref<'a>(ty: WireType, flag: Option<Flag>, v: &'a Val, segs: &[Seg]) -> Op
     }
 }
 
+/// A type in `v` that the version's loader does not know; nesting past `MAX_DEPTH` is left to `encode`.
+fn missing_in_version(ty: WireType, v: &Val, version: Version, depth: usize) -> Option<WireType> {
+    if version == Version::V5 || depth > MAX_DEPTH {
+        return None;
+    }
+    let unknown = |t: WireType| matches!(t, WireType::UInt32Zero | WireType::UInt32One | WireType::ArrayTypedAux);
+    if unknown(ty) {
+        return Some(ty);
+    }
+    match v {
+        Val::Array(a) => a.iter().find_map(|n| missing_in_version(n.ty, &n.value, version, depth + 1)),
+        Val::Object(m) => m.iter().find_map(|(_, n)| missing_in_version(n.ty, &n.value, version, depth + 1)),
+        Val::Typed(t) if unknown(t.elem) => Some(t.elem),
+        Val::Typed(t) if matches!(t.elem, WireType::Object | WireType::Array) || t.elem.is_typed_array() => {
+            t.items.iter().find_map(|i| missing_in_version(t.elem, i, version, depth + 1))
+        }
+        _ => None,
+    }
+}
+
 /// Fits `node` into a typed array's shared element type, widening numbers if needed.
 fn typed_insert(t: &mut Typed, index: usize, node: Node) -> Result<(), WireType> {
     if t.items.is_empty() || (node.ty == t.elem && node.flag == t.flag) {
@@ -307,7 +360,7 @@ impl Document {
         get_ref(self.root.ty, self.root.flag, &self.root.value, path.segs())
     }
 
-    /// Keeps the node's width unless the value does not fit; constants change code.
+    /// Keeps the node's width unless the value does not fit (constants change code); a double into a float node rounds to f32, an integer must be exact.
     pub fn set_number(&mut self, path: &Path, v: Number) -> Result<(), EditError> {
         let version = self.header.version;
         let lossy = |ty| EditError::Lossy { path: path.clone(), value: v, ty };
@@ -343,6 +396,9 @@ impl Document {
 
     /// Inserts into the array at `path`; a typed array over 255 items becomes type 10.
     pub fn insert(&mut self, path: &Path, index: usize, node: Node) -> Result<(), EditError> {
+        if let Some(ty) = missing_in_version(node.ty, &node.value, self.header.version, 0) {
+            return Err(EditError::NotInVersion { path: path.clone(), ty, version: 4 });
+        }
         let (ty, val, can_retype) = match node_target(&mut self.root, path.segs(), path)? {
             Target::Node(n) => (&mut n.ty, &mut n.value, true),
             Target::Item(t, i) => (&mut t.elem, &mut t.items[i], false),

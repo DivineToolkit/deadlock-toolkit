@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use crate::error::Result;
+use crate::edit::{is_numeric, scalar as number_scalar, typed_numbers, Number};
+use crate::error::{EditError, Result};
+use crate::path::{Path, Seg};
 use crate::shape;
 use crate::types::{Document, Flag, Node, Typed, Val, Version, WireType};
 use crate::value::Value;
@@ -13,38 +15,52 @@ type Hint<'a> = (WireType, Option<Flag>, &'a Val);
 impl Document {
     /// `value` with the wire shape of `template` where paths line up: members by name, items by
     /// index (extra items borrow the last item's shape). Anything else gets the saver's layout.
-    /// Fails only when `value` nests deeper than `MAX_DEPTH`.
+    /// A number keeps its template's type family or fails with the lossy edit error; so does nesting past `MAX_DEPTH`.
     pub fn from_value_like(value: &Value, template: &Document) -> Result<Document> {
         shape::check_depth(value, 0)?;
         let version = template.header.version;
         let hint = (template.root.ty, template.root.flag, &template.root.value);
-        let root = node_like(value, Some(hint), version)?;
+        let root = node_like(value, Some(hint), version, &mut Vec::new())?;
         Ok(Document { header: template.header, strings: template.strings.clone(), root })
     }
 }
 
-fn node_like(v: &Value, hint: Option<Hint<'_>>, version: Version) -> Result<Node> {
+fn lossy(at: &[Seg], value: Number, ty: WireType) -> EditError {
+    EditError::Lossy { path: Path(at.to_vec()), value, ty }
+}
+
+fn number_of(v: &Value) -> Option<Number> {
+    match *v {
+        Value::Int(i) => Some(Number::Int(i)),
+        Value::UInt(u) => Some(Number::UInt(u)),
+        Value::Double(d) => Some(Number::Double(d)),
+        _ => None,
+    }
+}
+
+fn node_like(v: &Value, hint: Option<Hint<'_>>, version: Version, at: &mut Vec<Seg>) -> std::result::Result<Node, EditError> {
     if let Some((ty, flag, hval)) = hint {
-        if let Some((ty, value)) = shape_as(v, ty, hval, version)? {
+        if let Some((ty, value)) = shape_as(v, ty, hval, version, at)? {
             // A flag only survives on the type it was found on.
             let flag = flag.filter(|f| f.allowed_on(ty));
             return Ok(Node { ty, flag, value });
         }
     }
-    Node::from_value(v, version)
+    Ok(shape::build(v, version))
 }
 
-fn shape_as(v: &Value, ty: WireType, hval: &Val, version: Version) -> Result<Option<(WireType, Val)>> {
+fn shape_as(v: &Value, ty: WireType, hval: &Val, version: Version, at: &mut Vec<Seg>) -> std::result::Result<Option<(WireType, Val)>, EditError> {
     Ok(match (v, hval) {
         (Value::Array(items), Val::Array(h)) if !h.is_empty() || items.is_empty() => {
-            let nodes = items
-                .iter()
-                .enumerate()
-                .map(|(i, it)| node_like(it, h.get(i).or(h.last()).map(|n| (n.ty, n.flag, &n.value)), version))
-                .collect::<Result<_>>()?;
+            let mut nodes = Vec::with_capacity(items.len());
+            for (i, it) in items.iter().enumerate() {
+                at.push(Seg::Index(i));
+                nodes.push(node_like(it, h.get(i).or(h.last()).map(|n| (n.ty, n.flag, &n.value)), version, at)?);
+                at.pop();
+            }
             Some((WireType::Array, Val::Array(nodes)))
         }
-        (Value::Array(items), Val::Typed(t)) if !items.is_empty() => match typed_items(items, t, version)? {
+        (Value::Array(items), Val::Typed(t)) if !items.is_empty() => match typed_items(items, t, version, at)? {
             Some((elem, items)) => {
                 let ty = if items.len() > 255 { WireType::ArrayTyped } else { ty };
                 Some((ty, Val::Typed(Typed { elem, flag: t.flag, items })))
@@ -63,28 +79,48 @@ fn shape_as(v: &Value, ty: WireType, hval: &Val, version: Version) -> Result<Opt
                 let nth = seen.entry(k).or_default();
                 let hint = by_name.get(k.as_str()).and_then(|list| list.get(*nth)).map(|n| (n.ty, n.flag, &n.value));
                 *nth += 1;
-                nodes.push((k.clone(), node_like(mv, hint, version)?));
+                at.push(Seg::Key(k.clone()));
+                nodes.push((k.clone(), node_like(mv, hint, version, at)?));
+                at.pop();
             }
             Some((WireType::Object, Val::Object(nodes)))
         }
         (Value::Array(_) | Value::Object(_), _) => None,
-        _ => scalar(v, ty, version),
+        _ => scalar(v, ty, version, at)?,
     })
 }
 
 /// Items under the template's shared element type; numbers widen until all fit.
-fn typed_items(items: &[Value], t: &Typed, version: Version) -> Result<Option<(WireType, Vec<Val>)>> {
+fn typed_items(items: &[Value], t: &Typed, version: Version, at: &mut Vec<Seg>) -> std::result::Result<Option<(WireType, Vec<Val>)>, EditError> {
     let container = matches!(t.elem, WireType::Object | WireType::Array) || t.elem.is_typed_array();
     if container {
         let mut out = Vec::with_capacity(items.len());
         for (i, it) in items.iter().enumerate() {
             let Some(h) = t.items.get(i).or(t.items.last()) else { return Ok(None) };
-            match shape_as(it, t.elem, h, version)? {
+            at.push(Seg::Index(i));
+            let shaped = shape_as(it, t.elem, h, version, at)?;
+            at.pop();
+            match shaped {
                 Some((ty, val)) if ty == t.elem => out.push(val),
                 _ => return Ok(None),
             }
         }
         return Ok(Some((t.elem, out)));
+    }
+    if is_numeric(t.elem) {
+        let Some(nums) = items.iter().map(number_of).collect::<Option<Vec<_>>>() else { return Ok(None) };
+        if let Some(shaped) = typed_numbers(t.elem, &nums) {
+            return Ok(Some(shaped));
+        }
+        // The first number no type of the family can hold names the failure.
+        let culprit = nums.iter().position(|&n| typed_numbers(t.elem, &[n]).is_none());
+        return match culprit {
+            Some(i) => {
+                at.push(Seg::Index(i));
+                Err(lossy(at, nums[i], t.elem))
+            }
+            None => Ok(None),
+        };
     }
     let mut elem = t.elem;
     loop {
@@ -97,83 +133,33 @@ fn typed_items(items: &[Value], t: &Typed, version: Version) -> Result<Option<(W
 }
 
 fn widen(ty: WireType) -> Option<WireType> {
-    use WireType as T;
-    Some(match ty {
-        T::Int8 | T::Int16 | T::Int64Zero | T::Int64One => T::Int32,
-        T::Int32 => T::Int64,
-        T::UInt8 | T::UInt16 | T::UInt32Zero | T::UInt32One => T::UInt32,
-        T::UInt32 => T::UInt64,
-        T::Float | T::DoubleZero | T::DoubleOne => T::Double,
-        T::True | T::False => T::Bool,
-        _ => return None,
-    })
+    match ty {
+        WireType::True | WireType::False => Some(WireType::Bool),
+        _ => None,
+    }
 }
 
-/// A lone scalar under the template type: constant codes are re-chosen as the saver would.
-fn scalar(v: &Value, ty: WireType, version: Version) -> Option<(WireType, Val)> {
-    use WireType as T;
+/// A lone scalar under the template type: numbers follow the shared edit rule, constants are re-chosen as the saver would.
+fn scalar(v: &Value, ty: WireType, version: Version, at: &[Seg]) -> std::result::Result<Option<(WireType, Val)>, EditError> {
+    if let Some(n) = number_of(v).filter(|_| is_numeric(ty)) {
+        return number_scalar(ty, n, version).map(Some).ok_or_else(|| lossy(at, n, ty));
+    }
     let chosen = match (v, ty) {
-        (Value::Bool(b), T::True | T::False) => Some(if *b { T::True } else { T::False }),
-        (Value::Int(i), T::Int64Zero | T::Int64One) => Some(shape::int(*i)),
-        (Value::UInt(u), T::Int64Zero | T::Int64One) => i64::try_from(*u).ok().map(shape::int),
-        (Value::UInt(u), T::UInt32Zero | T::UInt32One) => Some(shape::uint(*u, version)),
-        (Value::Int(i), T::UInt32Zero | T::UInt32One) => u64::try_from(*i).ok().map(|u| shape::uint(u, version)),
-        (Value::Double(d), T::DoubleZero | T::DoubleOne) => Some(shape::double(*d)),
+        (Value::Bool(b), WireType::True | WireType::False) => Some(if *b { WireType::True } else { WireType::False }),
         _ => None,
     };
     if let Some(t) = chosen {
-        return Some((t, exact(v, t)?));
+        return Ok(exact(v, t).map(|val| (t, val)));
     }
-    let mut t = ty;
-    loop {
-        if let Some(val) = exact(v, t) {
-            return Some((t, val));
-        }
-        t = widen(t)?;
-    }
+    Ok(exact(v, ty).map(|val| (ty, val)))
 }
 
-/// An integer as a float of the given width, only when the float holds it exactly.
-fn int_as_f64(i: i128) -> Option<f64> {
-    let d = i as f64;
-    (d.abs() < 1.0e30 && d as i128 == i).then_some(d)
-}
-
-fn int_as_f32(i: i128) -> Option<f32> {
-    let d = i as f32;
-    (d.abs() < 1.0e30 && d as i128 == i).then_some(d)
-}
-
-/// `v` stored under exactly `ty`. Integers may land in a float type only exactly; floats never truncate.
+/// `v` stored under exactly `ty`, for the types that are not numbers.
 fn exact(v: &Value, ty: WireType) -> Option<Val> {
     use WireType as T;
-    let int = match v {
-        Value::Int(i) => Some(i128::from(*i)),
-        Value::UInt(u) => Some(i128::from(*u)),
-        _ => None,
-    };
-    let signed = |lo: i64, hi: i64| int.and_then(|i| i64::try_from(i).ok()).filter(|i| (lo..=hi).contains(i)).map(Val::Int);
-    let unsigned = |hi: u64| int.and_then(|i| u64::try_from(i).ok()).filter(|u| *u <= hi).map(Val::UInt);
     match (ty, v) {
         (T::Null, Value::Null) | (T::True, Value::Bool(true)) | (T::False, Value::Bool(false)) => Some(Val::None),
         (T::Bool, Value::Bool(b)) => Some(Val::Bool(u8::from(*b))),
-        (T::Int64Zero | T::UInt32Zero, _) if int == Some(0) => Some(Val::None),
-        (T::Int64One | T::UInt32One, _) if int == Some(1) => Some(Val::None),
-        (T::DoubleZero, Value::Double(d)) if *d == 0.0 => Some(Val::None),
-        (T::DoubleOne, Value::Double(d)) if *d == 1.0 => Some(Val::None),
-        (T::Int8, _) => signed(i8::MIN.into(), i8::MAX.into()),
-        (T::Int16, _) => signed(i16::MIN.into(), i16::MAX.into()),
-        (T::Int32, _) => signed(i32::MIN.into(), i32::MAX.into()),
-        (T::Int64, _) => signed(i64::MIN, i64::MAX),
-        (T::UInt8, _) => unsigned(u8::MAX.into()),
-        (T::UInt16, _) => unsigned(u16::MAX.into()),
-        (T::UInt32, _) => unsigned(u32::MAX.into()),
-        (T::UInt64, _) => unsigned(u64::MAX),
-        // A double that overflows a float stays out; NaN and infinity pass as they are.
-        (T::Float, Value::Double(d)) => Some(*d as f32).filter(|f| f.is_finite() == d.is_finite()).map(Val::Float),
-        (T::Float, _) => int_as_f32(int?).map(Val::Float),
-        (T::Double, Value::Double(d)) => Some(Val::Double(*d)),
-        (T::Double, _) => int_as_f64(int?).map(Val::Double),
         (T::String, Value::String(s)) => Some(Val::String(s.clone())),
         (T::Blob, Value::Blob(b)) => Some(Val::Blob(b.clone())),
         _ => None,
@@ -183,6 +169,7 @@ fn exact(v: &Value, ty: WireType) -> Option<Val> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::EditError;
     use crate::types::{Compression, Guid, Header};
 
     fn template() -> Document {
@@ -273,7 +260,6 @@ mod tests {
         let t = doc(
             obj(vec![
                 ("f", Node::new(WireType::Float, Val::Float(0.5))),
-                ("i", Node::new(WireType::Int32, Val::Int(7))),
                 ("arr", typed(WireType::ArrayTypedAux, WireType::Float, vec![Val::Float(0.5)])),
                 ("ints", typed(WireType::ArrayTypedAux, WireType::Int32, vec![Val::Int(7)])),
             ]),
@@ -281,7 +267,6 @@ mod tests {
         );
         let v = Value::Object(vec![
             ("f".into(), Value::Double(1e300)),
-            ("i".into(), Value::Double(0.5)),
             ("arr".into(), Value::Array(vec![Value::Double(0.25), Value::Double(1e300)])),
             ("ints".into(), Value::Array(vec![Value::Int(1), Value::Int(1 << 40)])),
         ]);
@@ -289,16 +274,9 @@ mod tests {
         assert_eq!(d.to_value(), v);
         let Val::Object(m) = &d.root.value else { panic!() };
         assert_eq!(m[0].1.ty, WireType::Double);
-        assert_eq!(m[1].1.ty, WireType::Double);
-        assert!(matches!(&m[2].1.value, Val::Typed(Typed { elem: WireType::Double, .. })));
-        assert!(matches!(&m[3].1.value, Val::Typed(Typed { elem: WireType::Int64, .. })));
+        assert!(matches!(&m[1].1.value, Val::Typed(Typed { elem: WireType::Double, .. })));
+        assert!(matches!(&m[2].1.value, Val::Typed(Typed { elem: WireType::Int64, .. })));
         assert_eq!(crate::decode(&d.encode().unwrap()).unwrap().to_value(), v);
-        // An integer a float cannot hold exactly does not round silently.
-        let big = Value::Object(vec![("f".into(), Value::Int((1 << 24) + 1))]);
-        let widened = like(&big, &t);
-        assert_eq!(widened.to_value(), Value::Object(vec![("f".into(), Value::Double(16_777_217.0))]));
-        let Val::Object(m) = &widened.root.value else { panic!() };
-        assert_eq!(m[0].1.ty, WireType::Double);
     }
 
     #[test]
@@ -333,5 +311,85 @@ mod tests {
         let v = Value::Object(vec![("m".into(), Value::Int(3))]);
         let Val::Object(m) = like(&v, &t).root.value else { panic!() };
         assert_eq!((m[0].1.ty, m[0].1.flag), (WireType::Int32, None));
+    }
+
+    fn lossy_path(r: Result<Document>) -> String {
+        match r {
+            Err(crate::Error::Edit(EditError::Lossy { path, .. })) => path.to_string(),
+            other => panic!("expected a lossy edit error, got {other:?}"),
+        }
+    }
+
+    fn one(name: &str, ty: WireType, val: Val, version: Version) -> Document {
+        doc(obj(vec![(name, Node::new(ty, val))]), version)
+    }
+
+    fn member_of(d: &Document) -> (WireType, Val) {
+        let Val::Object(m) = &d.root.value else { panic!() };
+        (m[0].1.ty, m[0].1.value.clone())
+    }
+
+    fn with(v: Value) -> Value {
+        Value::Object(vec![("m_nCount".into(), v)])
+    }
+
+    #[test]
+    fn an_integral_double_stays_in_its_integer_field() {
+        let t = one("m_nCount", WireType::Int32, Val::Int(1), Version::V5);
+        assert_eq!(member_of(&like(&with(Value::Double(3.0)), &t)), (WireType::Int32, Val::Int(3)));
+        assert_eq!(member_of(&like(&with(Value::Double(-0.0)), &t)), (WireType::Int32, Val::Int(0)));
+        assert_eq!(member_of(&like(&with(Value::Double(4e9)), &t)), (WireType::Int64, Val::Int(4_000_000_000)));
+        let u = one("m_nCount", WireType::UInt16, Val::UInt(1), Version::V5);
+        assert_eq!(member_of(&like(&with(Value::Double(9.0)), &u)), (WireType::UInt16, Val::UInt(9)));
+    }
+
+    #[test]
+    fn a_lossy_number_is_an_error_with_its_path() {
+        let t = one("m_nCount", WireType::Int32, Val::Int(1), Version::V5);
+        for bad in [Value::Double(2.5), Value::Double(f64::NAN), Value::Double(f64::INFINITY), Value::Double(1e300), Value::UInt(u64::MAX)] {
+            assert_eq!(lossy_path(Document::from_value_like(&with(bad), &t)), "m_nCount");
+        }
+        let u = one("m_nCount", WireType::UInt32, Val::UInt(1), Version::V5);
+        assert_eq!(lossy_path(Document::from_value_like(&with(Value::Int(-1)), &u)), "m_nCount");
+        assert_eq!(lossy_path(Document::from_value_like(&with(Value::Double(-1.0)), &u)), "m_nCount");
+        // Nested: the path names the member inside an array item.
+        let item = |n: Node| Node::new(WireType::Object, Val::Object(vec![("m_nCount".into(), n)]));
+        let nested = doc(obj(vec![("m_Ops", Node::new(WireType::Array, Val::Array(vec![item(Node::new(WireType::Int16, Val::Int(1)))])))]), Version::V5);
+        let ops = |c: f64| Value::Object(vec![("m_Ops".into(), Value::Array(vec![Value::Object(vec![("m_nCount".into(), Value::Double(c))]); 2]))]);
+        assert!(Document::from_value_like(&ops(1.0), &nested).is_ok());
+        assert_eq!(lossy_path(Document::from_value_like(&ops(0.5), &nested)), "m_Ops[0].m_nCount");
+        // A non-number still takes the saver's layout instead of failing.
+        assert_eq!(member_of(&like(&with(Value::String("x".into())), &t)).0, WireType::String);
+    }
+
+    #[test]
+    fn an_integer_in_a_float_field_keeps_the_float_type() {
+        let one_d = one("m_nCount", WireType::DoubleOne, Val::None, Version::V5);
+        assert_eq!(member_of(&like(&with(Value::Int(1)), &one_d)).0, WireType::DoubleOne);
+        assert_eq!(member_of(&like(&with(Value::UInt(1)), &one_d)).0, WireType::DoubleOne);
+        assert_eq!(member_of(&like(&with(Value::Int(0)), &one_d)).0, WireType::DoubleZero);
+        assert_eq!(member_of(&like(&with(Value::UInt(7)), &one_d)), (WireType::Double, Val::Double(7.0)));
+        let d = one("m_nCount", WireType::Double, Val::Double(0.5), Version::V5);
+        assert_eq!(member_of(&like(&with(Value::UInt(7)), &d)), (WireType::Double, Val::Double(7.0)));
+        assert_eq!(lossy_path(Document::from_value_like(&with(Value::Int((1 << 53) + 1)), &d)), "m_nCount");
+        let f = one("m_nCount", WireType::Float, Val::Float(0.5), Version::V5);
+        assert_eq!(member_of(&like(&with(Value::Int(1 << 24)), &f)), (WireType::Float, Val::Float(16_777_216.0)));
+        assert_eq!(lossy_path(Document::from_value_like(&with(Value::Int((1 << 24) + 1)), &f)), "m_nCount");
+    }
+
+    #[test]
+    fn typed_numeric_arrays_keep_their_family() {
+        let d = typed(WireType::ArrayTypedAux, WireType::Double, vec![Val::Double(0.5)]);
+        let t = doc(obj(vec![("a", d)]), Version::V5);
+        let v = Value::Object(vec![("a".into(), Value::Array(vec![Value::Int(1), Value::Int(2), Value::UInt(3)]))]);
+        let Val::Object(m) = like(&v, &t).root.value else { panic!() };
+        assert_eq!(m[0].1.ty, WireType::ArrayTypedAux);
+        assert_eq!(m[0].1.value, Val::Typed(Typed { elem: WireType::Double, flag: None, items: vec![Val::Double(1.0), Val::Double(2.0), Val::Double(3.0)] }));
+        let ints = doc(obj(vec![("a", typed(WireType::ArrayTypedAux, WireType::Int32, vec![Val::Int(1)]))]), Version::V5);
+        let whole = Value::Object(vec![("a".into(), Value::Array(vec![Value::Double(1.0), Value::Double(2.0)]))]);
+        let Val::Object(m) = like(&whole, &ints).root.value else { panic!() };
+        assert_eq!(m[0].1.value, Val::Typed(Typed { elem: WireType::Int32, flag: None, items: vec![Val::Int(1), Val::Int(2)] }));
+        let frac = Value::Object(vec![("a".into(), Value::Array(vec![Value::Double(1.0), Value::Double(2.5)]))]);
+        assert_eq!(lossy_path(Document::from_value_like(&frac, &ints)), "a[1]");
     }
 }

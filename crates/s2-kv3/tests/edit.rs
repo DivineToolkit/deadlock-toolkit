@@ -381,3 +381,76 @@ fn a_block_that_does_not_decode_is_a_decode_error() {
     assert!(set_numbers(b"nonsense", &[]).is_err());
     assert!(set_numbers(&[], &[]).is_err());
 }
+
+#[test]
+fn an_integer_a_float_cannot_hold_is_lossy_not_rounded() {
+    let mut d = particle(Version::V5);
+    let radius = p("m_Operators[0].m_flRadius");
+    d.set_number(&radius, (1i64 << 24).into()).unwrap();
+    assert_eq!(d.get(&radius).unwrap().value, &Val::Float(16_777_216.0));
+    let before = d.clone();
+    for bad in [Number::from((1i64 << 24) + 1), Number::from(u64::MAX), Number::UInt((1 << 24) + 1)] {
+        assert!(matches!(d.set_number(&radius, bad), Err(EditError::Lossy { .. })), "{bad:?}");
+    }
+    assert_eq!(d, before);
+    // A double keeps today's rule: rounded to f32, widened only past f32 range.
+    d.set_number(&radius, 16_777_217.0f64.into()).unwrap();
+    assert_eq!(d.get(&radius).unwrap().value, &Val::Float(16_777_216.0));
+    d.set_number(&radius, 1e300.into()).unwrap();
+    assert_eq!(d.get(&radius).unwrap().ty, WireType::Double);
+}
+
+#[test]
+fn a_typed_float_item_refuses_an_inexact_integer_too() {
+    let root = n(WireType::Object, Val::Object(vec![("f".into(), typed(WireType::ArrayTypedAux, WireType::Float, vec![Val::Float(0.5), Val::Float(1.5)]))]));
+    let mut d = Document::new(Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::None, dict_id: 0 }, root);
+    let before = d.clone();
+    assert!(matches!(d.set_number(&p("f[1]"), ((1i64 << 24) + 1).into()), Err(EditError::Lossy { .. })));
+    assert_eq!(d, before);
+    d.set_number(&p("f[1]"), 7.into()).unwrap();
+    assert_eq!(d.get(&p("f[1]")).unwrap().value, &Val::Float(7.0));
+}
+
+#[test]
+fn a_node_that_does_not_exist_in_the_version_is_refused_at_insert() {
+    let mut d = particle(Version::V4);
+    let before = d.clone();
+    let bad = [
+        n(WireType::UInt32One, Val::None),
+        n(WireType::Array, Val::Array(vec![n(WireType::UInt32Zero, Val::None)])),
+        typed(WireType::ArrayTypedAux, WireType::Int32, vec![Val::Int(1)]),
+        n(WireType::Object, Val::Object(vec![("k".into(), typed(WireType::ArrayTypedAux, WireType::Int32, vec![Val::Int(1)]))])),
+        typed(WireType::ArrayTypedByteLength, WireType::UInt32One, vec![Val::None]),
+    ];
+    for node in bad {
+        let r = d.insert(&p("m_Children"), 0, node);
+        assert!(matches!(r, Err(EditError::NotInVersion { version: 4, .. })), "{r:?}");
+        assert_eq!(d, before);
+    }
+    // The same nodes are fine in v5, and v4 takes what it has.
+    let mut v5 = particle(Version::V5);
+    v5.insert(&p("m_Children"), 0, n(WireType::UInt32One, Val::None)).unwrap();
+    assert!(v5.encode().is_ok());
+    d.insert(&p("m_Children"), 0, n(WireType::UInt32, Val::UInt(1))).unwrap();
+    assert!(d.encode().is_ok());
+}
+
+#[test]
+fn the_same_path_twice_applies_only_the_last_edit() {
+    for compression in [Compression::None, Compression::Lz4 { frame_size: 16384 }] {
+        let mut d = particle(Version::V5);
+        d.header.compression = compression;
+        let block = d.encode().unwrap();
+        let count = p("m_Operators[0].m_nCount");
+        let twice = set_numbers(&block, &[(count.clone(), Number::from(70000)), (count.clone(), Number::from(5))]).unwrap();
+        let last = set_numbers(&block, &[(count.clone(), Number::from(5))]).unwrap();
+        assert_eq!(twice, last);
+        assert_eq!(decode(&twice.bytes).unwrap().get(&count).unwrap().ty, WireType::Int16);
+        // A bad first edit is superseded and not reported; a bad last edit is.
+        let mixed = set_numbers(&block, &[(count.clone(), Number::from(0.5f64)), (count.clone(), Number::from(6))]).unwrap();
+        assert!(mixed.skipped.is_empty());
+        let bad_last = set_numbers(&block, &[(count.clone(), Number::from(6)), (count.clone(), Number::from(0.5f64))]).unwrap();
+        assert_eq!(bad_last.skipped, vec![(count.clone(), Skip::Lossy)]);
+        assert_eq!(bad_last.bytes, block);
+    }
+}

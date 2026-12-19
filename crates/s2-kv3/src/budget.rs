@@ -6,8 +6,8 @@ use crate::error::{Error, Result};
 pub(crate) const FLOOR: u64 = 1 << 20;
 // Bytes of decoded heap per input byte; the corpus peaks far lower.
 pub(crate) const PER_INPUT_BYTE: u64 = 4096;
-// No block may use more than this, whatever its length.
-pub(crate) const MAX: u64 = 1 << 30;
+/// The most heap one decode may use by default, whatever the block's length; the largest game block needs 66 MiB.
+pub const MAX: u64 = 256 << 20;
 
 /// Heap charged so far against a fixed limit; charges never exceed the limit.
 #[derive(Debug)]
@@ -19,6 +19,11 @@ pub(crate) struct Budget {
 impl Budget {
     pub(crate) fn for_block(len: usize) -> Self {
         Budget::with_limit((len as u64).saturating_mul(PER_INPUT_BYTE).saturating_add(FLOOR).min(MAX))
+    }
+
+    /// The caller's own limit when given, else the length-derived default.
+    pub(crate) fn for_options(len: usize, max_heap_bytes: Option<u64>) -> Self {
+        max_heap_bytes.map_or_else(|| Budget::for_block(len), Budget::with_limit)
     }
 
     pub(crate) fn with_limit(limit: u64) -> Self {

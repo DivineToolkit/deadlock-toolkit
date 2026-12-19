@@ -56,6 +56,8 @@ pub enum Error {
     Alloc { what: &'static str, bytes: u64 },
     #[error("{what} contains a NUL byte, which the string table cannot store")]
     NulInString { what: &'static str },
+    #[error(transparent)]
+    Edit(#[from] EditError),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -78,4 +80,6 @@ pub enum EditError {
     ElementType { path: Path, elem: WireType, got: WireType },
     #[error("{path}: index {index} is past the {len} items")]
     Index { path: Path, index: usize, len: usize },
+    #[error("{path}: type {ty:?} cannot be written in KV3 version {version}")]
+    NotInVersion { path: Path, ty: WireType, version: u32 },
 }

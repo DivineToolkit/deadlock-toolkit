@@ -135,7 +135,7 @@ impl Node {
     }
 }
 
-fn build(v: &Value, version: Version) -> Node {
+pub(crate) fn build(v: &Value, version: Version) -> Node {
     match v {
         Value::Null => Node::new(WireType::Null, Val::None),
         Value::Bool(b) => Node::new(if *b { WireType::True } else { WireType::False }, Val::None),
@@ -177,7 +177,7 @@ fn item(v: &Value, elem: WireType, version: Version) -> Val {
 mod tests {
     use super::*;
 
-    fn build(v: &Value, version: Version) -> Node {
+    pub(crate) fn build(v: &Value, version: Version) -> Node {
         Node::from_value(v, version).unwrap()
     }
 

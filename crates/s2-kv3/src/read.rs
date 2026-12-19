@@ -441,6 +441,23 @@ pub(crate) fn header_of(raw: &Raw) -> Header {
     Header { version: raw.version, format: raw.format, compression, dict_id: raw.dict() }
 }
 
+/// Limits for one [`decode_with`] or [`payload_with`] call.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DecodeOptions {
+    /// The most heap bytes this call may use; `None` keeps the default of 4096 per input byte plus 1 MiB, at most [`crate::DEFAULT_MAX_HEAP`].
+    pub max_heap_bytes: Option<u64>,
+}
+
+/// [`decode`] with the caller's heap limit; going over it is `Error::TooLarge` carrying that limit.
+pub fn decode_with(block: &[u8], options: DecodeOptions) -> Result<Document> {
+    decode_in(block, &mut Budget::for_options(block.len(), options.max_heap_bytes))
+}
+
+/// [`payload`] with the caller's heap limit.
+pub fn payload_with(block: &[u8], options: DecodeOptions) -> Result<Payload> {
+    payload_in(block, &mut Budget::for_options(block.len(), options.max_heap_bytes))
+}
+
 /// Decodes a binary KV3 block (v4 or v5, any compression) without losing wire detail.
 pub fn decode(block: &[u8]) -> Result<Document> {
     decode_in(block, &mut Budget::for_block(block.len()))
@@ -499,7 +516,11 @@ pub struct Payload {
 
 /// Decompresses a block for comparing two encodings of the same tree.
 pub fn payload(block: &[u8]) -> Result<Payload> {
-    let mut u = unpack(block, &mut Budget::for_block(block.len()))?;
+    payload_in(block, &mut Budget::for_block(block.len()))
+}
+
+fn payload_in(block: &[u8], budget: &mut Budget) -> Result<Payload> {
+    let mut u = unpack(block, budget)?;
     let mut counts = u.raw.h[..Raw::words(u.raw.version)].to_vec();
     for i in [METHOD, DICT_FRAME, UNC_TOTAL, COMP_TOTAL, CHUNK_LIST, UNC2, COMP1, COMP2] {
         if let Some(c) = counts.get_mut(i) {

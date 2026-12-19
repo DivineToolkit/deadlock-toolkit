@@ -17,11 +17,12 @@ mod value;
 mod write;
 mod zstd;
 
+pub use budget::MAX as DEFAULT_MAX_HEAP;
 pub use edit::{NodeRef, Number};
 pub use error::{EditError, Error, Result};
 pub use lz4::liblz4_version;
 pub use path::{Path, PathError, Seg};
-pub use read::{decode, payload, Payload, MAX_DEPTH};
+pub use read::{decode, decode_with, payload, payload_with, DecodeOptions, Payload, MAX_DEPTH};
 pub use types::{Compression, Document, Flag, Guid, Header, Node, Strings, Typed, Val, Version, WireType};
 pub use value::Value;
 pub use write::EncodeOptions;

@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use crate::budget::{Budget, FLOOR, MAX, PER_INPUT_BYTE};
 use crate::error::{Error, Result};
 use crate::header::*;
-use crate::read::decode_in;
+use crate::read::{decode_in, decode_with, payload_with, DecodeOptions};
 use crate::types::{Compression, Document, Guid, Header, Node, Strings, Typed, Val, Version, WireType};
 use crate::{lz4, zstd};
 
@@ -221,4 +221,50 @@ fn the_string_count_is_bounded_by_the_table_bytes() {
     let mut over = b;
     over[72..76].copy_from_slice(&(region + 1).to_le_bytes());
     assert!(matches!(decode_timed(&over).0, Err(Error::TooLarge { what: "string count", .. })));
+}
+
+fn sample(version: Version, compression: Compression) -> Vec<u8> {
+    let blob = Node::new(WireType::Blob, Val::Blob((0..5000u32).map(|i| (i % 251) as u8).collect()));
+    let name = |n: &str| (n.to_owned(), Node::new(WireType::String, Val::String(n.repeat(40))));
+    let root = Node::new(WireType::Object, Val::Object(vec![name("alpha"), name("beta"), ("data".into(), blob)]));
+    Document::new(header(version, compression), root).encode().unwrap()
+}
+
+#[test]
+fn the_default_cap_is_256_mib() {
+    assert_eq!(MAX, 256 << 20);
+    assert_eq!(crate::DEFAULT_MAX_HEAP, 256 << 20);
+    assert_eq!(Budget::for_block(usize::MAX).limit(), 256 << 20);
+    assert_eq!(Budget::for_block(300_000).limit(), 256 << 20);
+}
+
+#[test]
+fn a_decode_fits_the_limit_it_needs_and_not_one_byte_less() {
+    for version in [Version::V4, Version::V5] {
+        for compression in [Compression::None, Compression::Lz4 { frame_size: 16384 }, Compression::Zstd] {
+            let block = sample(version, compression);
+            let mut budget = Budget::for_block(block.len());
+            let doc = decode_in(&block, &mut budget).unwrap();
+            let need = budget.used();
+            let with = |n: u64| decode_with(&block, DecodeOptions { max_heap_bytes: Some(n) });
+            assert_eq!(with(need).unwrap(), doc, "{version:?} {compression:?}");
+            match with(need - 1) {
+                Err(Error::TooLarge { what: "decoded heap bytes", limit, .. }) => assert_eq!(limit, need - 1),
+                other => panic!("expected the heap error, got {:?}", other.map(|_| ())),
+            }
+            assert!(matches!(with(0), Err(Error::TooLarge { limit: 0, .. })));
+            assert_eq!(decode_with(&block, DecodeOptions::default()).unwrap(), doc);
+        }
+    }
+}
+
+#[test]
+fn a_payload_takes_the_same_limit() {
+    let block = sample(Version::V5, Compression::Lz4 { frame_size: 16384 });
+    let mut budget = Budget::for_block(block.len());
+    crate::read::unpack(&block, &mut budget).unwrap();
+    let need = budget.used();
+    let with = |n: u64| payload_with(&block, DecodeOptions { max_heap_bytes: Some(n) });
+    assert_eq!(with(need).unwrap(), crate::payload(&block).unwrap());
+    assert!(matches!(with(need - 1), Err(Error::TooLarge { what: "decoded heap bytes", limit, .. }) if limit == need - 1));
 }
