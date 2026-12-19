@@ -5,6 +5,7 @@ edition.workspace = true
 version.workspace = true
 
 [dependencies]
+crc32fast.workspace = true
 foldhash.workspace = true
 hashbrown.workspace = true
 memchr.workspace = true

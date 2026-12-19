@@ -30,14 +30,7 @@ pub const EMBEDDED_ARCHIVE: u16 = 0x7FFF;
 
 /// CRC-32 (IEEE), the checksum VPK stores per file.
 pub fn crc32(data: &[u8]) -> u32 {
-    let mut crc = !0u32;
-    for &b in data {
-        crc ^= u32::from(b);
-        for _ in 0..8 {
-            crc = if crc & 1 != 0 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
-        }
-    }
-    !crc
+    crc32fast::hash(data)
 }
 
 #[cfg(test)]
@@ -79,6 +72,38 @@ mod tests {
         for e in all {
             assert_eq!(vpk.get(e.path()).map(|x| x.path()), Some(e.path()));
         }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn keeps_reading_the_data_archive_it_opened() {
+        let dir = tmp_dir("kept");
+        let vpk = VpkArchive::open(build(&dir, &sample(), 2)).unwrap();
+        let e = vpk.get("sounds/vo/abrams/hello.vsnd_c").unwrap();
+        assert_eq!(vpk.read(e).unwrap(), b"HELLO-AUDIO");
+        // Steam replaces the archive while it is open.
+        let fresh = dir.join("fresh.vpk");
+        std::fs::write(&fresh, [0u8; 64]).unwrap();
+        std::fs::rename(&fresh, dir.join("pak01_000.vpk")).unwrap();
+        assert_eq!(vpk.read(e).unwrap(), b"HELLO-AUDIO");
+        drop(vpk);
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn reads_from_many_threads() {
+        let dir = tmp_dir("threads");
+        let vpk = VpkArchive::open(build(&dir, &sample(), 2)).unwrap();
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| {
+                    for f in sample() {
+                        assert_eq!(vpk.read_verified(vpk.get(f.path).unwrap()).unwrap(), f.data);
+                    }
+                });
+            }
+        });
+        drop(vpk);
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -160,8 +185,11 @@ mod tests {
         let e = vpk.get("sounds/vo/abrams/hello.vsnd_c").unwrap();
         assert!(matches!(vpk.read_verified(e), Err(VpkError::CrcMismatch { .. })));
 
-        // missing archive
+        // missing archive (an archive read before keeps its data, so open again)
+        drop(vpk);
         std::fs::remove_file(&pak).unwrap();
+        let vpk = VpkArchive::open(&dir_path).unwrap();
+        let e = vpk.get("sounds/vo/abrams/hello.vsnd_c").unwrap();
         assert!(matches!(vpk.read(e), Err(VpkError::MissingArchive(_))));
 
         // not a vpk

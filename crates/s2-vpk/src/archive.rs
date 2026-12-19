@@ -1,7 +1,8 @@
 use std::fmt;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use crate::dirs::{DirListing, DirTree};
 use crate::entry::{Entries, EntryTable, VpkEntry};
@@ -13,8 +14,10 @@ use crate::{crc32, EMBEDDED_ARCHIVE, VPK_SIGNATURE};
 
 pub struct VpkArchive {
     dir_path: PathBuf,
-    /// The dir file, kept open: it can be renamed or moved (a mod turned off) and still be read.
-    file: std::sync::Mutex<File>,
+    /// Kept open: the dir file can be renamed or replaced and still be read.
+    dir_file: File,
+    /// Numbered data archives, opened on first read and then kept.
+    archives: Vec<OnceLock<File>>,
     version: u32,
     /// Where embedded data starts inside the dir file (header + tree).
     data_offset: u64,
@@ -60,10 +63,12 @@ impl VpkArchive {
         let mut tree = vec![0u8; tree_size as usize];
         read_exact_or_truncated(&mut f, &mut tree)?;
         let entries = parse_tree(tree)?;
+        let last = entries.records.iter().map(|r| r.archive).filter(|&a| a != EMBEDDED_ARCHIVE).max();
+        let archives = (0..last.map_or(0, |a| usize::from(a) + 1)).map(|_| OnceLock::new()).collect();
         let index = PathIndex::build(&entries);
         let dirs = DirTree::build(&entries);
         let search = SearchIndex::build(&entries);
-        Ok(Self { dir_path, file: std::sync::Mutex::new(f), version, data_offset: header_size + tree_size, entries, index, dirs, search })
+        Ok(Self { dir_path, dir_file: f, archives, version, data_offset: header_size + tree_size, entries, index, dirs, search })
     }
 
     pub fn version(&self) -> u32 {
@@ -108,24 +113,29 @@ impl VpkArchive {
         Ok(self.dir_path.with_file_name(format!("{stem}_{index:03}.vpk")))
     }
 
+    fn data_file(&self, index: u16) -> Result<&File> {
+        if index == EMBEDDED_ARCHIVE {
+            return Ok(&self.dir_file);
+        }
+        let cell = self.archives.get(usize::from(index)).ok_or(VpkError::BadTree("archive index out of range"))?;
+        if let Some(f) = cell.get() {
+            return Ok(f);
+        }
+        let path = self.archive_path(index)?;
+        let f = File::open(&path).map_err(|e| if e.kind() == io::ErrorKind::NotFound { VpkError::MissingArchive(path) } else { VpkError::Io(e) })?;
+        Ok(cell.get_or_init(|| f))
+    }
+
     /// Read a whole file (preload + archive data) into memory.
     pub fn read(&self, entry: VpkEntry<'_>) -> Result<Vec<u8>> {
         let mut out = Vec::with_capacity(entry.size() as usize);
         out.extend_from_slice(entry.preload());
         if entry.length() > 0 {
+            let base = if entry.archive_index() == EMBEDDED_ARCHIVE { self.data_offset } else { 0 };
+            let file = self.data_file(entry.archive_index())?;
             let start = out.len();
             out.resize(start + entry.length() as usize, 0);
-            if entry.archive_index() == EMBEDDED_ARCHIVE {
-                let mut f = self.file.lock().unwrap_or_else(|e| e.into_inner());
-                f.seek(SeekFrom::Start(self.data_offset + u64::from(entry.offset())))?;
-                read_exact_or_truncated(&mut *f, &mut out[start..])?;
-                return Ok(out);
-            }
-            let path = self.archive_path(entry.archive_index())?;
-            let mut f =
-                File::open(&path).map_err(|e| if e.kind() == io::ErrorKind::NotFound { VpkError::MissingArchive(path.clone()) } else { VpkError::Io(e) })?;
-            f.seek(SeekFrom::Start(u64::from(entry.offset())))?;
-            read_exact_or_truncated(&mut f, &mut out[start..])?;
+            read_at(file, &mut out[start..], base + u64::from(entry.offset()))?;
         }
         Ok(out)
     }
@@ -155,4 +165,30 @@ impl VpkArchive {
 
 fn read_exact_or_truncated(r: &mut impl Read, buf: &mut [u8]) -> Result<()> {
     r.read_exact(buf).map_err(|e| if e.kind() == io::ErrorKind::UnexpectedEof { VpkError::Truncated } else { VpkError::Io(e) })
+}
+
+/// Fill `buf` from `offset` without moving a shared cursor.
+pub(crate) fn read_at(file: &File, mut buf: &mut [u8], mut offset: u64) -> Result<()> {
+    while !buf.is_empty() {
+        match positional_read(file, buf, offset) {
+            Ok(0) => return Err(VpkError::Truncated),
+            Ok(n) => {
+                buf = &mut buf[n..];
+                offset += n as u64;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(VpkError::Io(e)),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn positional_read(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+    std::os::windows::fs::FileExt::seek_read(file, buf, offset)
+}
+
+#[cfg(unix)]
+fn positional_read(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize> {
+    std::os::unix::fs::FileExt::read_at(file, buf, offset)
 }
