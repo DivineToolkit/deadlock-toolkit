@@ -8,6 +8,7 @@ mod header;
 mod hostile_tests;
 mod like;
 mod lz4;
+pub mod patch;
 mod path;
 mod read;
 mod shape;

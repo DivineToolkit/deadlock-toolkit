@@ -2,7 +2,8 @@
 
 #![expect(clippy::unwrap_used, reason = "setup failures should fail the test")]
 
-use s2_kv3::{decode, Compression, Document, EditError, Flag, Guid, Header, Node, Path, Typed, Val, Value, Version, WireType};
+use s2_kv3::patch::{set_numbers, Skip};
+use s2_kv3::{decode, Compression, Document, EditError, Flag, Guid, Header, Node, Number, Path, Typed, Val, Value, Version, WireType};
 
 fn p(s: &str) -> Path {
     s.parse().unwrap()
@@ -307,4 +308,76 @@ fn an_emptied_array_takes_a_new_item_type() {
     }
     d.insert(&p("m_Color"), 0, n(WireType::Float, Val::Float(0.5))).unwrap();
     assert_eq!(decode(&d.encode().unwrap()).unwrap().get(&p("m_Color[0]")).unwrap().as_f64(), Some(0.5));
+}
+
+#[test]
+fn patch_reports_skipped_edits() {
+    let block = particle(Version::V4).encode().unwrap();
+    let edits = vec![
+        (p("m_Operators[0].m_flRadius"), Number::from(3.5f64)),
+        (p("m_flScale"), Number::from(2.0f64)),
+        (p("m_bOn"), Number::from(0)),
+        (p("m_Missing"), Number::from(1)),
+        (p("m_nMask"), Number::from(0.5f64)),
+    ];
+    let out = set_numbers(&block, &edits).unwrap();
+    assert_eq!(out.skipped, vec![(p("m_bOn"), Skip::NotANumber), (p("m_Missing"), Skip::NotFound), (p("m_nMask"), Skip::Lossy)]);
+    let d = decode(&out.bytes).unwrap();
+    assert_eq!(d.header.version, Version::V4);
+    assert_eq!(d.get(&p("m_Operators[0].m_flRadius")).unwrap().as_f64(), Some(3.5));
+    assert_eq!(d.get(&p("m_flScale")).unwrap().ty, WireType::Double);
+    let none = set_numbers(&block, &edits[2..]).unwrap();
+    assert_eq!(none.bytes, block);
+}
+
+#[test]
+fn patch_keeps_version_compression_and_everything_else() {
+    for version in [Version::V4, Version::V5] {
+        for compression in [Compression::None, Compression::Lz4 { frame_size: 16384 }, Compression::Zstd] {
+            let mut original = particle(version);
+            original.header.compression = compression;
+            let block = original.encode().unwrap();
+            let edits = [
+                (p("m_Operators[1].m_flRadius"), Number::from(9.0f64)),
+                (p("m_Color[2]"), Number::from(1i64 << 40)),
+                (p("m_nSeed"), Number::from(5)),
+                (p("m_bOn"), Number::from(1)),
+            ];
+            let out = set_numbers(&block, &edits).unwrap();
+            assert_eq!(out.skipped, vec![(p("m_bOn"), Skip::NotANumber)]);
+            let got = decode(&out.bytes).unwrap();
+            let mut want = decode(&block).unwrap();
+            want.set_number(&edits[0].0, edits[0].1).unwrap();
+            want.set_number(&edits[1].0, edits[1].1).unwrap();
+            want.set_number(&edits[2].0, edits[2].1).unwrap();
+            assert_eq!(got, want, "{version:?} {compression:?}");
+            assert_eq!(got.header, original.header);
+            // The untouched members are identical to the original's.
+            for untouched in ["m_Mat", "m_Tags", "m_Children", "m_nMask", "m_flScale", "m_Operators[0]"] {
+                assert_eq!(got.get(&p(untouched)).unwrap().to_value(), original.get(&p(untouched)).unwrap().to_value(), "{untouched}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_patch_that_changes_nothing_returns_the_block_as_it_was() {
+    for compression in [Compression::None, Compression::Lz4 { frame_size: 16384 }, Compression::Zstd] {
+        let mut d = particle(Version::V5);
+        d.header.compression = compression;
+        let block = d.encode().unwrap();
+        let same = [(p("m_Operators[0].m_flRadius"), Number::from(1.0f64)), (p("m_Color[1]"), Number::from(128)), (p("m_nSeed"), Number::from(0))];
+        let out = set_numbers(&block, &same).unwrap();
+        assert!(out.skipped.is_empty());
+        assert_eq!(out.bytes, block, "{compression:?}");
+        assert_eq!(set_numbers(&block, &[]).unwrap().bytes, block);
+    }
+}
+
+#[test]
+fn a_block_that_does_not_decode_is_a_decode_error() {
+    let block = particle(Version::V5).encode().unwrap();
+    assert!(set_numbers(&block[..block.len() / 2], &[(p("m_nSeed"), 1.into())]).is_err());
+    assert!(set_numbers(b"nonsense", &[]).is_err());
+    assert!(set_numbers(&[], &[]).is_err());
 }

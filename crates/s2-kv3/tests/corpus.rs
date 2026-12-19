@@ -4,7 +4,8 @@
 
 use std::time::Instant;
 
-use s2_kv3::{decode, payload, Compression, Document};
+use s2_kv3::patch::set_numbers;
+use s2_kv3::{decode, payload, Compression, Document, Node, Number, Path, Val, Value};
 use s2_testkit::{Corpus, Filter, Report};
 
 /// Every resource type in the game archives except textures and sounds.
@@ -151,4 +152,85 @@ fn every_kv3_block_round_trips() {
     g.bytes.assert_all_pass();
     // Valve's ZSTD output depends on its build machine and libzstd version; see the vault note.
     g.zstd.assert_rate_at_least("", 0.79);
+}
+
+/// The first numeric member of an object tree, as a path and its current value.
+fn first_number(node: &Node, at: &Path, depth: usize) -> Option<(Path, Number)> {
+    if depth > 8 {
+        return None;
+    }
+    match &node.value {
+        Val::Object(members) => members.iter().find_map(|(k, n)| first_number(n, &at.clone().key(k.as_str()), depth + 1)),
+        Val::Array(items) => items.iter().enumerate().find_map(|(i, n)| first_number(n, &at.clone().index(i), depth + 1)),
+        _ => match node.to_value() {
+            Value::Int(i) => Some((at.clone(), Number::Int(i))),
+            Value::UInt(u) => Some((at.clone(), Number::UInt(u))),
+            Value::Double(d) if d.is_finite() => Some((at.clone(), Number::Double(d))),
+            _ => None,
+        },
+    }
+}
+
+/// Setting a number to itself must hand back the very same block; a real change must decode as asked.
+#[test]
+#[ignore = "reads the installed game"]
+fn patching_a_number_to_itself_keeps_the_block() {
+    let Some(corpus) = Corpus::open() else { return };
+    let (mut same, mut changed, mut none_or_lz4, mut zstd) = (Report::default(), Report::default(), 0, 0);
+    corpus.for_each(&filter(10, Some(300)), |item| {
+        for (kind, block) in kv3_blocks(item.bytes) {
+            let Ok(doc) = decode(block) else { continue };
+            let Some((path, n)) = first_number(&doc.root, &Path::root(), 0) else { continue };
+            let name = group(item.extension, &kind, block, Some(&doc));
+            match set_numbers(block, &[(path.clone(), n)]) {
+                Ok(out) if out.skipped.is_empty() && out.bytes == block => same.pass(&name),
+                Ok(_) => same.fail(&name, item.path, "bytes differ"),
+                Err(e) => same.fail(&name, item.path, &e.to_string()),
+            }
+            if doc.header.compression == Compression::Zstd {
+                zstd += 1;
+            } else {
+                none_or_lz4 += 1;
+            }
+            // A different value: the patched block decodes to the same document with only that number edited.
+            let other = match n {
+                Number::Int(i) => Number::Int(i.saturating_add(3)),
+                Number::UInt(u) => Number::UInt(u.saturating_add(3)),
+                Number::Double(d) => Number::Double(d + 0.5),
+            };
+            let mut want = doc.clone();
+            let applied = want.set_number(&path, other).is_ok();
+            match set_numbers(block, &[(path.clone(), other)]).map(|o| (o.skipped.is_empty(), decode(&o.bytes))) {
+                Ok((true, Ok(got))) if applied && got == want => changed.pass(&name),
+                Ok((false, Ok(got))) if !applied && got == doc => changed.pass(&name),
+                other => changed.fail(&name, item.path, &format!("{:?}", other.map(|(s, d)| (s, d.is_ok())))),
+            }
+        }
+    });
+    println!("self-patch checked {none_or_lz4} uncompressed or LZ4 blocks and {zstd} ZSTD blocks");
+    same.print();
+    changed.print();
+    same.assert_all_pass();
+    changed.assert_all_pass();
+}
+
+/// A document shaped after itself from its plain view comes back equal.
+#[test]
+#[ignore = "reads the installed game"]
+fn the_plain_view_shaped_after_its_document_is_the_document() {
+    let Some(corpus) = Corpus::open() else { return };
+    let mut report = Report::default();
+    corpus.for_each(&filter(10, Some(300)), |item| {
+        for (kind, block) in kv3_blocks(item.bytes) {
+            let Ok(doc) = decode(block) else { continue };
+            let name = group(item.extension, &kind, block, Some(&doc));
+            match Document::from_value_like(&doc.to_value(), &doc) {
+                Ok(back) if back == doc => report.pass(&name),
+                Ok(_) => report.fail(&name, item.path, "documents differ"),
+                Err(e) => report.fail(&name, item.path, &e.to_string()),
+            }
+        }
+    });
+    report.print();
+    report.assert_all_pass();
 }
