@@ -29,6 +29,8 @@ pub enum VpkError {
     NameTooLong { path: String, part: NamePart, len: usize, max: usize },
     #[error("{what} is {size} bytes, the game reads at most {max}")]
     TooLarge { what: String, size: u64, max: u64 },
+    #[error("the writer failed earlier, no archive can be written from it")]
+    WriterFailed,
 }
 
 /// Which tree string broke a length limit.
