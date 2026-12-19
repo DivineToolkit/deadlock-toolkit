@@ -181,6 +181,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "s2-kv3"
+version = "0.1.0"
+dependencies = [
+ "thiserror",
+]
+
+[[package]]
 name = "s2-resource"
 version = "0.1.0"
 dependencies = [

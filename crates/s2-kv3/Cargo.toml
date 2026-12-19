@@ -1,0 +1,11 @@
+[package]
+name = "s2-kv3"
+description = "Reader and writer for Source 2 binary KeyValues3 (versions 4 and 5)"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[lints]
+workspace = true
