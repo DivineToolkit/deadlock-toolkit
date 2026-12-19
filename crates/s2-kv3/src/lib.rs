@@ -14,6 +14,7 @@ mod read;
 mod shape;
 mod types;
 mod value;
+mod walk;
 mod write;
 mod zstd;
 
@@ -25,5 +26,6 @@ pub use path::{Path, PathError, Seg};
 pub use read::{decode, decode_with, payload, payload_with, DecodeOptions, Payload, MAX_DEPTH};
 pub use types::{Compression, Document, Flag, Guid, Header, Node, Strings, Typed, Val, Version, WireType};
 pub use value::Value;
+pub use walk::Leaves;
 pub use write::EncodeOptions;
 pub use zstd::libzstd_version;

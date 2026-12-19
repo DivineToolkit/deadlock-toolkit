@@ -82,4 +82,14 @@ pub enum EditError {
     Index { path: Path, index: usize, len: usize },
     #[error("{path}: type {ty:?} cannot be written in KV3 version {version}")]
     NotInVersion { path: Path, ty: WireType, version: u32 },
+    #[error("{path}: a {ty:?} node is not a bool")]
+    NotABool { path: Path, ty: WireType },
+    #[error("{path}: a {ty:?} node is not a blob")]
+    NotABlob { path: Path, ty: WireType },
+    #[error("{path}: a {ty:?} node is not an object")]
+    NotAnObject { path: Path, ty: WireType },
+    #[error("{path}: the member exists already")]
+    MemberExists { path: Path },
+    #[error("{path}: the value nests deeper than {}", crate::MAX_DEPTH)]
+    TooDeep { path: Path },
 }

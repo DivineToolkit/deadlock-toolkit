@@ -25,11 +25,27 @@ impl Document {
     }
 }
 
+/// `value` shaped after `old`, a node found at `at`; the caller has checked the depth.
+pub(crate) fn node_after(value: &Value, old: &Node, version: Version, mut at: Vec<Seg>) -> std::result::Result<Node, EditError> {
+    node_like(value, Some((old.ty, old.flag, &old.value)), version, &mut at)
+}
+
+/// `value` shaped as one item of a typed array of `elem`; `None` when it does not fit that element type.
+pub(crate) fn item_after(
+    value: &Value,
+    elem: WireType,
+    old: &Val,
+    version: Version,
+    mut at: Vec<Seg>,
+) -> std::result::Result<Option<(WireType, Val)>, EditError> {
+    shape_as(value, elem, old, version, &mut at)
+}
+
 fn lossy(at: &[Seg], value: Number, ty: WireType) -> EditError {
     EditError::Lossy { path: Path(at.to_vec()), value, ty }
 }
 
-fn number_of(v: &Value) -> Option<Number> {
+pub(crate) fn number_of(v: &Value) -> Option<Number> {
     match *v {
         Value::Int(i) => Some(Number::Int(i)),
         Value::UInt(u) => Some(Number::UInt(u)),

@@ -1,6 +1,7 @@
 //! Reads and edits by path, keeping each node's wire shape.
 
 use crate::error::EditError;
+use crate::like;
 use crate::path::{Path, Seg};
 use crate::read::MAX_DEPTH;
 use crate::shape;
@@ -76,6 +77,70 @@ impl NodeRef<'_> {
             Val::String(s) => Some(s),
             _ => None,
         }
+    }
+}
+
+impl<'a> NodeRef<'a> {
+    /// The bool of a true, false or stored bool node.
+    pub fn as_bool(&self) -> Option<bool> {
+        match (self.ty, self.value) {
+            (WireType::True, _) => Some(true),
+            (WireType::False, _) => Some(false),
+            (WireType::Bool, Val::Bool(b)) => Some(*b != 0),
+            _ => None,
+        }
+    }
+
+    /// A whole number that fits `u64`; doubles give `None`.
+    pub fn as_u64(&self) -> Option<u64> {
+        match number(self.ty, self.value)? {
+            Number::UInt(u) => Some(u),
+            Number::Int(i) => u64::try_from(i).ok(),
+            Number::Double(_) => None,
+        }
+    }
+
+    /// The bytes of a blob node.
+    pub fn as_blob(&self) -> Option<&'a [u8]> {
+        match self.value {
+            Val::Blob(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// The members of an object in stored order, with duplicates; empty for any other node.
+    pub fn members(&self) -> impl Iterator<Item = (&'a str, NodeRef<'a>)> + 'a {
+        let members: &'a [(String, Node)] = match self.value {
+            Val::Object(m) => m,
+            _ => &[],
+        };
+        members.iter().map(|(k, n)| (k.as_str(), NodeRef { ty: n.ty, flag: n.flag, value: &n.value }))
+    }
+
+    /// The items of an array, typed or not; empty for any other node.
+    pub fn items(&self) -> impl Iterator<Item = NodeRef<'a>> + 'a {
+        let (nodes, typed): (&'a [Node], Option<&'a Typed>) = match self.value {
+            Val::Array(a) => (a, None),
+            Val::Typed(t) => (&[], Some(t)),
+            _ => (&[], None),
+        };
+        let plain = nodes.iter().map(|n| NodeRef { ty: n.ty, flag: n.flag, value: &n.value });
+        plain.chain(typed.into_iter().flat_map(|t| t.items.iter().map(move |value| NodeRef { ty: t.elem, flag: t.flag, value })))
+    }
+
+    /// How many items an array or members an object has; 0 for any other node.
+    pub fn len(&self) -> usize {
+        match self.value {
+            Val::Array(a) => a.len(),
+            Val::Typed(t) => t.items.len(),
+            Val::Object(m) => m.len(),
+            _ => 0,
+        }
+    }
+
+    /// Whether [`NodeRef::len`] is 0.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
     }
 }
 
@@ -270,6 +335,17 @@ fn not_found(path: &Path) -> EditError {
     EditError::NotFound { path: path.clone() }
 }
 
+fn object_at<'a>(root: &'a mut Node, path: &Path) -> Result<&'a mut Vec<(String, Node)>, EditError> {
+    let (ty, val) = match node_target(root, path.segs(), path)? {
+        Target::Node(n) => (n.ty, &mut n.value),
+        Target::Item(t, i) => (t.elem, &mut t.items[i]),
+    };
+    match val {
+        Val::Object(m) => Ok(m),
+        _ => Err(EditError::NotAnObject { path: path.clone(), ty }),
+    }
+}
+
 fn node_target<'a>(n: &'a mut Node, segs: &[Seg], path: &Path) -> Result<Target<'a>, EditError> {
     if too_long(path) {
         return Err(not_found(path));
@@ -310,23 +386,29 @@ fn get_ref<'a>(ty: WireType, flag: Option<Flag>, v: &'a Val, segs: &[Seg]) -> Op
     }
 }
 
-/// A type in `v` that the version's loader does not know; nesting past `MAX_DEPTH` is left to `encode`.
-fn missing_in_version(ty: WireType, v: &Val, version: Version, depth: usize) -> Option<WireType> {
-    if version == Version::V5 || depth > MAX_DEPTH {
-        return None;
-    }
-    let unknown = |t: WireType| matches!(t, WireType::UInt32Zero | WireType::UInt32One | WireType::ArrayTypedAux);
+/// Why a node cannot be put into a document at some depth.
+enum Unfit {
+    Version(WireType),
+    Deep,
+}
+
+// Mirrors the reader and writer: a container at `MAX_DEPTH` or deeper is refused.
+fn check_new(ty: WireType, v: &Val, version: Version, depth: usize) -> Result<(), Unfit> {
+    let unknown = |t: WireType| version == Version::V4 && matches!(t, WireType::UInt32Zero | WireType::UInt32One | WireType::ArrayTypedAux);
     if unknown(ty) {
-        return Some(ty);
+        return Err(Unfit::Version(ty));
+    }
+    if matches!(v, Val::Array(_) | Val::Object(_) | Val::Typed(_)) && depth >= MAX_DEPTH {
+        return Err(Unfit::Deep);
     }
     match v {
-        Val::Array(a) => a.iter().find_map(|n| missing_in_version(n.ty, &n.value, version, depth + 1)),
-        Val::Object(m) => m.iter().find_map(|(_, n)| missing_in_version(n.ty, &n.value, version, depth + 1)),
-        Val::Typed(t) if unknown(t.elem) => Some(t.elem),
+        Val::Array(a) => a.iter().try_for_each(|n| check_new(n.ty, &n.value, version, depth + 1)),
+        Val::Object(m) => m.iter().try_for_each(|(_, n)| check_new(n.ty, &n.value, version, depth + 1)),
+        Val::Typed(t) if unknown(t.elem) => Err(Unfit::Version(t.elem)),
         Val::Typed(t) if matches!(t.elem, WireType::Object | WireType::Array) || t.elem.is_typed_array() => {
-            t.items.iter().find_map(|i| missing_in_version(t.elem, i, version, depth + 1))
+            t.items.iter().try_for_each(|i| check_new(t.elem, i, version, depth + 1))
         }
-        _ => None,
+        _ => Ok(()),
     }
 }
 
@@ -396,9 +478,7 @@ impl Document {
 
     /// Inserts into the array at `path`; a typed array over 255 items becomes type 10.
     pub fn insert(&mut self, path: &Path, index: usize, node: Node) -> Result<(), EditError> {
-        if let Some(ty) = missing_in_version(node.ty, &node.value, self.header.version, 0) {
-            return Err(EditError::NotInVersion { path: path.clone(), ty, version: 4 });
-        }
+        self.check_node(path, &node)?;
         let (ty, val, can_retype) = match node_target(&mut self.root, path.segs(), path)? {
             Target::Node(n) => (&mut n.ty, &mut n.value, true),
             Target::Item(t, i) => (&mut t.elem, &mut t.items[i], false),
@@ -447,6 +527,109 @@ impl Document {
             Val::Array(a) => a.remove(index),
             _ => return Err(EditError::NotAnArray { path: path.clone(), ty }),
         })
+    }
+
+    // A node going under the container at `path` must exist in this version and stay within the depth limit.
+    fn check_node(&self, path: &Path, node: &Node) -> Result<(), EditError> {
+        check_new(node.ty, &node.value, self.header.version, path.segs().len() + 1).map_err(|e| match e {
+            Unfit::Version(ty) => EditError::NotInVersion { path: path.clone(), ty, version: 4 },
+            Unfit::Deep => EditError::TooDeep { path: path.clone() },
+        })
+    }
+
+    /// Sets a true, false or stored bool node, re-coded as the saver writes it.
+    pub fn set_bool(&mut self, path: &Path, value: bool) -> Result<(), EditError> {
+        let constant = if value { WireType::True } else { WireType::False };
+        match node_target(&mut self.root, path.segs(), path)? {
+            Target::Node(n) if matches!(n.ty, WireType::True | WireType::False | WireType::Bool) => {
+                n.ty = constant;
+                n.value = Val::None;
+            }
+            Target::Item(t, i) if matches!(t.elem, WireType::True | WireType::False | WireType::Bool) => {
+                let elem = t.elem;
+                let mut flags: Vec<bool> = t.items.iter().map(|v| matches!(elem, WireType::True) || matches!(v, Val::Bool(b) if *b != 0)).collect();
+                flags[i] = value;
+                if flags.iter().all(|&b| b == value) {
+                    (t.elem, t.items) = (constant, vec![Val::None; flags.len()]);
+                } else {
+                    (t.elem, t.items) = (WireType::Bool, flags.into_iter().map(|b| Val::Bool(u8::from(b))).collect());
+                }
+            }
+            Target::Node(n) => return Err(EditError::NotABool { path: path.clone(), ty: n.ty }),
+            Target::Item(t, _) => return Err(EditError::NotABool { path: path.clone(), ty: t.elem }),
+        }
+        Ok(())
+    }
+
+    /// Replaces the bytes of a blob node.
+    pub fn set_blob(&mut self, path: &Path, bytes: &[u8]) -> Result<(), EditError> {
+        match node_target(&mut self.root, path.segs(), path)? {
+            Target::Node(n) if n.ty == WireType::Blob => n.value = Val::Blob(bytes.to_vec()),
+            Target::Item(t, i) if t.elem == WireType::Blob => t.items[i] = Val::Blob(bytes.to_vec()),
+            Target::Node(n) => return Err(EditError::NotABlob { path: path.clone(), ty: n.ty }),
+            Target::Item(t, _) => return Err(EditError::NotABlob { path: path.clone(), ty: t.elem }),
+        }
+        Ok(())
+    }
+
+    /// Replaces the subtree at `path`, shaped after the node it replaces as `from_value_like` does; numbers follow the `set_number` rule.
+    pub fn set_value(&mut self, path: &Path, value: &Value) -> Result<(), EditError> {
+        shape::check_depth(value, path.segs().len()).map_err(|_| EditError::TooDeep { path: path.clone() })?;
+        let version = self.header.version;
+        match node_target(&mut self.root, path.segs(), path)? {
+            Target::Node(n) => {
+                let new = like::node_after(value, n, version, path.segs().to_vec())?;
+                *n = new;
+            }
+            Target::Item(t, i) => {
+                let elem = t.elem;
+                match value {
+                    Value::Int(_) | Value::UInt(_) | Value::Double(_) if is_numeric(elem) => {
+                        let n = like::number_of(value).ok_or_else(|| not_found(path))?;
+                        return self.set_number(path, n);
+                    }
+                    Value::Bool(b) if matches!(elem, WireType::True | WireType::False | WireType::Bool) => return self.set_bool(path, *b),
+                    _ => {}
+                }
+                match like::item_after(value, elem, &t.items[i], version, path.segs().to_vec())? {
+                    Some((ty, val)) if ty == elem => t.items[i] = val,
+                    other => {
+                        let got = other.map_or_else(|| shape::build(value, version).ty, |(ty, _)| ty);
+                        return Err(EditError::ElementType { path: path.clone(), elem, got });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds a member at the end of the object at `path`; the key must not exist yet.
+    pub fn insert_member(&mut self, path: &Path, key: &str, node: Node) -> Result<(), EditError> {
+        self.check_node(path, &node)?;
+        let members = object_at(&mut self.root, path)?;
+        if members.iter().any(|(k, _)| k == key) {
+            return Err(EditError::MemberExists { path: path.clone().key(key) });
+        }
+        members.push((key.to_owned(), node));
+        Ok(())
+    }
+
+    /// Removes and returns the first member with that key from the object at `path`.
+    pub fn remove_member(&mut self, path: &Path, key: &str) -> Result<Node, EditError> {
+        let members = object_at(&mut self.root, path)?;
+        let at = members.iter().position(|(k, _)| k == key).ok_or_else(|| not_found(&path.clone().key(key)))?;
+        Ok(members.remove(at).1)
+    }
+
+    /// Adds an item at the end of the array at `path`, as `insert` does.
+    pub fn push(&mut self, path: &Path, node: Node) -> Result<(), EditError> {
+        let target = self.get(path).ok_or_else(|| not_found(path))?;
+        let len = match target.value {
+            Val::Array(a) => a.len(),
+            Val::Typed(t) => t.items.len(),
+            _ => return Err(EditError::NotAnArray { path: path.clone(), ty: target.ty }),
+        };
+        self.insert(path, len, node)
     }
 
     /// The engine's rule a writer must not break: a typed array is never empty.
