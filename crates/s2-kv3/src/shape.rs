@@ -113,7 +113,7 @@ fn kind(items: &[Value], version: Version) -> (WireType, Option<WireType>) {
 }
 
 /// Containers nest at most `MAX_DEPTH` deep, as the reader and writer allow; stops at the limit.
-fn check_depth(v: &Value, depth: usize) -> Result<()> {
+pub(crate) fn check_depth(v: &Value, depth: usize) -> Result<()> {
     if !matches!(v, Value::Array(_) | Value::Object(_)) {
         return Ok(());
     }

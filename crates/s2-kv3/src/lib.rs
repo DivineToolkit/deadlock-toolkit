@@ -6,6 +6,7 @@ mod error;
 mod header;
 #[cfg(test)]
 mod hostile_tests;
+mod like;
 mod lz4;
 mod path;
 mod read;

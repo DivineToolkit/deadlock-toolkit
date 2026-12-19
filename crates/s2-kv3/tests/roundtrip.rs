@@ -295,3 +295,11 @@ fn from_value_accepts_the_deepest_encodable_nesting() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn plain_view_round_trips_through_the_template() {
+    for version in [Version::V4, Version::V5] {
+        let doc = decode(&sample(version, Compression::None).encode().unwrap()).unwrap();
+        assert_eq!(Document::from_value_like(&doc.to_value(), &doc).unwrap(), doc, "{version:?}");
+    }
+}
