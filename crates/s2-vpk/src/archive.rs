@@ -137,27 +137,39 @@ impl VpkArchive {
 
     /// Read a whole file (preload + archive data) into memory.
     pub fn read(&self, entry: VpkEntry<'_>) -> Result<Vec<u8>> {
+        self.read_range(entry, 0, entry.size())
+    }
+
+    /// Up to `len` bytes of a file from `start`; fewer where the file ends.
+    pub fn read_range(&self, entry: VpkEntry<'_>, start: u64, len: u64) -> Result<Vec<u8>> {
         if !std::ptr::eq(entry.table(), &self.entries) {
             return Err(VpkError::ForeignEntry { path: entry.path().to_owned() });
         }
-        // The range is checked against the real file before anything is allocated.
+        // The entry's whole range is checked against the real file before anything is allocated.
         let source = if entry.length() > 0 {
             let base = if entry.archive_index() == EMBEDDED_ARCHIVE { self.data_offset } else { 0 };
             let (file, file_len) = self.data_file(entry.archive_index())?;
-            let start = base + u64::from(entry.offset());
-            if start + u64::from(entry.length()) > file_len {
+            let at = base.checked_add(u64::from(entry.offset())).ok_or(VpkError::Truncated)?;
+            if at.checked_add(u64::from(entry.length())).is_none_or(|end| end > file_len) {
                 return Err(VpkError::Truncated);
             }
-            Some((file, start))
+            Some((file, at))
         } else {
             None
         };
-        let mut out = Vec::with_capacity(entry.size() as usize);
-        out.extend_from_slice(entry.preload());
-        if let Some((file, at)) = source {
-            let start = out.len();
-            out.resize(start + entry.length() as usize, 0);
-            read_at(file, &mut out[start..], at)?;
+        let preload = entry.preload();
+        let split = preload.len() as u64;
+        let start = start.min(entry.size());
+        let end = start.saturating_add(len).min(entry.size());
+        let mut out = Vec::with_capacity((end - start) as usize);
+        if start < split {
+            out.extend_from_slice(&preload[start as usize..end.min(split) as usize]);
+        }
+        if let Some((file, at)) = source.filter(|_| end > split) {
+            let from = start.max(split) - split;
+            let have = out.len();
+            out.resize(have + (end - split - from) as usize, 0);
+            read_at(file, &mut out[have..], at + from)?;
         }
         Ok(out)
     }
@@ -219,6 +231,29 @@ fn positional_read(file: &File, buf: &mut [u8], offset: u64) -> io::Result<usize
 mod tests {
     use crate::testutil::{build, raw_v1, sample, tmp_dir};
     use crate::{VpkArchive, VpkError};
+
+    #[test]
+    fn read_range_returns_part_of_every_storage_kind() {
+        let dir = tmp_dir("read-range");
+        let v = VpkArchive::open(build(&dir, &sample(), 2)).unwrap();
+        for f in sample() {
+            let e = v.get(f.path).unwrap();
+            let n = f.data.len() as u64;
+            for (start, len) in [(0, n), (0, 4), (3, 5), (n - 2, 10), (n, 1), (n + 5, 1), (1, u64::MAX)] {
+                let want = &f.data[start.min(n) as usize..start.saturating_add(len).min(n) as usize];
+                assert_eq!(v.read_range(e, start, len).unwrap(), want, "{} {start} {len}", f.path);
+            }
+        }
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn read_range_checks_the_whole_entry_first() {
+        let dir = tmp_dir("read-range-huge");
+        let v = VpkArchive::open(raw_v1(&dir, &[("a", 0x7FFF, 0, 0xFFFF_FFFF)])).unwrap();
+        assert!(matches!(v.read_range(v.get("a").unwrap(), 0, 16), Err(VpkError::Truncated)));
+        std::fs::remove_dir_all(dir).ok();
+    }
 
     #[test]
     fn huge_declared_length_is_truncated_without_reading() {
