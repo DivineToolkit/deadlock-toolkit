@@ -75,14 +75,67 @@ impl Corpus {
                 }
             }
         }
-        const SHOWN: usize = 10;
-        assert!(
-            failures.is_empty(),
-            "{} entries could not be read (showing up to {SHOWN}):\n{}",
-            failures.len(),
-            failures.iter().take(SHOWN).map(String::as_str).collect::<Vec<_>>().join("\n")
-        );
+        assert_read(&failures);
     }
+
+    /// Like [`Corpus::for_each`] for the files on disk under the install's `game` folder: `archive` is that
+    /// folder and `path` is relative to it, with `/`. Symbolic links are not followed.
+    pub fn for_each_loose(&self, filter: &Filter, mut f: impl FnMut(&Item<'_>)) {
+        let game = self.install.root().join("game");
+        let mut failures: Vec<String> = Vec::new();
+        let mut by_ext: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut dirs = vec![game.clone()];
+        while let Some(dir) = dirs.pop() {
+            let entries = match std::fs::read_dir(&dir) {
+                Ok(e) => e,
+                Err(e) => {
+                    failures.push(format!("{}: {e}", dir.display()));
+                    continue;
+                }
+            };
+            for entry in entries {
+                let (path, kind) = match entry.and_then(|e| Ok((e.path(), e.file_type()?))) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        failures.push(format!("{}: {e}", dir.display()));
+                        continue;
+                    }
+                };
+                if kind.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                let ext = path.extension().and_then(OsStr::to_str).unwrap_or_default();
+                if !kind.is_file() || ext.is_empty() || !filter.wants(ext) {
+                    continue;
+                }
+                if let Ok(rel) = path.strip_prefix(&game) {
+                    by_ext.entry(ext.to_ascii_lowercase()).or_default().push(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+        for (ext, mut paths) in by_ext {
+            paths.sort();
+            for rel in paths.into_iter().step_by(filter.every_nth.max(1)).take(filter.max_per_extension.unwrap_or(usize::MAX)) {
+                match std::fs::read(game.join(&rel)) {
+                    Ok(bytes) => f(&Item { archive: &game, path: &rel, extension: &ext, bytes: &bytes }),
+                    Err(e) => failures.push(format!("{}: {rel}: {e}", game.display())),
+                }
+            }
+        }
+        assert_read(&failures);
+    }
+}
+
+// Panics listing the first few failures, if any.
+fn assert_read(failures: &[String]) {
+    const SHOWN: usize = 10;
+    assert!(
+        failures.is_empty(),
+        "{} entries could not be read (showing up to {SHOWN}):\n{}",
+        failures.len(),
+        failures.iter().take(SHOWN).map(String::as_str).collect::<Vec<_>>().join("\n")
+    );
 }
 
 /// Which entries to visit. Empty `extensions` = all (a leading dot is ignored); `every_nth` 0 or 1 = every entry.

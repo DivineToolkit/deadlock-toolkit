@@ -143,3 +143,26 @@ fn corrupt_entry_data_panics_after_delivering_the_rest() {
     assert!(msg.contains("1 entries could not be read") && msg.contains("particles/b.vpcf_c"), "{msg}");
     std::fs::remove_dir_all(root).ok();
 }
+
+#[test]
+fn walks_loose_files_by_extension_in_path_order() {
+    let (c, root) = corpus("loose");
+    for (p, body) in
+        [("citadel/gameinfo.gi", "g"), ("citadel/resource/b.txt", "b"), ("citadel/resource/a.txt", "a"), ("core/cfg/x.TXT", "x"), ("bin/noext", "n")]
+    {
+        let path = root.join("game").join(p);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+    }
+    let mut seen = Vec::new();
+    c.for_each_loose(&Filter { extensions: vec!["txt".into(), "gi".into()], ..Filter::default() }, |item| {
+        assert_eq!(item.archive, root.join("game"));
+        seen.push(format!("{} {} {}", item.extension, item.path, String::from_utf8_lossy(item.bytes)));
+    });
+    assert_eq!(seen, ["gi citadel/gameinfo.gi g", "txt citadel/resource/a.txt a", "txt citadel/resource/b.txt b", "txt core/cfg/x.TXT x"]);
+    let first = Filter { extensions: vec!["txt".into()], every_nth: 1, max_per_extension: Some(1) };
+    let mut n = 0;
+    c.for_each_loose(&first, |_| n += 1);
+    assert_eq!(n, 1);
+    std::fs::remove_dir_all(root).ok();
+}

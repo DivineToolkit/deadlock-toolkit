@@ -1,6 +1,6 @@
 [package]
 name = "s2-testkit"
-description = "Corpus tests over the installed game: iterate its VPKs and report pass and fail"
+description = "Corpus tests over the installed game: iterate its VPKs and loose files and report pass and fail"
 edition.workspace = true
 version.workspace = true
 publish = false
