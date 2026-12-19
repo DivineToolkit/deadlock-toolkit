@@ -1,6 +1,6 @@
 //! The folder tree and search index against the old full-scan versions.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::PathBuf;
 
 use s2_vpk::{write_vpk, FolderInfo, Layers, Origin, VpkArchive};
@@ -124,13 +124,169 @@ fn layered_read_dir_matches_the_full_scan() {
     std::fs::remove_dir_all(dir_b).ok();
 }
 
-/// Every folder of the archive, depth first.
-fn all_folders(v: &VpkArchive, dir: &str, out: &mut Vec<String>) {
-    for f in v.read_dir(dir).folders {
-        let child = if dir.is_empty() { f.name } else { format!("{dir}/{}", f.name) };
-        out.push(child.clone());
-        all_folders(v, &child, out);
+/// A v1 archive written byte by byte, so paths the writer refuses (backslashes, duplicates) can be tested.
+fn raw_archive(tag: &str, paths: &[&str]) -> (PathBuf, PathBuf) {
+    type Dirs<'a> = Vec<(&'a str, Vec<&'a str>)>;
+    let mut groups: Vec<(&str, Dirs)> = Vec::new();
+    for p in paths {
+        let (folder, file) = p.rsplit_once('/').unwrap_or(("", p));
+        let (name, ext) = file.rsplit_once('.').unwrap_or((file, ""));
+        let (folder, ext) = (if folder.is_empty() { " " } else { folder }, if ext.is_empty() { " " } else { ext });
+        let gi = groups.iter().position(|g| g.0 == ext).unwrap_or_else(|| {
+            groups.push((ext, Vec::new()));
+            groups.len() - 1
+        });
+        let dirs = &mut groups[gi].1;
+        let di = dirs.iter().position(|d| d.0 == folder).unwrap_or_else(|| {
+            dirs.push((folder, Vec::new()));
+            dirs.len() - 1
+        });
+        dirs[di].1.push(name);
     }
+    let mut tree = Vec::new();
+    let cs = |t: &mut Vec<u8>, s: &str| {
+        t.extend_from_slice(s.as_bytes());
+        t.push(0);
+    };
+    for (ext, dirs) in &groups {
+        cs(&mut tree, ext);
+        for (folder, names) in dirs {
+            cs(&mut tree, folder);
+            for name in names {
+                cs(&mut tree, name);
+                tree.extend_from_slice(&[0; 6]);
+                tree.extend_from_slice(&0x7FFFu16.to_le_bytes());
+                tree.extend_from_slice(&[0; 8]);
+                tree.extend_from_slice(&0xFFFFu16.to_le_bytes());
+            }
+            tree.push(0);
+        }
+        tree.push(0);
+    }
+    tree.push(0);
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(&0x55AA1234u32.to_le_bytes());
+    bytes.extend_from_slice(&1u32.to_le_bytes());
+    bytes.extend_from_slice(&(tree.len() as u32).to_le_bytes());
+    bytes.extend_from_slice(&tree);
+    let dir = std::env::temp_dir().join(format!("s2-vpk-oracle-{}-{tag}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let out = dir.join("pak01_dir.vpk");
+    if let Err(e) = std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&out, bytes)) {
+        panic!("{e}");
+    }
+    (dir, out)
+}
+
+const ODD_PATHS: &[&str] = &[
+    "readme",
+    "x/same",
+    "x/same/inner.txt",
+    "x/same/deeper/z.txt",
+    "Sounds/Vo/a.txt",
+    "sounds/vo/b.txt",
+    "sounds/VO/c.txt",
+    "bs\\dir/file.txt",
+    "back\\slash.txt",
+    "dup/one.txt",
+    "dup/one.txt",
+    "dup/two.txt",
+];
+
+const ODD_DIRS: &[&str] = &[
+    "",
+    "readme",
+    "readme/x",
+    "x",
+    "x/same",
+    "x/same/deeper",
+    "x/same/inner.txt",
+    "Sounds",
+    "sounds",
+    "SOUNDS",
+    "sounds/vo",
+    "sounds/VO",
+    "Sounds/Vo",
+    "sounds\\vo",
+    "bs\\dir",
+    "bs",
+    "back\\slash.txt",
+    "dup",
+    "dup/one.txt",
+];
+
+#[test]
+fn odd_paths_match_the_full_scan() {
+    let (dir, out) = raw_archive("odd", ODD_PATHS);
+    let v = VpkArchive::open(&out).unwrap();
+    assert_eq!(v.entries().len(), ODD_PATHS.len());
+    for d in ODD_DIRS {
+        assert_eq!(new_read_dir(&v, d), old_read_dir(&v, d), "{d:?}");
+    }
+    for q in ["", "SAME", "same/", "\\", "one.txt", "vo/"] {
+        let new: Vec<String> = v.search(q).map(|e| e.path().to_owned()).collect();
+        assert_eq!(new, old_search(&v, q), "{q:?}");
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
+fn layered(l: &Layers, dir: &str) -> (Vec<FolderInfo>, Vec<(Origin, String)>) {
+    let got = l.read_dir(dir);
+    (got.folders, got.files.iter().map(|(o, e)| (*o, e.path().to_owned())).collect())
+}
+
+#[test]
+fn layers_with_a_fully_shadowed_folder_match_the_full_scan() {
+    let (dir_a, base) = raw_archive("shadow-base", &["g/only/a.txt", "g/only/b.txt", "g/other/c.txt", "keep/x.txt", "top.txt"]);
+    let (dir_b, top) = raw_archive("shadow-top", &["g/only/a.txt", "g/only/b.txt", "extra/e.txt"]);
+    let l = Layers::new(VpkArchive::open(&top).unwrap(), Some(VpkArchive::open(&base).unwrap()));
+    let (t, b) = (VpkArchive::open(&top).unwrap(), VpkArchive::open(&base).unwrap());
+    for d in ["", "g", "g/only", "g/other", "keep", "extra", "nope"] {
+        assert_eq!(layered(&l, d), old_layers_read_dir(&t, &b, d), "{d:?}");
+    }
+    std::fs::remove_dir_all(dir_a).ok();
+    std::fs::remove_dir_all(dir_b).ok();
+}
+
+#[test]
+fn layers_without_a_base_match_the_full_scan() {
+    let (dir, top) = raw_archive("nobase", PATHS);
+    let l = Layers::new(VpkArchive::open(&top).unwrap(), None);
+    let t = VpkArchive::open(&top).unwrap();
+    for d in DIRS {
+        let (folders, files) = old_read_dir(&t, d);
+        assert_eq!(layered(&l, d), (folders, files.into_iter().map(|p| (Origin::Mod, p)).collect()), "{d:?}");
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn layers_with_odd_paths_match_the_full_scan() {
+    let (dir_a, base) = raw_archive("odd-base", ODD_PATHS);
+    let (dir_b, top) = raw_archive("odd-top", &["x/same", "Sounds/Vo/a.txt", "dup/one.txt", "x/same/inner.txt"]);
+    let l = Layers::new(VpkArchive::open(&top).unwrap(), Some(VpkArchive::open(&base).unwrap()));
+    let (t, b) = (VpkArchive::open(&top).unwrap(), VpkArchive::open(&base).unwrap());
+    for d in ODD_DIRS {
+        assert_eq!(layered(&l, d), old_layers_read_dir(&t, &b, d), "{d:?}");
+    }
+    std::fs::remove_dir_all(dir_a).ok();
+    std::fs::remove_dir_all(dir_b).ok();
+}
+
+/// Every folder, from the entry paths alone: each prefix of each entry's directory, plus the root.
+fn folders_of_paths(v: &VpkArchive) -> BTreeSet<String> {
+    let mut folders = BTreeSet::from([String::new()]);
+    for e in v.entries() {
+        let mut rest = e.path();
+        let mut end = 0;
+        while let Some(cut) = rest.find('/') {
+            end += cut;
+            folders.insert(e.path()[..end].to_owned());
+            end += 1;
+            rest = &rest[cut + 1..];
+        }
+    }
+    folders
 }
 
 #[test]
@@ -138,10 +294,11 @@ fn all_folders(v: &VpkArchive, dir: &str, out: &mut Vec<String>) {
 fn pak01_matches_the_full_scan() {
     let Some(corpus) = s2_testkit::Corpus::open() else { return };
     let v = VpkArchive::open(corpus.install().game_vpk()).unwrap();
-    let mut folders = vec![String::new()];
-    all_folders(&v, "", &mut folders);
+    let folders = folders_of_paths(&v);
+    println!("{} folders", folders.len());
+    let started = std::time::Instant::now();
     let mut report = s2_testkit::Report::default();
-    for d in folders.iter().step_by(37).chain(std::iter::once(&"particles/abilities".to_owned())) {
+    for d in &folders {
         if new_read_dir(&v, d) == old_read_dir(&v, d) {
             report.pass("read_dir");
         } else {
@@ -156,6 +313,7 @@ fn pak01_matches_the_full_scan() {
             report.fail("search", q, "differs from the full scan");
         }
     }
+    println!("full scan of {} folders took {:.1?}", folders.len(), started.elapsed());
     report.print();
     report.assert_all_pass();
 }
