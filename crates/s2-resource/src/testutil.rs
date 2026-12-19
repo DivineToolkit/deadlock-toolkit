@@ -23,6 +23,11 @@ pub fn valve_file() -> Vec<u8> {
     f
 }
 
+/// The RERL block of [`valve_file`].
+pub fn valve_rerl() -> &'static [u8] {
+    b"\x0c\0\0\0\x01\0\0\0\0\0\0\0\x92\xd2\xbb\xde\xc2\x38\xc9\xe2\x08\0\0\0\0\0\0\0a.vmat\0"
+}
+
 /// A resource with `blocks` packed back to back after the table, for bad-input tests.
 pub fn packed(blocks: &[(&[u8; 4], &[u8])]) -> Vec<u8> {
     let start = 16 + 12 * blocks.len();

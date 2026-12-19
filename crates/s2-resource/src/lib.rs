@@ -3,6 +3,7 @@
 mod error;
 mod fourcc;
 mod header;
+pub mod rerl;
 mod resource;
 
 #[cfg(test)]
