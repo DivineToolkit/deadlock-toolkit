@@ -1,6 +1,6 @@
 //! Corpus tests: walk the installed game's VPKs and count what passes and fails.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -79,14 +79,19 @@ impl Corpus {
     }
 
     /// Like [`Corpus::for_each`] for the files on disk under the install's `game` folder: `archive` is that
-    /// folder and `path` is relative to it, with `/`. Files without an extension count as extension `""`. A link to a file is
-    /// read; a link to a folder is not followed and is reported with the unreadable entries, as is a name that is not UTF-8.
+    /// folder and `path` is relative to it, with `/`. Files without an extension count as extension `""`. Links are followed, a folder once; a broken
+    /// link and a name that is not UTF-8 are reported with the unreadable entries.
     pub fn for_each_loose(&self, filter: &Filter, mut f: impl FnMut(&Item<'_>)) {
         let game = self.install.root().join("game");
         let mut failures: Vec<String> = Vec::new();
         let mut by_ext: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut dirs = vec![game.clone()];
+        // Folders already walked, by their real path, so links cannot loop or repeat a folder.
+        let mut walked = HashSet::new();
         while let Some(dir) = dirs.pop() {
+            if !walked.insert(std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone())) {
+                continue;
+            }
             let entries = match std::fs::read_dir(&dir) {
                 Ok(e) => e,
                 Err(e) => {
@@ -114,10 +119,18 @@ impl Corpus {
                     continue;
                 };
                 let ext = path.extension().and_then(OsStr::to_str).unwrap_or_default();
-                // A link to a folder is not followed, whatever its name.
-                if kind.is_symlink() && std::fs::metadata(&path).is_ok_and(|m| m.is_dir()) {
-                    failures.push(format!("{name}: a link to a folder is not followed"));
-                    continue;
+                if kind.is_symlink() {
+                    match std::fs::metadata(&path) {
+                        Ok(m) if m.is_dir() => {
+                            dirs.push(path);
+                            continue;
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            failures.push(format!("{name}: broken link: {e}"));
+                            continue;
+                        }
+                    }
                 }
                 if !filter.wants(ext) {
                     continue;

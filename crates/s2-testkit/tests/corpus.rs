@@ -211,17 +211,30 @@ fn link(target: &Path, at: &Path, dir: bool) -> bool {
 }
 
 #[test]
-fn loose_walk_visits_a_linked_file_and_reports_a_linked_folder() {
+fn loose_walk_follows_links_once_and_reports_a_broken_one() {
     let (c, root) = corpus("loose-links");
     write_loose(&root, &["real/a.txt", "real/sub/b.txt"]);
     let game = root.join("game");
-    if !link(&game.join("real/a.txt"), &game.join("linked.txt"), false) || !link(&game.join("real/sub"), &game.join("linked_dir"), true) {
+    let outside = tmp_dir("loose-links-outside");
+    std::fs::write(outside.join("c.txt"), "c").unwrap();
+    let all = [
+        link(&game.join("real/a.txt"), &game.join("linked.txt"), false),
+        link(&outside, &game.join("linked_dir"), true),
+        link(&game, &game.join("real/back"), true),
+        link(&game.join("real/sub"), &game.join("again"), true),
+    ];
+    if all.contains(&false) {
         std::fs::remove_dir_all(root).ok();
         return;
     }
     let (seen, msg) = read_message(&c, &Filter { extensions: vec!["txt".into()], ..Filter::default() });
-    assert_eq!(seen, ["linked.txt", "real/a.txt", "real/sub/b.txt"].map(String::from));
-    assert!(msg.contains("1 entries could not be read") && msg.contains("linked_dir"), "{msg}");
+    assert_eq!(msg, "");
+    let b = seen.iter().filter(|p| p.ends_with("b.txt")).count();
+    assert_eq!((b, seen.len()), (1, 4), "{seen:?}");
+    assert!(seen.contains(&"linked.txt".to_owned()) && seen.contains(&"linked_dir/c.txt".to_owned()), "{seen:?}");
+    std::fs::remove_dir_all(outside).ok();
+    let (_, msg) = read_message(&c, &Filter::default());
+    assert!(msg.contains("broken link"), "{msg}");
     std::fs::remove_dir_all(root).ok();
 }
 
