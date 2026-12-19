@@ -181,6 +181,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "s2-resource"
+version = "0.1.0"
+dependencies = [
+ "s2-testkit",
+ "s2-vpk",
+ "thiserror",
+]
+
+[[package]]
 name = "s2-testkit"
 version = "0.1.0"
 dependencies = [

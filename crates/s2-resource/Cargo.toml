@@ -1,0 +1,15 @@
+[package]
+name = "s2-resource"
+description = "Reader and writer for the Source 2 compiled resource container"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+s2-testkit.workspace = true
+s2-vpk.workspace = true
+
+[lints]
+workspace = true
