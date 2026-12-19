@@ -19,6 +19,7 @@ fn pak01_sections_are_read() {
     let sorted = s.chunk_hashes.windows(2).all(|w| key(&w[0]) < key(&w[1]));
     assert!(sorted, "chunk hashes are in the engine's (pack, offset) order");
     assert_eq!(s.header.signature_size, 20);
+    assert_eq!(s.signature.as_ref().map(Vec::len), Some(1082));
     println!(
         "pak01: {} chunk hashes, {} signature bytes, trailer {:?}",
         s.chunk_hashes.len(),
@@ -45,13 +46,14 @@ fn every_trailer_verifies() {
                 continue;
             }
         };
-        match v.verify_trailer() {
+        let check = v.verify_trailer();
+        match &check {
             Ok(TrailerCheck::Absent) => report.pass("no trailer"),
-            Ok(check) if check.all_ok() => report.pass("trailer"),
-            Ok(check) => report.fail("trailer", &name, &format!("{check:?}")),
+            Ok(c) if c.all_ok() => report.pass("trailer"),
+            Ok(c) => report.fail("trailer", &name, &format!("{c:?}")),
             Err(e) => report.fail("trailer", &name, &format!("{e}")),
         }
-        println!("{name}: {:?}", v.verify_trailer().ok());
+        println!("{name}: {:?}", check.ok());
     }
     report.print();
     report.assert_all_pass();

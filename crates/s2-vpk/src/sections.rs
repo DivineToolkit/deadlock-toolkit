@@ -11,6 +11,10 @@ use crate::VPK_SIGNATURE;
 
 pub const CHUNK_HASH_SIZE: usize = 28;
 pub const TRAILER_SIZE: u32 = 48;
+/// Most signature bytes `open` reads.
+const SIGNATURE_CAP: u64 = 64 * 1024;
+const SIG_SUBHEADER_SIZE: u64 = 20;
+const SIG_SUBHEADER_MAGIC: u32 = 0x55AA_1234;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Header {
@@ -94,17 +98,21 @@ pub struct Sections {
     pub header: Header,
     pub chunk_hashes: Vec<ChunkHash>,
     pub trailer: Option<Trailer>,
-    /// Everything from the signature section to the end of the file, unparsed.
+    /// The signature block, unparsed and read up to a fixed cap; the rest of the file is counted in `signature_trailing`.
     pub signature: Option<Vec<u8>>,
-    /// The file is shorter than the header says; the sections were not read.
+    /// The file is shorter than the header says: sections past its end were not read, or the signature is shorter than declared.
     pub truncated: bool,
+    /// Bytes at the end of the chunk hash section that do not fill a whole record (not parsed).
+    pub chunk_hashes_leftover: u32,
+    /// File bytes after the signature block that were left unread.
+    pub signature_trailing: u64,
     pub(crate) chunk_hashes_raw: Vec<u8>,
 }
 
 /// Result of [`crate::VpkArchive::verify_trailer`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrailerCheck {
-    /// No 48-byte trailer to check.
+    /// No 48-byte trailer to check: a v1 archive (see `version`), a truncated v2 one (`Sections::truncated`), or a v2 one without the section.
     Absent,
     Checked {
         tree: bool,
@@ -126,35 +134,46 @@ impl Sections {
     }
 
     pub(crate) fn read(file: &File, header: Header, file_len: u64) -> Result<Self> {
-        let mut s = Sections { header, chunk_hashes: Vec::new(), trailer: None, signature: None, truncated: false, chunk_hashes_raw: Vec::new() };
+        let mut s = Sections {
+            header,
+            chunk_hashes: Vec::new(),
+            trailer: None,
+            signature: None,
+            truncated: false,
+            chunk_hashes_leftover: 0,
+            signature_trailing: 0,
+            chunk_hashes_raw: Vec::new(),
+        };
         if header.version == 1 {
             return Ok(s);
         }
         let chunk_at = s.chunk_hashes_at();
         let other_at = chunk_at + u64::from(header.chunk_hashes_size);
         let sig_at = other_at + u64::from(header.other_md5_size);
-        // Declared sizes are checked against the real length before anything is allocated.
-        if file_len < sig_at + u64::from(header.signature_size) {
+        // The chunk and MD5 sections must exist; a short signature is only flagged.
+        if file_len < sig_at {
             s.truncated = true;
             return Ok(s);
-        }
-        if !(header.chunk_hashes_size as usize).is_multiple_of(CHUNK_HASH_SIZE) {
-            return Err(VpkError::BadTree("chunk hash section is not a whole number of records"));
         }
         let mut raw = vec![0u8; header.chunk_hashes_size as usize];
         read_at(file, &mut raw, chunk_at)?;
         s.chunk_hashes = raw.as_chunks::<CHUNK_HASH_SIZE>().0.iter().map(chunk_hash).collect();
+        s.chunk_hashes_leftover = (raw.len() % CHUNK_HASH_SIZE) as u32;
         s.chunk_hashes_raw = raw;
         if header.other_md5_size == TRAILER_SIZE {
             let mut t = [0u8; 48];
             read_at(file, &mut t, other_at)?;
             s.trailer = Some(Trailer { tree_md5: md5_at(&t, 0), chunk_hashes_md5: md5_at(&t, 16), file_md5: md5_at(&t, 32) });
         }
-        if header.signature_size > 0 {
-            let mut sig = vec![0u8; (file_len - sig_at) as usize];
+        let remaining = file_len - sig_at;
+        s.truncated = u64::from(header.signature_size) > remaining;
+        let len = signature_len(file, sig_at, header.signature_size, remaining)?;
+        if len > 0 {
+            let mut sig = vec![0u8; len as usize];
             read_at(file, &mut sig, sig_at)?;
             s.signature = Some(sig);
         }
+        s.signature_trailing = remaining - len;
         Ok(s)
     }
 
@@ -178,6 +197,24 @@ impl Sections {
         let file_ok = <[u8; 16]>::from(whole.finalize()) == t.file_md5;
         Ok(TrailerCheck::Checked { tree: tree_ok, chunk_hashes: chunks_ok, file: file_ok })
     }
+}
+
+/// How many signature bytes to read: the declared size, widened to a well-formed sub-header's key and signature, capped.
+fn signature_len(file: &File, at: u64, declared: u32, remaining: u64) -> Result<u64> {
+    if declared == 0 {
+        return Ok(0);
+    }
+    let mut want = u64::from(declared);
+    if remaining >= SIG_SUBHEADER_SIZE {
+        let mut h = [0u8; SIG_SUBHEADER_SIZE as usize];
+        read_at(file, &mut h, at)?;
+        let word = |i: usize| u32::from_le_bytes([h[i], h[i + 1], h[i + 2], h[i + 3]]);
+        let full = SIG_SUBHEADER_SIZE + u64::from(word(8)) + u64::from(word(12));
+        if word(0) == SIG_SUBHEADER_MAGIC && full <= SIGNATURE_CAP {
+            want = want.max(full);
+        }
+    }
+    Ok(want.min(remaining).min(SIGNATURE_CAP))
 }
 
 pub(crate) fn md5(bytes: &[u8]) -> [u8; 16] {
@@ -211,8 +248,8 @@ mod tests {
     use crate::testutil::tmp_dir;
     use crate::VpkArchive;
 
-    /// A dir file with every v2 section, laid out like pak01 (signature size 20, more bytes after).
-    fn full_archive() -> (Vec<u8>, [u8; 16], [u8; 16], [u8; 16]) {
+    /// A v2 dir file with every section; `chunk_extra` ragged bytes end the chunk hash section.
+    fn build_v2(chunk_extra: usize, sig_declared: u32, tail: &[u8]) -> (Vec<u8>, [u8; 16], [u8; 16], [u8; 16]) {
         let data = b"HELLO".to_vec();
         let mut tree = b"txt\0a\0b\0".to_vec();
         tree.extend_from_slice(&crate::crc32(&data).to_le_bytes());
@@ -225,8 +262,9 @@ mod tests {
             chunks.extend_from_slice(&(1u32 << 20).to_le_bytes());
             chunks.extend_from_slice(&[kind as u8; 16]);
         }
+        chunks.extend(std::iter::repeat_n(0xAB, chunk_extra));
         let mut out = Vec::new();
-        for v in [VPK_SIGNATURE, 2, tree.len() as u32, data.len() as u32, chunks.len() as u32, 48, 20] {
+        for v in [VPK_SIGNATURE, 2, tree.len() as u32, data.len() as u32, chunks.len() as u32, 48, sig_declared] {
             out.extend_from_slice(&v.to_le_bytes());
         }
         out.extend_from_slice(&tree);
@@ -237,8 +275,36 @@ mod tests {
         out.extend_from_slice(&chunks_md5);
         let file_md5 = md5(&out);
         out.extend_from_slice(&file_md5);
-        out.extend_from_slice(&[7u8; 30]);
+        out.extend_from_slice(tail);
         (out, tree_md5, chunks_md5, file_md5)
+    }
+
+    /// A dir file with every v2 section, laid out like pak01 (signature size 20, more bytes after).
+    fn full_archive() -> (Vec<u8>, [u8; 16], [u8; 16], [u8; 16]) {
+        build_v2(0, 20, &[7u8; 30])
+    }
+
+    /// The 20-byte signature sub-header, then a key and a signature.
+    fn signature_block(key: u32, sig: u32, body: usize) -> Vec<u8> {
+        let mut b = Vec::new();
+        for v in [0x55AA1234u32, 1, key, sig, 0] {
+            b.extend_from_slice(&v.to_le_bytes());
+        }
+        b.extend(std::iter::repeat_n(9u8, body));
+        b
+    }
+
+    fn open_bytes(name: &str, bytes: &[u8]) -> VpkArchive {
+        let path = crate::testutil::tmp_dir(name).join("pak01_dir.vpk");
+        std::fs::write(&path, bytes).unwrap();
+        VpkArchive::open(&path).unwrap()
+    }
+
+    fn flip(name: &str, at: impl Fn(&Sections) -> u64) -> TrailerCheck {
+        let (mut bytes, ..) = full_archive();
+        let sections = open_bytes(name, &bytes).sections().clone();
+        bytes[at(&sections) as usize] ^= 1;
+        open_bytes(name, &bytes).verify_trailer().unwrap()
     }
 
     #[test]
@@ -254,7 +320,8 @@ mod tests {
         assert_eq!(s.chunk_hashes[0], ChunkHash { archive: 0x7FFF, kind: HashKind::Blake3, offset: 0, length: 1 << 20, digest: [1; 16] });
         assert_eq!(s.chunk_hashes[1].kind, HashKind::Md5);
         assert_eq!(s.trailer, Some(Trailer { tree_md5, chunk_hashes_md5: chunks_md5, file_md5 }));
-        assert_eq!(s.signature.as_deref(), Some(&[7u8; 30][..]));
+        assert_eq!(s.signature.as_deref(), Some(&[7u8; 20][..]));
+        assert_eq!((s.signature_trailing, s.chunk_hashes_leftover, s.truncated), (10, 0, false));
         assert!(v.verify_trailer().unwrap().all_ok());
         assert_eq!(v.read(v.get("a/b.txt").unwrap()).unwrap(), b"HELLO");
     }
@@ -280,6 +347,17 @@ mod tests {
         std::fs::write(&path, &bytes[..bytes.len() - 30 - 48]).unwrap();
         let v = VpkArchive::open(&path).unwrap();
         assert!(v.sections().truncated);
+        assert_eq!(v.version(), 2);
+        assert_eq!(v.verify_trailer().unwrap(), TrailerCheck::Absent);
+    }
+
+    #[test]
+    fn v2_without_trailer_is_absent_and_not_truncated() {
+        let (mut bytes, ..) = full_archive();
+        bytes[20..28].fill(0);
+        bytes.truncate(28 + 29 + 5 + 56);
+        let v = open_bytes("sections-notrailer", &bytes);
+        assert_eq!((v.version(), v.sections().truncated, v.sections().trailer), (2, false, None));
         assert_eq!(v.verify_trailer().unwrap(), TrailerCheck::Absent);
     }
 
@@ -288,6 +366,7 @@ mod tests {
         let dir = tmp_dir("sections-none");
         let v1 = VpkArchive::open(crate::testutil::build(&dir, &crate::testutil::sample(), 1)).unwrap();
         assert_eq!(v1.verify_trailer().unwrap(), TrailerCheck::Absent);
+        assert_eq!((v1.version(), v1.sections().truncated), (1, false));
         assert_eq!(v1.sections().header.byte_len(), 12);
     }
 
@@ -309,12 +388,71 @@ mod tests {
     }
 
     #[test]
-    fn chunk_hash_size_must_be_whole_records() {
-        let dir = tmp_dir("sections-ragged");
-        let (mut bytes, ..) = full_archive();
-        bytes[16..20].copy_from_slice(&55u32.to_le_bytes());
-        let path = dir.join("pak01_dir.vpk");
-        std::fs::write(&path, &bytes).unwrap();
-        assert!(matches!(VpkArchive::open(&path), Err(crate::VpkError::BadTree(_))));
+    fn ragged_chunk_hash_section_still_opens() {
+        let (bytes, tree_md5, chunks_md5, _) = build_v2(5, 0, &[]);
+        let v = open_bytes("sections-ragged", &bytes);
+        let s = v.sections();
+        assert_eq!(s.header.chunk_hashes_size, 61);
+        assert_eq!((s.chunk_hashes.len(), s.chunk_hashes_leftover), (2, 5));
+        assert_eq!(s.trailer.map(|t| (t.tree_md5, t.chunk_hashes_md5)), Some((tree_md5, chunks_md5)));
+        assert_eq!(v.read(v.get("a/b.txt").unwrap()).unwrap(), b"HELLO");
+        // The digest covers the section exactly as stored, leftover included.
+        assert!(v.verify_trailer().unwrap().all_ok());
+    }
+
+    #[test]
+    fn small_declared_signature_leaves_the_rest_unread() {
+        let (bytes, ..) = build_v2(0, 1, &vec![0u8; 1 << 20]);
+        let s = open_bytes("sections-sig-small", &bytes).sections().clone();
+        assert_eq!(s.signature.as_ref().map(Vec::len), Some(1));
+        assert_eq!((s.signature_trailing, s.truncated), ((1 << 20) - 1, false));
+    }
+
+    #[test]
+    fn absurd_sub_header_sizes_stay_bounded() {
+        let (bytes, ..) = build_v2(0, 20, &signature_block(u32::MAX, u32::MAX, 100));
+        let s = open_bytes("sections-sig-huge", &bytes).sections().clone();
+        assert_eq!(s.signature.as_ref().map(Vec::len), Some(20));
+        assert_eq!(s.signature_trailing, 100);
+    }
+
+    #[test]
+    fn sub_header_extends_the_signature_to_the_full_block() {
+        let (bytes, ..) = build_v2(0, 20, &signature_block(550, 512, 550 + 512));
+        let s = open_bytes("sections-sig-pak", &bytes).sections().clone();
+        assert_eq!(s.signature.as_ref().map(Vec::len), Some(1082));
+        assert_eq!((s.signature_trailing, s.truncated), (0, false));
+    }
+
+    #[test]
+    fn declared_signature_past_the_file_is_truncated_and_capped() {
+        let (bytes, ..) = build_v2(0, 100, &[7u8; 30]);
+        let s = open_bytes("sections-sig-short", &bytes).sections().clone();
+        assert_eq!(s.signature.as_ref().map(Vec::len), Some(30));
+        assert_eq!((s.signature_trailing, s.truncated), (0, true));
+        assert!(open_bytes("sections-sig-short", &bytes).verify_trailer().unwrap().all_ok());
+
+        let (bytes, ..) = build_v2(0, 1 << 20, &vec![7u8; 1 << 20]);
+        let s = open_bytes("sections-sig-cap", &bytes).sections().clone();
+        assert_eq!(s.signature.as_ref().map(Vec::len), Some(64 * 1024));
+        assert_eq!((s.signature_trailing, s.truncated), (((1 << 20) - 64 * 1024) as u64, false));
+    }
+
+    #[test]
+    fn flipped_tree_byte_fails_tree_and_file() {
+        let got = flip("flip-tree", |s| s.header.byte_len() + 8);
+        assert_eq!(got, TrailerCheck::Checked { tree: false, chunk_hashes: true, file: false });
+    }
+
+    #[test]
+    fn flipped_file_data_byte_fails_only_file() {
+        let got = flip("flip-data", |s| s.header.byte_len() + u64::from(s.header.tree_size));
+        assert_eq!(got, TrailerCheck::Checked { tree: true, chunk_hashes: true, file: false });
+    }
+
+    #[test]
+    fn flipped_chunk_hash_byte_fails_chunk_hashes_and_file() {
+        let got = flip("flip-chunks", |s| s.chunk_hashes_at() + 3);
+        assert_eq!(got, TrailerCheck::Checked { tree: true, chunk_hashes: false, file: false });
     }
 }
