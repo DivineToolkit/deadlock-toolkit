@@ -1,6 +1,6 @@
 #![expect(clippy::unwrap_used, reason = "setup failures should fail the test")]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use dl_game::GameInstall;
 use s2_testkit::{Corpus, Filter};
@@ -210,31 +210,80 @@ fn link(target: &Path, at: &Path, dir: bool) -> bool {
     made.is_ok()
 }
 
+// Tests that need links or odd names stop here with a printed reason when the machine cannot make them.
+fn skipped(what: &str, root: PathBuf) {
+    eprintln!("skipped: cannot create {what} on this machine");
+    std::fs::remove_dir_all(root).ok();
+}
+
 #[test]
-fn loose_walk_follows_links_once_and_reports_a_broken_one() {
+fn loose_walk_follows_links_inside_the_install_once_and_reports_a_broken_one() {
     let (c, root) = corpus("loose-links");
     write_loose(&root, &["real/a.txt", "real/sub/b.txt"]);
     let game = root.join("game");
-    let outside = tmp_dir("loose-links-outside");
-    std::fs::write(outside.join("c.txt"), "c").unwrap();
     let all = [
         link(&game.join("real/a.txt"), &game.join("linked.txt"), false),
-        link(&outside, &game.join("linked_dir"), true),
+        link(&game.join("real/sub"), &game.join("linked_dir"), true),
         link(&game, &game.join("real/back"), true),
         link(&game.join("real/sub"), &game.join("again"), true),
     ];
     if all.contains(&false) {
-        std::fs::remove_dir_all(root).ok();
-        return;
+        return skipped("links", root);
     }
     let (seen, msg) = read_message(&c, &Filter { extensions: vec!["txt".into()], ..Filter::default() });
     assert_eq!(msg, "");
-    let b = seen.iter().filter(|p| p.ends_with("b.txt")).count();
-    assert_eq!((b, seen.len()), (1, 4), "{seen:?}");
-    assert!(seen.contains(&"linked.txt".to_owned()) && seen.contains(&"linked_dir/c.txt".to_owned()), "{seen:?}");
-    std::fs::remove_dir_all(outside).ok();
+    assert_eq!(seen, ["real/a.txt", "real/sub/b.txt"].map(String::from), "each file once, by its real path");
+    std::fs::remove_file(game.join("real/a.txt")).unwrap();
     let (_, msg) = read_message(&c, &Filter::default());
     assert!(msg.contains("broken link"), "{msg}");
+    std::fs::remove_dir_all(root).ok();
+}
+
+#[test]
+fn loose_walk_does_not_follow_a_folder_link_out_of_the_install() {
+    let (c, root) = corpus("loose-out");
+    let outside = tmp_dir("loose-out-outside");
+    std::fs::write(outside.join("c.txt"), "c").unwrap();
+    write_loose(&root, &["a.txt"]);
+    if !link(&outside, &root.join("game/linked_dir"), true) {
+        std::fs::remove_dir_all(outside).ok();
+        return skipped("links", root);
+    }
+    for filter in [Filter { extensions: vec!["txt".into()], ..Filter::default() }, Filter::default()] {
+        let (seen, msg) = read_message(&c, &filter);
+        assert!(seen.iter().all(|p| !p.contains("c.txt")), "{seen:?}");
+        assert!(msg.contains("1 entries could not be read") && msg.contains("leaves the install"), "{msg}");
+    }
+    std::fs::remove_dir_all(outside).ok();
+    std::fs::remove_dir_all(root).ok();
+}
+
+fn odd_name() -> std::ffi::OsString {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStringExt;
+        std::ffi::OsString::from_vec(b"odd\xFF".to_vec())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::ffi::OsStringExt;
+        std::ffi::OsString::from_wide(&[0x6F, 0xD800])
+    }
+}
+
+#[test]
+fn loose_walk_reports_a_folder_link_with_an_odd_name_with_or_without_a_filter() {
+    let (c, root) = corpus("loose-odd-link");
+    write_loose(&root, &["real/a.txt"]);
+    let game = root.join("game");
+    if !link(&game.join("real"), &game.join(odd_name()), true) {
+        return skipped("a link with a name that is not UTF-8", root);
+    }
+    for filter in [Filter { extensions: vec!["txt".into()], ..Filter::default() }, Filter::default()] {
+        let (seen, msg) = read_message(&c, &filter);
+        assert!(seen.iter().all(|p| p.ends_with("pak01_dir.vpk") || p == "real/a.txt"), "{seen:?}");
+        assert!(msg.contains("1 entries could not be read") && msg.contains("not valid UTF-8"), "{msg}");
+    }
     std::fs::remove_dir_all(root).ok();
 }
 
@@ -253,8 +302,7 @@ fn loose_walk_reports_names_that_are_not_utf8_when_nothing_filters_them() {
         std::ffi::OsString::from_wide(&[0x62, 0x2E, 0xD800])
     };
     if std::fs::write(root.join("game").join(&odd), b"x").is_err() {
-        std::fs::remove_dir_all(root).ok();
-        return;
+        return skipped("a file with a name that is not UTF-8", root);
     }
     let (seen, msg) = read_message(&c, &Filter::default());
     assert_eq!(seen, ["a.txt", "citadel/pak01_dir.vpk", "core/pak01_dir.vpk"].map(String::from));

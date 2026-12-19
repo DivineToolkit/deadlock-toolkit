@@ -1,6 +1,7 @@
 //! Corpus tests: walk the installed game's VPKs and count what passes and fails.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -79,17 +80,24 @@ impl Corpus {
     }
 
     /// Like [`Corpus::for_each`] for the files on disk under the install's `game` folder: `archive` is that
-    /// folder and `path` is relative to it, with `/`. Files without an extension count as extension `""`. Links are followed, a folder once; a broken
-    /// link and a name that is not UTF-8 are reported with the unreadable entries.
+    /// folder and `path` is relative to it, with `/`. Files without an extension count as extension `""`.
+    /// A link to a folder inside `game` is followed; a file reachable twice is visited once, by its real path.
+    /// A broken link, a folder link that leaves `game` or has a name that is not UTF-8, and a file that could be selected
+    /// but has a name that is not UTF-8 are reported with the unreadable entries.
     pub fn for_each_loose(&self, filter: &Filter, mut f: impl FnMut(&Item<'_>)) {
         let game = self.install.root().join("game");
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let root = real(&game);
         let mut failures: Vec<String> = Vec::new();
-        let mut by_ext: BTreeMap<String, Vec<String>> = BTreeMap::new();
-        let mut dirs = vec![game.clone()];
+        // By real path: whether the file was reached through a link, and its path under `game`.
+        let mut files: HashMap<PathBuf, (bool, String)> = HashMap::new();
+        let mut dirs = vec![(game.clone(), false)];
+        let mut linked_dirs: Vec<PathBuf> = Vec::new();
         // Folders already walked, by their real path, so links cannot loop or repeat a folder.
         let mut walked = HashSet::new();
-        while let Some(dir) = dirs.pop() {
-            if !walked.insert(std::fs::canonicalize(&dir).unwrap_or_else(|_| dir.clone())) {
+        // Real folders go first, so a file is found by its own path before a link's.
+        while let Some((dir, via_link)) = dirs.pop().or_else(|| linked_dirs.pop().map(|d| (d, true))) {
+            if !walked.insert(real(&dir)) {
                 continue;
             }
             let entries = match std::fs::read_dir(&dir) {
@@ -108,41 +116,61 @@ impl Corpus {
                     }
                 };
                 if kind.is_dir() {
-                    dirs.push(path);
+                    dirs.push((path, via_link));
                     continue;
                 }
-                let Some(name) = path.to_str() else {
-                    // A name that is not UTF-8 matches no extension a filter can name.
-                    if filter.extensions.is_empty() {
-                        failures.push(format!("{}: not valid UTF-8", path.display()));
-                    }
-                    continue;
-                };
-                let ext = path.extension().and_then(OsStr::to_str).unwrap_or_default();
                 if kind.is_symlink() {
                     match std::fs::metadata(&path) {
                         Ok(m) if m.is_dir() => {
-                            dirs.push(path);
+                            if path.to_str().is_none() {
+                                failures.push(format!("{}: folder link with a name that is not valid UTF-8", path.display()));
+                            } else if !real(&path).starts_with(&root) {
+                                failures.push(format!("{}: folder link leaves the install", path.display()));
+                            } else {
+                                linked_dirs.push(path);
+                            }
                             continue;
                         }
                         Ok(_) => {}
                         Err(e) => {
-                            failures.push(format!("{name}: broken link: {e}"));
+                            failures.push(format!("{}: broken link: {e}", path.display()));
                             continue;
                         }
                     }
                 }
-                if !filter.wants(ext) {
+                let ext = match path.extension() {
+                    None => Some(""),
+                    Some(e) => e.to_str(),
+                };
+                // A name that is not UTF-8 is reported when the filter could have picked the file.
+                if !ext.map_or(filter.extensions.is_empty(), |e| filter.wants(e)) {
                     continue;
                 }
                 if !kind.is_file() && !kind.is_symlink() {
-                    failures.push(format!("{name}: neither a file nor a link"));
+                    failures.push(format!("{}: neither a file nor a link", path.display()));
                     continue;
                 }
-                if let Ok(rel) = path.strip_prefix(&game) {
-                    by_ext.entry(ext.to_ascii_lowercase()).or_default().push(rel.to_string_lossy().replace('\\', "/"));
+                let Some(rel) = path.strip_prefix(&game).ok().and_then(Path::to_str) else {
+                    failures.push(format!("{}: not valid UTF-8", path.display()));
+                    continue;
+                };
+                let entry = (via_link || kind.is_symlink(), rel.replace('\\', "/"));
+                match files.entry(real(&path)) {
+                    Entry::Vacant(v) => {
+                        v.insert(entry);
+                    }
+                    Entry::Occupied(mut o) => {
+                        if entry < *o.get() {
+                            o.insert(entry);
+                        }
+                    }
                 }
             }
+        }
+        let mut by_ext: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for (_, rel) in files.into_values() {
+            let ext = Path::new(&rel).extension().and_then(OsStr::to_str).unwrap_or_default().to_ascii_lowercase();
+            by_ext.entry(ext).or_default().push(rel);
         }
         for (ext, mut paths) in by_ext {
             paths.sort();
