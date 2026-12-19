@@ -113,7 +113,9 @@ pub fn guess_game_vpk(opened: &Path) -> Option<PathBuf> {
     };
     let near = opened.ancestors().skip(1).flat_map(|d| [d.join("pak01_dir.vpk"), d.join("game").join("citadel").join("pak01_dir.vpk")]);
     let installed = std::iter::once_with(|| GameInstall::discover().ok().map(|g| g.game_vpk())).flatten();
-    near.chain(installed).find(|p| p.is_file() && !same(p))
+    // A pak01 inside an `addons` folder is a mod, not the game.
+    let in_addons = |p: &Path| p.parent().and_then(Path::file_name).is_some_and(|n| n.eq_ignore_ascii_case("addons"));
+    near.chain(installed).find(|p| p.is_file() && !in_addons(p) && !same(p))
 }
 
 fn read_kv(path: &Path) -> Option<Kv> {
@@ -130,6 +132,7 @@ fn library_paths(file: &Kv) -> Vec<PathBuf> {
             Kv::Str(p) => Some(PathBuf::from(p)),
             Kv::Block(_) => v.get("path")?.as_str().map(PathBuf::from),
         })
+        .filter(|p| !p.as_os_str().is_empty())
         .collect()
 }
 
@@ -250,15 +253,35 @@ mod tests {
     }
 
     #[test]
-    fn guess_finds_game_vpk_above_a_mod() {
+    fn guess_skips_addon_paks_and_finds_the_game() {
         let root = tmp_dir("guess");
-        let game = root.join("citadel/pak01_dir.vpk");
-        let modv = root.join("citadel/addons/mymod/pak02_dir.vpk");
-        touch(&game);
-        touch(&modv);
-        assert_eq!(guess_game_vpk(&modv).unwrap().canonicalize().unwrap(), game.canonicalize().unwrap());
-        assert!(guess_game_vpk(&game).is_none_or(|p| p.canonicalize().unwrap() != game.canonicalize().unwrap()));
+        let game = root.join("game/citadel/pak01_dir.vpk");
+        let addon1 = root.join("game/citadel/addons/pak01_dir.vpk");
+        let addon2 = root.join("game/citadel/addons/pak02_dir.vpk");
+        for p in [&game, &addon1, &addon2] {
+            touch(p);
+        }
+        assert_eq!(guess_game_vpk(&addon2), Some(game.clone()));
+        assert_eq!(guess_game_vpk(&addon1), Some(game));
         std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn guess_ignores_an_addons_folder_in_any_case() {
+        let root = tmp_dir("guess-case");
+        let game = root.join("game/citadel/pak01_dir.vpk");
+        touch(&game);
+        touch(&root.join("game/citadel/Addons/pak01_dir.vpk"));
+        let opened = root.join("game/citadel/Addons/pak03_dir.vpk");
+        touch(&opened);
+        assert_eq!(guess_game_vpk(&opened), Some(game));
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn empty_library_paths_are_skipped() {
+        let kv = kv::parse("\"libraryfolders\" { \"0\" { \"path\" \"\" } \"1\" \"\" \"2\" { \"path\" \"D:\\\\Lib\" } }");
+        assert_eq!(library_paths(&kv), vec![PathBuf::from("D:\\Lib")]);
     }
 
     #[test]

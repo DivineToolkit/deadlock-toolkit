@@ -120,3 +120,26 @@ fn corrupt_archive_panics() {
     std::fs::write(root.join("game/core/pak01_dir.vpk"), b"not a vpk").unwrap();
     c.for_each(&Filter::default(), |_| {});
 }
+
+#[test]
+fn corrupt_entry_data_panics_after_delivering_the_rest() {
+    let (c, root) = corpus("crc");
+    let pak = root.join("game/citadel/pak01_dir.vpk");
+    let mut bytes = std::fs::read(&pak).unwrap();
+    // The full path only appears in the data section, never in the directory tree.
+    let needle = b"particles/b.vpcf_c";
+    let at = bytes.windows(needle.len()).position(|w| w == needle).unwrap();
+    bytes[at] ^= 0xFF;
+    std::fs::write(&pak, bytes).unwrap();
+    let seen = std::cell::Cell::new(0usize);
+    let walk = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        c.for_each(&Filter { every_nth: 1, ..Filter::default() }, |_| seen.set(seen.get() + 1));
+    }));
+    let msg = match walk {
+        Ok(()) => panic!("walk passed despite corrupt entry data"),
+        Err(p) => p.downcast_ref::<String>().cloned().unwrap_or_default(),
+    };
+    assert_eq!(seen.get(), 6, "{msg}");
+    assert!(msg.contains("1 entries could not be read") && msg.contains("particles/b.vpcf_c"), "{msg}");
+    std::fs::remove_dir_all(root).ok();
+}

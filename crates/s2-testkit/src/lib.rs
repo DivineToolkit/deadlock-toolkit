@@ -1,6 +1,7 @@
 //! Corpus tests: walk the installed game's VPKs and count what passes and fails.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 use dl_game::GameInstall;
@@ -13,8 +14,17 @@ pub struct Corpus {
 impl Corpus {
     /// `DEADLOCK_GAME_DIR` (the install root), else the discovered install. `None` means skip the test.
     pub fn open() -> Option<Self> {
-        let found = match std::env::var_os("DEADLOCK_GAME_DIR") {
-            Some(dir) => GameInstall::at(PathBuf::from(dir)).ok(),
+        Self::from_setting(std::env::var_os("DEADLOCK_GAME_DIR").as_deref())
+    }
+
+    // A set, non-empty value must work: an install root or a Steam root.
+    fn from_setting(value: Option<&OsStr>) -> Option<Self> {
+        let found = match value.filter(|v| !v.is_empty()) {
+            Some(dir) => {
+                let dir = PathBuf::from(dir);
+                let install = GameInstall::at(&dir).or_else(|_| GameInstall::in_steam(&dir));
+                Some(install.unwrap_or_else(|e| panic!("DEADLOCK_GAME_DIR={}: {e}", dir.display())))
+            }
             None => GameInstall::discover().ok(),
         };
         if found.is_none() {
@@ -58,7 +68,7 @@ impl Corpus {
                 entries.sort_by(|a, b| a.path.cmp(&b.path));
                 let picked = entries.into_iter().step_by(filter.every_nth.max(1)).take(filter.max_per_extension.unwrap_or(usize::MAX));
                 for e in picked {
-                    match vpk.read(e) {
+                    match vpk.read_verified(e) {
                         Ok(bytes) => f(&Item { archive: &archive, path: &e.path, extension: ext, bytes: &bytes }),
                         Err(err) => failures.push(format!("{}: {}: {err}", archive.display(), e.path)),
                     }
@@ -75,7 +85,7 @@ impl Corpus {
     }
 }
 
-/// Which entries to visit. Empty `extensions` = all; `every_nth` 0 or 1 = every entry.
+/// Which entries to visit. Empty `extensions` = all (a leading dot is ignored); `every_nth` 0 or 1 = every entry.
 #[derive(Debug, Clone, Default)]
 pub struct Filter {
     pub extensions: Vec<String>,
@@ -85,7 +95,7 @@ pub struct Filter {
 
 impl Filter {
     fn wants(&self, ext: &str) -> bool {
-        self.extensions.is_empty() || self.extensions.iter().any(|x| x.eq_ignore_ascii_case(ext))
+        self.extensions.is_empty() || self.extensions.iter().any(|x| x.trim_start_matches('.').eq_ignore_ascii_case(ext))
     }
 }
 
@@ -96,6 +106,10 @@ pub struct Item<'a> {
     pub bytes: &'a [u8],
 }
 const EXAMPLES: usize = 5;
+
+fn in_group(group: &str, prefix: &str) -> bool {
+    prefix.is_empty() || group == prefix || group.strip_prefix(prefix).is_some_and(|rest| rest.starts_with('/'))
+}
 
 /// Pass and fail counts per group (`vpcf_c/v4/lz4`), and failures by reason.
 #[derive(Default)]
@@ -135,9 +149,9 @@ impl Report {
         assert!(self.passed() > 0, "no items were checked\n{}", self.table());
     }
 
-    /// Panics if the groups starting with `group_prefix` pass less than `rate` (0..=1), or are empty.
+    /// Panics if the groups named `group_prefix` or under it (`prefix/...`; empty = all) pass less than `rate` (0..=1), or are empty.
     pub fn assert_rate_at_least(&self, group_prefix: &str, rate: f64) {
-        let (pass, fail) = self.groups.iter().filter(|(g, _)| g.starts_with(group_prefix)).fold((0, 0), |(p, f), (_, c)| (p + c.0, f + c.1));
+        let (pass, fail) = self.groups.iter().filter(|(g, _)| in_group(g, group_prefix)).fold((0, 0), |(p, f), (_, c)| (p + c.0, f + c.1));
         assert!(pass + fail > 0, "no items in groups {group_prefix:?}\n{}", self.table());
         let got = pass as f64 / (pass + fail) as f64;
         assert!(got >= rate, "{group_prefix:?}: {:.2}% < {:.2}%\n{}", got * 100.0, rate * 100.0, self.table());
@@ -231,6 +245,84 @@ mod tests {
     fn assert_all_pass_accepts_passes_only() {
         let mut r = Report::default();
         r.pass("a");
+        r.assert_all_pass();
+    }
+
+    fn tmp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("s2-testkit-unit-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn fake_install(root: &Path) {
+        let pak = root.join("game/citadel/pak01_dir.vpk");
+        std::fs::create_dir_all(pak.parent().unwrap()).unwrap();
+        std::fs::write(pak, b"x").unwrap();
+    }
+
+    #[test]
+    fn setting_accepts_an_install_root() {
+        let root = tmp_dir("setting-root");
+        fake_install(&root);
+        let found = Corpus::from_setting(Some(root.as_os_str())).unwrap();
+        assert_eq!(found.install().root(), root.as_path());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn setting_accepts_a_steam_root() {
+        let steam = tmp_dir("setting-steam");
+        fake_install(&steam.join("steamapps/common/Deadlock"));
+        let found = Corpus::from_setting(Some(steam.as_os_str())).unwrap();
+        assert_eq!(found.install().root(), steam.join("steamapps").join("common").join("Deadlock").as_path());
+        std::fs::remove_dir_all(steam).ok();
+    }
+
+    #[test]
+    #[should_panic(expected = "DEADLOCK_GAME_DIR")]
+    fn setting_to_a_wrong_path_panics_naming_the_variable() {
+        let nowhere = tmp_dir("setting-wrong").join("nope");
+        let _ = Corpus::from_setting(Some(nowhere.as_os_str()));
+    }
+
+    #[test]
+    fn setting_unset_or_empty_does_not_panic() {
+        let _ = Corpus::from_setting(None);
+        let _ = Corpus::from_setting(Some(std::ffi::OsStr::new("")));
+    }
+
+    #[test]
+    fn extension_filter_ignores_a_leading_dot() {
+        let f = Filter { extensions: vec![".vpcf_c".into()], ..Filter::default() };
+        assert!(f.wants("vpcf_c") && f.wants("VPCF_C") && !f.wants("vmdl_c"));
+    }
+
+    #[test]
+    fn rate_prefix_matches_whole_groups_only() {
+        let mut r = Report::default();
+        r.pass("vpcf_c/v4/lz4");
+        r.pass("vpcf_c");
+        r.fail("vpcf_c2/v4/lz4", "p", "x");
+        r.assert_rate_at_least("vpcf_c", 1.0);
+        r.assert_rate_at_least("vpcf_c/v4", 1.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "no items in groups")]
+    fn rate_prefix_does_not_match_half_a_name() {
+        let mut r = Report::default();
+        r.pass("vpcf_c2/v4/lz4");
+        r.assert_rate_at_least("vpcf_c", 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "3 failed")]
+    fn assert_all_pass_with_only_failures_reports_failures() {
+        let mut r = Report::default();
+        for _ in 0..3 {
+            r.fail("a", "p", "x");
+        }
         r.assert_all_pass();
     }
 }
