@@ -437,6 +437,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "s2-loc"
+version = "0.1.0"
+dependencies = [
+ "s2-kv1",
+ "s2-testkit",
+ "thiserror",
+]
+
+[[package]]
 name = "s2-resource"
 version = "0.1.0"
 dependencies = [
