@@ -125,7 +125,10 @@ struct Closeness {
     mip1_psnr: (f64, usize),
     thumb_rgb: (f64, usize),
     thumb_a: (f64, usize),
+    thumb_blocks: (usize, usize),
     refl: f64,
+    refl_exact: usize,
+    mips_same: (usize, usize),
 }
 
 #[cfg(feature = "encode")]
@@ -210,6 +213,21 @@ fn replaced_textures_stay_close_to_the_game() {
                 c.mip1_psnr.1 += 1;
             }
         }
+        if h.mip_count > 1 && matches!(h.format, Format::RGBA8888 | Format::BGRA8888) {
+            for m in 1..h.mip_count {
+                if let (Ok(a), Ok(b)) = (t.layer(m, 0), back.layer(m, 0)) {
+                    c.mips_same.0 += a.iter().zip(b.iter()).filter(|(x, y)| x == y).count();
+                    c.mips_same.1 += a.len();
+                }
+            }
+        }
+        if let (Some(a), Some(b)) = (t.extra(s2_texture::ExtraKind::FALLBACK_BITS), back.extra(s2_texture::ExtraKind::FALLBACK_BITS)) {
+            if a.len() >= 1024 && b.len() >= 1024 {
+                let (a, b) = (&a[a.len() - 1024..], &b[b.len() - 1024..]);
+                c.thumb_blocks.0 += a.chunks(16).zip(b.chunks(16)).filter(|(x, y)| x == y).count();
+                c.thumb_blocks.1 += 64;
+            }
+        }
         if let (Some(a), Some(b)) = (thumbnail(&t), thumbnail(&back)) {
             c.thumb_rgb.0 += psnr(&a, &b, 0..3);
             c.thumb_rgb.1 += 1;
@@ -218,25 +236,30 @@ fn replaced_textures_stay_close_to_the_game() {
         }
         let (r0, r1) = (h.reflectivity, back.header().reflectivity);
         c.refl += (0..4).map(|i| f64::from((r0[i] - r1[i]).abs())).fold(0.0, f64::max);
+        c.refl_exact += usize::from((0..4).all(|i| r0[i].to_bits() == r1[i].to_bits()));
     });
     println!("{} textures in {:.1} s\n", report.passed() + report.failed(), start.elapsed().as_secs_f64());
     report.print();
     println!(
-        "{:<22} {:>5} {:>9} {:>6} {:>13} {:>14} {:>12} {:>10}",
-        "class", "n", "mean |d|", "worst", "mip 1 PSNR", "thumb RGB PSNR", "thumb A PSNR", "refl |d|"
+        "{:<22} {:>5} {:>9} {:>6} {:>13} {:>14} {:>12} {:>12} {:>10} {:>11} {:>11}",
+        "class", "n", "mean |d|", "worst", "mip 1 PSNR", "thumb RGB PSNR", "thumb A PSNR", "thumb same", "refl |d|", "refl exact", "mips same"
     );
+    let pct = |(a, n): (usize, usize)| if n == 0 { "-".to_string() } else { format!("{:.1}%", 100.0 * a as f64 / n as f64) };
     let avg = |(s, n): (f64, usize)| if n == 0 { "-".to_string() } else { format!("{:.1} ({n})", s / n as f64) };
     for (k, c) in &classes {
         let n = c.n as f64;
         println!(
-            "{k:<22} {:>5} {:>9.3} {:>6} {:>13} {:>14} {:>12} {:>10.4}",
+            "{k:<22} {:>5} {:>9.3} {:>6} {:>13} {:>14} {:>12} {:>12} {:>10.4} {:>11} {:>11}",
             c.n,
             c.mean_abs / n,
             c.worst,
             avg(c.mip1_psnr),
             avg(c.thumb_rgb),
             avg(c.thumb_a),
-            c.refl / n
+            pct(c.thumb_blocks),
+            c.refl / n,
+            pct((c.refl_exact, c.n)),
+            pct(c.mips_same)
         );
     }
     report.assert_all_pass();
