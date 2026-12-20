@@ -4,9 +4,14 @@
 mod error;
 mod format;
 mod header;
+mod layout;
 #[cfg(test)]
 mod testutil;
+mod texture;
+mod ycocg;
 
 pub use error::{Error, Result};
 pub use format::{Flags, Format};
 pub use header::{Extra, ExtraKind, Header, HEADER_LEN};
+pub use layout::{Compression, Layout, Level, MipTable, MAX_MIPS};
+pub use texture::{Limits, Texture, MAX_BYTES};

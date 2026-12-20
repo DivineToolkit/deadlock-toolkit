@@ -1,0 +1,374 @@
+use std::borrow::Cow;
+use std::ffi::c_int;
+
+use s2_resource::{FourCC, Resource, ResourceError};
+
+use crate::header::u16_at;
+use crate::layout::{self, Compression, Layout, Level};
+use crate::{ycocg, Error, ExtraKind, Header, Result};
+
+/// Largest buffer a decompressed mip or a decoded image may take by default: 1 GiB.
+pub const MAX_BYTES: usize = 1 << 30;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    pub max_bytes: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits { max_bytes: MAX_BYTES }
+    }
+}
+
+/// A compiled texture read in place: the container, the DATA block with its typed header, and the pixel data after it.
+#[derive(Debug, Clone)]
+pub struct Texture<'a> {
+    resource: Resource<'a>,
+    data: &'a [u8],
+    header: Header,
+    pixels: &'a [u8],
+}
+
+impl<'a> Texture<'a> {
+    /// Reads the container and the texture header. The mip layout is checked by [`Texture::layout`].
+    pub fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let resource = Resource::parse(bytes)?;
+        let (index, data) = resource.find(FourCC::DATA).ok_or(ResourceError::MissingBlock(FourCC::DATA))?;
+        // The pixels follow the DATA block, which is the last block.
+        if resource.blocks()[index].offset.map(|at| at + data.len()) != Some(resource.header().end()) {
+            return Err(Error::DataNotLast);
+        }
+        let header = Header::parse(data)?;
+        Ok(Texture { pixels: resource.trailing(), resource, data, header })
+    }
+
+    pub fn resource(&self) -> &Resource<'a> {
+        &self.resource
+    }
+
+    pub fn header(&self) -> &Header {
+        &self.header
+    }
+
+    /// The DATA block: the header, the extra data and anything after it.
+    pub fn data(&self) -> &'a [u8] {
+        self.data
+    }
+
+    /// Everything after the DATA block: the mips, or an inline PNG or JPEG.
+    pub fn pixels(&self) -> &'a [u8] {
+        self.pixels
+    }
+
+    /// The payload of the first extra entry of this kind.
+    pub fn extra(&self, kind: ExtraKind) -> Option<&'a [u8]> {
+        let e = self.header.find(kind)?;
+        self.data.get(e.offset..e.offset + e.size)
+    }
+
+    pub fn layout(&self) -> Result<Layout> {
+        layout::compute(&self.header, self.data, self.pixels.len())
+    }
+
+    /// Width and height from the fill-to-power-of-two entry, as stored.
+    pub fn fill_size(&self) -> Option<(u16, u16)> {
+        let p = self.extra(ExtraKind::FILL_TO_POWER_OF_TWO)?;
+        Some((u16_at(p, 2)?, u16_at(p, 4)?))
+    }
+
+    /// The picture's size at mip 0: the fill size when it is not zero and fits the stored size, else the stored size.
+    pub fn display_size(&self) -> (u16, u16) {
+        let (w, h) = (self.header.width, self.header.height);
+        match self.fill_size() {
+            Some((fw, fh)) if fw > 0 && fh > 0 && fw <= w && fh <= h => (fw, fh),
+            _ => (w, h),
+        }
+    }
+
+    /// [`Texture::display_size`] halved `mip` times, at least 1.
+    pub fn display_mip_size(&self, mip: u8) -> (u32, u32) {
+        let (w, h) = self.display_size();
+        let half = |v: u16| u32::from(v).checked_shr(u32::from(mip)).unwrap_or(0).max(1);
+        (half(w), half(h))
+    }
+
+    pub fn is_ycocg(&self) -> bool {
+        ycocg::detect(&self.resource)
+    }
+
+    /// One whole mip, every layer, decompressed when stored compressed.
+    pub fn mip(&self, mip: u8) -> Result<Cow<'a, [u8]>> {
+        self.mip_with(mip, Limits::default())
+    }
+
+    pub fn mip_with(&self, mip: u8, limits: Limits) -> Result<Cow<'a, [u8]>> {
+        let layout = self.layout()?;
+        let level = layout.levels.get(usize::from(mip)).ok_or(Error::Target { mip, layer: 0, mips: self.header.mip_count, layers: 0 })?;
+        self.level_bytes(level, limits)
+    }
+
+    /// One layer of one mip: `layer` is `slice * faces + face`.
+    pub fn layer(&self, mip: u8, layer: u32) -> Result<Cow<'a, [u8]>> {
+        self.layer_with(mip, layer, Limits::default())
+    }
+
+    pub fn layer_with(&self, mip: u8, layer: u32, limits: Limits) -> Result<Cow<'a, [u8]>> {
+        let layout = self.layout()?;
+        let target = |layers| Error::Target { mip, layer, mips: self.header.mip_count, layers };
+        let level = layout.levels.get(usize::from(mip)).ok_or(target(0))?;
+        if layer >= level.layers {
+            return Err(target(level.layers));
+        }
+        let at = layer as usize * level.face_bytes;
+        let range = at..at + level.face_bytes;
+        Ok(match self.level_bytes(level, limits)? {
+            Cow::Borrowed(b) => Cow::Borrowed(&b[range]),
+            Cow::Owned(v) => Cow::Owned(v[range].to_vec()),
+        })
+    }
+
+    pub(crate) fn level_bytes(&self, level: &Level, limits: Limits) -> Result<Cow<'a, [u8]>> {
+        let stored = &self.pixels[level.offset..level.offset + level.stored_bytes];
+        if level.compression == Compression::None {
+            return Ok(Cow::Borrowed(stored));
+        }
+        if level.raw_bytes > limits.max_bytes {
+            return Err(Error::TooLarge { mip: level.mip, size: level.raw_bytes as u64, max: limits.max_bytes });
+        }
+        let out = match level.compression {
+            Compression::Lz4 => lz4(stored, level.raw_bytes),
+            _ => zstd(stored, level.raw_bytes),
+        };
+        out.map(Cow::Owned).ok_or(Error::Decompress { mip: level.mip })
+    }
+
+    /// The file with `data` as its DATA block and `pixels` after it; every other block and the header stay as read.
+    pub fn rebuild(&self, data: Vec<u8>, pixels: Vec<u8>) -> Result<Vec<u8>> {
+        let mut buf = self.resource.to_buf();
+        buf.replace_kind(FourCC::DATA, data)?;
+        buf.set_tail(pixels);
+        Ok(buf.encode())
+    }
+
+    /// Every mip stored raw: the compressed mip table, if any, lists the raw sizes, which the game reads as is.
+    pub fn unpacked(&self) -> Result<Vec<u8>> {
+        let layout = self.layout()?;
+        let Some(table) = layout.table else { return self.rebuild(self.data.to_vec(), self.pixels.to_vec()) };
+        let mut pixels = Vec::new();
+        for level in layout.levels.iter().rev() {
+            pixels.extend_from_slice(&self.level_bytes(level, Limits::default())?);
+        }
+        let mut data = self.data.to_vec();
+        raw_sizes(&mut data, table.sizes_at, &layout.levels);
+        self.rebuild(data, pixels)
+    }
+}
+
+/// Sets every entry of a compressed mip table to the mip's raw size.
+pub(crate) fn raw_sizes(data: &mut [u8], sizes_at: usize, levels: &[Level]) {
+    for level in levels {
+        let at = sizes_at + 4 * usize::from(level.mip);
+        if let Some(slot) = data.get_mut(at..at + 4) {
+            slot.copy_from_slice(&(level.raw_bytes as u32).to_le_bytes());
+        }
+    }
+}
+
+fn lz4(src: &[u8], size: usize) -> Option<Vec<u8>> {
+    let (Ok(n_src), Ok(n_dst)) = (c_int::try_from(src.len()), c_int::try_from(size)) else { return None };
+    let mut dst = vec![0u8; size];
+    // SAFETY: both buffers are valid for the lengths passed; liblz4 never writes past `size`.
+    let n = unsafe { lz4_sys::LZ4_decompress_safe(src.as_ptr().cast(), dst.as_mut_ptr().cast(), n_src, n_dst) };
+    (n == n_dst).then_some(dst)
+}
+
+fn zstd(src: &[u8], size: usize) -> Option<Vec<u8>> {
+    let mut dst = Vec::with_capacity(size);
+    let n = zstd_safe::decompress(&mut dst, src).ok()?;
+    (n == size && dst.len() == size).then_some(dst)
+}
+
+#[cfg(test)]
+mod tests {
+    use s2_resource::FourCC;
+
+    use super::*;
+    use crate::testutil::{file_with, lz4, mip_table, ramp, zstd, Tex};
+    use crate::{Flags, Format};
+
+    // 8x4 BGRA, 2 mips: mip 1 (32 bytes) then mip 0 (128 bytes).
+    fn bgra() -> (Tex, Vec<u8>) {
+        let mut t = Tex::new(28, 8, 4, 2);
+        t.extra = vec![(1, vec![7; 16]), (3, vec![0, 0, 6, 0, 3, 0])];
+        (t, ramp(32 + 128, 0))
+    }
+
+    #[test]
+    fn a_texture_is_read_in_place_and_written_back() {
+        let (t, px) = bgra();
+        let f = t.file(&px);
+        let tex = Texture::parse(&f).unwrap();
+        assert_eq!((tex.data(), tex.pixels()), (&t.data()[..], &px[..]));
+        assert_eq!(tex.extra(ExtraKind::FALLBACK_BITS), Some(&[7u8; 16][..]));
+        assert_eq!((tex.fill_size(), tex.display_size(), tex.display_mip_size(1), tex.display_mip_size(40)), (Some((6, 3)), (6, 3), (3, 1), (1, 1)));
+        let l = tex.layout().unwrap();
+        let at: Vec<_> = l.levels.iter().map(|v| (v.width, v.height, v.offset, v.stored_bytes)).collect();
+        assert_eq!(at, [(8, 4, 32, 128), (4, 2, 0, 32)]);
+        assert_eq!((l.slack, l.table), (0, None));
+        assert_eq!(&tex.mip(0).unwrap()[..], &px[32..]);
+        assert_eq!(tex.rebuild(tex.data().to_vec(), tex.pixels().to_vec()).unwrap(), f);
+        assert_eq!(tex.unpacked().unwrap(), f);
+        assert!(!tex.is_ycocg());
+    }
+
+    #[test]
+    fn a_fill_size_larger_than_the_texture_is_not_the_display_size() {
+        let (mut t, px) = bgra();
+        t.extra[1].1 = vec![0, 0, 0, 4, 0, 4];
+        let f = t.file(&px);
+        let tex = Texture::parse(&f).unwrap();
+        assert_eq!((tex.fill_size(), tex.display_size()), (Some((1024, 1024)), (8, 4)));
+    }
+
+    #[test]
+    fn extra_bytes_before_the_smallest_mip_are_slack() {
+        let (t, px) = bgra();
+        let mut more = vec![9; 3];
+        more.extend_from_slice(&px);
+        let f = t.file(&more);
+        let l = Texture::parse(&f).unwrap().layout().unwrap();
+        assert_eq!((l.slack, l.levels[0].offset, l.levels[1].offset), (3, 35, 3));
+    }
+
+    #[test]
+    fn cube_faces_are_layers_of_each_mip() {
+        let mut t = Tex::new(1, 8, 8, 2);
+        t.flags = Flags::CUBE.0;
+        // DXT1: 32 bytes a face at mip 0, 8 at mip 1; 6 faces each.
+        let px = ramp(6 * 8 + 6 * 32, 1);
+        let f = t.file(&px);
+        let tex = Texture::parse(&f).unwrap();
+        let l = tex.layout().unwrap();
+        assert_eq!((l.levels[0].layers, l.levels[0].face_bytes, l.levels[0].offset), (6, 32, 48));
+        assert_eq!(&tex.layer(0, 5).unwrap()[..], &px[48 + 160..48 + 192]);
+        assert_eq!(&tex.layer(1, 2).unwrap()[..], &px[16..24]);
+        assert!(matches!(tex.layer(0, 6), Err(Error::Target { mip: 0, layer: 6, layers: 6, .. })));
+        assert!(matches!(tex.layer(2, 0), Err(Error::Target { mip: 2, .. })));
+    }
+
+    #[test]
+    fn block_volume_mips_with_two_or_three_slices_store_four() {
+        let mut t = Tex::new(1, 4, 4, 3);
+        (t.flags, t.depth) = (Flags::VOLUME.0, 4);
+        // Mips 2, 1, 0: one slice stored once, two slices stored as four, four slices.
+        let f = t.file(&ramp(8 + 32 + 32, 0));
+        let l = Texture::parse(&f).unwrap().layout().unwrap();
+        let at: Vec<_> = l.levels.iter().map(|v| (v.depth, v.layers, v.stored_layers, v.raw_bytes)).collect();
+        assert_eq!(at, [(4, 4, 4, 32), (2, 2, 4, 32), (1, 1, 1, 8)]);
+        let mut rgba = Tex::new(4, 2, 2, 2);
+        (rgba.flags, rgba.depth) = (Flags::VOLUME.0, 2);
+        let f = rgba.file(&ramp(4 + 32, 0));
+        let l = Texture::parse(&f).unwrap().layout().unwrap();
+        assert_eq!((l.levels[0].stored_layers, l.levels[1].stored_layers), (2, 1));
+    }
+
+    #[test]
+    fn lz4_and_zstd_mips_are_read_and_unpacked_raw() {
+        // 16x16 RGBA8888, 3 mips: mip 0 compressed, the smaller ones stored raw.
+        let (m0, m1, m2) = (vec![5u8; 1024], ramp(256, 3), ramp(64, 9));
+        for (method, packed) in [(1, lz4(&m0)), (2, zstd(&m0))] {
+            let mut t = Tex::new(4, 16, 16, 3);
+            t.extra = vec![(4, mip_table(method, &[packed.len() as u32, 256, 64]))];
+            let px = [&m2[..], &m1, &packed].concat();
+            let f = t.file(&px);
+            let tex = Texture::parse(&f).unwrap();
+            let l = tex.layout().unwrap();
+            let kinds: Vec<_> = l.levels.iter().map(|v| v.compression).collect();
+            let want = if method == 1 { Compression::Lz4 } else { Compression::Zstd };
+            assert_eq!(kinds, [want, Compression::None, Compression::None]);
+            assert_eq!((&tex.mip(0).unwrap()[..], &tex.mip(1).unwrap()[..]), (&m0[..], &m1[..]));
+            let raw = tex.unpacked().unwrap();
+            let back = Texture::parse(&raw).unwrap();
+            assert_eq!(back.pixels(), &[&m2[..], &m1, &m0].concat()[..]);
+            assert!(back.layout().unwrap().levels.iter().all(|v| v.compression == Compression::None));
+            let mut d = t.clone();
+            d.extra = vec![(4, mip_table(method, &[1024, 256, 64]))];
+            assert_eq!(back.data(), &d.data()[..]);
+        }
+    }
+
+    #[test]
+    fn mip_tables_that_cannot_be_right_are_errors() {
+        let mip = |sizes: &[u32], method: u32| {
+            let mut t = Tex::new(4, 16, 16, sizes.len() as u8);
+            t.extra = vec![(4, mip_table(method, sizes))];
+            let f = t.file(&vec![0; 2048]);
+            Texture::parse(&f).unwrap().layout().err()
+        };
+        assert!(matches!(mip(&[1024, 256], 3), Some(Error::MipTable("unknown compression method"))));
+        assert!(matches!(mip(&[2000], 1), Some(Error::MipTable(_))));
+        assert!(matches!(mip(&[0], 1), Some(Error::MipTable(_))));
+        assert!(matches!(mip(&[3], 1), Some(Error::MipTable("a stored size does not fit its method"))));
+        assert!(matches!(mip(&[100], 0), Some(Error::MipTable(_))));
+        let mut t = Tex::new(4, 16, 16, 2);
+        t.extra = vec![(4, mip_table(1, &[1024]))];
+        let f = t.file(&[0; 1280]);
+        assert!(matches!(Texture::parse(&f).unwrap().layout(), Err(Error::MipTable("its mip count differs from the header's"))));
+    }
+
+    #[test]
+    fn a_corrupt_compressed_mip_is_an_error() {
+        let mut t = Tex::new(4, 16, 16, 1);
+        t.extra = vec![(4, mip_table(1, &[20]))];
+        let f = t.file(&[0xF0; 20]);
+        assert!(matches!(Texture::parse(&f).unwrap().mip(0), Err(Error::Decompress { mip: 0 })));
+        let small = Limits { max_bytes: 512 };
+        assert!(matches!(Texture::parse(&f).unwrap().mip_with(0, small), Err(Error::TooLarge { mip: 0, size: 1024, max: 512 })));
+    }
+
+    #[test]
+    fn an_inline_image_has_no_mips() {
+        let t = Tex::new(16, 4, 4, 1);
+        let f = t.file(b"\x89PNG\r\n\x1a\n....");
+        let tex = Texture::parse(&f).unwrap();
+        assert_eq!((tex.header().format, tex.layout().unwrap().levels.len()), (Format::PNG_RGBA8888, 0));
+    }
+
+    #[test]
+    fn the_old_edit_info_names_ycocg_in_plain_text() {
+        let t = Tex::new(2, 4, 4, 1);
+        let f = file_with(&[(FourCC::REDI, b"..Texture Compiler Version Image YCoCg Conversion..".to_vec())], &t.data(), &[0; 16]);
+        assert!(Texture::parse(&f).unwrap().is_ycocg());
+    }
+
+    #[test]
+    fn unreadable_layouts_are_errors_and_the_file_still_rewrites() {
+        let mut t = Tex::new(4, 16, 16, 1);
+        let f = t.file(&[0; 100]);
+        let tex = Texture::parse(&f).unwrap();
+        assert!(matches!(tex.layout(), Err(Error::Layout { need: 1024, have: 100 })));
+        assert_eq!(tex.rebuild(tex.data().to_vec(), tex.pixels().to_vec()).unwrap(), f);
+        for (fmt, mips, w, err) in [(4u8, 17u8, 16u16, "mips"), (4, 0, 16, "zero"), (4, 1, 0, "zero"), (99, 1, 16, "format")] {
+            (t.format, t.mips, t.width) = (fmt, mips, w);
+            let f = t.file(&[0; 100]);
+            let e = Texture::parse(&f).unwrap().layout().unwrap_err();
+            let ok = match err {
+                "mips" => matches!(e, Error::MipCount(17)),
+                "zero" => matches!(e, Error::Zero { .. }),
+                _ => matches!(e, Error::Format(Format(99))),
+            };
+            assert!(ok, "{e}");
+        }
+    }
+
+    #[test]
+    fn data_must_be_the_last_block() {
+        let t = Tex::new(4, 1, 1, 1);
+        let mut buf = s2_resource::ResourceBuf::new(1);
+        buf.push(FourCC::DATA, t.data()).unwrap();
+        buf.push(FourCC::RED2, b"red2".to_vec()).unwrap();
+        assert!(matches!(Texture::parse(&buf.encode()), Err(Error::DataNotLast)));
+        assert!(matches!(Texture::parse(b"short"), Err(Error::Resource(_))));
+    }
+}

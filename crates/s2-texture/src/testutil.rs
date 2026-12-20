@@ -1,5 +1,7 @@
 //! Textures built by hand for the tests.
 
+use s2_resource::{FourCC, ResourceBuf};
+
 /// The fields of a texture header and its extra data, laid out as the game's files are.
 #[derive(Clone)]
 pub struct Tex {
@@ -48,4 +50,51 @@ impl Tex {
         d.extend_from_slice(&self.after);
         d
     }
+
+    /// A whole file: RED2 then DATA, then `pixels`.
+    pub fn file(&self, pixels: &[u8]) -> Vec<u8> {
+        file_with(&[(FourCC::RED2, b"red2".to_vec())], &self.data(), pixels)
+    }
+}
+
+pub fn file_with(blocks: &[(FourCC, Vec<u8>)], data: &[u8], pixels: &[u8]) -> Vec<u8> {
+    let mut buf = ResourceBuf::new(1);
+    for (kind, bytes) in blocks {
+        buf.push(*kind, bytes.clone()).unwrap();
+    }
+    buf.push(FourCC::DATA, data.to_vec()).unwrap();
+    buf.set_tail(pixels.to_vec());
+    buf.encode()
+}
+
+/// Bytes `0, 1, 2, ...` wrapping at 251, so no two mips look alike.
+pub fn ramp(n: usize, seed: u8) -> Vec<u8> {
+    (0..n).map(|i| ((i + seed as usize) % 251) as u8).collect()
+}
+
+/// A compressed mip table payload: method, sizes offset (from its own field), count, then the sizes.
+pub fn mip_table(method: u32, sizes: &[u32]) -> Vec<u8> {
+    let mut p = Vec::new();
+    p.extend_from_slice(&method.to_le_bytes());
+    p.extend_from_slice(&8u32.to_le_bytes());
+    p.extend_from_slice(&(sizes.len() as u32).to_le_bytes());
+    for s in sizes {
+        p.extend_from_slice(&s.to_le_bytes());
+    }
+    p
+}
+
+pub fn lz4(src: &[u8]) -> Vec<u8> {
+    let mut dst = vec![0u8; src.len() + src.len() / 255 + 16];
+    // SAFETY: both buffers are valid for the lengths passed.
+    let n = unsafe { lz4_sys::LZ4_compress_default(src.as_ptr().cast(), dst.as_mut_ptr().cast(), src.len() as i32, dst.len() as i32) };
+    assert!(n > 0);
+    dst.truncate(n as usize);
+    dst
+}
+
+pub fn zstd(src: &[u8]) -> Vec<u8> {
+    let mut dst = Vec::with_capacity(zstd_safe::compress_bound(src.len()));
+    zstd_safe::compress(&mut dst, src, 3).unwrap();
+    dst
 }
