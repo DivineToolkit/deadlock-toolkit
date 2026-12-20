@@ -55,6 +55,8 @@ pub enum Error {
     NotFlat,
     #[error("a YCoCg DXT5 texture has no alpha channel (its alpha holds the brightness), so the image must be opaque")]
     YcocgAlpha,
+    #[error("a DXT1 texture has no alpha channel, so the image must be opaque")]
+    Dxt1Alpha,
 }
 
 // `layers` is 0 when the mip itself is missing.

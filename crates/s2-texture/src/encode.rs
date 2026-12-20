@@ -14,7 +14,8 @@ impl Texture<'_> {
     /// compiled as sRGB, and encoded in the texture's own format. A YCoCg DXT5 texture is written as scaled YCoCg and
     /// takes only an opaque image ([`Error::YcocgAlpha`]). For the first layer the streaming thumbnail and, on a texture
     /// with one layer, the mean colour in the header are rebuilt too. Other layers, the rest of the DATA block and the
-    /// other blocks are kept; compressed mips are written raw and the mip table lists their raw sizes.
+    /// other blocks are kept; compressed mips are written raw and the mip table lists their raw sizes. A DXT1 texture
+    /// takes only an opaque image too ([`Error::Dxt1Alpha`]).
     pub fn replace(&self, layer: u32, image: &Image) -> Result<Vec<u8>> {
         self.replace_with(layer, image, Limits::default())
     }
@@ -152,16 +153,12 @@ impl Texture<'_> {
 
     /// How the compiler made this texture's pixels, read back from the file: whether its stored mean colour is the mean
     /// in linear light rather than of the stored values, and how far that stored value is from the mean of the stored
-    /// picture. A YCoCg texture refuses an image that is not opaque.
+    /// picture. A YCoCg or DXT1 texture refuses an image that is not opaque.
     fn recipe(&self, image: &Image, limits: Limits) -> Result<Recipe> {
         let h = self.header();
         let ycocg = h.format == Format::DXT5 && self.is_ycocg();
-        if ycocg {
-            if let Pixels::Rgba8(px) = &image.pixels {
-                if px.as_chunks::<4>().0.iter().any(|p| p[3] != 255) {
-                    return Err(Error::YcocgAlpha);
-                }
-            }
+        if (ycocg || h.format == Format::DXT1) && !opaque(image) {
+            return Err(if ycocg { Error::YcocgAlpha } else { Error::Dxt1Alpha });
         }
         let mut recipe = Recipe { format: h.format, ycocg, linear: false, offset: [0.0; 4] };
         let old = if ycocg { self.raw_dxt5(limits) } else { self.decode_with(0, 0, limits).ok().map(|i| i.pixels) };
@@ -197,11 +194,14 @@ impl Texture<'_> {
     }
 
     /// `image` as a new inline PNG that keeps this texture's flags and format; the size field ends at the DATA block,
-    /// as in the game's files.
+    /// as in the game's files. With the YCoCg recompress flag the engine keeps no alpha, so the image must be opaque.
     pub fn png_replacement(&self, image: &Image) -> Result<Vec<u8>> {
         let h = self.header();
         if !h.format.is_inline() {
             return Err(Error::Unsupported(h.format));
+        }
+        if h.flags.contains(Flags::YCOCG_DXT5) && !opaque(image) {
+            return Err(Error::YcocgAlpha);
         }
         let (width, height) = dims(image.width, image.height)?;
         inline_file(width, height, h.flags, h.format, &png(image)?, Size::DataEnd)
@@ -271,6 +271,14 @@ fn dims(width: u32, height: u32) -> Result<(u16, u16)> {
     match (u16::try_from(width), u16::try_from(height)) {
         (Ok(w), Ok(h)) if w > 0 && h > 0 => Ok((w, h)),
         _ => Err(Error::Dimension { width, height }),
+    }
+}
+
+/// Whether every pixel of an 8-bit image is fully opaque; other pixel kinds are refused elsewhere.
+fn opaque(image: &Image) -> bool {
+    match &image.pixels {
+        Pixels::Rgba8(px) => px.as_chunks::<4>().0.iter().all(|p| p[3] == 255),
+        _ => true,
     }
 }
 
@@ -719,7 +727,7 @@ mod tests {
         assert_eq!(back.pixels().len(), 4 + 3 * 4 + 6 * 3 * 4);
         let bc = Tex::new(1, 16, 16, 3);
         let f = bc.file(&[0; 168]);
-        let out = Texture::parse(&f).unwrap().resize(&solid(16, 16, [0; 4])).unwrap();
+        let out = Texture::parse(&f).unwrap().resize(&solid(16, 16, [0, 0, 0, 255])).unwrap();
         assert_eq!(Texture::parse(&out).unwrap().header().mip_count, 3);
         let mut packed = Tex::new(4, 2, 2, 2);
         packed.extra = vec![(4, mip_table(1, &[16, 4]))];
@@ -816,6 +824,25 @@ mod tests {
             let (c0, c1) = (u16::from_le_bytes([b[8], b[9]]) & 31, u16::from_le_bytes([b[10], b[11]]) & 31);
             assert!(c0 == c1 && matches!(c0, 0 | 1 | 3), "{c0} {c1}");
         }
+    }
+
+    #[test]
+    fn a_dxt1_texture_and_an_inline_ycocg_image_take_only_opaque_images() {
+        let f = Tex::new(1, 4, 4, 1).file(&[0; 8]);
+        let tex = Texture::parse(&f).unwrap();
+        assert!(matches!(tex.replace(0, &solid(4, 4, [9, 9, 9, 254])), Err(Error::Dxt1Alpha)));
+        assert!(matches!(tex.resize(&solid(8, 8, [9, 9, 9, 0])), Err(Error::Dxt1Alpha)));
+        assert!(tex.replace(0, &solid(4, 4, [9, 9, 9, 255])).is_ok());
+        // The engine recompresses a PNG_DXT5 image to YCoCg DXT5, whose alpha holds the brightness.
+        let mut t = Tex::new(18, 8, 8, 1);
+        t.flags = 0x0108;
+        let f = t.file(b"\x89PNG\r\n\x1a\n");
+        let tex = Texture::parse(&f).unwrap();
+        assert!(matches!(tex.png_replacement(&solid(3, 2, [1, 2, 3, 0])), Err(Error::YcocgAlpha)));
+        assert!(tex.png_replacement(&solid(3, 2, [1, 2, 3, 255])).is_ok());
+        (t.format, t.flags) = (16, 0x0088);
+        let f = t.file(b"\x89PNG\r\n\x1a\n");
+        assert!(Texture::parse(&f).unwrap().png_replacement(&solid(3, 2, [1, 2, 3, 0])).is_ok());
     }
 
     #[test]
