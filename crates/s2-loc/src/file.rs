@@ -596,7 +596,11 @@ impl LocFile {
     }
 
     fn held(&self, name: &str) -> Option<&Held> {
-        self.index.get(&name.as_bytes().to_ascii_lowercase()).map(|&t| &self.held[t])
+        self.held_bytes(name.as_bytes())
+    }
+
+    fn held_bytes(&self, name: &[u8]) -> Option<&Held> {
+        self.index.get(&name.to_ascii_lowercase()).map(|&t| &self.held[t])
     }
 
     /// The value the engine holds for a stored name, case ignored.
@@ -647,7 +651,11 @@ impl<'a> Layers<'a> {
 
     /// The index of the file whose value the game shows.
     pub fn source(&self, name: &str) -> Option<usize> {
-        self.files.iter().rposition(|f| f.held(name).is_some())
+        self.source_bytes(name.as_bytes())
+    }
+
+    fn source_bytes(&self, name: &[u8]) -> Option<usize> {
+        self.files.iter().rposition(|f| f.held_bytes(name).is_some())
     }
 
     pub fn get(&self, name: &str) -> Option<Cow<'a, str>> {
@@ -667,7 +675,8 @@ impl<'a> Layers<'a> {
             if !seen.insert(named.name_bytes().to_ascii_lowercase()) {
                 return None;
             }
-            let value = self.get(&named.name())?;
+            let src = self.files[self.source_bytes(named.name_bytes())?];
+            let value = String::from_utf8_lossy(src.pairs[src.held_bytes(named.name_bytes())?.value].value_bytes());
             Some(Token { name: named.name(), flags: named.flags(), value })
         })
     }

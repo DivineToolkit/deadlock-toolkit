@@ -6,6 +6,8 @@
 //! `FileSystem/SearchPaths` in order; only whole key names count, case ignored. Each value is joined to the `game`
 //! folder and normalised (`/` to `\`, repeated separators, `./`, `../`). Every path added is scanned for
 //! `pak01_dir.vpk` .. `pak99_dir.vpk`, and every pak of any path is searched before every loose folder.
+//!
+//! Not modelled: `LayeredOnMod`, a second `gameinfo.gi` the engine loads and combines with this one.
 
 use std::path::Path;
 
@@ -345,8 +347,7 @@ fn push(dst: &mut Val, node: Node) {
     }
 }
 
-// `MergeFrom` in update mode: blocks merge into the first of the same name or are copied; a value replaces the
-// first of its name, and goes last.
+// `MergeFrom` in update mode: blocks merge by name, a value replaces its first namesake and goes last.
 fn merge(dst: &mut Val, src: &[Node]) {
     for n in src {
         let Val::Block(children) = &n.val else { continue };

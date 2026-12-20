@@ -368,3 +368,15 @@ fn the_language_file_layers_over_the_english_one() {
     let names: Vec<_> = both.tokens().map(|t| (t.name.into_owned(), t.value.into_owned())).collect();
     assert_eq!(names, [("a".into(), "A".into()), ("b".into(), "Bde".into()), ("c".into(), "C".into()), ("d".into(), "D".into())]);
 }
+
+#[test]
+fn layers_keep_a_name_that_is_not_utf8() {
+    let mut bytes = b"\"lang\" { \"Tokens\" { \"a".to_vec();
+    bytes.extend_from_slice(&[0xFF]);
+    bytes.extend_from_slice(b"\" \"v\" } }");
+    let f = LocFile::parse(&bytes, &Options::default()).unwrap();
+    let layers = Layers::new([&f]);
+    let all: Vec<_> = layers.tokens().collect();
+    assert_eq!(all.len(), 1);
+    assert_eq!(all[0].value, "v");
+}

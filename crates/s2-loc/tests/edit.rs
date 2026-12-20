@@ -106,6 +106,26 @@ fn an_edit_that_adds_a_locfail_is_refused() {
 }
 
 #[test]
+fn a_fixed_locfail_can_be_restored_and_an_unchecked_edit_can_add_one() {
+    let text = "\"lang\" { \"Tokens\" { \"hero_b:n\" \"Bebop\" } }";
+    let base = german(text);
+    let mut f = base.clone();
+    f.set("hero_b", "#|m|#Bebop").unwrap();
+    f.restore(&base, "hero_b").unwrap();
+    assert_eq!(f.to_bytes(), text.as_bytes());
+    let mut g = base.clone();
+    g.set("hero_b", "#|m|#Bebop").unwrap();
+    g.set_against(&base, "hero_b", "Bebop").unwrap();
+    assert_eq!(g.to_bytes(), text.as_bytes());
+    // Only the base's own LOCFAILs are let through.
+    let mut h = base.clone();
+    assert_eq!(h.set_against(&base, "hero_b", "#|x|#Bebop"), Err(EditError::Locfail { added: vec![Locfail::VariantNoGender] }));
+    let mut ok = german("\"lang\" { \"Tokens\" { \"hero_a:n\" \"#|m|#Abrams\" } }");
+    ok.set_unchecked("hero_a", "Abrams").unwrap();
+    assert!(ok.reports_failure());
+}
+
+#[test]
 fn a_restore_puts_the_original_bytes_back() {
     let text = "\"lang\" { \"Tokens\" { \"a\" \"two\nlines \\t\" \"b\" \"x\" } }";
     let base = open(text.as_bytes());
