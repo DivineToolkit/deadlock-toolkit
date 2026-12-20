@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
-use s2_particle::schema::schema;
+use s2_particle::schema::{schema, VERIFIED_GAME_BUILD};
 use s2_particle::{Format, LATEST};
 use s2_testkit::Corpus;
 
@@ -70,6 +70,38 @@ fn every_table_name_is_a_string_in_particles_dll() {
     println!("only in the table: {:?}", in_table.difference(&in_dll).collect::<Vec<_>>());
     assert!(missing.is_empty(), "{} table names are not in particles.dll: {:?}", missing.len(), &missing[..missing.len().min(40)]);
     assert_eq!(in_dll, in_table, "the DLL's C_OP_/C_INIT_ names differ from the table's: regenerate it");
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn the_table_was_checked_on_the_installed_build() {
+    let Some(corpus) = Corpus::open() else { return };
+    let inf = std::fs::read_to_string(corpus.install().root().join("game/citadel/steam.inf")).unwrap_or_else(|e| panic!("steam.inf: {e}"));
+    let build: u32 =
+        inf.lines().find_map(|l| l.strip_prefix("ClientVersion=")).and_then(|v| v.trim().parse().ok()).unwrap_or_else(|| panic!("no ClientVersion"));
+    let s = schema();
+    println!("table from dump build {}, verified on game build {VERIFIED_GAME_BUILD}, installed {build}", s.build);
+    assert!(s.build <= build, "the table is newer than the game");
+    assert_eq!(
+        build, VERIFIED_GAME_BUILD,
+        "the game updated: run every drift and corpus test, regenerate the table from a newer dump if they fail, then move VERIFIED_GAME_BUILD on"
+    );
+}
+
+/// `m_` names in `particles.dll` that are no field of the table: other classes' members and engine strings. A new one
+/// may be a new particle field the table lacks.
+const OTHER_MEMBER_NAMES: usize = 174;
+
+#[test]
+#[ignore = "reads the installed game"]
+fn particles_dll_has_no_member_name_the_table_lacks() {
+    let Some(dll) = binary("particles.dll") else { return };
+    let s = schema();
+    let fields: BTreeSet<&str> = s.classes.iter().flat_map(|c| c.fields.iter().map(|f| f.name)).collect();
+    let member = |n: &&String| n.starts_with("m_") && n.len() > 2 && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    let others: Vec<String> = strings(&dll).iter().filter(member).filter(|n| !fields.contains(n.as_str())).cloned().collect();
+    println!("{} member names in particles.dll are not table fields: {others:?}", others.len());
+    assert_eq!(others.len(), OTHER_MEMBER_NAMES, "particles.dll's member names changed: a field may be new");
 }
 
 #[test]

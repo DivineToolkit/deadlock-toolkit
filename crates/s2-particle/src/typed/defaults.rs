@@ -1,7 +1,7 @@
 //! What an absent field means: the engine reads it from a default-constructed instance, and the compiler leaves
 //! fields at that value out.
 
-use s2_kv3::{Node, Value as Kv, Version};
+use s2_kv3::{Flag, Node, Val, Value as Kv, Version, WireType};
 
 use super::kv::{build, node_ref};
 use super::{Value, ValueError};
@@ -47,10 +47,35 @@ const ENGINE: &[(&str, &str, DefaultValue)] = &[
     ("CParticleFunctionPreEmission", "m_bRunOnce", DefaultValue::Bool(false)),
 ];
 
+/// Resource handles a constructor in `particles.dll` sets to a named resource. These six are every use of a resource
+/// name the DLL holds (its other names are run-time fallbacks), so every other handle is constructed null.
+const RESOURCES: &[(&str, &str, &str)] = &[
+    // `sub_18035AB50`
+    ("TextureGroup_t", "m_hTexture", "materials/particle/base_sprite.vtex"),
+    // `sub_18031B8A0`, the element of `C_OP_RenderProjected.m_vecProjectedMaterials`
+    ("RenderProjectedMaterial_t", "m_hMaterial", "materials/particle/base_projected.vmat"),
+    // `sub_180314BD0`, `sub_180315B90`, `sub_18030FBB0`
+    ("C_OP_RenderBlobs", "m_hMaterial", "materials/dev/roomwalls_white.vmat"),
+    ("C_OP_RenderGpuImplicit", "m_hMaterial", "materials/dev/roomwalls_white.vmat"),
+    ("C_OP_RenderPoints", "m_hMaterial", "materials/dev/roomwalls_white.vmat"),
+    // `sub_1802C0DC0`
+    ("C_OP_RenderCables", "m_hMaterial", "particles/dev/dev_cables_preview_material.vmat"),
+];
+
+/// The node a resource handle is: the name with the resource flag, or an empty string for a null handle.
+pub(crate) fn resource_node(name: &str) -> Node {
+    let flag = (!name.is_empty()).then_some(Flag::Resource);
+    Node { ty: WireType::String, flag, value: Val::String(name.to_owned()) }
+}
+
 /// The node an absent field reads as, with where that comes from; `None` when it is not known.
 pub fn default_node(owner: &'static Class, field: &'static Field) -> Option<(Node, DefaultSource)> {
     if let Some((_, _, d)) = ENGINE.iter().find(|(c, f, _)| *c == owner.name && *f == field.name) {
         return from_default(field.ty, d).map(|n| (n, DefaultSource::Engine));
+    }
+    if let Type::Resource(_) = field.ty {
+        let name = RESOURCES.iter().find(|(c, f, _)| *c == owner.name && *f == field.name).map_or("", |(_, _, n)| n);
+        return Some((resource_node(name), DefaultSource::Engine));
     }
     match &field.default {
         Some(d) => from_default(field.ty, d).map(|n| (n, DefaultSource::Dump)),
@@ -106,13 +131,16 @@ fn zero(ty: Type) -> Option<Node> {
         Type::Int32 | Type::UInt32 | Type::UInt16 | Type::AttributeIndex => Kv::Int(0),
         Type::Float32 => Kv::Double(0.0),
         Type::Vector | Type::QAngle => Kv::Array(vec![Kv::Double(0.0); 3]),
-        Type::String | Type::FixedString(_) | Type::NamedValueRef | Type::Resource(_) => Kv::String(String::new()),
+        // `Color()` is opaque black; the saver writes alpha 255 as three components.
+        Type::Color => Kv::Array(vec![Kv::Int(0); 3]),
+        Type::String | Type::FixedString(_) | Type::NamedValueRef => Kv::String(String::new()),
         Type::FloatInput(_) | Type::VecInput(_) | Type::TransformInput | Type::ModelInput | Type::Class(_) | Type::Curve | Type::Gradient => {
             Kv::Object(Vec::new())
         }
         Type::Vec(_) => Kv::Array(Vec::new()),
         Type::Pointer(_) => Kv::Null,
-        // The dumper prints every enum of an instance; a missing one, a colour's alpha and unmodelled types are not known.
+        // The dumper prints every enum of an instance; a missing one and unmodelled types are not known. Resources
+        // never reach here: `default_node` answers them.
         _ => return None,
     };
     build(&v, Version::V5).ok()
@@ -131,6 +159,21 @@ mod tests {
             assert!(from_default(f.ty, d).is_some(), "{class}.{field}");
             assert_eq!(default_node(owner, f).map(|(_, s)| s), Some(DefaultSource::Engine));
         }
+    }
+
+    #[test]
+    fn resource_defaults_name_real_handles() {
+        let s = schema();
+        for (class, field, name) in RESOURCES {
+            let (owner, f) = s.field(class, field).unwrap();
+            assert_eq!(owner.name, *class);
+            assert!(matches!(f.ty, Type::Resource(_)), "{class}.{field}");
+            assert_eq!(Value::read(f.ty, node_ref(&default_node(owner, f).unwrap().0)), Ok(Value::Resource((*name).to_owned())));
+        }
+        // Every other handle is null, from the engine's constructors.
+        let (owner, f) = s.field("CParticleSystemDefinition", "m_hFallback").unwrap();
+        let (n, source) = default_node(owner, f).unwrap();
+        assert_eq!((Value::read(f.ty, node_ref(&n)), source), (Ok(Value::Resource(String::new())), DefaultSource::Engine));
     }
 
     #[test]

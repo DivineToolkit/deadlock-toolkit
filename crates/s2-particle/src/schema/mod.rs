@@ -149,6 +149,10 @@ pub struct Schema {
     pub enums: &'static [Enum],
 }
 
+/// The game build (`ClientVersion`) the drift tests last passed on with this table; they fail on any other build
+/// until checked again and this is moved on.
+pub const VERIFIED_GAME_BUILD: u32 = 6913;
+
 /// The table generated into this crate.
 pub fn schema() -> &'static Schema {
     &table::SCHEMA

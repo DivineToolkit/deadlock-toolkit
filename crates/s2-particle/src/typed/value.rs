@@ -74,14 +74,28 @@ fn enum_of(name: &str) -> Result<&'static Enum, ValueError> {
     schema().enum_named(name).ok_or_else(|| ValueError::UnknownEnumName { enum_name: "an enum the schema has", name: name.to_owned() })
 }
 
-/// Red, green, blue and, when stored, alpha; a colour of three is stored with alpha 255 left out.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Red, green, blue and, when stored, alpha; a colour of three is stored with alpha 255 left out. Colours compare
+/// as the engine reads them (`sub_180421800`): three components equal the same colour with alpha 255.
+#[derive(Debug, Clone, Copy)]
 pub struct Color {
     pub rgb: [u8; 3],
     pub alpha: Option<u8>,
 }
 
+impl PartialEq for Color {
+    fn eq(&self, other: &Self) -> bool {
+        self.rgb == other.rgb && self.a() == other.a()
+    }
+}
+
+impl Eq for Color {}
+
 impl Color {
+    /// The alpha the engine reads: 255 when not stored.
+    pub fn a(&self) -> u8 {
+        self.alpha.unwrap_or(255)
+    }
+
     pub const fn rgb(r: u8, g: u8, b: u8) -> Color {
         Color { rgb: [r, g, b], alpha: None }
     }
@@ -481,15 +495,15 @@ impl TransformInput {
     /// the rest; any other non-table is control point 0.
     fn read(n: NodeRef<'_>) -> Result<TransformInput, ValueError> {
         if !is_table(n) {
-            let cp = match (boolean(n), integer(n), number(n), text(n)) {
-                (Some(b), ..) => i64::from(b),
-                (_, Some(i), ..) => i,
-                (_, _, Some(d), _) => d as i64,
-                (.., Some(s)) => kv::parse_int(s).unwrap_or(0),
+            // Into an `int` first: integers keep their low 32 bits, a double goes through `(int)`.
+            let cp: i32 = match (boolean(n), integer(n), number(n), text(n)) {
+                (Some(b), ..) => i32::from(b),
+                (_, Some(i), ..) => i as i32,
+                (_, _, Some(d), _) => crate::convert::cvttsd2si(d),
+                (.., Some(s)) => kv::parse_int(s).map_or(0, |v| v as i32),
                 _ => 0,
             };
-            // The engine stores the low 32 bits before clamping.
-            return TransformInput::control_point(i64::from(cp as i32).clamp(0, 63));
+            return TransformInput::control_point(i64::from(cp.clamp(0, 63)));
         }
         Ok(TransformInput {
             kind: enum_member(n, TRANSFORM, "m_nType")?,

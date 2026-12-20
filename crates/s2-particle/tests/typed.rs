@@ -91,7 +91,8 @@ fn vec_inputs_read_bare_and_table_forms() {
 #[test]
 fn transform_inputs_follow_the_preload() {
     // A bare number is a control point clamped to 0..=63; the rest takes the defaults.
-    for (stored, cp) in [(int(5), 5), (int(-3), 0), (int(99), 63), (dbl(2.9), 2), (s("7"), 7)] {
+    // A double out of the `int` range is `INT_MIN` after `(int)`, so control point 0.
+    for (stored, cp) in [(int(5), 5), (int(-3), 0), (int(99), 63), (dbl(2.9), 2), (s("7"), 7), (dbl(3e9), 0), (dbl(-1e10), 0), (dbl(f64::NAN), 0)] {
         let Value::Transform(t) = Value::read(Type::TransformInput, nref(&stored)).unwrap() else { panic!() };
         assert_eq!((t.kind.name, t.control_point, t.use_orientation), (Some("PT_TYPE_CONTROL_POINT"), cp, true));
     }
@@ -269,6 +270,110 @@ fn functions_are_added_only_where_the_engine_keeps_them() {
     assert!(matches!(p.remove_function(List::Operators, 0), Err(ValueError::NoFunction { .. })));
     let back = ParticleFile::read(&p.write().unwrap()).unwrap();
     assert!(back.system().functions(List::Operators).is_empty());
+}
+
+#[test]
+fn colours_compare_as_the_engine_reads_them() {
+    assert_eq!(Color::rgb(1, 2, 3), Color::rgba(1, 2, 3, 255));
+    assert_ne!(Color::rgb(1, 2, 3), Color::rgba(1, 2, 3, 254));
+    // Setting the opaque form of a stored three-component colour changes nothing.
+    let init = class("C_INIT_RandomColor", vec![("m_ColorMin", arr(vec![int(10), int(20), int(30)]))]);
+    let mut p = read(definition(vec![("m_Initializers", typed_objects(vec![init]))]), Version::V5);
+    let before = p.write().unwrap();
+    let mut f = p.function_mut(List::Initializers, 0).unwrap();
+    f.set("m_ColorMin", &Value::Color(Color::rgba(10, 20, 30, 255))).unwrap();
+    // A colour without a dump default reads as `Color()`, opaque black.
+    assert_eq!(f.as_ref().effective("m_TintMin").unwrap(), Effective::Default(Value::Color(Color::rgb(0, 0, 0)), DefaultSource::TypeDefault));
+    f.set("m_TintMin", &Value::Color(Color::rgba(0, 0, 0, 255))).unwrap();
+    assert_eq!(p.write().unwrap(), before);
+}
+
+#[test]
+fn resource_handles_read_their_constructor_defaults() {
+    let p = renderer_file(Version::V5);
+    let sprites = p.system().functions(List::Renderers)[0].function().unwrap().typed().unwrap();
+    let group = sprites.objects("m_vecTexturesInput").unwrap();
+    // The stored texture; an absent one would be the engine's base sprite.
+    assert_eq!(group[0].effective("m_hTexture").unwrap(), Effective::Stored(Value::Resource("materials/a.vtex".into())));
+    let tex = read(
+        definition(vec![("m_Renderers", typed_objects(vec![class("C_OP_RenderSprites", vec![("m_vecTexturesInput", typed_objects(vec![obj(vec![])]))])]))]),
+        Version::V5,
+    );
+    let sprites = tex.system().functions(List::Renderers)[0].function().unwrap().typed().unwrap();
+    let base = Effective::Default(Value::Resource("materials/particle/base_sprite.vtex".into()), DefaultSource::Engine);
+    assert_eq!(sprites.objects("m_vecTexturesInput").unwrap()[0].effective("m_hTexture").unwrap(), base);
+    // Clearing it is a real change: the empty name is written, without the flag.
+    let mut tex = tex;
+    let mut r = tex.function_mut(List::Renderers, 0).unwrap();
+    let mut item = r.item("m_vecTexturesInput", 0).unwrap();
+    item.set("m_hTexture", &Value::Resource(String::new())).unwrap();
+    let n = item.as_ref().field("m_hTexture").unwrap().node.unwrap();
+    assert_eq!((n.as_str(), n.flag), (Some(""), None));
+    let d = p.system().typed().unwrap();
+    assert_eq!(d.effective("m_hFallback").unwrap(), Effective::Default(Value::Resource(String::new()), DefaultSource::Engine));
+}
+
+#[test]
+fn stale_keys_can_be_removed_and_fields_cannot() {
+    let init = class("C_INIT_CreateWithinSphereTransform", vec![("m_flEndCPGrowthTime", dbl(1.0)), ("m_fRadiusMax", dbl(2.0))]);
+    let mut p = read(definition(vec![("m_Initializers", typed_objects(vec![init]))]), Version::V5);
+    let mut f = p.function_mut(List::Initializers, 0).unwrap();
+    assert_eq!(f.as_ref().unknown_fields(), ["m_flEndCPGrowthTime"]);
+    assert!(matches!(f.remove_unknown("m_fRadiusMax"), Err(ValueError::KnownField { .. })));
+    assert!(matches!(f.remove_unknown("_class"), Err(ValueError::KnownField { .. })));
+    assert_eq!(f.remove_unknown("m_flEndCPGrowthTime"), Ok(true));
+    assert_eq!(f.remove_unknown("m_flEndCPGrowthTime"), Ok(false));
+    assert!(f.as_ref().unknown_fields().is_empty());
+}
+
+#[test]
+fn a_list_past_255_items_changes_its_array_kind() {
+    let decays = (0..255).map(|_| class("C_OP_Decay", vec![])).collect();
+    let mut p = read(definition(vec![("m_nBehaviorVersion", int(12)), ("m_Operators", typed_objects(decays))]), Version::V5);
+    let kind = |p: &ParticleFile| p.system().get("m_Operators").unwrap().ty;
+    assert_eq!(kind(&p), WireType::ArrayTypedByteLength);
+    p.insert_function(List::Operators, 0, "C_OP_Decay").unwrap();
+    assert_eq!(kind(&p), WireType::ArrayTyped);
+    p.remove_function(List::Operators, 0).unwrap();
+    assert_eq!(kind(&p), WireType::ArrayTypedByteLength);
+}
+
+#[test]
+fn every_function_base_default_is_the_constructors() {
+    let lists = definition(vec![
+        ("m_Emitters", typed_objects(vec![class("C_OP_InstantaneousEmitter", vec![])])),
+        ("m_Initializers", typed_objects(vec![class("C_INIT_RandomLifeTime", vec![])])),
+        ("m_PreEmissionOperators", typed_objects(vec![class("C_OP_SetControlPointToCenter", vec![])])),
+    ]);
+    let p = read(lists, Version::V5);
+    let sys = p.system();
+    let first = |l| sys.functions(l)[0].function().unwrap().typed().unwrap();
+    let e = first(List::Emitters);
+    let always = |e: &str| {
+        Value::Enum(EnumValue::named(e, if e == "ParticleEndcapMode_t" { "PARTICLE_ENDCAP_ALWAYS_ON" } else { "PARTICLE_TOOLS_STATE_ALWAYS_ON" }).unwrap())
+    };
+    let want = [
+        ("m_flOpStrength", Value::FloatInput(FloatInput::literal(1.0))),
+        ("m_nOpEndCapState", always("ParticleEndcapMode_t")),
+        ("m_nToolsState", always("ParticleToolsState_t")),
+        ("m_flOpStartFadeInTime", Value::Float(0.0)),
+        ("m_flOpEndFadeOutTime", Value::Float(0.0)),
+        ("m_flOpFadeOscillatePeriod", Value::Float(0.0)),
+        ("m_bNormalizeToStopTime", Value::Bool(false)),
+        ("m_flOpTimeOffsetMax", Value::Float(0.0)),
+        ("m_nOpTimeOffsetSeed", Value::Int(0)),
+        ("m_nOpTimeScaleSeed", Value::Int(0)),
+        ("m_flOpTimeScaleMin", Value::Float(1.0)),
+        ("m_flOpTimeScaleMax", Value::Float(1.0)),
+        ("m_bDisableOperator", Value::Bool(false)),
+        ("m_Notes", Value::String(String::new())),
+        ("m_nEmitterIndex", Value::Int(-1)),
+    ];
+    for (field, value) in want {
+        assert_eq!(e.effective(field).unwrap(), Effective::Default(value, DefaultSource::Engine), "{field}");
+    }
+    assert_eq!(first(List::Initializers).effective("m_nAssociatedEmitterIndex").unwrap(), Effective::Default(Value::Int(-1), DefaultSource::Engine));
+    assert_eq!(first(List::PreEmission).effective("m_bRunOnce").unwrap(), Effective::Default(Value::Bool(false), DefaultSource::Engine));
 }
 
 #[test]

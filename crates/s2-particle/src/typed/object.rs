@@ -189,6 +189,17 @@ impl<'a> ObjectMut<'a> {
         Ok(self.members.len() != before)
     }
 
+    /// Removes a stored key the schema does not have, which the engine never reads (see
+    /// [`ObjectRef::unknown_fields`]); refuses a schema field (reset it) and `_class`. Returns whether it was stored.
+    pub fn remove_unknown(&mut self, name: &str) -> Result<bool, ValueError> {
+        if name == "_class" || lookup(self.class, name).is_ok() {
+            return Err(ValueError::KnownField { class: self.class.name, field: name.to_owned() });
+        }
+        let before = self.members.len();
+        self.members.retain(|(k, _)| k != name);
+        Ok(self.members.len() != before)
+    }
+
     /// An embedded object field, or an input stored as a table, to edit. An absent field is first stored as its
     /// default, so the engine reads the same until a member changes; an input stored bare is refused (set a value).
     pub fn object(&mut self, name: &str) -> Result<ObjectMut<'_>, ValueError> {
