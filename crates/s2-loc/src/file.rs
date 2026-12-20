@@ -613,9 +613,63 @@ impl LocFile {
         self.held(name).map(|h| h.winner)
     }
 
-    /// Stored names and values, in the order the names first appear.
-    pub fn tokens(&self) -> impl Iterator<Item = (Cow<'_, str>, Cow<'_, str>)> + '_ {
-        self.held.iter().map(|h| (self.pairs[h.named].name(), self.pairs[h.value].value()))
+    /// Stored tokens, in the order the names first appear.
+    pub fn tokens(&self) -> impl Iterator<Item = Token<'_>> + '_ {
+        self.held.iter().map(|h| self.token(h))
+    }
+
+    fn token(&self, h: &Held) -> Token<'_> {
+        let named = &self.pairs[h.named];
+        Token { name: named.name(), flags: named.flags(), value: self.pairs[h.value].value() }
+    }
+}
+
+/// A stored token: its name and flags as the pair that named it first gave them, and the value held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Token<'a> {
+    pub name: Cow<'a, str>,
+    pub flags: Flags,
+    pub value: Cow<'a, str>,
+}
+
+/// Files loaded into one table in order, as the game loads the English file and then its language's over it: a
+/// later file's value replaces an earlier one, a token it lacks or refuses keeps the earlier value.
+#[derive(Debug, Clone)]
+pub struct Layers<'a> {
+    files: Vec<&'a LocFile>,
+}
+
+impl<'a> Layers<'a> {
+    pub fn new(files: impl IntoIterator<Item = &'a LocFile>) -> Self {
+        Layers { files: files.into_iter().collect() }
+    }
+
+    /// The index of the file whose value the game shows.
+    pub fn source(&self, name: &str) -> Option<usize> {
+        self.files.iter().rposition(|f| f.held(name).is_some())
+    }
+
+    pub fn get(&self, name: &str) -> Option<Cow<'a, str>> {
+        self.get_bytes(name).map(String::from_utf8_lossy)
+    }
+
+    pub fn get_bytes(&self, name: &str) -> Option<&'a [u8]> {
+        self.files[self.source(name)?].get_bytes(name)
+    }
+
+    /// Every token, in the order the names first appear across the files; the first file to name one gives its
+    /// name and flags.
+    pub fn tokens(&self) -> impl Iterator<Item = Token<'a>> + '_ {
+        let mut seen = std::collections::HashSet::new();
+        self.files.iter().flat_map(|f| f.held.iter().map(move |h| (*f, h))).filter_map(move |(f, h)| {
+            let named = &f.pairs[h.named];
+            if !seen.insert(named.name_bytes().to_ascii_lowercase()) {
+                return None;
+            }
+            let value = self.get(&named.name())?;
+            Some(Token { name: named.name(), flags: named.flags(), value })
+        })
     }
 }
 

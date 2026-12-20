@@ -2,7 +2,7 @@
 
 #![expect(clippy::unwrap_used, reason = "setup failures should fail the test")]
 
-use s2_loc::{EditError, Encoding, LocFile, Options};
+use s2_loc::{EditError, Encoding, LocFile, Locfail, Options};
 
 const TEXT: &str = "\u{FEFF}\"lang\"\r\n{\r\n\t\"Tokens\"\r\n\t{\r\n\t\t// names\r\n\t\t\"hero_a:n\"\t\"Abrams\" // x\r\n\t\t\"hero_b:n\" \"#|m|#Bebop\"\r\n\t\t\"tab\" \"a\\tb\"\r\n\t}\r\n}\r\n";
 
@@ -83,4 +83,50 @@ fn edits_that_cannot_be_written() {
     assert_eq!(h.set("x", "2"), Err(EditError::NotQuoted));
     // A refused edit leaves the file as it was.
     assert_eq!(f.to_bytes(), TEXT.as_bytes());
+}
+
+fn german(text: &str) -> LocFile {
+    LocFile::parse(text.as_bytes(), &Options::default().with_language("german")).unwrap()
+}
+
+#[test]
+fn an_edit_that_adds_a_locfail_is_refused() {
+    let text = "\"lang\" { \"Tokens\" { \"hero_a:n\" \"#|m|#Abrams\" \"hero_b:n\" \"Bebop\" } }";
+    let mut f = german(text);
+    assert!(f.reports_failure());
+    // German `:n` tokens need a gender.
+    assert_eq!(f.set("hero_a", "Abrams"), Err(EditError::Locfail { added: vec![Locfail::NoGender] }));
+    assert_eq!(f.set("hero_a", "#|x|#Abrams"), Err(EditError::Locfail { added: vec![Locfail::VariantNoGender] }));
+    assert_eq!(f.to_bytes(), text.as_bytes());
+    f.set("hero_a", "#|f|#Abrama").unwrap();
+    // A LOCFAIL the file already had is not added by editing its pair.
+    f.set("hero_b", "Bebop 2").unwrap();
+    f.set("hero_b", "#|m|#Bebop").unwrap();
+    assert!(!f.reports_failure());
+}
+
+#[test]
+fn a_restore_puts_the_original_bytes_back() {
+    let text = "\"lang\" { \"Tokens\" { \"a\" \"two\nlines \\t\" \"b\" \"x\" } }";
+    let base = open(text.as_bytes());
+    let mut f = base.clone();
+    f.set("a", "new").unwrap();
+    f.set("b", "y").unwrap();
+    // Setting the text again writes `\n`; a restore writes the raw line feed back.
+    let mut g = f.clone();
+    g.set("a", "two\nlines \\t").unwrap();
+    assert_ne!(g.to_bytes(), text.as_bytes());
+    f.restore(&base, "a").unwrap();
+    f.restore(&base, "B").unwrap();
+    assert_eq!(f.to_bytes(), text.as_bytes());
+    assert_eq!(f.restore(&base, "zzz"), Err(EditError::NotFound { name: "zzz".into() }));
+    // Across encodings the raw text is carried over.
+    let mut wide = vec![0xFF, 0xFE];
+    for u in text.encode_utf16() {
+        wide.extend_from_slice(&u.to_le_bytes());
+    }
+    let mut w = open(&wide);
+    w.set("a", "other").unwrap();
+    w.restore(&base, "a").unwrap();
+    assert_eq!(w.to_bytes(), wide);
 }

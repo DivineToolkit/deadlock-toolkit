@@ -1,7 +1,7 @@
 //! Value edits: the bytes between one pair's quotes change, nothing else.
 
 use crate::error::EditError;
-use crate::file::LocFile;
+use crate::file::{Issue, LocFile, Locfail};
 use crate::scan::VALUE_ROOM;
 use crate::Encoding;
 
@@ -28,11 +28,13 @@ impl LocFile {
         self.set_value(pair, text)
     }
 
-    /// Sets the value of pair `index`. The edited file is read again and must give the same pairs, with this value.
+    /// Sets the value of pair `index`. The edited file is read again and must give the same pairs, with this value,
+    /// and no `LOCFAIL` the file did not have.
     pub fn set_value(&mut self, index: usize, text: &str) -> Result<(), EditError> {
-        let len = self.pairs().len();
-        let pair = self.pairs().get(index).ok_or(EditError::Index { index, len })?;
-        let span = pair.value_span.clone().ok_or(EditError::NotQuoted)?;
+        let pair = self.pairs().get(index).ok_or(EditError::Index { index, len: self.pairs().len() })?;
+        if pair.value_span.is_none() {
+            return Err(EditError::NotQuoted);
+        }
         if text.contains('\0') {
             return Err(EditError::Nul);
         }
@@ -47,9 +49,40 @@ impl LocFile {
             Encoding::Utf16Le => raw.encode_utf16().flat_map(u16::to_le_bytes).collect(),
             _ => raw.into_bytes(),
         };
+        self.splice(index, &encoded, text.as_bytes())
+    }
+
+    /// Puts back the value `base` holds for `name`, byte for byte as `base` writes it, into the pair that decides
+    /// it here. After every edit is restored the file equals `base`.
+    pub fn restore(&mut self, base: &LocFile, name: &str) -> Result<(), EditError> {
+        let not_found = || EditError::NotFound { name: name.to_owned() };
+        let here = self.winner(name).ok_or_else(not_found)?;
+        let from = &base.pairs()[base.winner(name).ok_or_else(not_found)?];
+        let span = from.value_span.clone().ok_or(EditError::NotQuoted)?;
+        if self.pairs()[here].value_span.is_none() {
+            return Err(EditError::NotQuoted);
+        }
+        let raw = &base.bytes[span];
+        let encoded = match (base.encoding, self.encoding) {
+            (Encoding::Utf16Le, Encoding::Utf16Le) => raw.to_vec(),
+            (Encoding::Utf16Le, _) => {
+                let units: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
+                String::from_utf16(&units).map_err(|_| EditError::Unreadable)?.into_bytes()
+            }
+            (_, Encoding::Utf16Le) => std::str::from_utf8(raw).map_err(|_| EditError::Unreadable)?.encode_utf16().flat_map(u16::to_le_bytes).collect(),
+            _ => raw.to_vec(),
+        };
+        let value = from.value_bytes().to_vec();
+        self.splice(here, &encoded, &value)
+    }
+
+    // Replaces the quoted bytes of pair `index`; the file read again must give `value` there and nothing else new.
+    fn splice(&mut self, index: usize, encoded: &[u8], value: &[u8]) -> Result<(), EditError> {
+        let len = self.pairs().len();
+        let span = self.pairs()[index].value_span.clone().ok_or(EditError::NotQuoted)?;
         let mut bytes = Vec::with_capacity(self.bytes.len() + encoded.len());
         bytes.extend_from_slice(&self.bytes[..span.start]);
-        bytes.extend_from_slice(&encoded);
+        bytes.extend_from_slice(encoded);
         bytes.extend_from_slice(&self.bytes[span.end..]);
         let new = LocFile::parse(&bytes, &self.options).map_err(|_| EditError::Unreadable)?;
         let same = new.pairs().len() == len
@@ -57,14 +90,33 @@ impl LocFile {
             && new.pairs().iter().zip(self.pairs()).enumerate().all(|(i, (a, b))| {
                 a.key_bytes() == b.key_bytes()
                     && a.condition() == b.condition()
-                    && if i == index { a.value_bytes() == text.as_bytes() } else { a.value_bytes() == b.value_bytes() }
+                    && if i == index { a.value_bytes() == value } else { a.value_bytes() == b.value_bytes() }
             });
         if !same {
             return Err(EditError::Unreadable);
         }
+        let mut added = locfails(&new);
+        for l in locfails(self) {
+            if let Some(i) = added.iter().position(|&a| a == l) {
+                added.remove(i);
+            }
+        }
+        if !added.is_empty() {
+            return Err(EditError::Locfail { added });
+        }
         *self = new;
         Ok(())
     }
+}
+
+fn locfails(f: &LocFile) -> Vec<Locfail> {
+    f.issues()
+        .iter()
+        .filter_map(|d| match d.issue {
+            Issue::Locfail(l) => Some(l),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]

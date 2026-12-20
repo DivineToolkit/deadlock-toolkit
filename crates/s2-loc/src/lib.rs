@@ -16,7 +16,7 @@ mod scan;
 mod variant;
 
 pub use error::{EditError, Error, Reject};
-pub use file::{Diagnostic, Drop, Fatal, Fate, Flags, Issue, LocFile, Locfail, Options, Pair, Stop, MAX_LEN};
+pub use file::{Diagnostic, Drop, Fatal, Fate, Flags, Issue, Layers, LocFile, Locfail, Options, Pair, Stop, Token, MAX_LEN};
 pub use s2_kv1::Symbols;
 
 /// How a file stores its text.

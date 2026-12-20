@@ -2,7 +2,7 @@
 
 #![expect(clippy::unwrap_used, reason = "setup failures should fail the test")]
 
-use s2_loc::{Drop, Encoding, Error, Fatal, Fate, Issue, LocFile, Locfail, Options, Reject, Stop};
+use s2_loc::{Drop, Encoding, Error, Fatal, Fate, Issue, Layers, LocFile, Locfail, Options, Reject, Stop};
 
 fn english() -> Options {
     Options::default()
@@ -138,7 +138,7 @@ fn names_are_case_insensitive_and_the_last_value_wins() {
     assert_eq!(f.pairs()[1].fate(), Fate::Overwrote { earlier: 0 });
     assert_eq!(f.pairs()[2].fate(), Fate::Same);
     // The name keeps the case of its first pair.
-    assert_eq!(f.tokens().next().map(|(n, _)| n.into_owned()).as_deref(), Some("Hero_X"));
+    assert_eq!(f.tokens().next().map(|t| t.name.into_owned()).as_deref(), Some("Hero_X"));
 }
 
 #[test]
@@ -301,4 +301,70 @@ fn the_language_of_a_file_name() {
     assert_eq!(s2_loc::language_of("citadel_main_english.txt"), Some("english"));
     assert_eq!(s2_loc::language_of("resource/citadel_gc_hero_names_schinese.txt"), Some("schinese"));
     assert_eq!(s2_loc::language_of("notes.txt"), None);
+}
+
+#[test]
+fn an_unknown_language_still_reads_suffixes() {
+    // The add skips suffixes only for a file without a name; the language does not matter.
+    let x = Options::default().with_language("klingon");
+    let f = LocFile::parse(b"\"lang\" { \"Tokens\" { \"hero_a:n\" \"A\" \"x:gp\" \"1\" \"[english]y\" \"2\" \"z:q\" \"3\" } }", &x).unwrap();
+    assert_eq!(get(&f, "hero_a").as_deref(), Some("A"));
+    assert_eq!(get(&f, "x:gp").as_deref(), Some("1"));
+    assert_eq!(f.pairs()[2].fate(), Fate::Dropped(Drop::EnglishOnly));
+    assert_eq!(f.fatal().map(|i| i.issue), Some(Issue::Fatal(Fatal::UsageChar('q'))));
+}
+
+#[test]
+fn the_same_value_again_keeps_the_first_pair_when_duplicates_fail() {
+    let text = b"\"lang\" { \"Tokens\" { \"x\" \"1\" \"x\" \"1\" } }";
+    let f = LocFile::parse(text, &Options::default().with_duplicate_tokens_fail(true)).unwrap();
+    assert_eq!(f.pairs()[1].fate(), Fate::Same);
+    // Editing the second pair would be refused as a duplicate, so the first one decides.
+    assert_eq!(f.winner("x"), Some(0));
+    assert_eq!(parse(std::str::from_utf8(text).unwrap()).winner("x"), Some(1));
+}
+
+#[test]
+fn values_compare_with_case() {
+    let f = parse("\"lang\" { \"Tokens\" { \"x\" \"Abc\" \"x\" \"abc\" } }");
+    assert_eq!(f.pairs()[1].fate(), Fate::Overwrote { earlier: 0 });
+    assert_eq!(get(&f, "x").as_deref(), Some("abc"));
+}
+
+#[test]
+fn vertical_tab_and_form_feed_are_whitespace() {
+    let f = parse("\"lang\"\x0b{\x0c\"Tokens\"\x0b\x0c{\x0b\"a\"\x0c\"1\"\x0b}\x0c}");
+    assert_eq!(get(&f, "a").as_deref(), Some("1"));
+    assert_eq!(f.stop(), Stop::Closed { line: 1 });
+}
+
+#[test]
+fn the_language_key_ignores_case() {
+    // A `LANGUAGE` pair still counts as the language, so a later root pair is not the first token.
+    let f = parse("\"lang\" { \"LANGUAGE\" \"English\" \"q\" \"1\" \"Tokens\" { \"x\" \"2\" } }");
+    assert_eq!(get(&f, "q"), None);
+    assert_eq!(get(&f, "x").as_deref(), Some("2"));
+}
+
+#[test]
+fn tokens_carry_the_flags_of_their_first_pair() {
+    let f = parse("\"lang\" { \"Tokens\" { \"hero_a:n\" \"A\" \"Hero_A\" \"B\" \"b:f\" \"C\" } }");
+    let t: Vec<_> = f.tokens().map(|t| (t.name.into_owned(), t.flags.n, t.flags.f, t.value.into_owned())).collect();
+    assert_eq!(t, [("hero_a".into(), true, false, "B".into()), ("b:f".into(), false, true, "C".into())]);
+}
+
+#[test]
+fn the_language_file_layers_over_the_english_one() {
+    let en = parse("\"lang\" { \"Tokens\" { \"a\" \"A\" \"b\" \"B\" \"c:n\" \"C\" } }");
+    let de = LocFile::parse(b"\"lang\" { \"Tokens\" { \"B\" \"Bde\" \"d\" \"D\" \"#a\" \"no\" \"c:n\" \"#|f|#Cde\" [$OSX] } }", &german()).unwrap();
+    let both = Layers::new([&en, &de]);
+    assert_eq!(both.get("a").as_deref(), Some("A"));
+    assert_eq!(both.get("b").as_deref(), Some("Bde"));
+    assert_eq!(both.get("c").as_deref(), Some("C"));
+    assert_eq!(both.get("d").as_deref(), Some("D"));
+    assert_eq!(both.get("e"), None);
+    assert_eq!(both.source("b"), Some(1));
+    assert_eq!(both.source("a"), Some(0));
+    let names: Vec<_> = both.tokens().map(|t| (t.name.into_owned(), t.value.into_owned())).collect();
+    assert_eq!(names, [("a".into(), "A".into()), ("b".into(), "Bde".into()), ("c".into(), "C".into()), ("d".into(), "D".into())]);
 }

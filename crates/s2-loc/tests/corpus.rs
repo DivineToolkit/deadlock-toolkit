@@ -28,6 +28,7 @@ struct Counts {
     encodings: BTreeMap<String, usize>,
     edits: usize,
     restored: usize,
+    raw_restored: usize,
 }
 
 /// Every `.txt` file under `dir`, in path order.
@@ -114,12 +115,17 @@ fn check(path: &str, bytes: &[u8], c: &mut Counts, report: &mut Report) {
         return;
     }
     // One edit: only the value's bytes change, and putting the text back restores the file.
-    let Some((name, old)) = f.tokens().next().map(|(n, v)| (n.into_owned(), v.into_owned())) else {
+    let Some((name, old)) = f.tokens().next().map(|t| (t.name.into_owned(), t.value.into_owned())) else {
         report.pass("files without tokens");
         return;
     };
+    // Keep a gender header, or the edit adds a LOCFAIL and is refused.
+    let edit = match old.find("|#") {
+        Some(i) if old.starts_with("#|") => format!("{}{EDIT}", &old[..i + 2]),
+        _ => EDIT.to_owned(),
+    };
     let mut g = f.clone();
-    if let Err(e) = g.set(&name, EDIT) {
+    if let Err(e) = g.set(&name, &edit) {
         report.fail("edit", path, &e.to_string());
         return;
     }
@@ -129,13 +135,19 @@ fn check(path: &str, bytes: &[u8], c: &mut Counts, report: &mut Report) {
     let tail = bytes[head..].iter().rev().zip(b[head..].iter().rev()).take_while(|(x, y)| x == y).count();
     let old_raw = bytes.len() - head - tail;
     let winner = &f.pairs()[f.winner(&name).unwrap_or(0)];
-    if g.get(&name).as_deref() != Some(EDIT) || g.pairs().len() != f.pairs().len() || old_raw > winner.value_bytes().len() * 2 + 2 {
+    if g.get(&name).as_deref() != Some(edit.as_str()) || g.pairs().len() != f.pairs().len() || old_raw > winner.value_bytes().len() * 2 + 2 {
         report.fail("edit", path, "the edit changed more than the value");
         return;
     }
-    if g.set(&name, &old).is_ok() && g.as_bytes() == bytes {
+    let mut h = g.clone();
+    if h.set(&name, &old).is_ok() && h.as_bytes() == bytes {
         c.restored += 1;
     }
+    if g.restore(&f, &name).is_err() || g.as_bytes() != bytes {
+        report.fail("restore", path, "the raw value did not go back byte for byte");
+        return;
+    }
+    c.raw_restored += 1;
     report.pass("files");
 }
 
@@ -162,7 +174,7 @@ fn every_localization_file() {
     println!("stops {:?}", c.stops);
     println!("issues {:?}", c.issues);
     println!("files reporting failure {}: {:?}", c.failing.len(), c.failing);
-    println!("edits {}, restored byte for byte {}", c.edits, c.restored);
+    println!("edits {}, set back byte for byte {}, restored raw {}", c.edits, c.restored, c.raw_restored);
     assert!(c.files > 0, "no localization file under {}", root.display());
     report.assert_all_pass();
 }

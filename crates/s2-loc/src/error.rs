@@ -1,3 +1,5 @@
+use crate::file::Locfail;
+
 /// Why a file yields nothing.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
@@ -33,4 +35,7 @@ pub enum EditError {
     TooLong { len: usize, max: usize },
     #[error("the game would read the edited file differently")]
     Unreadable,
+    /// The edit makes the localizer log these `LOCFAIL`s, which the file did not have.
+    #[error("the edit adds LOCFAIL {added:?}")]
+    Locfail { added: Vec<Locfail> },
 }
