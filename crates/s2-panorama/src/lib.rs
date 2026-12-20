@@ -21,6 +21,8 @@
 mod data;
 mod error;
 mod file;
+#[cfg(feature = "layout")]
+pub mod index;
 mod kind;
 #[cfg(feature = "layout")]
 pub mod layout;

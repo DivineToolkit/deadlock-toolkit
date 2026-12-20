@@ -36,3 +36,7 @@ required-features = ["layout"]
 [[test]]
 name = "sync"
 required-features = ["layout"]
+
+[[test]]
+name = "index"
+required-features = ["layout"]
