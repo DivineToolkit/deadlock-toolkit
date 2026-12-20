@@ -114,3 +114,130 @@ fn every_texture_reads_and_writes_back() {
         g.decoded.assert_all_pass();
     }
 }
+
+/// Closeness of a rewritten texture to the game's own, per class.
+#[cfg(feature = "encode")]
+#[derive(Default)]
+struct Closeness {
+    n: usize,
+    mean_abs: f64,
+    worst: u8,
+    mip1_psnr: (f64, usize),
+    thumb_rgb: (f64, usize),
+    thumb_a: (f64, usize),
+    refl: f64,
+}
+
+#[cfg(feature = "encode")]
+fn psnr(a: &[u8], b: &[u8], channels: std::ops::Range<usize>) -> f64 {
+    let (mut se, mut n) = (0f64, 0f64);
+    for (x, y) in a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0) {
+        for c in channels.clone() {
+            se += (f64::from(x[c]) - f64::from(y[c])).powi(2);
+            n += 1.0;
+        }
+    }
+    if se == 0.0 {
+        99.0
+    } else {
+        10.0 * (255.0f64.powi(2) * n / se).log10()
+    }
+}
+
+#[cfg(feature = "encode")]
+fn rgba(img: s2_texture::Image) -> Option<Vec<u8>> {
+    match img.pixels {
+        s2_texture::Pixels::Rgba8(p) => Some(p),
+        _ => None,
+    }
+}
+
+#[cfg(feature = "encode")]
+fn thumbnail(t: &Texture<'_>) -> Option<Vec<u8>> {
+    let bytes = t.extra(s2_texture::ExtraKind::FALLBACK_BITS)?;
+    let bytes = bytes.get(bytes.len().checked_sub(1024)?..)?;
+    let mut out = vec![0u8; 32 * 32 * 4];
+    for (i, b) in bytes.as_chunks::<16>().0.iter().enumerate() {
+        bcdec_rs::bc3(b, &mut out[(i / 8 * 4 * 32 + i % 8 * 4) * 4..], 32 * 4);
+    }
+    Some(out)
+}
+
+/// Every `NTH`-th texture (default 10) the crate can write: decoded, replaced with its own picture, read again.
+#[cfg(feature = "encode")]
+#[test]
+#[ignore = "reads the installed game"]
+fn replaced_textures_stay_close_to_the_game() {
+    let Some(corpus) = Corpus::open() else { return };
+    let nth = std::env::var("NTH").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
+    let filter = Filter { extensions: vec!["vtex_c".into()], every_nth: nth, max_per_extension: None };
+    let writable = [Format::RGBA8888, Format::BGRA8888, Format::DXT1, Format::DXT5, Format::ATI1N, Format::ATI2N, Format::BC7];
+    let mut report = Report::default();
+    let mut classes: BTreeMap<String, Closeness> = BTreeMap::new();
+    let start = Instant::now();
+    corpus.for_each(&filter, |item| {
+        let Ok(t) = Texture::parse(item.bytes) else { return };
+        let h = t.header().clone();
+        if !writable.contains(&h.format) || h.flags.contains(s2_texture::Flags::VOLUME) {
+            return;
+        }
+        let mut class = h.format.to_string();
+        if t.is_ycocg() && h.format == Format::DXT5 {
+            class += " ycocg";
+        }
+        class += if h.mip_count > 1 { " mips" } else { " one mip" };
+        let Some(before) = t.decode(0, 0).ok().and_then(rgba) else { return report.fail(&class, item.path, "decode before") };
+        let image = s2_texture::Image::rgba8(u32::from(h.width), u32::from(h.height), before.clone()).unwrap();
+        let out = match t.replace(0, &image) {
+            Ok(o) => o,
+            Err(e) => return report.fail(&class, item.path, &format!("replace: {e}")),
+        };
+        let Ok(back) = Texture::parse(&out) else { return report.fail(&class, item.path, "parse after") };
+        match back.layout() {
+            Ok(l) if l.slack == 0 && back.pixels().len() == t.pixels().len() => {}
+            _ => return report.fail(&class, item.path, "layout after"),
+        }
+        let Some(after) = back.decode(0, 0).ok().and_then(rgba) else { return report.fail(&class, item.path, "decode after") };
+        report.pass(&class);
+        let c = classes.entry(class).or_default();
+        c.n += 1;
+        let diffs = before.iter().zip(&after).map(|(a, b)| a.abs_diff(*b));
+        c.mean_abs += diffs.clone().map(f64::from).sum::<f64>() / before.len() as f64;
+        c.worst = c.worst.max(diffs.max().unwrap_or(0));
+        if h.mip_count > 1 {
+            if let (Some(a), Some(b)) = (t.decode(1, 0).ok().and_then(rgba), back.decode(1, 0).ok().and_then(rgba)) {
+                c.mip1_psnr.0 += psnr(&a, &b, 0..4);
+                c.mip1_psnr.1 += 1;
+            }
+        }
+        if let (Some(a), Some(b)) = (thumbnail(&t), thumbnail(&back)) {
+            c.thumb_rgb.0 += psnr(&a, &b, 0..3);
+            c.thumb_rgb.1 += 1;
+            c.thumb_a.0 += psnr(&a, &b, 3..4);
+            c.thumb_a.1 += 1;
+        }
+        let (r0, r1) = (h.reflectivity, back.header().reflectivity);
+        c.refl += (0..4).map(|i| f64::from((r0[i] - r1[i]).abs())).fold(0.0, f64::max);
+    });
+    println!("{} textures in {:.1} s\n", report.passed() + report.failed(), start.elapsed().as_secs_f64());
+    report.print();
+    println!(
+        "{:<22} {:>5} {:>9} {:>6} {:>13} {:>14} {:>12} {:>10}",
+        "class", "n", "mean |d|", "worst", "mip 1 PSNR", "thumb RGB PSNR", "thumb A PSNR", "refl |d|"
+    );
+    let avg = |(s, n): (f64, usize)| if n == 0 { "-".to_string() } else { format!("{:.1} ({n})", s / n as f64) };
+    for (k, c) in &classes {
+        let n = c.n as f64;
+        println!(
+            "{k:<22} {:>5} {:>9.3} {:>6} {:>13} {:>14} {:>12} {:>10.4}",
+            c.n,
+            c.mean_abs / n,
+            c.worst,
+            avg(c.mip1_psnr),
+            avg(c.thumb_rgb),
+            avg(c.thumb_a),
+            c.refl / n
+        );
+    }
+    report.assert_all_pass();
+}
