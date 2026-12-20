@@ -8,7 +8,7 @@ use crate::{Error, Flags, Limits, Texture};
 
 const LIMIT: Duration = Duration::from_secs(5);
 
-// Small textures that cover the layout's paths: extra data, a cube, a volume, compressed mips, a sheet.
+// Small textures that cover the layout's paths: extra data, a cube, a volume, an array of volumes, compressed mips, a sheet.
 fn samples() -> Vec<Vec<u8>> {
     let mut plain = Tex::new(28, 8, 4, 2);
     plain.extra = vec![(1, vec![7; 16]), (3, vec![0, 0, 6, 0, 3, 0])];
@@ -16,6 +16,8 @@ fn samples() -> Vec<Vec<u8>> {
     cube.flags = Flags::CUBE.0;
     let mut volume = Tex::new(1, 4, 4, 3);
     (volume.flags, volume.depth) = (Flags::VOLUME.0, 4);
+    let mut both = Tex::new(4, 4, 4, 2);
+    (both.flags, both.depth) = (Flags::ARRAY.0 | Flags::VOLUME.0, 3);
     let mut packed = Tex::new(4, 16, 16, 2);
     let m0 = lz4(&[5; 1024]);
     packed.extra = vec![(4, mip_table(1, &[m0.len() as u32, 256]))];
@@ -40,6 +42,7 @@ fn samples() -> Vec<Vec<u8>> {
         plain.file(&ramp(160, 0)),
         cube.file(&ramp(240, 1)),
         volume.file(&ramp(72, 2)),
+        both.file(&ramp(576, 4)),
         packed.file(&[&ramp(256, 3)[..], &m0].concat()),
         sheet.file(&[0; 4]),
         Tex::new(16, 4, 4, 1).file(b"\x89PNG\r\n\x1a\n"),
@@ -60,7 +63,7 @@ fn exercise(bytes: &[u8], case: &str) {
                     let _ = t.layer_with(level.mip, layer, small);
                 }
             }
-            let _ = t.unpacked();
+            let _ = (t.unpacked(), t.unpacked_with(small));
         }
         let out = t.rebuild(t.data().to_vec(), t.pixels().to_vec()).unwrap();
         let back = Texture::parse(&out).unwrap();
@@ -99,6 +102,10 @@ fn huge_claims_fail_before_allocating() {
     t.depth = 65535;
     let f = t.file(&[0; 64]);
     assert!(matches!(Texture::parse(&f).unwrap().layout(), Err(Error::Layout { have: 64, .. })));
+    // An array of volumes whose layer count times face size passes u64.
+    let mut a = Tex::new(4, 65535, 65535, 1);
+    (a.flags, a.depth) = (Flags::ARRAY.0 | Flags::VOLUME.0, 65535);
+    assert!(matches!(Texture::parse(&a.file(&[0; 64])).unwrap().layout(), Err(Error::Layout { .. })));
     // A one-byte LZ4 mip that claims 1 GiB.
     let mut z = Tex::new(4, 16384, 16384, 1);
     z.extra = vec![(4, mip_table(1, &[1]))];

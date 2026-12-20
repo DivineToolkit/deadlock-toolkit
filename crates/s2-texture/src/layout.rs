@@ -18,7 +18,7 @@ pub struct Level {
     pub mip: u8,
     pub width: u16,
     pub height: u16,
-    /// Slices at this mip: the array count, times the volume depth (halved per mip), else 1. The depth field means nothing without those flags.
+    /// Slices at this mip: array count x volume depth.
     pub depth: u32,
     /// Layers with pixels: slices times faces.
     pub layers: u32,
@@ -54,8 +54,9 @@ fn mip_table(h: &Header, data: &[u8]) -> Result<Option<MipTable>> {
     let Some(e) = h.find(ExtraKind::COMPRESSED_MIP_SIZE) else { return Ok(None) };
     let word = |at: usize| u32_at(data, at).ok_or(Error::MipTable("runs past the DATA block"));
     let (method, rel, count) = (word(e.offset)?, word(e.offset + 4)?, word(e.offset + 8)?);
-    if method > 2 {
-        return Err(Error::MipTable("unknown compression method"));
+    // Any other codec means no table: every mip is raw, as the game reads it.
+    if method != 1 && method != 2 {
+        return Ok(None);
     }
     if count != u32::from(h.mip_count) {
         return Err(Error::MipTable("its mip count differs from the header's"));
@@ -71,7 +72,10 @@ pub(crate) fn compute(h: &Header, data: &[u8], have: usize) -> Result<Layout> {
     if h.format.is_inline() {
         return Ok(Layout { levels: Vec::new(), slack: 0, table: None });
     }
-    for (what, v) in [("width", h.width), ("height", h.height), ("depth", h.depth), ("mip count", u16::from(h.mip_count))] {
+    let (volume, array) = (h.flags.contains(Flags::VOLUME), h.flags.contains(Flags::ARRAY));
+    // The depth field is ignored without the array or volume flag.
+    let depth_field = if array || volume { h.depth } else { 1 };
+    for (what, v) in [("width", h.width), ("height", h.height), ("depth", depth_field), ("mip count", u16::from(h.mip_count))] {
         if v == 0 {
             return Err(Error::Zero { what });
         }
@@ -81,15 +85,15 @@ pub(crate) fn compute(h: &Header, data: &[u8], have: usize) -> Result<Layout> {
         return Err(Error::MipCount(h.mip_count));
     }
     let table = mip_table(h, data)?;
-    let (volume, array) = (h.flags.contains(Flags::VOLUME), h.flags.contains(Flags::ARRAY));
     let mut levels = Vec::with_capacity(usize::from(h.mip_count));
     let mut need = 0u64;
     for mip in 0..h.mip_count {
         let (width, height) = ((h.width >> mip).max(1), (h.height >> mip).max(1));
         let depth = if array { u32::from(h.depth) } else { 1 } * if volume { u32::from((h.depth >> mip).max(1)) } else { 1 };
         let face = h.format.face_bytes(width, height).ok_or(Error::Format(h.format))?;
-        let layers = depth.saturating_mul(u32::from(h.faces()));
-        let raw = face * u64::from(layers);
+        let too_big = Error::Layout { need: u64::MAX, have };
+        let layers = depth.checked_mul(u32::from(h.faces())).ok_or(too_big)?;
+        let raw = face.checked_mul(u64::from(layers)).ok_or(Error::Layout { need: u64::MAX, have })?;
         let stored = match table {
             None => raw,
             Some(t) => {
@@ -108,7 +112,7 @@ pub(crate) fn compute(h: &Header, data: &[u8], have: usize) -> Result<Layout> {
             Some(t) if stored < raw && t.method == 2 => Compression::Zstd,
             _ => Compression::None,
         };
-        need += stored;
+        need = need.checked_add(stored).ok_or(Error::Layout { need: u64::MAX, have })?;
         let size = |n: u64| usize::try_from(n).map_err(|_| Error::Layout { need: n, have });
         levels.push(Level {
             mip,

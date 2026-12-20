@@ -129,9 +129,10 @@ impl<'a> Texture<'a> {
         if layer >= level.layers {
             return Err(target(level.layers));
         }
-        let at = layer as usize * level.face_bytes;
-        let range = at..at + level.face_bytes;
-        Ok(match self.level_bytes(level, limits)? {
+        let bytes = self.level_bytes(level, limits)?;
+        let range = (layer as usize).checked_mul(level.face_bytes).and_then(|at| Some(at..at.checked_add(level.face_bytes)?));
+        let range = range.filter(|r| r.end <= bytes.len()).ok_or(Error::Layout { need: u64::MAX, have: bytes.len() })?;
+        Ok(match bytes {
             Cow::Borrowed(b) => Cow::Borrowed(&b[range]),
             Cow::Owned(v) => Cow::Owned(v[range].to_vec()),
         })
@@ -161,7 +162,7 @@ impl<'a> Texture<'a> {
         Ok(buf.encode())
     }
 
-    /// Every mip stored raw: the compressed mip table, if any, lists the raw sizes, which the game reads as is.
+    /// Every mip stored raw: the compressed mip table, if any, lists the raw sizes, which the game reads as is. Slack after a table's mips is dropped.
     pub fn unpacked(&self) -> Result<Vec<u8>> {
         self.unpacked_with(Limits::default())
     }
@@ -404,6 +405,52 @@ mod tests {
     }
 
     #[test]
+    fn array_times_volume_that_overflows_is_an_error_not_a_panic() {
+        let both = Flags::ARRAY.0 | Flags::VOLUME.0;
+        // Overflows in debug builds.
+        let mut t = Tex::new(4, 65535, 65535, 1);
+        (t.flags, t.depth) = (both, 65535);
+        let f = t.file(&[0; 64]);
+        assert!(matches!(Texture::parse(&f).unwrap().layout(), Err(Error::Layout { .. })));
+        // Wraps to exactly the pixel length in release builds.
+        let mut t = Tex::new(4, 31943, 62659, 1);
+        (t.flags, t.depth) = (both, 48001);
+        let f = t.file(&vec![0; 322_132]);
+        let tex = Texture::parse(&f).unwrap();
+        assert!(matches!(tex.layout(), Err(Error::Layout { .. })));
+        assert!(tex.layer(0, 0).is_err());
+        assert!(tex.mip(0).is_err());
+    }
+
+    #[test]
+    fn a_flat_texture_may_have_depth_0() {
+        let mut t = Tex::new(4, 4, 4, 1);
+        t.depth = 0;
+        let f = t.file(&[3; 64]);
+        let tex = Texture::parse(&f).unwrap();
+        assert_eq!(tex.layout().unwrap().levels[0].layers, 1);
+        assert_eq!(tex.unpacked().unwrap(), f);
+        t.flags = Flags::VOLUME.0;
+        let f = t.file(&[3; 64]);
+        assert!(matches!(Texture::parse(&f).unwrap().layout(), Err(Error::Zero { what: "depth" })));
+    }
+
+    #[test]
+    fn a_codec_other_than_lz4_and_zstd_means_raw_mips() {
+        for method in [0, 3, 7] {
+            // Stored sizes that look compressed, a count that differs: all ignored.
+            let mut t = Tex::new(4, 16, 16, 2);
+            t.extra = vec![(4, mip_table(method, &[100]))];
+            let f = t.file(&ramp(1280, 0));
+            let tex = Texture::parse(&f).unwrap();
+            let l = tex.layout().unwrap();
+            assert!(l.table.is_none() && l.levels.iter().all(|v| v.compression == Compression::None), "method {method}");
+            assert_eq!(tex.unpacked().unwrap(), f);
+            assert_eq!(&tex.mip(0).unwrap()[..], &ramp(1280, 0)[256..]);
+        }
+    }
+
+    #[test]
     fn mip_tables_that_cannot_be_right_are_errors() {
         let mip = |sizes: &[u32], method: u32| {
             let mut t = Tex::new(4, 16, 16, sizes.len() as u8);
@@ -411,11 +458,9 @@ mod tests {
             let f = t.file(&vec![0; 2048]);
             Texture::parse(&f).unwrap().layout().err()
         };
-        assert!(matches!(mip(&[1024, 256], 3), Some(Error::MipTable("unknown compression method"))));
         assert!(matches!(mip(&[2000], 1), Some(Error::MipTable(_))));
         assert!(matches!(mip(&[0], 1), Some(Error::MipTable(_))));
         assert!(matches!(mip(&[3], 1), Some(Error::MipTable("a stored size does not fit its method"))));
-        assert!(matches!(mip(&[100], 0), Some(Error::MipTable(_))));
         let mut t = Tex::new(4, 16, 16, 2);
         t.extra = vec![(4, mip_table(1, &[1024]))];
         let f = t.file(&[0; 1280]);
