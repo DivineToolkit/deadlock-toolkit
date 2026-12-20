@@ -1,6 +1,7 @@
 //! How Panorama files name other files, and the resource path the engine opens for each name.
 //!
-//! A reference is `s2r://path` (a resource path used as is), `file://{name}/rest` (`{name}` from the
+//! A reference is `s2r://path` (a resource path used as is; the engine turns its separators into `\`, which the
+//! resource layer reads as `/`), `file://{name}/rest` (`{name}` from the
 //! `NamedPaths` of `panorama/panorama_config.txt`), or a scheme that names no file (`http(s)://`, `raw://`,
 //! `panel://`, `panel-background://`). An image name with a source extension is then turned into its compiled
 //! name: `.png .tga .jpg .psd .webp` -> `<stem>_<ext>.vtex`, `.svg` -> `.vsvg`; a style, layout or script source
@@ -153,8 +154,11 @@ pub fn source_path(path: &str) -> Option<String> {
     Some(format!("{stem}.{compiled}"))
 }
 
-/// The resource path the engine opens for a reference: the scheme and `{name}` resolved, `\` read as `/`, then a
-/// source extension turned into the compiled one. Plain text (a layout's compiled reference) is taken as a path.
+/// The resource path the engine opens for a reference: the scheme and `{name}` resolved, separators given as `/`
+/// (the engine writes `\` for `s2r://`; the resource layer reads both alike), then a source extension turned into
+/// the compiled one. Plain text is taken as the path of a layout reference: when a layout is built, a
+/// `REFERENCE_COMPILED` name becomes `s2r://name` and a `REFERENCE_PASSTHROUGH` name `file://name`, so a bare
+/// `{name}/rest` expands as `file://` does.
 pub fn resolve(text: &str, named: &NamedPaths) -> Result<String, Unresolved> {
     let path = match scheme(text) {
         Some((Scheme::Resource, rest)) => rest.replace('\\', "/"),

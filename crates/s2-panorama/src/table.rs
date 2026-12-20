@@ -1,9 +1,15 @@
 //! The image table: entries by path, edits, and the table rebuilt from what a file names.
 //!
-//! The engine copies each entry's size into one size dictionary per kind (last loaded wins, styles before layouts)
-//! and uses it only for a texture with no fill size of its own (kind-3 extra data). A texture that carries its
-//! fill size ignores every table, so a larger image is shipped by giving the texture that size, not by patching
-//! tables.
+//! The engine copies each style and layout entry's size into one size dictionary per kind (last loaded wins, styles
+//! before layouts); a `vpdi` table is read but its entries never reach the dictionary. The size is used only for a
+//! texture with no size of its own: one with a kind-3 fill size, or an inline DXT5 image (formats 17, 18, 30, whose
+//! header size is passed on), ignores every table. So a larger image is shipped by giving the texture that size,
+//! not by patching tables.
+//!
+//! The compiler's table holds every `s2r://` image URL a style names that ends in `.vtex` or `.vsvg`, and every
+//! compiled image reference of a layout, in source-name order (476 of 479 styles, 472 of 472 layouts; the three
+//! styles that leave out shipped images are `popups/popup_settings`, `tooltips/citadel_tooltip_keybind_map` and
+//! `tooltips/tooltip_base`, and `post_game/citadel_db_page_post_game_new` has one entry out of order).
 
 use crate::data::check_path;
 use crate::{Data, Error, ImageRef, Result};

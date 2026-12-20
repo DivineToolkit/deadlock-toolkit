@@ -1,6 +1,9 @@
 use crate::{Error, Kind, Result};
 
 /// Bytes of a table path before its NUL: the engine reads paths into 260 bytes.
+///
+/// The crate is stricter than the engine here: the engine cuts a longer path to 259 bytes and reads a path that is
+/// not UTF-8 as bytes, where the crate refuses both (no game file has either).
 pub const MAX_PATH: usize = 259;
 
 /// The resource version from which every table entry carries a source CRC.

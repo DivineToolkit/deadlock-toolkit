@@ -10,9 +10,11 @@
 //! its source `.xml`; a style's comes from a compiler formula that is not known and is kept as read. The engine
 //! compares it only to skip a hot reload of an unchanged file.
 //!
-//! The image table ([`table`]) gives the size a texture is drawn at only when the texture has no fill size of its
-//! own (kind-3 extra data); a texture with one ignores every table. To ship a larger image, give the texture its
-//! new fill size and leave the styles and layouts alone. [`link`] turns the names files use into the resource
+//! The image table ([`table`]) gives the size a texture is drawn at only when the texture carries no size of its
+//! own: a kind-3 fill size, or the header size of an inline DXT5 image (formats 17, 18, 30); such a texture ignores
+//! every table. To ship a larger image, give the texture its new fill size and leave the styles and layouts alone.
+//! Dynamic images (`vpdi`) tables are read but never put in the size dictionary. Edits that change which images a
+//! file names keep the table and `RERL` in step through [`File::sync_images`] and the file-level edits built on it. [`link`] turns the names files use into the resource
 //! paths the engine opens; the `layout` module (feature `layout`) reads and edits a layout's tree, which is what the
 //! engine builds the layout from.
 
@@ -23,10 +25,12 @@ mod kind;
 #[cfg(feature = "layout")]
 pub mod layout;
 pub mod link;
+mod sync;
 pub mod table;
 
 pub use data::{Data, ImageRef, MAX_PATH, SOURCE_CRC_VERSION};
 pub use error::{Error, Result};
 pub use file::File;
 pub use kind::Kind;
+pub use sync::Synced;
 pub use table::{rebuild, ImageInfo, Rebuilt};

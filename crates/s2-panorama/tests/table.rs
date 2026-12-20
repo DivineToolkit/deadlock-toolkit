@@ -74,6 +74,7 @@ fn tables_rebuild_from_references() {
     let (mut sizes, mut sized, mut crc_same, mut crc_known, mut svg_entries, mut entries) = (0, 0, 0, 0, 0, 0);
     let mut left: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let (mut not_in_vpk, mut textures) = (0, 0);
+    let (mut plain_fail, mut crc_fail, mut order_fail, mut rebuilt_fail) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for g in panorama_files(&corpus) {
         if !matches!(g.kind, Kind::Style | Kind::Layout | Kind::DynamicImages) {
             continue;
@@ -133,6 +134,7 @@ fn tables_rebuild_from_references() {
                 compiler.pass(group);
             } else {
                 compiler.fail(group, &name, "a source CRC differs from the image's RED2");
+                crc_fail.push(name.clone());
             }
         } else {
             let extra: Vec<String> = all.images.iter().filter(|i| !table.iter().any(|t| t.path == i.path)).map(|i| i.path.clone()).collect();
@@ -143,6 +145,7 @@ fn tables_rebuild_from_references() {
                 if missing.is_empty() { "the table leaves out shipped images the body names" } else { "the table names images the body does not" },
             );
             left.insert(name.clone(), [extra, missing].concat());
+            plain_fail.push(name.clone());
         }
         if table.len() >= 2 {
             let keys: Vec<String> = table.iter().map(|i| source_name(&i.path)).collect();
@@ -150,11 +153,13 @@ fn tables_rebuild_from_references() {
                 order.pass(group);
             } else {
                 order.fail(group, &name, "not in source-name order");
+                order_fail.push(name.clone());
             }
             if all.images.iter().map(|i| &i.path).eq(table.iter().map(|i| &i.path)) {
                 order.pass("rebuilt order");
             } else {
                 order.fail("rebuilt order", &name, "rebuilt order differs");
+                rebuilt_fail.push(name.clone());
             }
         }
     }
@@ -168,4 +173,16 @@ fn tables_rebuild_from_references() {
     }
     println!("entries {entries}, not in the archives {not_in_vpk}; sizes equal {sizes} of {sized} ({textures} textures, {svg_entries} vsvg at 0x0); source CRC equal to the image's RED2 {crc_same} of {crc_known}");
     assert_eq!(sizes, sized);
+    // The known exceptions of this build stay the only ones.
+    let popup = "citadel:panorama/styles/popups/popup_settings.vcss_c";
+    let keybind = "citadel:panorama/styles/tooltips/citadel_tooltip_keybind_map.vcss_c";
+    let tooltip = "citadel:panorama/styles/tooltips/tooltip_base.vcss_c";
+    let post_game = "citadel:panorama/styles/post_game/citadel_db_page_post_game_new.vcss_c";
+    assert_eq!(plain_fail, [popup, keybind, tooltip]);
+    assert_eq!(left[popup].len(), 7);
+    assert!(left[keybind].iter().chain(&left[tooltip]).all(|p| p.ends_with("rough_edge_02_png.vtex") || p.ends_with("paper_tile_1k_01_png.vtex")));
+    assert_eq!(crc_fail, ["core:panorama/styles/context_menus/context_menu_base.vcss_c", "core:panorama/styles/tooltips/tooltip_base.vcss_c"]);
+    assert_eq!(order_fail, [post_game]);
+    assert_eq!(rebuilt_fail, [popup, post_game, tooltip]);
+    assert_eq!((entries, not_in_vpk, crc_same, crc_known), (3491, 1250, 2233, 2241));
 }

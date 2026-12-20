@@ -72,3 +72,18 @@ pub fn input_crcs(red2: &[u8]) -> BTreeMap<String, u32> {
     }
     out
 }
+
+/// What the compiler records for a shipped image: header size (0x0 for a vector image) and the source CRC.
+pub fn image_info(archives: &Archives, path: &str) -> Option<s2_panorama::ImageInfo> {
+    use s2_resource::{FourCC, Resource};
+    let bytes = archives.read(&format!("{path}_c"))?;
+    let r = Resource::parse(&bytes).ok()?;
+    let (width, height) = if path.ends_with(".vtex") {
+        let h = s2_texture::Header::parse(r.data().ok()?).ok()?;
+        (h.width, h.height)
+    } else {
+        (0, 0)
+    };
+    let crc = r.find(FourCC::RED2).and_then(|(_, b)| input_crcs(b).get(&s2_panorama::table::source_name(path)).copied());
+    Some(s2_panorama::ImageInfo { width, height, source_crc: crc.unwrap_or(0) })
+}

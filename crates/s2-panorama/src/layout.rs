@@ -7,7 +7,9 @@
 
 use s2_kv3::{Document, EditError, Node as KvNode, NodeRef, Path, Val, WireType};
 
-use crate::File;
+use crate::link::NamedPaths;
+use crate::table::ImageInfo;
+use crate::{File, Synced};
 
 /// Why a layout tree is refused or an edit fails.
 #[derive(Debug, thiserror::Error)]
@@ -23,6 +25,8 @@ pub enum LayoutError {
     NoRoot,
     #[error("{0}: not a {1}")]
     WrongNode(Path, &'static str),
+    #[error("reference target {target:?}: {reason}")]
+    BadTarget { target: String, reason: &'static str },
 }
 
 /// The engine's `ELayoutNodeType` names.
@@ -353,6 +357,10 @@ impl Layout {
     }
 
     /// Sets the text of a `PANEL_ATTRIBUTE` whose value is text; an empty value gets a `name`.
+    ///
+    /// The compiler puts only `REFERENCE_COMPILED` images in the table and `RERL`, so a text value that holds a
+    /// URL (`file://{images}/x.png`) is resolved by the panel when it runs and is never sized by the table: setting
+    /// one leaves nothing stale.
     pub fn set_text(&mut self, attribute: &Path, text: &str) -> Result<(), LayoutError> {
         let value = attribute.clone().key("child");
         let is_text =
@@ -370,10 +378,22 @@ impl Layout {
     }
 
     /// Points a `REFERENCE_COMPILED` or `REFERENCE_PASSTHROUGH` node at another path.
+    ///
+    /// A compiled slot takes only a compiled resource path the engine opens as is ([`check_compiled`]): no scheme,
+    /// no `{name}`, no source extension, `/` separators, and an extension the slot loads. This changes the tree
+    /// alone: the file's image table and `RERL` still name the old image. [`File::set_layout_reference`] (or
+    /// [`File::edit_layout`]) makes the whole change; a caller of this one brings them in step with
+    /// [`File::sync_images`].
     pub fn set_reference(&mut self, reference: &Path, target: &str) -> Result<(), LayoutError> {
-        let ok = self.node(reference).is_some_and(|n| n.is(NodeType::ReferenceCompiled) || n.is(NodeType::ReferencePassthrough));
-        if !ok {
+        let Some(r) = self.references().into_iter().find(|r| r.path == *reference) else {
             return Err(LayoutError::WrongNode(reference.clone(), "reference"));
+        };
+        if r.passthrough {
+            if target.is_empty() || target.contains('\0') {
+                return Err(LayoutError::BadTarget { target: target.to_owned(), reason: "a passthrough path is not empty and has no NUL" });
+            }
+        } else {
+            check_compiled(r.section, target)?;
         }
         Ok(self.doc.set_str(&reference.clone().key("name"), target)?)
     }
@@ -385,16 +405,89 @@ impl Layout {
     }
 }
 
+/// Refuses a `REFERENCE_COMPILED` target the engine would not open as is in this section: it must already be the
+/// compiled resource path ([`crate::link::resolve`] gives it back unchanged, so no scheme, no `{name}`, no source
+/// extension, no `\`) and carry an extension the slot loads: `.vcss` under `Styles`, `.vts` or `.vjs` under
+/// `Scripts`, `.vtex`, `.vsvg` or `.vxml` in an attribute. An image path must also fit the table (259 bytes).
+///
+/// When the layout is built the name becomes `s2r://name` (`sub_180159690`), so the engine would map a source
+/// extension too; the compiler never writes one, and the table and `RERL` only match compiled names.
+pub fn check_compiled(section: Option<NodeType>, target: &str) -> Result<(), LayoutError> {
+    let bad = |reason| Err(LayoutError::BadTarget { target: target.to_owned(), reason });
+    if target.is_empty() || target.contains('\0') {
+        return bad("empty or holds a NUL");
+    }
+    if crate::link::resolve(target, &NamedPaths::game()).as_deref() != Ok(target) {
+        return bad("not a compiled resource path (a scheme, a {name}, a source extension or a backslash)");
+    }
+    let ext = target.rsplit_once('.').map_or("", |(_, e)| e).to_ascii_lowercase();
+    let fits = match section {
+        Some(NodeType::Styles) => ext == "vcss",
+        Some(NodeType::Scripts) => ext == "vts" || ext == "vjs",
+        _ => matches!(ext.as_str(), "vtex" | "vsvg" | "vxml"),
+    };
+    if !fits {
+        return bad("an extension this reference does not load");
+    }
+    if crate::table::is_image(target) && target.len() > crate::MAX_PATH {
+        return bad("longer than a table path (259 bytes)");
+    }
+    Ok(())
+}
+
 impl File<'_> {
     /// The `LaCo` tree of a layout.
     pub fn layout(&self) -> Result<Layout, LayoutError> {
         Layout::decode(self.block(s2_resource::FourCC::LACO).ok_or(LayoutError::NoBlock)?)
     }
 
-    /// Writes this tree as the file's `LaCo` block.
+    /// Writes this tree as the file's `LaCo` block. The table and `RERL` are left as they are; [`File::edit_layout`]
+    /// keeps them in step.
     pub fn set_layout(&mut self, layout: &Layout) -> crate::Result<()> {
         let bytes = layout.encode()?;
         self.set_block(s2_resource::FourCC::LACO, bytes)
+    }
+
+    /// Edits the tree and writes it back, then brings the image table and `RERL` in step with the images it names
+    /// ([`File::sync_images`]; `lookup` gives a new image's size and source CRC). On an error nothing changes.
+    pub fn edit_layout<T>(
+        &mut self,
+        edit: impl FnOnce(&mut Layout) -> Result<T, LayoutError>,
+        lookup: impl FnMut(&str) -> Option<ImageInfo>,
+    ) -> crate::Result<(T, Synced)> {
+        let before = self.named_images()?;
+        let mut layout = self.layout()?;
+        let out = edit(&mut layout)?;
+        let saved = self.replaced.clone();
+        self.set_layout(&layout)?;
+        match self.sync_images(&before, lookup) {
+            Ok(s) => Ok((out, s)),
+            Err(e) => {
+                self.replaced = saved;
+                Err(e)
+            }
+        }
+    }
+
+    /// Points a reference at another file and keeps the table and `RERL` in step. A compiled slot takes a source
+    /// form too (`file://{images}/x.png`, `s2r://a/x.svg`, `a/x.png`), resolved through `named` as the engine
+    /// resolves it; the result must be a path the slot loads ([`check_compiled`]). A passthrough slot takes the
+    /// text as written.
+    pub fn set_layout_reference(
+        &mut self,
+        reference: &Path,
+        target: &str,
+        named: &NamedPaths,
+        lookup: impl FnMut(&str) -> Option<ImageInfo>,
+    ) -> crate::Result<Synced> {
+        let passthrough = self.layout()?.references().into_iter().find(|r| r.path == *reference).map(|r| r.passthrough);
+        let target = match passthrough {
+            Some(false) => {
+                crate::link::resolve(target, named).map_err(|_| LayoutError::BadTarget { target: target.to_owned(), reason: "names no game file" })?
+            }
+            _ => target.to_owned(),
+        };
+        Ok(self.edit_layout(|l| l.set_reference(reference, &target), lookup)?.1)
     }
 }
 
@@ -498,6 +591,78 @@ mod tests {
         assert_eq!(before.len() + 1, after.len());
         assert!(matches!(e.set_text(&img, "x"), Err(LayoutError::WrongNode(..))));
         assert!(matches!(e.set_reference(&label, "x"), Err(LayoutError::WrongNode(..))));
+    }
+
+    #[test]
+    fn child_comes_before_vec_children() {
+        // No game node has both; the engine reads `child` first.
+        let kids = arr(vec![node("PANEL", Some("Second"), vec![]), node("PANEL", Some("Third"), vec![])]);
+        let root = obj(vec![("eType", s("ROOT")), ("vecChildren", kids), ("child", node("PANEL", Some("First"), vec![]))]);
+        let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+        let l = Layout::from_document(Document::new(header, obj(vec![("m_AST", obj(vec![("m_pRoot", root)]))]))).unwrap();
+        let names: Vec<_> = l.root().children().iter().map(|c| c.name().unwrap()).collect();
+        assert_eq!(names, ["First", "Second", "Third"]);
+        assert_eq!(l.root().children()[0].path().to_string(), root_path().key("child").to_string());
+    }
+
+    #[test]
+    fn compiled_slots_take_only_compiled_paths() {
+        let mut l = sample();
+        let img = l.references()[1].path.clone();
+        let style = l.references()[0].path.clone();
+        for bad in ["x.png", "file://{images}/x.png", "s2r://panorama/images/x_png.vtex", "{images}/x_png.vtex", "a\\x_png.vtex", "x.vcss", "", "x.txt"] {
+            assert!(matches!(l.set_reference(&img, bad), Err(LayoutError::BadTarget { .. })), "{bad}");
+        }
+        assert!(matches!(l.set_reference(&style, "panorama/images/a_png.vtex"), Err(LayoutError::BadTarget { .. })));
+        assert_eq!(l, sample());
+        l.set_reference(&img, "panorama/images/b.vsvg").unwrap();
+        l.set_reference(&style, "panorama/styles/b.vcss").unwrap();
+        let video = l.references()[2].path.clone();
+        l.set_reference(&video, "{resources}/videos/b.webm").unwrap();
+        assert!(l.set_reference(&video, "").is_err());
+    }
+
+    fn layout_file(l: &Layout, images: &[(&str, u16, u16)]) -> Vec<u8> {
+        use crate::file::tests::container;
+        use s2_resource::rerl::{self, ExtRef};
+        use s2_resource::FourCC;
+        let mut d = crate::Data::new(crate::Kind::Layout, 3);
+        d.set_images(images.iter().map(|(p, w, h)| crate::ImageRef::new(*p, *w, *h, Some(1)).unwrap()).collect()).unwrap();
+        let refs: Vec<ExtRef> = images.iter().filter(|i| i.0.ends_with(".vtex")).map(|i| ExtRef::named(i.0)).collect();
+        let mut blocks = Vec::new();
+        if !refs.is_empty() {
+            blocks.push((FourCC::RERL, rerl::write(&refs)));
+        }
+        blocks.extend([(FourCC::RED2, vec![0; 16]), (FourCC::DATA, d.to_bytes()), (FourCC::LACO, l.encode().unwrap())]);
+        container(3, &blocks)
+    }
+
+    #[test]
+    fn a_file_reference_edit_is_whole() {
+        let l = sample();
+        let bytes = layout_file(&l, &[("panorama/images/x_png.vtex", 10, 10)]);
+        let mut f = File::parse(&bytes, crate::Kind::Layout).unwrap();
+        let img = l.references()[1].path.clone();
+        let g = NamedPaths::game();
+        let info = |w| Some(ImageInfo { width: w, height: w, source_crc: 5 });
+        // Refused: nothing changes.
+        assert!(f.set_layout_reference(&img, "panel://x", &g, |_| info(1)).is_err());
+        assert!(f.set_layout_reference(&img, "file://{images}/x.css", &g, |_| info(1)).is_err());
+        assert_eq!(f.to_bytes().unwrap(), bytes);
+        let s = f.set_layout_reference(&img, "file://{images}/y.png", &g, |_| info(64)).unwrap();
+        assert_eq!((s.added, s.removed), (vec!["panorama/images/y_png.vtex".to_owned()], vec!["panorama/images/x_png.vtex".to_owned()]));
+        let out1 = f.to_bytes().unwrap();
+        let back = File::parse(&out1, crate::Kind::Layout).unwrap();
+        assert_eq!(back.layout().unwrap().image_refs(), ["panorama/images/y_png.vtex"]);
+        assert_eq!(back.data().images().iter().map(|i| (i.path.as_str(), i.width)).collect::<Vec<_>>(), [("panorama/images/y_png.vtex", 64)]);
+        assert_eq!(back.rerl().unwrap().into_iter().map(|r| r.name).collect::<Vec<_>>(), ["panorama/images/y_png.vtex"]);
+        // To a vector image: no texture is left, so RERL goes.
+        let mut f = back.clone();
+        f.set_layout_reference(&img, "s2r://panorama/images/z.svg", &g, |_| info(0)).unwrap();
+        let out2 = f.to_bytes().unwrap();
+        let back = File::parse(&out2, crate::Kind::Layout).unwrap();
+        assert_eq!(back.data().images()[0].path, "panorama/images/z.vsvg");
+        assert!(back.rerl().unwrap().is_empty() && back.resource().find(s2_resource::FourCC::RERL).is_none());
     }
 
     #[test]
