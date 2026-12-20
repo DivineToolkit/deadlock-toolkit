@@ -44,6 +44,8 @@ pub(crate) fn check_path(path: &str) -> Result<()> {
 pub struct Data {
     kind: Kind,
     lead: u32,
+    // A style's source CRC: its lead is this XOR the CRC-32 of its body.
+    source: u32,
     source_crcs: bool,
     pub(crate) images: Vec<ImageRef>,
     body: Vec<u8>,
@@ -83,7 +85,7 @@ impl Data {
     pub fn parse(data: &[u8], kind: Kind, resource_version: u16) -> Result<Self> {
         let source_crcs = resource_version >= SOURCE_CRC_VERSION;
         if !kind.has_table() {
-            return Ok(Self { kind, lead: 0, source_crcs, images: Vec::new(), body: data.to_vec() });
+            return Ok(Self { kind, lead: 0, source: 0, source_crcs, images: Vec::new(), body: data.to_vec() });
         }
         let mut r = Reader { bytes: data, at: 0 };
         let short = |entry, count| Error::Truncated { len: data.len(), entry, count };
@@ -103,28 +105,38 @@ impl Data {
             images.push(ImageRef { path, width, height, source_crc });
         }
         let body = data.get(r.at..).unwrap_or_default().to_vec();
-        Ok(Self { kind, lead, source_crcs, images, body })
+        let source = if kind == Kind::Style { lead ^ crc32fast::hash(&body) } else { lead };
+        Ok(Self { kind, lead, source, source_crcs, images, body })
     }
 
     /// An empty DATA of this kind for this resource version.
     pub fn new(kind: Kind, resource_version: u16) -> Self {
-        Self { kind, lead: 0, source_crcs: resource_version >= SOURCE_CRC_VERSION, images: Vec::new(), body: Vec::new() }
+        Self { kind, lead: 0, source: 0, source_crcs: resource_version >= SOURCE_CRC_VERSION, images: Vec::new(), body: Vec::new() }
     }
 
     pub fn kind(&self) -> Kind {
         self.kind
     }
 
-    /// The lead u32 that is written: for a vector image always the CRC-32 of the body, else the stored one.
+    /// The lead u32 that is written: for a vector image the CRC-32 of the body; for a style the CRC-32 of the body
+    /// XOR the CRC-32 of its source `.css` (the compiler's formula, 479 of 479 game styles against the source CRC in
+    /// RED2), so it follows a body edit and keeps the source part; for others the stored one.
     ///
-    /// Layouts store the CRC-32 of their source `.xml`, dynamic images 0; for styles the compiler's formula is not
-    /// known. The engine keeps the value and compares it only when a file changes while the game runs (hot reload:
-    /// equal and non-zero means the reload is skipped); it is never checked at load.
+    /// Layouts store the CRC-32 of their source `.xml`, dynamic images 0. The engine keeps the value and compares it
+    /// only when a file changes while the game runs (hot reload: equal and non-zero means the reload is skipped); it
+    /// is never checked at load.
     pub fn lead(&self) -> u32 {
         match self.kind {
             Kind::VectorImage => crc32fast::hash(&self.body),
+            Kind::Style => self.source ^ crc32fast::hash(&self.body),
             _ => self.lead,
         }
+    }
+
+    /// The CRC-32 of the source file the lead carries: a style's `.css` (lead XOR CRC-32 of the body as read) or a
+    /// layout's `.xml` (the lead); `None` for other kinds.
+    pub fn source_crc(&self) -> Option<u32> {
+        matches!(self.kind, Kind::Style | Kind::Layout).then_some(self.source)
     }
 
     /// The lead u32 as read (0 for kinds without one).
@@ -132,11 +144,17 @@ impl Data {
         self.lead
     }
 
-    /// Sets the lead of a style, layout or dynamic images file; a vector image's lead follows its body.
+    /// Sets the lead of a style, layout or dynamic images file for the current body; a vector image's lead follows
+    /// its body, and so does a style's after a later body edit.
     pub fn set_lead(&mut self, lead: u32) -> Result<()> {
         match self.kind {
-            Kind::Style | Kind::Layout | Kind::DynamicImages => {
+            Kind::Style => {
+                self.source = lead ^ crc32fast::hash(&self.body);
+                Ok(())
+            }
+            Kind::Layout | Kind::DynamicImages => {
                 self.lead = lead;
+                self.source = lead;
                 Ok(())
             }
             kind => Err(Error::NoLead(kind)),
@@ -213,6 +231,14 @@ mod tests {
         assert_eq!(data.images(), [ImageRef { path: "panorama/images/a_png.vtex".into(), width: 128, height: 64, source_crc: Some(0x8c51_5fb0) }]);
         assert_eq!(data.text().unwrap(), ".a{width: 10px;}");
         assert_eq!(data.to_bytes(), d);
+        // The lead is the body's CRC XOR the source's: an edit changes the body part only.
+        let src = 0xcc37_a22b ^ crc32fast::hash(b".a{width: 10px;}");
+        assert_eq!(data.source_crc(), Some(src));
+        let mut e = data.clone();
+        e.set_body(&b".a{width: 20px;}"[..]);
+        assert_eq!(e.lead(), src ^ crc32fast::hash(b".a{width: 20px;}"));
+        e.set_lead(7).unwrap();
+        assert_eq!(e.lead(), 7);
     }
 
     #[test]

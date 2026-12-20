@@ -25,6 +25,7 @@ fn every_file_splits_and_rebuilds() {
     let mut edit = Report::default();
     let mut shapes: BTreeMap<String, usize> = BTreeMap::new();
     let (mut text, mut not_text, mut svg_crc, mut svg) = (0, Vec::new(), 0, 0);
+    let (mut style_lead, mut styles) = (0, 0);
     for g in &files {
         let group = g.kind.extension();
         let f = match File::parse(&g.bytes, g.kind) {
@@ -49,6 +50,12 @@ fn every_file_splits_and_rebuilds() {
                 Ok(_) => text += 1,
                 Err(_) => not_text.push(g.path.clone()),
             }
+        }
+        if g.kind == Kind::Style {
+            let src = s2_panorama::File::parse(&g.bytes, g.kind).ok().and_then(|f| f.block(FourCC::RED2).map(common::input_crcs));
+            let want = src.and_then(|c| c.get(&(g.path.trim_end_matches(".vcss_c").to_owned() + ".css")).copied());
+            styles += 1;
+            style_lead += usize::from(want.is_some() && want == d.source_crc());
         }
         if g.kind == Kind::VectorImage {
             svg += 1;
@@ -78,4 +85,6 @@ fn every_file_splits_and_rebuilds() {
     same.assert_all_pass();
     edit.assert_all_pass();
     assert_eq!(svg_crc, svg);
+    println!("vcss lead = crc32(body) ^ RED2 source .css CRC: {style_lead} of {styles}");
+    assert_eq!(style_lead, styles);
 }
