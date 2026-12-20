@@ -6,7 +6,21 @@ Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game
   names the particle format version from the DATA GUID (`vpcf1` to `vpcf66`; the engine asks for `vpcf66` and converts older
   ones on load); `system()` lists the seven function lists as class-plus-fields nodes, the children and every resource reference.
 - Feature `schema`: the engine's particle classes and enums as a generated table (`schema::schema()`): each class's base,
-  list, declared fields with type and dump default, behavior-version gates; enums with values.
+  list, declared fields with type and dump default, behavior-version gates; enums with values. On top of it, `typed`:
+  - `Function::typed()` / `System::typed()` give an `ObjectRef` with schema-checked `field`, `get` (stored) and
+    `effective` (stored, or the default the engine reads for an absent field, or `Unknown`), `object`/`objects` for
+    embedded classes, lists and input tables.
+  - `Value` reads every shared type as the engine does: numbers, enums (name, decimal string or number), vectors,
+    colours (3 or 4), strings, resources (flag required), float inputs (bare literal or table: literal, random,
+    control-point component, curve map, other types by name), vector inputs (bare `[x, y, z]`, the two colour names,
+    literal, colour, control point, random, components, gradient), transform inputs (a bare number is a control point
+    clamped to 0..=63), model inputs, curves and gradients; `Value::to_node` writes it back in the form already stored.
+  - `ParticleFile::function_mut`, `definition_mut`, `insert_function`, `remove_function` edit through `ObjectMut`. Every
+    write the engine would refuse or misread is an error: unknown class, class of another list or dropped by the
+    behavior version, unknown field, wrong type, unknown enum value, unflagged resource, out-of-range integer, string
+    too long for `char[N]`, nesting past 64. Setting a value the field already reads as changes nothing.
+  - Defaults come from the dump, from the type's own default in classes the dump instantiated, and from the engine's
+    function base constructor (`DefaultSource`); renderer base fields differ per renderer class and stay unknown.
 
 ## Keeping the schema current
 
