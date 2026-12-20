@@ -19,6 +19,8 @@ pub enum Error {
     ExtraRange { index: usize, kind: u32, offset: u64, size: u32, len: usize },
     #[error("the texture's {what} is 0")]
     Zero { what: &'static str },
+    #[error("the fill-to-power-of-two entry is {size} bytes, it needs 6")]
+    FillEntry { size: usize },
     #[error("{0} mips, at most 16")]
     MipCount(u8),
     #[error("{0} has no known mip layout")]
@@ -55,7 +57,7 @@ pub enum Error {
     NotFlat,
     #[error("a YCoCg DXT5 texture has no alpha channel (its alpha holds the brightness), so the image must be opaque")]
     YcocgAlpha,
-    #[error("a DXT1 texture has no alpha channel, so the image must be opaque")]
+    #[error("DXT1 is written opaque only, so the image must be opaque")]
     Dxt1Alpha,
 }
 

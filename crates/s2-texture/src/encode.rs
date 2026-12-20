@@ -74,9 +74,9 @@ impl Texture<'_> {
     }
 
     /// The 2D texture rebuilt at `image`'s size in its own format, its mips built as [`Texture::replace`] builds them. The
-    /// chain ends as the original's does: one mip stays one mip, block formats stop before a side drops under 4 pixels,
-    /// others go down to 1x1, and a chain cut short keeps its smallest size. The header's size and mip count, the
-    /// fill-to-power-of-two entry, the thumbnail and the mean colour are set to match.
+    /// chain ends as the original's does: block formats stop before a side drops under 4 pixels, others go down to
+    /// 1x1, and a chain cut short keeps its smallest size. The header's size and mip count, the fill-to-power-of-two
+    /// entry, the thumbnail and the mean colour are set to match.
     pub fn resize(&self, image: &Image) -> Result<Vec<u8>> {
         let h = self.header();
         let format = h.format;
@@ -1046,7 +1046,7 @@ mod tests {
             let out = Texture::parse(&f).unwrap().resize(&solid(to.0, to.1, [1, 2, 3, 255])).unwrap();
             Texture::parse(&out).unwrap().header().mip_count
         };
-        // One mip stays one mip; block formats stop before a side drops under 4; plain ones go down to 1x1.
+        // Block formats stop before a side drops under 4; plain ones go down to 1x1; a lone mip of a plain format stays one.
         assert_eq!(mips(28, 64, 64, 1, (128, 128)), 1);
         assert_eq!(mips(20, 16, 16, 3, (6, 6)), 1);
         assert_eq!(mips(20, 16, 16, 3, (64, 8)), 2);

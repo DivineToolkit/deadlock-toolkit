@@ -178,17 +178,18 @@ impl<'a> Texture<'a> {
         Ok(buf.encode())
     }
 
-    /// The file with a fill-to-power-of-two entry of `width` x `height`: an existing entry takes the size, else one is
-    /// added after the last entry with the 128-byte payload of the game's files. Panorama draws an image at this size
-    /// when the entry has one, instead of the size its styles record; Valve's compiler writes it only for a source
-    /// picture of another size, so a caller adds it on purpose.
+    /// The file with a fill-to-power-of-two entry of `width` x `height`: an existing one takes the size, else one is
+    /// added with the game's 128-byte payload. Panorama draws the image at this size.
     pub fn with_fill_size(&self, width: u16, height: u16) -> Result<Vec<u8>> {
         if width == 0 || height == 0 {
             return Err(Error::Zero { what: "fill size" });
         }
         let mut data = self.data.to_vec();
         if let Some(e) = self.header.find(ExtraKind::FILL_TO_POWER_OF_TWO) {
-            let slot = data.get_mut(e.offset + 2..e.offset + 6).ok_or(Error::Zero { what: "fill entry" })?;
+            if e.size < 6 {
+                return Err(Error::FillEntry { size: e.size });
+            }
+            let slot = data.get_mut(e.offset + 2..e.offset + 6).ok_or(Error::FillEntry { size: e.size })?;
             slot[..2].copy_from_slice(&width.to_le_bytes());
             slot[2..].copy_from_slice(&height.to_le_bytes());
             return self.rebuild(data, self.pixels.to_vec());
@@ -345,6 +346,42 @@ mod tests {
         let back = Texture::parse(&out).unwrap();
         assert_eq!((back.fill_size(), &back.data()[32..40]), (Some((8, 4)), &[8, 0, 0, 0, 1, 0, 0, 0][..]));
         assert!(matches!(back.with_fill_size(0, 4), Err(Error::Zero { what: "fill size" })));
+    }
+
+    #[test]
+    fn a_fill_entry_too_small_to_hold_a_size_is_refused() {
+        let (mut t, px) = bgra();
+        t.extra[1].1 = vec![9; 4];
+        let f = t.file(&px);
+        assert!(matches!(Texture::parse(&f).unwrap().with_fill_size(8, 4), Err(Error::FillEntry { size: 4 })));
+    }
+
+    #[test]
+    fn a_fill_size_keeps_every_payload_whole() {
+        let table = mip_table(1, &[32, 128]);
+        let mut t = Tex::new(28, 8, 4, 2);
+        t.extra = vec![(1, vec![7; 16]), (4, table.clone()), (9, vec![5; 3])];
+        let px = ramp(32 + 128, 0);
+        let check = |data: Vec<u8>| {
+            let f = file_with(&[(FourCC::RED2, b"red2".to_vec())], &data, &px);
+            let before = Texture::parse(&f).unwrap();
+            let out = before.with_fill_size(8, 4).unwrap();
+            let after = Texture::parse(&out).unwrap();
+            assert_eq!(after.fill_size(), Some((8, 4)));
+            for kind in [1, 4, 9] {
+                assert_eq!(after.extra(ExtraKind(kind)), before.extra(ExtraKind(kind)), "kind {kind}");
+            }
+            assert_eq!(after.pixels(), &px[..]);
+        };
+        check(t.data());
+        // The table does not follow the header directly.
+        let mut d = t.data();
+        d.splice(40..40, [0xEE; 8]);
+        d[32..36].copy_from_slice(&16u32.to_le_bytes());
+        check(d);
+        // An existing fill entry in front of later ones.
+        t.extra = vec![(3, vec![0, 0, 6, 0, 3, 0]), (4, table), (9, vec![5; 3])];
+        check(t.data());
     }
 
     #[test]
