@@ -415,6 +415,7 @@ pub fn search_paths(gameinfo: &[u8], branch: Option<&[u8]>, game_dir: &Path, set
             "game_nontools" if settings.non_tools => w.add("GAME", value, key),
             "game" => {
                 w.add("GAME", value, key);
+                // The exe's own bin folder first, `bin\win64` on this platform.
                 w.add("GAMEBIN", &format!("{value}\\bin\\win64"), key);
                 w.add("GAMEBIN", &format!("{value}\\bin"), key);
                 first_game.get_or_insert(value);
