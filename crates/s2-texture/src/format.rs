@@ -22,6 +22,9 @@ impl Format {
     pub const ATI2N: Self = Self(21);
     pub const ATI1N: Self = Self(27);
     pub const BGRA8888: Self = Self(28);
+    pub const R32_UINT: Self = Self(31);
+    pub const A8: Self = Self(32);
+    pub const R8_UNORM: Self = Self(33);
 
     pub fn name(self) -> Option<&'static str> {
         Some(match self.0 {
@@ -42,6 +45,9 @@ impl Format {
             21 => "ATI2N",
             27 => "ATI1N",
             28 => "BGRA8888",
+            31 => "R32_UINT",
+            32 => "A8",
+            33 => "R8_UNORM",
             _ => return None,
         })
     }
@@ -60,12 +66,12 @@ impl Format {
         }
     }
 
-    /// Bytes per pixel, for uncompressed formats. Format 33 has no known name; its files hold one byte per pixel.
+    /// Bytes per pixel, for uncompressed formats.
     pub fn pixel_bytes(self) -> Option<usize> {
         match self.0 {
-            33 => Some(1),
+            32 | 33 => Some(1),
             5 | 8 => Some(2),
-            4 | 6 | 11 | 28 => Some(4),
+            4 | 6 | 11 | 28 | 31 => Some(4),
             10 => Some(8),
             _ => None,
         }
@@ -97,7 +103,7 @@ impl fmt::Debug for Format {
     }
 }
 
-/// The flags word of the texture header. Bits 7 and 8 appear only on inline images and have no known name.
+/// The flags word of the texture header. Bit 9 (0x200) is not read by the engine's texture loader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Flags(pub u16);
 
@@ -109,6 +115,11 @@ impl Flags {
     pub const CUBE: Self = Self(1 << 4);
     pub const VOLUME: Self = Self(1 << 5);
     pub const ARRAY: Self = Self(1 << 6);
+    /// After an inline decode, pixels with zero alpha take the colour of their neighbours.
+    pub const ALPHA_BLEED: Self = Self(1 << 7);
+    /// Inline images are recompressed to YCoCg DXT5 on load.
+    pub const YCOCG_DXT5: Self = Self(1 << 8);
+    pub const VIRTUAL_TEXTURE: Self = Self(1 << 10);
 
     pub fn contains(self, other: Self) -> bool {
         self.0 & other.0 == other.0
@@ -122,8 +133,8 @@ mod tests {
     #[test]
     fn names_and_layouts_of_the_formats_the_game_ships() {
         assert_eq!(
-            (Format::BC7.to_string(), Format(33).to_string(), format!("{:?}", Format::ATI1N)),
-            ("BC7".into(), "format 33".into(), "Format(ATI1N)".into())
+            (Format::BC7.to_string(), Format(34).to_string(), format!("{:?}", Format::ATI1N)),
+            ("BC7".into(), "format 34".into(), "Format(ATI1N)".into())
         );
         assert!(Format::PNG_DXT5.is_inline() && Format::JPEG_RGBA8888.is_inline() && !Format::BGRA8888.is_inline());
         // Blocks round up: a 6x2 DXT1 mip is two 8-byte blocks.
@@ -133,7 +144,19 @@ mod tests {
     }
 
     #[test]
+    fn formats_31_to_33_are_named_and_sized() {
+        let names: Vec<_> = (29..=34).map(|n| Format(n).name()).collect();
+        assert_eq!(names, [None, None, Some("R32_UINT"), Some("A8"), Some("R8_UNORM"), None]);
+        assert_eq!((Format::R32_UINT, Format::A8, Format::R8_UNORM), (Format(31), Format(32), Format(33)));
+        let bytes: Vec<_> = (29..=34).map(|n| Format(n).face_bytes(3, 2)).collect();
+        assert_eq!(bytes, [None, None, Some(24), Some(6), Some(6), None]);
+        assert!(!Format(29).is_inline() && !Format(30).is_inline());
+    }
+
+    #[test]
     fn flags_are_bits() {
+        assert_eq!((Flags::ALPHA_BLEED.0, Flags::YCOCG_DXT5.0, Flags::VIRTUAL_TEXTURE.0), (0x80, 0x100, 0x400));
+        assert!(Flags(0x88).contains(Flags::ALPHA_BLEED) && Flags(0x108).contains(Flags::YCOCG_DXT5));
         let f = Flags(Flags::CUBE.0 | Flags::ARRAY.0);
         assert!(f.contains(Flags::CUBE) && f.contains(Flags::ARRAY) && !f.contains(Flags::VOLUME));
         assert!(Flags(0x88).contains(Flags::NO_LOD));
