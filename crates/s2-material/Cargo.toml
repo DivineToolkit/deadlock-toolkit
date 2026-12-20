@@ -1,0 +1,23 @@
+[package]
+name = "s2-material"
+description = "Reader and writer for Source 2 compiled materials (vmat_c)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[features]
+# Shader parameter info from the game's shader files.
+shader = ["dep:s2-vpk"]
+
+[dependencies]
+s2-kv3.workspace = true
+s2-resource = { workspace = true, features = ["kv3"] }
+s2-vpk = { workspace = true, optional = true }
+thiserror.workspace = true
+
+[dev-dependencies]
+s2-testkit.workspace = true
+s2-vpk.workspace = true
+
+[lints]
+workspace = true

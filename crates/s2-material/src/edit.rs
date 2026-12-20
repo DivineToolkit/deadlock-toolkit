@@ -1,0 +1,506 @@
+//! Edits: values written as the compiler writes them, items kept in its order, references kept in step.
+
+use std::collections::BTreeSet;
+
+use s2_kv3::{Flag, Node, Typed, Val, Value as Kv, Version, WireType};
+use s2_resource::rerl::ExtRef;
+
+use crate::kind::{name_order, Kind, Value, ValueType};
+use crate::material::{item_name, list_items, member, member_mut, Material, CHILDREN, NAME, SHADER};
+use crate::{Error, Result};
+
+/// The most items a list may hold; the game's largest has 120.
+pub const MAX_ITEMS: usize = 4096;
+
+/// A `.vtex` reference as DATA and RERL store it: lowercase, `/`, without `_c`.
+pub fn texture_ref(path: &str) -> Result<String> {
+    let bad = |reason| Error::TexturePath { path: path.to_owned(), reason };
+    if path.contains('\0') {
+        return Err(bad("it has a NUL byte"));
+    }
+    let name = ExtRef::named(path).name;
+    if name.ends_with(".vtex_c") {
+        return Err(bad("it names the compiled file; drop the _c"));
+    }
+    if !name.ends_with(".vtex") || name.len() == ".vtex".len() || name.ends_with("/.vtex") {
+        return Err(bad("it is not a .vtex path"));
+    }
+    Ok(name)
+}
+
+/// The value node as the compiler writes it: 0 and 1 as constants, other ints as int32, floats as f32-exact doubles,
+/// vectors as four doubles in a typed array, texture paths with the resource flag.
+pub(crate) fn value_node(name: &str, v: Value<'_>, version: Version) -> Result<Node> {
+    let finite = |f: f32| if f.is_finite() { Ok(f64::from(f)) } else { Err(Error::NotFinite { name: name.to_owned(), value: f }) };
+    let kv = match v {
+        Value::Int(i) => Kv::Int(i.into()),
+        Value::Float(f) => Kv::Double(finite(f)?),
+        Value::Vector(l) => Kv::Array(l.iter().map(|&f| finite(f).map(Kv::Double)).collect::<Result<_>>()?),
+        Value::Texture(t) => return Ok(Node { ty: WireType::String, flag: Some(Flag::Resource), value: Val::String(texture_ref(t)?) }),
+        Value::Expression(b) => Kv::Blob(b.to_vec()),
+        Value::String(s) if s.contains('\0') => return Err(Error::Nul),
+        Value::String(s) => Kv::String(s.to_owned()),
+    };
+    Node::from_value(&kv, version).map_err(|source| Error::Kv3 { block: "DATA", source })
+}
+
+fn check_type(kind: Kind, v: &Value<'_>) -> Result<()> {
+    if kind.value_type() == v.value_type() {
+        Ok(())
+    } else {
+        Err(Error::WrongType { kind, want: kind.value_type(), got: v.value_type() })
+    }
+}
+
+fn check_name(name: &str) -> Result<()> {
+    if name.is_empty() || name.contains('\0') {
+        return Err(Error::BadName(name.to_owned()));
+    }
+    Ok(())
+}
+
+/// The item objects of a list, mutable; plain arrays of objects too.
+fn items_mut(list: &mut Node) -> Vec<&mut Vec<(String, Node)>> {
+    match &mut list.value {
+        Val::Typed(t) if t.elem == WireType::Object => t
+            .items
+            .iter_mut()
+            .filter_map(|v| match v {
+                Val::Object(m) => Some(m),
+                _ => None,
+            })
+            .collect(),
+        Val::Array(a) => a
+            .iter_mut()
+            .filter_map(|n| match &mut n.value {
+                Val::Object(m) => Some(m),
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The saver's array node for a list of `len` objects.
+fn reshape(list: &mut Node) {
+    let len = match &list.value {
+        Val::Typed(t) => t.items.len(),
+        Val::Array(a) => a.len(),
+        _ => return,
+    };
+    if len == 0 {
+        *list = Node::new(WireType::Array, Val::Array(Vec::new()));
+        return;
+    }
+    if let Val::Typed(_) = &list.value {
+        list.ty = if len > 255 { WireType::ArrayTyped } else { WireType::ArrayTypedByteLength };
+    }
+}
+
+impl Material<'_> {
+    /// Sets every item of that name (ASCII case ignored) to `value`; returns how many. A texture param is a repoint
+    /// ([`Material::set_texture`]).
+    pub fn set(&mut self, kind: Kind, name: &str, value: Value<'_>) -> Result<usize> {
+        check_type(kind, &value)?;
+        if kind == Kind::Texture {
+            let Value::Texture(path) = value else { return Err(Error::WrongType { kind, want: ValueType::Texture, got: value.value_type() }) };
+            return self.set_texture(name, path);
+        }
+        let node = value_node(name, value, self.version())?;
+        self.replace_values(kind, name, &node).map(|(n, _)| n)
+    }
+
+    pub fn set_int(&mut self, name: &str, v: i32) -> Result<usize> {
+        self.set(Kind::Int, name, Value::Int(v))
+    }
+
+    pub fn set_float(&mut self, name: &str, v: f32) -> Result<usize> {
+        self.set(Kind::Float, name, Value::Float(v))
+    }
+
+    pub fn set_vector(&mut self, name: &str, v: [f32; 4]) -> Result<usize> {
+        self.set(Kind::Vector, name, Value::Vector(v))
+    }
+
+    /// Points a texture slot at another `.vtex` and keeps RERL and RED2's child list in step; returns how many items
+    /// changed. The path is stored lowercase with `/` and without `_c`, as the compiler stores it.
+    pub fn set_texture(&mut self, name: &str, path: &str) -> Result<usize> {
+        let node = value_node(name, Value::Texture(path), self.version())?;
+        let new = match &node.value {
+            Val::String(s) => s.clone(),
+            _ => return Err(Error::TexturePath { path: path.to_owned(), reason: "it is not a .vtex path" }),
+        };
+        let (n, old) = self.replace_values(Kind::Texture, name, &node)?;
+        for o in old {
+            self.child_swap(Some(&o), Some(&new));
+        }
+        self.sync_refs();
+        Ok(n)
+    }
+
+    /// Sets `m_shaderName`; params the new shader does not declare are ignored by the engine.
+    pub fn set_shader(&mut self, shader: &str) -> Result<()> {
+        self.set_root_str(SHADER, shader)
+    }
+
+    /// Sets `m_materialName` (the file's own path without `_c` in every game file; only logs read it).
+    pub fn set_name(&mut self, path: &str) -> Result<()> {
+        self.set_root_str(NAME, path)
+    }
+
+    fn set_root_str(&mut self, key: &str, v: &str) -> Result<()> {
+        if v.contains('\0') {
+            return Err(Error::Nul);
+        }
+        let slot = member_mut(&mut self.data.root, key).ok_or(Error::Shape { at: key.to_owned(), reason: "missing or not a string" })?;
+        slot.value = Val::String(v.to_owned());
+        self.data_edited = true;
+        Ok(())
+    }
+
+    /// Adds an item at the compiler's place: after every item whose name sorts before or equal, ASCII case ignored.
+    pub fn insert(&mut self, kind: Kind, name: &str, value: Value<'_>) -> Result<()> {
+        check_name(name)?;
+        check_type(kind, &value)?;
+        let node = value_node(name, value, self.version())?;
+        let names: Vec<&str> = list_items(&self.data.root, kind).filter_map(item_name).collect();
+        if !self.has_list(kind) {
+            return Err(Error::NoList(kind));
+        }
+        if names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            return Err(Error::Exists { kind, name: name.to_owned() });
+        }
+        if names.len() >= MAX_ITEMS {
+            return Err(Error::TooMany { kind, max: MAX_ITEMS });
+        }
+        let at = names.iter().position(|n| name_order(n, name).is_gt()).unwrap_or(names.len());
+        let texture = match &node.value {
+            Val::String(s) if kind == Kind::Texture => Some(s.clone()),
+            _ => None,
+        };
+        let item = vec![("m_name".to_owned(), Node::new(WireType::String, Val::String(name.to_owned()))), (kind.value_key().to_owned(), node)];
+        let list = member_mut(&mut self.data.root, kind.member()).ok_or(Error::NoList(kind))?;
+        if matches!(&list.value, Val::Array(a) if a.is_empty()) {
+            *list = Node::new(WireType::ArrayTypedByteLength, Val::Typed(Typed { elem: WireType::Object, flag: None, items: Vec::new() }));
+        }
+        // Positions count object items only; a plain array holds nothing else after the shape check.
+        match &mut list.value {
+            Val::Typed(t) => t.items.insert(at, Val::Object(item)),
+            Val::Array(a) => a.insert(at, Node::new(WireType::Object, Val::Object(item))),
+            _ => return Err(Error::NoList(kind)),
+        }
+        reshape(list);
+        self.data_edited = true;
+        if let Some(t) = texture {
+            self.child_swap(None, Some(&t));
+            self.sync_refs();
+        }
+        Ok(())
+    }
+
+    /// Removes every item of that name, ASCII case ignored; returns how many. A list left empty becomes the plain empty
+    /// array the compiler writes. A param the shader declares then takes the shader's default.
+    pub fn remove(&mut self, kind: Kind, name: &str) -> Result<usize> {
+        let list = member_mut(&mut self.data.root, kind.member()).ok_or(Error::NoList(kind))?;
+        let hit = |m: &[(String, Node)]| item_name(m).is_some_and(|n| n.eq_ignore_ascii_case(name));
+        let mut gone: Vec<String> = Vec::new();
+        let texture = |m: &[(String, Node)]| {
+            m.iter().find(|(k, _)| k == "m_pValue").and_then(|(_, n)| match &n.value {
+                Val::String(s) => Some(s.clone()),
+                _ => None,
+            })
+        };
+        let before = match &mut list.value {
+            Val::Typed(t) => {
+                let before = t.items.len();
+                t.items.retain(|v| match v {
+                    Val::Object(m) if hit(m) => {
+                        gone.extend(texture(m));
+                        false
+                    }
+                    _ => true,
+                });
+                before - t.items.len()
+            }
+            Val::Array(a) => {
+                let before = a.len();
+                a.retain(|n| match &n.value {
+                    Val::Object(m) if hit(m) => {
+                        gone.extend(texture(m));
+                        false
+                    }
+                    _ => true,
+                });
+                before - a.len()
+            }
+            _ => 0,
+        };
+        if before == 0 {
+            return Err(Error::NotFound { kind, name: name.to_owned() });
+        }
+        reshape(list);
+        self.data_edited = true;
+        if kind == Kind::Texture {
+            for t in gone {
+                self.child_swap(Some(&t), None);
+            }
+            self.sync_refs();
+        }
+        Ok(before)
+    }
+
+    /// Puts `node` as the value of every item named `name`; returns the count and the old string values.
+    fn replace_values(&mut self, kind: Kind, name: &str, node: &Node) -> Result<(usize, Vec<String>)> {
+        let list = member_mut(&mut self.data.root, kind.member()).ok_or(Error::NoList(kind))?;
+        let (mut n, mut old) = (0, Vec::new());
+        for item in items_mut(list) {
+            if !item_name(item).is_some_and(|x| x.eq_ignore_ascii_case(name)) {
+                continue;
+            }
+            if let Some((_, slot)) = item.iter_mut().find(|(k, _)| k == kind.value_key()) {
+                if let Val::String(s) = &slot.value {
+                    old.push(s.clone());
+                }
+                *slot = node.clone();
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return Err(Error::NotFound { kind, name: name.to_owned() });
+        }
+        self.data_edited = true;
+        Ok((n, old))
+    }
+
+    /// RERL: the sorted, de-duplicated texture params, as in every game file.
+    fn sync_refs(&mut self) {
+        let set: BTreeSet<String> = self.textures().map(|(_, t)| ExtRef::named(t).name).collect();
+        let refs: Vec<ExtRef> = set.iter().map(|t| ExtRef::named(t)).collect();
+        if self.refs.as_deref() != Some(refs.as_slice()) && !(self.refs.is_none() && refs.is_empty()) {
+            self.refs = Some(refs);
+            self.refs_edited = true;
+        }
+    }
+
+    /// RED2's child list holds each texture param once per slot, sorted; one occurrence of `old` gives way to `new`.
+    fn child_swap(&mut self, old: Option<&str>, new: Option<&str>) {
+        if old == new {
+            return;
+        }
+        let Some(red2) = self.red2.as_mut() else { return };
+        let Some(list) = member(&red2.root, CHILDREN) else { return };
+        let mut kids: Vec<String> = match &list.value {
+            Val::Typed(t) if t.elem == WireType::String => t.items.iter().filter_map(|v| if let Val::String(s) = v { Some(s.clone()) } else { None }).collect(),
+            Val::Array(a) if a.iter().all(|n| n.ty == WireType::String) => {
+                a.iter().filter_map(|n| if let Val::String(s) = &n.value { Some(s.clone()) } else { None }).collect()
+            }
+            _ => return,
+        };
+        let present = old.and_then(|o| kids.iter().position(|k| k == o));
+        match (old, present, new) {
+            (Some(_), Some(i), Some(n)) => kids[i] = n.to_owned(),
+            (Some(_), Some(i), None) => {
+                kids.remove(i);
+            }
+            (None, _, Some(n)) => kids.push(n.to_owned()),
+            // A slot the list did not name stays unnamed.
+            _ => return,
+        }
+        kids.sort();
+        let version = red2.header.version;
+        let Ok(node) = Node::from_value(&Kv::Array(kids.into_iter().map(Kv::String).collect()), version) else { return };
+        if let Some(slot) = member_mut(&mut red2.root, CHILDREN) {
+            *slot = node;
+            self.red2_edited = true;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::{value_type_of, Mat};
+
+    fn sample() -> Vec<u8> {
+        Mat::sample().build()
+    }
+
+    #[test]
+    fn values_use_the_compiler_codes() {
+        let bytes = sample();
+        let mut m = Material::parse(&bytes).unwrap();
+        m.set_int("g_nCount", 0).unwrap();
+        m.set_int("F_ALPHA_TEST", 5).unwrap();
+        m.set_float("g_flSelfIllumScale1", 0.1).unwrap();
+        m.set_float("TextureBias", 1.0).unwrap();
+        m.set_vector("g_vColorTint1", [0.0, 0.0, 0.0, 0.0]).unwrap();
+        let d = m.data();
+        assert_eq!(value_type_of(d, "m_intParams", "g_nCount", "m_nValue"), Some(WireType::Int64Zero));
+        assert_eq!(value_type_of(d, "m_intParams", "F_ALPHA_TEST", "m_nValue"), Some(WireType::Int32));
+        assert_eq!(value_type_of(d, "m_floatParams", "TextureBias", "m_flValue"), Some(WireType::DoubleOne));
+        assert_eq!(value_type_of(d, "m_vectorParams", "g_vColorTint1", "m_value"), Some(WireType::ArrayTypedAux));
+        assert_eq!(m.get(Kind::Float, "g_flSelfIllumScale1"), Some(Value::Float(0.1)));
+        // The double is the f32 widened, as the game stores floats.
+        let v = m.data().root.to_value();
+        let f = v.get("m_floatParams").unwrap().as_array().unwrap()[1].get("m_flValue").unwrap().as_f64().unwrap();
+        assert_eq!(f, f64::from(0.1f32));
+        let again = Material::parse(&m.to_bytes().unwrap()).unwrap().to_bytes().unwrap();
+        assert_eq!(again, m.to_bytes().unwrap());
+    }
+
+    #[test]
+    fn v4_vectors_are_byte_length_arrays() {
+        let bytes = Mat { version: Version::V4, ..Mat::sample() }.build();
+        let mut m = Material::parse(&bytes).unwrap();
+        m.set_vector("g_vColorTint1", [0.5, 0.5, 0.5, 1.0]).unwrap();
+        assert_eq!(value_type_of(m.data(), "m_vectorParams", "g_vColorTint1", "m_value"), Some(WireType::ArrayTypedByteLength));
+    }
+
+    #[test]
+    fn setting_a_value_to_itself_changes_no_byte() {
+        let bytes = sample();
+        let mut m = Material::parse(&bytes).unwrap();
+        m.set_int("F_ALPHA_TEST", 1).unwrap();
+        m.set_float("g_flAlphaTestReference1", 0.25).unwrap();
+        m.set_vector("g_vColorTint1", [1.0, 0.5, 0.0, 0.0]).unwrap();
+        m.set_texture("g_tColor", "materials/test/a.vtex").unwrap();
+        m.set(Kind::StringAttribute, "PhysicsSurfaceProperties", Value::String("metal")).unwrap();
+        m.set(Kind::Dynamic, "g_flSelfIllumScale1", Value::Expression(&[0x19, 1, 2, 3, 4, 0])).unwrap();
+        assert_eq!(m.to_bytes().unwrap(), bytes);
+    }
+
+    #[test]
+    fn edits_refuse_what_the_list_cannot_hold() {
+        let bytes = sample();
+        let mut m = Material::parse(&bytes).unwrap();
+        assert!(matches!(m.set_float("g_flNoSuch", 1.0), Err(Error::NotFound { kind: Kind::Float, .. })));
+        assert!(matches!(m.set(Kind::Float, "TextureBias", Value::Int(1)), Err(Error::WrongType { .. })));
+        assert!(matches!(m.set_float("TextureBias", f32::NAN), Err(Error::NotFinite { .. })));
+        assert!(matches!(m.set_vector("g_vColorTint1", [0.0, f32::INFINITY, 0.0, 0.0]), Err(Error::NotFinite { .. })));
+        assert!(matches!(m.insert(Kind::Float, "textureBIAS", Value::Float(2.0)), Err(Error::Exists { .. })));
+        assert!(matches!(m.insert(Kind::Float, "", Value::Float(2.0)), Err(Error::BadName(_))));
+        assert!(matches!(m.insert(Kind::Float, "a\0b", Value::Float(2.0)), Err(Error::BadName(_))));
+        assert!(matches!(m.set(Kind::StringAttribute, "PhysicsSurfaceProperties", Value::String("a\0")), Err(Error::Nul)));
+        assert!(matches!(m.set_texture("g_tColor", "materials/test/c.vtex_c"), Err(Error::TexturePath { .. })));
+        assert!(matches!(m.set_texture("g_tColor", "materials/test/c.png"), Err(Error::TexturePath { .. })));
+        assert!(matches!(m.set_texture("g_tColor", ".vtex"), Err(Error::TexturePath { .. })));
+        assert!(matches!(m.remove(Kind::Vector, "g_vNoSuch"), Err(Error::NotFound { .. })));
+        assert_eq!(m.to_bytes().unwrap(), bytes);
+    }
+
+    #[test]
+    fn names_match_without_case_as_the_engine_looks_them_up() {
+        let bytes = sample();
+        let mut m = Material::parse(&bytes).unwrap();
+        assert_eq!(m.set_float("TEXTUREBIAS", 0.5).unwrap(), 1);
+        assert_eq!(m.get(Kind::Float, "TextureBias"), Some(Value::Float(0.5)));
+    }
+
+    #[test]
+    fn insert_goes_to_the_compiler_place() {
+        let bytes = sample();
+        let mut m = Material::parse(&bytes).unwrap();
+        m.insert(Kind::Float, "g_flMetalness1", Value::Float(0.5)).unwrap();
+        m.insert(Kind::Float, "a_first", Value::Float(1.0)).unwrap();
+        m.insert(Kind::Float, "Zed", Value::Float(0.0)).unwrap();
+        let names: Vec<_> = m.params(Kind::Float).map(|p| p.name).collect();
+        assert_eq!(names, ["a_first", "g_flAlphaTestReference1", "g_flMetalness1", "g_flSelfIllumScale1", "TextureBias", "Zed"]);
+        // `_` sorts before letters, as with lowercase folding.
+        m.insert(Kind::Int, "F_ALPHA", Value::Int(1)).unwrap();
+        m.insert(Kind::Int, "F_ALPHA_TESTX", Value::Int(1)).unwrap();
+        let names: Vec<_> = m.params(Kind::Int).map(|p| p.name).collect();
+        assert_eq!(names, ["F_ALPHA", "F_ALPHA_TEST", "F_ALPHA_TESTX", "F_SELF_ILLUM", "g_nCount"]);
+    }
+
+    #[test]
+    fn remove_then_insert_gives_the_same_bytes() {
+        let bytes = sample();
+        let m0 = Material::parse(&bytes).unwrap();
+        for kind in Kind::ALL {
+            let items: Vec<(String, String)> = m0.params(kind).map(|p| (p.name.to_owned(), format!("{:?}", p.value))).collect();
+            for (name, _) in items {
+                let mut m = Material::parse(&bytes).unwrap();
+                let value = m0.get(kind, &name).unwrap();
+                assert_eq!(m.remove(kind, &name).unwrap(), 1);
+                assert!(m.get(kind, &name).is_none());
+                m.insert(kind, &name, value).unwrap();
+                assert_eq!(m.to_bytes().unwrap(), bytes, "{kind} {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn emptied_lists_become_plain_arrays_and_fill_again() {
+        let bytes = sample();
+        let mut m = Material::parse(&bytes).unwrap();
+        m.remove(Kind::Vector, "g_vColorTint1").unwrap();
+        let list = member(&m.data().root, "m_vectorParams").unwrap();
+        assert_eq!(list.ty, WireType::Array);
+        m.insert(Kind::FloatAttribute, "SolarRadius", Value::Float(2.0)).unwrap();
+        let list = member(&m.data().root, "m_floatAttributes").unwrap();
+        assert_eq!(list.ty, WireType::ArrayTypedByteLength);
+        let out = m.to_bytes().unwrap();
+        let back = Material::parse(&out).unwrap();
+        assert_eq!(back.get(Kind::FloatAttribute, "SolarRadius"), Some(Value::Float(2.0)));
+        assert_eq!(back.len(Kind::Vector), 0);
+    }
+
+    #[test]
+    fn a_repoint_keeps_rerl_and_children_in_step() {
+        let bytes = sample();
+        let mut m = Material::parse(&bytes).unwrap();
+        assert_eq!(m.set_texture("g_tNormal", "Materials\\Test\\C.vtex").unwrap(), 1);
+        assert_eq!(m.get(Kind::Texture, "g_tNormal"), Some(Value::Texture("materials/test/c.vtex")));
+        let out = m.to_bytes().unwrap();
+        let back = Material::parse(&out).unwrap();
+        let names: Vec<_> = back.references().unwrap().iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["materials/test/a.vtex", "materials/test/c.vtex"]);
+        assert_eq!(back.references().unwrap()[1], ExtRef::named("materials/test/c.vtex"));
+        assert_eq!(back.child_resources(), ["materials/test/a.vtex", "materials/test/c.vtex"]);
+        // Two slots on one texture: RERL once, the child list twice.
+        let mut m = back.clone();
+        m.set_texture("g_tNormal", "materials/test/a.vtex").unwrap();
+        let out = m.to_bytes().unwrap();
+        let back = Material::parse(&out).unwrap();
+        assert_eq!(back.references().unwrap().len(), 1);
+        assert_eq!(back.child_resources(), ["materials/test/a.vtex", "materials/test/a.vtex"]);
+    }
+
+    #[test]
+    fn rerl_comes_and_goes_with_the_textures() {
+        let bare = Mat { textures: vec![], ..Mat::sample() }.build();
+        let mut m = Material::parse(&bare).unwrap();
+        m.insert(Kind::Texture, "g_tColor", Value::Texture("materials/test/a.vtex")).unwrap();
+        let out = m.to_bytes().unwrap();
+        let back = Material::parse(&out).unwrap();
+        assert_eq!(back.resource().blocks()[0].kind, s2_resource::FourCC::RERL);
+        assert_eq!(back.references().unwrap(), [ExtRef::named("materials/test/a.vtex")]);
+        assert_eq!(back.child_resources(), ["materials/test/a.vtex"]);
+        let mut m = back.clone();
+        m.remove(Kind::Texture, "g_tColor").unwrap();
+        let out = m.to_bytes().unwrap();
+        let back = Material::parse(&out).unwrap();
+        assert!(back.references().is_none());
+        assert_eq!(out, bare);
+    }
+
+    #[test]
+    fn name_and_shader() {
+        let bytes = sample();
+        let mut m = Material::parse(&bytes).unwrap();
+        m.set_shader("generic.vfx").unwrap();
+        m.set_name("materials/test/other.vmat").unwrap();
+        let out = m.to_bytes().unwrap();
+        let back = Material::parse(&out).unwrap();
+        assert_eq!((back.shader(), back.name()), ("generic.vfx", "materials/test/other.vmat"));
+        assert!(matches!(m.set_shader("a\0"), Err(Error::Nul)));
+    }
+
+    #[test]
+    fn texture_refs_are_normalised() {
+        assert_eq!(texture_ref("Materials\\A//B.VTEX").unwrap(), "materials/a/b.vtex");
+        assert!(texture_ref("a.vtex_c").is_err());
+        assert!(texture_ref("a/.vtex").is_err());
+        assert!(texture_ref("a\0.vtex").is_err());
+    }
+}
