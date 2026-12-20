@@ -10,7 +10,8 @@ use crate::{Error, ExtraKind, Flags, Format, Image, Limits, Pixels, Result, Text
 impl Texture<'_> {
     /// Every mip of one layer rebuilt from `image`, which has the stored size of mip 0: each mip is the one above it
     /// box-filtered, encoded in the texture's own format. Other layers, the DATA block and the other blocks are kept;
-    /// compressed mips are written raw and the mip table lists their raw sizes.
+    /// compressed mips are written raw and the mip table lists their raw sizes. A YCoCg DXT5 texture is written as scaled
+    /// YCoCg and takes only an opaque image ([`Error::YcocgAlpha`]).
     pub fn replace(&self, layer: u32, image: &Image) -> Result<Vec<u8>> {
         self.replace_with(layer, image, Limits::default())
     }
@@ -38,6 +39,7 @@ impl Texture<'_> {
         if size > limits.max_bytes as u64 {
             return Err(Error::UnpackedTooLarge { size, max: limits.max_bytes });
         }
+        let ycocg = self.ycocg_target(image)?;
         let mut current = rgba8(image, format)?.to_vec();
         let (mut w, mut hh) = (usize::from(h.width), usize::from(h.height));
         let mut mips = Vec::with_capacity(layout.levels.len());
@@ -49,7 +51,7 @@ impl Texture<'_> {
             }
             let mut bytes = self.level_bytes(level, limits)?.into_owned();
             let at = layer as usize * level.face_bytes;
-            bytes[at..at + level.face_bytes].copy_from_slice(&encode(format, &current, w, hh));
+            bytes[at..at + level.face_bytes].copy_from_slice(&encode(format, ycocg, &current, w, hh));
             mips.push(bytes);
         }
         let mut data = self.data().to_vec();
@@ -78,6 +80,7 @@ impl Texture<'_> {
             return Err(Error::NotFlat);
         }
         let (width, height) = dims(image.width, image.height)?;
+        let ycocg = self.ycocg_target(image)?;
         let rgba = rgba8(image, format)?;
         let floor = if format.block_bytes().is_some() { 4 } else { 1 };
         let (mut mips, mut short) = (1u8, width.min(height));
@@ -104,7 +107,7 @@ impl Texture<'_> {
                 current = downsample(&current, w, hh, lw, lh);
                 (w, hh) = (lw, lh);
             }
-            levels.push(encode(format, &current, w, hh));
+            levels.push(encode(format, ycocg, &current, w, hh));
         }
         if let Some(e) = h.find(ExtraKind::COMPRESSED_MIP_SIZE) {
             let rel = u32_at(&data, e.offset + 4).ok_or(Error::MipTable("runs past the DATA block"))?;
@@ -119,6 +122,17 @@ impl Texture<'_> {
         }
         let pixels = levels.iter().rev().flatten().copied().collect();
         self.rebuild(data, pixels)
+    }
+
+    /// Whether the mips are scaled YCoCg; such a texture has no alpha, so the image must be opaque.
+    fn ycocg_target(&self, image: &Image) -> Result<bool> {
+        if self.header().format != Format::DXT5 || !self.is_ycocg() {
+            return Ok(false);
+        }
+        match &image.pixels {
+            Pixels::Rgba8(px) if px.as_chunks::<4>().0.iter().any(|p| p[3] != 255) => Err(Error::YcocgAlpha),
+            _ => Ok(true),
+        }
     }
 
     /// `image` as a new inline PNG that keeps this texture's flags and format; the size field ends at the DATA block,
@@ -213,7 +227,10 @@ fn rgba8(image: &Image, format: Format) -> Result<&[u8]> {
 }
 
 /// One mip in `format`; block formats see the image padded to whole blocks by repeating its last row and column.
-fn encode(format: Format, rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
+fn encode(format: Format, ycocg: bool, rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
+    if ycocg {
+        return encode_ycocg(rgba, w, h);
+    }
     match format {
         Format::RGBA8888 => return rgba.to_vec(),
         Format::BGRA8888 => return rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[2], p[1], p[0], p[3]]).collect(),
@@ -259,6 +276,61 @@ fn strips(px: &[u8], pw: usize, ph: usize, block_bytes: usize, compress: impl Fn
             });
         }
     });
+    out
+}
+
+/// DXT5 holding scaled YCoCg, each block converted as the engine converts inline images.
+fn encode_ycocg(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let (mut px, pw, ph) = pad(rgba, w, h);
+    let mut codes = Vec::with_capacity(pw / 4 * ph / 4);
+    for by in (0..ph).step_by(4) {
+        for bx in (0..pw).step_by(4) {
+            let mut block = [0u8; 64];
+            for y in 0..4 {
+                let at = ((by + y) * pw + bx) * 4;
+                block[y * 16..y * 16 + 16].copy_from_slice(&px[at..at + 16]);
+            }
+            let done = ycocg_block(&block);
+            for y in 0..4 {
+                let at = ((by + y) * pw + bx) * 4;
+                px[at..at + 16].copy_from_slice(&done[y * 16..y * 16 + 16]);
+            }
+            codes.push(u16::from(done[2] >> 3));
+        }
+    }
+    let mut out = strips(&px, pw, ph, 16, bc3::compress_blocks_into);
+    // Both endpoints keep the block's exact scale code in their 5 blue bits.
+    for (b, code) in out.as_chunks_mut::<16>().0.iter_mut().zip(codes) {
+        for at in [8, 10] {
+            let c = (u16::from_le_bytes([b[at], b[at + 1]]) & !31) | code;
+            b[at..at + 2].copy_from_slice(&c.to_le_bytes());
+        }
+    }
+    out
+}
+
+/// One 4x4 block of RGBA as the engine's scaled YCoCg: Co, Cg, the scale's code in blue, Y in alpha.
+fn ycocg_block(rgba: &[u8]) -> [u8; 64] {
+    let clamp = |v: i32| v.clamp(0, 255);
+    let mut out = [0u8; 64];
+    let mut dev = 0;
+    for (o, p) in out.as_chunks_mut::<4>().0.iter_mut().zip(rgba.as_chunks::<4>().0) {
+        let (r, g, b) = (i32::from(p[0]), i32::from(p[1]), i32::from(p[2]));
+        let co = clamp(((2 * r - 2 * b + 2) >> 2) + 128);
+        let cg = clamp(((2 * g - r - b + 2) >> 2) + 128);
+        *o = [co as u8, cg as u8, 0, clamp((r + 2 * g + b + 2) >> 2) as u8];
+        dev = dev.max((co - 128).abs()).max((cg - 128).abs());
+    }
+    let (scale, code) = match dev {
+        0..32 => (4, 24),
+        32..64 => (2, 8),
+        _ => return out,
+    };
+    for o in out.as_chunks_mut::<4>().0 {
+        o[0] = clamp(scale * (i32::from(o[0]) - 128) + 128) as u8;
+        o[1] = clamp(scale * (i32::from(o[1]) - 128) + 128) as u8;
+        o[2] = code;
+    }
     out
 }
 
@@ -438,6 +510,58 @@ mod tests {
     fn an_image_whose_size_overflows_is_refused() {
         let huge = Image { width: 1 << 31, height: 1 << 31, pixels: Pixels::Rgba8(Vec::new()) };
         assert!(matches!(png(&huge), Err(Error::ImageLen { got: 0, .. })));
+    }
+
+    fn marked(t: &Tex, px: &[u8]) -> Vec<u8> {
+        crate::testutil::file_with(&[(s2_resource::FourCC::REDI, b"Image YCoCg Conversion".to_vec())], &t.data(), px)
+    }
+
+    #[test]
+    fn ycocg_blocks_follow_the_engine_conversion() {
+        // Far from grey: scale 1, blue 0; near grey: scale 4, blue 24.
+        let px = [200u8, 100, 50, 255].repeat(16);
+        assert_eq!(&ycocg_block(&px)[..4], &[203, 116, 0, 113]);
+        let px = [130u8, 128, 126, 255].repeat(16);
+        assert_eq!(&ycocg_block(&px)[..4], &[136, 128, 24, 128]);
+        // A deviation of 40 picks scale 2.
+        let px = [208u8, 128, 128, 255].repeat(16);
+        assert_eq!(&ycocg_block(&px)[..4], &[208, 88, 8, 148]);
+        // Before block compression the decoder's inverse gives every pixel back within 2.
+        let px: Vec<u8> = (0..64u32).map(|i| (i * 97 % 256) as u8).collect();
+        let mut back = ycocg_block(&px).to_vec();
+        crate::decode::ycocg_to_rgb(&mut back);
+        for (a, b) in back.as_chunks::<4>().0.iter().zip(px.as_chunks::<4>().0) {
+            assert!((0..3).all(|c| a[c].abs_diff(b[c]) <= 2), "{a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn a_ycocg_texture_is_written_as_ycocg_and_reads_back() {
+        let t = Tex::new(2, 8, 8, 2);
+        let f = marked(&t, &[0; 16 * 4 + 16]);
+        let px: Vec<u8> = (0..64u32).flat_map(|i| [(i % 8 * 9 + 40) as u8, (i / 8 * 7 + 90) as u8, (i % 8 * 5 + i / 8 * 4 + 20) as u8, 255]).collect();
+        let image = Image::rgba8(8, 8, px.clone()).unwrap();
+        let out = Texture::parse(&f).unwrap().replace(0, &image).unwrap();
+        let back = Texture::parse(&out).unwrap();
+        assert!(back.is_ycocg());
+        let Pixels::Rgba8(got) = back.decode(0, 0).unwrap().pixels else { unreachable!() };
+        let worst = got.iter().zip(&px).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        let mean = got.iter().zip(&px).map(|(a, b)| f64::from(a.abs_diff(*b))).sum::<f64>() / px.len() as f64;
+        assert!(worst <= 12 && mean < 4.0, "worst {worst} mean {mean}");
+        // Both colour endpoints of every block carry the same scale.
+        for b in back.mip(0).unwrap().as_chunks::<16>().0.iter().chain(back.mip(1).unwrap().as_chunks::<16>().0) {
+            let (c0, c1) = (u16::from_le_bytes([b[8], b[9]]) & 31, u16::from_le_bytes([b[10], b[11]]) & 31);
+            assert!(c0 == c1 && matches!(c0, 0 | 1 | 3), "{c0} {c1}");
+        }
+    }
+
+    #[test]
+    fn a_ycocg_texture_has_no_alpha_to_replace() {
+        let f = marked(&Tex::new(2, 4, 4, 1), &[0; 16]);
+        let tex = Texture::parse(&f).unwrap();
+        assert!(matches!(tex.replace(0, &solid(4, 4, [9, 9, 9, 128])), Err(Error::YcocgAlpha)));
+        assert!(matches!(tex.resize(&solid(8, 8, [9, 9, 9, 0])), Err(Error::YcocgAlpha)));
+        assert!(tex.replace(0, &solid(4, 4, [9, 9, 9, 255])).is_ok());
     }
 
     #[test]

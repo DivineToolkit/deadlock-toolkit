@@ -138,7 +138,7 @@ fn inline(bytes: &[u8], limits: Limits) -> Result<Image> {
 }
 
 /// The inverse of the compiler's scaled YCoCg in DXT5: R = Co, G = Cg, B = scale, A = Y.
-fn ycocg_to_rgb(rgba: &mut [u8]) {
+pub(crate) fn ycocg_to_rgb(rgba: &mut [u8]) {
     for p in rgba.as_chunks_mut::<4>().0 {
         let scale = (i32::from(p[2]) >> 3) + 1;
         let co = (i32::from(p[0]) - 128) / scale;

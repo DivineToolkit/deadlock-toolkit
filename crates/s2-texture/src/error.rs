@@ -53,6 +53,8 @@ pub enum Error {
     Dimension { width: u32, height: u32 },
     #[error("cube maps and textures with depth cannot be resized")]
     NotFlat,
+    #[error("a YCoCg DXT5 texture has no alpha channel (its alpha holds the brightness), so the image must be opaque")]
+    YcocgAlpha,
 }
 
 // `layers` is 0 when the mip itself is missing.
