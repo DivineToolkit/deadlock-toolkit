@@ -12,13 +12,14 @@ pub struct Tex {
     pub format: u8,
     pub mips: u8,
     pub extra: Vec<(u32, Vec<u8>)>,
+    pub reflectivity: [f32; 4],
     /// Bytes after the last payload.
     pub after: Vec<u8>,
 }
 
 impl Tex {
     pub fn new(format: u8, width: u16, height: u16, mips: u8) -> Self {
-        Tex { flags: 0, width, height, depth: 1, format, mips, extra: Vec::new(), after: Vec::new() }
+        Tex { flags: 0, width, height, depth: 1, format, mips, extra: Vec::new(), reflectivity: [0.5, 0.25, 0.125, 1.0], after: Vec::new() }
     }
 
     /// The DATA block: header, table at 40, payloads right after the table.
@@ -26,7 +27,7 @@ impl Tex {
         let mut d = Vec::new();
         d.extend_from_slice(&1u16.to_le_bytes());
         d.extend_from_slice(&self.flags.to_le_bytes());
-        for r in [0.5f32, 0.25, 0.125, 1.0] {
+        for r in self.reflectivity {
             d.extend_from_slice(&r.to_le_bytes());
         }
         for v in [self.width, self.height, self.depth] {

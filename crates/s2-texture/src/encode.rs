@@ -1,17 +1,20 @@
 use std::io::Cursor;
+use std::sync::LazyLock;
 
 use intel_tex_2::{bc1, bc3, bc4, bc5, bc7, RSurface, RgSurface, RgbaSurface};
 
 use crate::header::u32_at;
 use crate::image::rgba_len;
 use crate::texture::raw_sizes;
-use crate::{Error, ExtraKind, Flags, Format, Image, Limits, Pixels, Result, Texture};
+use crate::{Error, ExtraKind, Flags, Format, Header, Image, Limits, Pixels, Result, Texture};
 
 impl Texture<'_> {
-    /// Every mip of one layer rebuilt from `image`, which has the stored size of mip 0: each mip is the one above it
-    /// box-filtered, encoded in the texture's own format. Other layers, the DATA block and the other blocks are kept;
-    /// compressed mips are written raw and the mip table lists their raw sizes. A YCoCg DXT5 texture is written as scaled
-    /// YCoCg and takes only an opaque image ([`Error::YcocgAlpha`]).
+    /// Every mip of one layer rebuilt from `image`, which has the stored size of mip 0, as the game's compiler builds them:
+    /// each mip is the one above it box-filtered, in linear light when the texture's stored mean colour shows it was
+    /// compiled as sRGB, and encoded in the texture's own format. A YCoCg DXT5 texture is written as scaled YCoCg and
+    /// takes only an opaque image ([`Error::YcocgAlpha`]). For the first layer the streaming thumbnail and, on a texture
+    /// with one layer, the mean colour in the header are rebuilt too. Other layers, the rest of the DATA block and the
+    /// other blocks are kept; compressed mips are written raw and the mip table lists their raw sizes.
     pub fn replace(&self, layer: u32, image: &Image) -> Result<Vec<u8>> {
         self.replace_with(layer, image, Limits::default())
     }
@@ -39,31 +42,24 @@ impl Texture<'_> {
         if size > limits.max_bytes as u64 {
             return Err(Error::UnpackedTooLarge { size, max: limits.max_bytes });
         }
-        let ycocg = self.ycocg_target(image)?;
+        let recipe = self.recipe(image, limits)?;
         let top = rgba8(image, format)?;
-        let mut current = top.to_vec();
-        let (mut w, mut hh) = (usize::from(h.width), usize::from(h.height));
+        let (w, hh) = (usize::from(h.width), usize::from(h.height));
+        let chain = chain(&recipe, top, w, hh, layout.levels.len());
         let mut mips = Vec::with_capacity(layout.levels.len());
-        let mut level32 = None;
-        for level in &layout.levels {
-            let (lw, lh) = (usize::from(level.width), usize::from(level.height));
-            if (lw, lh) != (w, hh) {
-                current = downsample(&current, w, hh, lw, lh);
-                (w, hh) = (lw, lh);
-            }
+        for (level, encoded) in layout.levels.iter().zip(&chain.levels) {
             let mut bytes = self.level_bytes(level, limits)?.into_owned();
             let at = layer as usize * level.face_bytes;
-            let encoded = encode(format, ycocg, &current, w, hh);
-            if (w, hh) == (32, 32) {
-                level32 = Some((current.clone(), encoded.clone()));
-            }
-            bytes[at..at + level.face_bytes].copy_from_slice(&encoded);
+            bytes[at..at + level.face_bytes].copy_from_slice(encoded);
             mips.push(bytes);
         }
         let mut data = self.data().to_vec();
-        // The thumbnail shows the first layer.
+        // The thumbnail and the mean colour describe the first layer.
         if layer == 0 {
-            self.set_thumbnail(&mut data, top, usize::from(h.width), usize::from(h.height), level32, ycocg);
+            self.set_thumbnail(&mut data, &recipe, top, w, hh, chain.thumb);
+            if layers == 1 {
+                set_reflectivity(&mut data, &recipe, top, w, hh);
+            }
         }
         let mut pixels = Vec::new();
         match layout.table {
@@ -76,8 +72,10 @@ impl Texture<'_> {
         self.rebuild(data, pixels)
     }
 
-    /// The 2D texture rebuilt at `image`'s size in its own format, down to a short side of 4 pixels for block formats or
-    /// 1 for the others; the header's size and mip count and the fill-to-power-of-two entry are set to match.
+    /// The 2D texture rebuilt at `image`'s size in its own format, its mips built as [`Texture::replace`] builds them. The
+    /// chain ends as the original's does: one mip stays one mip, block formats stop before a side drops under 4 pixels,
+    /// others go down to 1x1, and a chain cut short keeps its smallest size. The header's size and mip count, the
+    /// fill-to-power-of-two entry, the thumbnail and the mean colour are set to match.
     pub fn resize(&self, image: &Image) -> Result<Vec<u8>> {
         let h = self.header();
         let format = h.format;
@@ -90,14 +88,9 @@ impl Texture<'_> {
             return Err(Error::NotFlat);
         }
         let (width, height) = dims(image.width, image.height)?;
-        let ycocg = self.ycocg_target(image)?;
+        let recipe = self.recipe(image, Limits::default())?;
         let rgba = rgba8(image, format)?;
-        let floor = if format.block_bytes().is_some() { 4 } else { 1 };
-        let (mut mips, mut short) = (1u8, width.min(height));
-        while short > floor {
-            short /= 2;
-            mips += 1;
-        }
+        let mips = chain_len(h, width, height);
         let mut data = self.data().to_vec();
         data[20..22].copy_from_slice(&width.to_le_bytes());
         data[22..24].copy_from_slice(&height.to_le_bytes());
@@ -108,23 +101,11 @@ impl Texture<'_> {
                 fill[2..].copy_from_slice(&height.to_le_bytes());
             }
         }
-        let mut levels = Vec::with_capacity(usize::from(mips));
-        let mut current = rgba.to_vec();
-        let (mut w, mut hh) = (usize::from(width), usize::from(height));
-        let mut level32 = None;
-        for mip in 0..mips {
-            let (lw, lh) = ((usize::from(width) >> mip).max(1), (usize::from(height) >> mip).max(1));
-            if (lw, lh) != (w, hh) {
-                current = downsample(&current, w, hh, lw, lh);
-                (w, hh) = (lw, lh);
-            }
-            let encoded = encode(format, ycocg, &current, w, hh);
-            if (w, hh) == (32, 32) {
-                level32 = Some((current.clone(), encoded.clone()));
-            }
-            levels.push(encoded);
-        }
-        self.set_thumbnail(&mut data, rgba, usize::from(width), usize::from(height), level32, ycocg);
+        let (w, hh) = (usize::from(width), usize::from(height));
+        let chain = chain(&recipe, rgba, w, hh, usize::from(mips));
+        self.set_thumbnail(&mut data, &recipe, rgba, w, hh, chain.thumb);
+        set_reflectivity(&mut data, &recipe, rgba, w, hh);
+        let levels = chain.levels;
         if let Some(e) = h.find(ExtraKind::COMPRESSED_MIP_SIZE) {
             let rel = u32_at(&data, e.offset + 4).ok_or(Error::MipTable("runs past the DATA block"))?;
             if u32_at(&data, e.offset + 8) != Some(u32::from(mips)) {
@@ -140,46 +121,78 @@ impl Texture<'_> {
         self.rebuild(data, pixels)
     }
 
-    /// Rebuilds the 32x32 DXT5 thumbnail (extra kind 1) in `data` from the new picture, in the form the game's files hold it:
-    /// a DXT5 texture's own 32x32 mip when it has one, else the picture squeezed to 32x32 by area; one-channel and two-channel
-    /// formats keep only red, or red and green; YCoCg stays YCoCg; an alpha the original left at zero stays zero.
-    fn set_thumbnail(&self, data: &mut [u8], top: &[u8], w: usize, h: usize, level32: Option<(Vec<u8>, Vec<u8>)>, ycocg: bool) {
+    /// Rebuilds the 32x32 DXT5 thumbnail (extra kind 1) in the form the game's files hold it: the smallest mip with both
+    /// sides at least 32 (mip 0 when there is none) resampled bilinearly, or a DXT5 texture's own 32x32 mip as stored;
+    /// one-channel and two-channel formats keep only red, or red and green; YCoCg stays YCoCg; an alpha the original
+    /// left at zero stays zero.
+    fn set_thumbnail(&self, data: &mut [u8], recipe: &Recipe, top: &[u8], w: usize, h: usize, source: Option<Level>) {
         let Some(e) = self.header().find(ExtraKind::FALLBACK_BITS) else { return };
         let Some(at) = (e.offset + e.size).checked_sub(1024).filter(|at| *at >= e.offset) else { return };
         let Some(slot) = data.get_mut(at..at + 1024) else { return };
-        let format = self.header().format;
-        if let Some((_, bytes)) = &level32 {
-            if format == Format::DXT5 && !ycocg {
-                slot.copy_from_slice(bytes);
+        if let Some(l) = &source {
+            if (l.width, l.height) == (32, 32) && recipe.format == Format::DXT5 && !recipe.ycocg {
+                slot.copy_from_slice(&l.encoded);
                 return;
             }
         }
         let clear = no_alpha(slot);
-        let mut px = match level32 {
-            Some((rgba, _)) => rgba,
-            None => area32(top, w, h),
+        let mut px = match &source {
+            Some(l) => bilinear32(&l.rgba, l.width, l.height, recipe.linear),
+            None => bilinear32(top, w, h, recipe.linear),
         };
         for p in px.as_chunks_mut::<4>().0 {
-            match format {
-                Format::ATI1N => p[1..].fill(0),
-                Format::ATI2N => p[2..].fill(0),
-                _ if clear => p[3] = 0,
-                _ => {}
+            recipe.keep_channels(p);
+            if clear {
+                p[3] = 0;
             }
         }
-        let thumb = if ycocg { encode_ycocg(&px, 32, 32) } else { strips(&px, 32, 32, 16, bc3::compress_blocks_into) };
+        let thumb = if recipe.ycocg { encode_ycocg(&px, 32, 32) } else { strips(&px, 32, 32, 16, bc3::compress_blocks_into) };
         slot.copy_from_slice(&thumb);
     }
 
-    /// Whether the mips are scaled YCoCg; such a texture has no alpha, so the image must be opaque.
-    fn ycocg_target(&self, image: &Image) -> Result<bool> {
-        if self.header().format != Format::DXT5 || !self.is_ycocg() {
-            return Ok(false);
+    /// How the compiler made this texture's pixels, read back from the file: whether its stored mean colour is the mean
+    /// in linear light rather than of the stored values, and how far that stored value is from the mean of the stored
+    /// picture. A YCoCg texture refuses an image that is not opaque.
+    fn recipe(&self, image: &Image, limits: Limits) -> Result<Recipe> {
+        let h = self.header();
+        let ycocg = h.format == Format::DXT5 && self.is_ycocg();
+        if ycocg {
+            if let Pixels::Rgba8(px) = &image.pixels {
+                if px.as_chunks::<4>().0.iter().any(|p| p[3] != 255) {
+                    return Err(Error::YcocgAlpha);
+                }
+            }
         }
-        match &image.pixels {
-            Pixels::Rgba8(px) if px.as_chunks::<4>().0.iter().any(|p| p[3] != 255) => Err(Error::YcocgAlpha),
-            _ => Ok(true),
+        let mut recipe = Recipe { format: h.format, ycocg, linear: false, offset: [0.0; 4] };
+        let old = if ycocg { self.raw_dxt5(limits) } else { self.decode_with(0, 0, limits).ok().map(|i| i.pixels) };
+        let Some(Pixels::Rgba8(old)) = old else { return Ok(recipe) };
+        let (stored, linear) = (recipe.mean(&old, false), recipe.mean(&old, true));
+        let refl = h.reflectivity.map(f64::from);
+        let off = |m: [f64; 4]| (0..3).map(|c| (refl[c] - m[c]).abs()).fold(0.0, f64::max);
+        // Equal means (grey or flat pictures) tell nothing; the stored values are the default.
+        recipe.linear = !ycocg && off(linear) + 1e-4 < off(stored);
+        let model = if recipe.linear { linear } else { stored };
+        // What the plain mean does not explain (a larger or differently packed source, an alpha left at zero) stays.
+        recipe.offset = std::array::from_fn(|c| refl[c] - model[c]);
+        Ok(recipe)
+    }
+
+    /// Mip 0 of layer 0 of a DXT5 texture as stored, without the YCoCg inverse.
+    fn raw_dxt5(&self, limits: Limits) -> Option<Pixels> {
+        let (w, h) = (usize::from(self.header().width), usize::from(self.header().height));
+        let src = self.layer_with(0, 0, limits).ok()?;
+        let mut out = vec![0u8; w.checked_mul(h)?.checked_mul(4)?];
+        let mut block = [0u8; 64];
+        for (i, b) in src.as_chunks::<16>().0.iter().enumerate().take(w.div_ceil(4) * h.div_ceil(4)) {
+            let (bx, by) = (i % w.div_ceil(4) * 4, i / w.div_ceil(4) * 4);
+            bcdec_rs::bc3(b, &mut block, 16);
+            for y in 0..(h - by).min(4) {
+                let cols = (w - bx).min(4) * 4;
+                let at = ((by + y) * w + bx) * 4;
+                out[at..at + cols].copy_from_slice(&block[y * 16..y * 16 + cols]);
+            }
         }
+        Some(Pixels::Rgba8(out))
     }
 
     /// `image` as a new inline PNG that keeps this texture's flags and format; the size field ends at the DATA block,
@@ -328,23 +341,9 @@ fn strips(px: &[u8], pw: usize, ph: usize, block_bytes: usize, compress: impl Fn
 
 /// DXT5 holding scaled YCoCg, each block converted as the engine converts inline images.
 fn encode_ycocg(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
-    let (mut px, pw, ph) = pad(rgba, w, h);
-    let mut codes = Vec::with_capacity(pw / 4 * ph / 4);
-    for by in (0..ph).step_by(4) {
-        for bx in (0..pw).step_by(4) {
-            let mut block = [0u8; 64];
-            for y in 0..4 {
-                let at = ((by + y) * pw + bx) * 4;
-                block[y * 16..y * 16 + 16].copy_from_slice(&px[at..at + 16]);
-            }
-            let done = ycocg_block(&block);
-            for y in 0..4 {
-                let at = ((by + y) * pw + bx) * 4;
-                px[at..at + 16].copy_from_slice(&done[y * 16..y * 16 + 16]);
-            }
-            codes.push(u16::from(done[2] >> 3));
-        }
-    }
+    let (px, pw, ph) = ycocg_pixels(rgba, w, h);
+    let code = |by: usize, bx: usize| u16::from(px[(by * 4 * pw + bx * 4) * 4 + 2] >> 3);
+    let codes: Vec<u16> = (0..ph / 4).flat_map(|by| (0..pw / 4).map(move |bx| (by, bx))).map(|(by, bx)| code(by, bx)).collect();
     let mut out = strips(&px, pw, ph, 16, bc3::compress_blocks_into);
     // Both endpoints keep the block's exact scale code in their 5 blue bits.
     for (b, code) in out.as_chunks_mut::<16>().0.iter_mut().zip(codes) {
@@ -381,6 +380,156 @@ fn ycocg_block(rgba: &[u8]) -> [u8; 64] {
     out
 }
 
+/// What decides how a texture's pixels are built.
+struct Recipe {
+    format: Format,
+    ycocg: bool,
+    linear: bool,
+    offset: [f64; 4],
+}
+
+impl Recipe {
+    /// Clears the channels the format does not store, as the compiler does for the thumbnail and the mean colour.
+    fn keep_channels(&self, p: &mut [u8; 4]) {
+        match self.format {
+            Format::ATI1N => p[1..].fill(0),
+            Format::ATI2N => p[2..].fill(0),
+            _ => {}
+        }
+    }
+
+    /// The mean of each channel from 0 to 1, colour in linear light when `linear`.
+    fn mean(&self, rgba: &[u8], linear: bool) -> [f64; 4] {
+        let mut sum = [0f64; 4];
+        for p in rgba.as_chunks::<4>().0 {
+            let mut p = *p;
+            self.keep_channels(&mut p);
+            for c in 0..4 {
+                sum[c] += if linear && c < 3 { f64::from(TO_LINEAR[usize::from(p[c])]) } else { f64::from(p[c]) / 255.0 };
+            }
+        }
+        let n = (rgba.len() / 4).max(1) as f64;
+        sum.map(|v| v / n)
+    }
+}
+
+/// Every mip encoded, and the smallest mip with both sides at least 32, the thumbnail's source.
+struct Chain {
+    levels: Vec<Vec<u8>>,
+    thumb: Option<Level>,
+}
+
+/// One mip before and after encoding.
+struct Level {
+    rgba: Vec<u8>,
+    width: usize,
+    height: usize,
+    encoded: Vec<u8>,
+}
+
+/// `mips` mips from `top`, each the one above it box-filtered.
+fn chain(recipe: &Recipe, top: &[u8], width: usize, height: usize, mips: usize) -> Chain {
+    let mut current = top.to_vec();
+    let (mut w, mut h) = (width, height);
+    let mut out = Chain { levels: Vec::with_capacity(mips), thumb: None };
+    for mip in 0..mips {
+        let (lw, lh) = ((width >> mip).max(1), (height >> mip).max(1));
+        if (lw, lh) != (w, h) {
+            current = downsample(&current, w, h, lw, lh, recipe.linear);
+            (w, h) = (lw, lh);
+        }
+        let encoded = encode(recipe.format, recipe.ycocg, &current, w, h);
+        if w >= 32 && h >= 32 {
+            out.thumb = Some(Level { rgba: current.clone(), width: w, height: h, encoded: encoded.clone() });
+        }
+        out.levels.push(encoded);
+    }
+    out
+}
+
+/// Mips for a resize to `width` x `height`, the chain ending as the original's ends.
+fn chain_len(h: &Header, width: u16, height: u16) -> u8 {
+    if h.mip_count <= 1 {
+        return 1;
+    }
+    let block = h.format.block_bytes().is_some();
+    // Block formats stop before the short side drops under 4, others at 1x1.
+    let natural = |w: u16, hh: u16| -> u8 {
+        let mut n = 1;
+        let (mut short, mut long) = (w.min(hh), w.max(hh));
+        while if block { short / 2 >= 4 } else { long > 1 } {
+            (short, long) = (short / 2, long / 2);
+            n += 1;
+        }
+        n
+    };
+    let full = natural(width, height);
+    if h.mip_count >= natural(h.width, h.height) {
+        return full;
+    }
+    // A chain cut short keeps its smallest long side.
+    let floor = (h.width.max(h.height) >> (h.mip_count - 1)).max(1);
+    let mut n = 1;
+    while n < full && width.max(height) >> n >= floor {
+        n += 1;
+    }
+    n
+}
+
+/// Writes the mean colour of the new picture into the header, as the compiler computes it, plus the original's own offset.
+fn set_reflectivity(data: &mut [u8], recipe: &Recipe, top: &[u8], w: usize, h: usize) {
+    let mean = if recipe.ycocg {
+        // The mean of the converted pixels, the padding left out.
+        let (px, pw, _) = ycocg_pixels(top, w, h);
+        let rows: Vec<u8> = (0..h).flat_map(|y| px[y * pw * 4..(y * pw + w) * 4].iter().copied()).collect();
+        recipe.mean(&rows, false)
+    } else {
+        recipe.mean(top, recipe.linear)
+    };
+    for (c, v) in mean.iter().enumerate() {
+        let v = (v + recipe.offset[c]).max(0.0) as f32;
+        data[4 + 4 * c..8 + 4 * c].copy_from_slice(&v.to_le_bytes());
+    }
+}
+
+/// The image grown to whole blocks and converted block by block to scaled YCoCg.
+fn ycocg_pixels(rgba: &[u8], w: usize, h: usize) -> (Vec<u8>, usize, usize) {
+    let (mut px, pw, ph) = pad(rgba, w, h);
+    for by in (0..ph).step_by(4) {
+        for bx in (0..pw).step_by(4) {
+            let mut block = [0u8; 64];
+            for y in 0..4 {
+                let at = ((by + y) * pw + bx) * 4;
+                block[y * 16..y * 16 + 16].copy_from_slice(&px[at..at + 16]);
+            }
+            let done = ycocg_block(&block);
+            for y in 0..4 {
+                let at = ((by + y) * pw + bx) * 4;
+                px[at..at + 16].copy_from_slice(&done[y * 16..y * 16 + 16]);
+            }
+        }
+    }
+    (px, pw, ph)
+}
+
+/// sRGB values in linear light.
+static TO_LINEAR: LazyLock<[f32; 256]> = LazyLock::new(|| {
+    std::array::from_fn(|i| {
+        let v = i as f32 / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    })
+});
+
+/// Linear light back to the nearest sRGB value.
+fn to_srgb(v: f32) -> u8 {
+    let s = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    (s * 255.0).round().clamp(0.0, 255.0) as u8
+}
+
 /// Whether every pixel of a DXT5 thumbnail has alpha 0.
 fn no_alpha(dxt5: &[u8]) -> bool {
     let mut px = [0u8; 64];
@@ -390,21 +539,50 @@ fn no_alpha(dxt5: &[u8]) -> bool {
     })
 }
 
-/// The image squeezed to 32x32, each pixel the mean of the source pixels under it (the nearest one when enlarging).
-fn area32(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
+/// The image resampled to 32x32: each pixel interpolated between the four source pixels around its centre, the edges
+/// repeated; colour in linear light when `linear`.
+fn bilinear32(rgba: &[u8], w: usize, h: usize, linear: bool) -> Vec<u8> {
+    let at = |n: usize, o: usize| {
+        let f = ((o as f32 + 0.5) * n as f32 / 32.0 - 0.5).max(0.0);
+        let i = (f as usize).min(n - 1);
+        (i, (i + 1).min(n - 1), f - i as f32)
+    };
+    let value = |i: usize, c: usize| {
+        let v = rgba[i * 4 + c];
+        if linear && c < 3 {
+            TO_LINEAR[usize::from(v)]
+        } else {
+            f32::from(v)
+        }
+    };
     let mut out = vec![0u8; 32 * 32 * 4];
     for oy in 0..32 {
-        let (y0, y1) = (oy * h / 32, ((oy + 1) * h / 32).max(oy * h / 32 + 1));
+        let (y0, y1, ty) = at(h, oy);
         for ox in 0..32 {
-            let (x0, x1) = (ox * w / 32, ((ox + 1) * w / 32).max(ox * w / 32 + 1));
-            let n = ((y1 - y0) * (x1 - x0)) as u64;
+            let (x0, x1, tx) = at(w, ox);
             for c in 0..4 {
-                let sum: u64 = (y0..y1).flat_map(|y| (x0..x1).map(move |x| u64::from(rgba[(y * w + x) * 4 + c]))).sum();
-                out[(oy * 32 + ox) * 4 + c] = ((sum + n / 2) / n) as u8;
+                let top = value(y0 * w + x0, c) * (1.0 - tx) + value(y0 * w + x1, c) * tx;
+                let bottom = value(y1 * w + x0, c) * (1.0 - tx) + value(y1 * w + x1, c) * tx;
+                let v = top * (1.0 - ty) + bottom * ty;
+                out[(oy * 32 + ox) * 4 + c] = if linear && c < 3 { to_srgb(v) } else { v.round().clamp(0.0, 255.0) as u8 };
             }
         }
     }
     out
+}
+
+/// The rounded mean of the pixels starting at these offsets, colour in linear light when `linear`.
+fn mean_of(rgba: &[u8], at: impl Iterator<Item = usize>, linear: bool) -> [u8; 4] {
+    let (mut sum, mut n) = ([0f32; 4], 0u32);
+    for i in at {
+        for c in 0..4 {
+            let v = rgba[i + c];
+            sum[c] += if linear && c < 3 { TO_LINEAR[usize::from(v)] } else { f32::from(v) };
+        }
+        n += 1;
+    }
+    let n = n.max(1) as f32;
+    std::array::from_fn(|c| if linear && c < 3 { to_srgb(sum[c] / n) } else { (sum[c] / n).round() as u8 })
 }
 
 /// The image grown to whole 4x4 blocks by repeating the last column and row.
@@ -424,17 +602,24 @@ fn pad(rgba: &[u8], w: usize, h: usize) -> (Vec<u8>, usize, usize) {
     (out, pw, ph)
 }
 
-/// Each pixel the rounded mean of a 2x2 square of the larger mip, the last row and column repeated at the edges.
-fn downsample(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<u8> {
+/// Each pixel the rounded mean of a 2x2 square of the larger mip, the last row and column repeated at the edges; colour in
+/// linear light when `linear`.
+fn downsample(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize, linear: bool) -> Vec<u8> {
     let mut out = vec![0u8; dw * dh * 4];
     for y in 0..dh {
         let (y0, y1) = ((2 * y).min(sh - 1), (2 * y + 1).min(sh - 1));
         for x in 0..dw {
             let (x0, x1) = ((2 * x).min(sw - 1), (2 * x + 1).min(sw - 1));
+            let o = (y * dw + x) * 4;
+            if linear {
+                let at = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(px, py)| (py * sw + px) * 4);
+                out[o..o + 4].copy_from_slice(&mean_of(src, at.into_iter(), true));
+                continue;
+            }
             for c in 0..4 {
                 let at = |px: usize, py: usize| u32::from(src[(py * sw + px) * 4 + c]);
                 let sum = at(x0, y0) + at(x1, y0) + at(x0, y1) + at(x1, y1);
-                out[(y * dw + x) * 4 + c] = ((sum + 2) / 4) as u8;
+                out[o + c] = ((sum + 2) / 4) as u8;
             }
         }
     }
@@ -519,26 +704,26 @@ mod tests {
 
     #[test]
     fn resizing_sets_the_size_the_mip_count_and_the_fill_size() {
-        let mut t = Tex::new(28, 16, 8, 2);
+        let mut t = Tex::new(28, 16, 8, 5);
         t.extra = vec![(3, vec![0, 0, 16, 0, 8, 0])];
-        let f = t.file(&vec![0; 512 + 128]);
+        let f = t.file(&vec![0; 512 + 128 + 32 + 8 + 4]);
         let out = Texture::parse(&f).unwrap().resize(&solid(6, 3, [1, 2, 3, 4])).unwrap();
         let back = Texture::parse(&out).unwrap();
         let h = back.header();
-        assert_eq!((h.width, h.height, h.mip_count, back.fill_size()), (6, 3, 2, Some((6, 3))));
-        assert_eq!(back.pixels().len(), 3 * 4 + 6 * 3 * 4);
-        let bc = Tex::new(1, 16, 16, 1);
-        let f = bc.file(&[0; 128]);
+        assert_eq!((h.width, h.height, h.mip_count, back.fill_size()), (6, 3, 3, Some((6, 3))));
+        assert_eq!(back.pixels().len(), 4 + 3 * 4 + 6 * 3 * 4);
+        let bc = Tex::new(1, 16, 16, 3);
+        let f = bc.file(&[0; 168]);
         let out = Texture::parse(&f).unwrap().resize(&solid(16, 16, [0; 4])).unwrap();
         assert_eq!(Texture::parse(&out).unwrap().header().mip_count, 3);
-        let mut packed = Tex::new(4, 2, 2, 1);
-        packed.extra = vec![(4, mip_table(1, &[16]))];
-        let f = packed.file(&[0; 16]);
+        let mut packed = Tex::new(4, 2, 2, 2);
+        packed.extra = vec![(4, mip_table(1, &[16, 4]))];
+        let f = packed.file(&[0; 20]);
         assert!(matches!(Texture::parse(&f).unwrap().resize(&solid(4, 4, [0; 4])), Err(Error::MipTable(_))));
         // A depth without the array or volume flag is not a layer count.
-        let mut deep = Tex::new(4, 2, 2, 1);
+        let mut deep = Tex::new(4, 2, 2, 2);
         deep.depth = 5;
-        let f = deep.file(&[0; 16]);
+        let f = deep.file(&[0; 20]);
         let out = Texture::parse(&f).unwrap().resize(&solid(4, 4, [0; 4])).unwrap();
         assert_eq!(Texture::parse(&out).unwrap().pixels().len(), 4 * 4 * 4 + 2 * 2 * 4 + 4);
     }
@@ -722,6 +907,78 @@ mod tests {
         t.extra = vec![(1, vec![7; 16])];
         let out = Texture::parse(&t.file(&[0; 16])).unwrap().replace(0, &solid(2, 2, [1, 2, 3, 4])).unwrap();
         assert_eq!(Texture::parse(&out).unwrap().extra(ExtraKind::FALLBACK_BITS), Some(&[7u8; 16][..]));
+    }
+
+    fn reflectivity(file: &[u8]) -> [f32; 4] {
+        Texture::parse(file).unwrap().header().reflectivity
+    }
+
+    fn close(a: [f32; 4], b: [f32; 4]) -> bool {
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 0.005)
+    }
+
+    // RGBA8888 2x2 with 2 mips whose reflectivity is (0.5, 0.25, 0.125, 1) and whose pixels are all `px`.
+    fn uniform(px: [u8; 4]) -> Vec<u8> {
+        Tex::new(4, 2, 2, 2).file(&px.repeat(5))
+    }
+
+    #[test]
+    fn a_texture_whose_mean_colour_is_linear_is_filtered_in_linear_light() {
+        let checker = Image::rgba8(2, 2, [[0, 0, 0, 255], [255, 255, 255, 255], [255, 255, 255, 255], [0, 0, 0, 255]].concat()).unwrap();
+        // (188, 137, 99) averages to the stored reflectivity in linear light, (128, 64, 32) as stored.
+        let linear = Texture::parse(&uniform([188, 137, 99, 255])).unwrap().replace(0, &checker).unwrap();
+        assert_eq!(&Texture::parse(&linear).unwrap().mip(1).unwrap()[..], &[188, 188, 188, 255]);
+        let gamma = Texture::parse(&uniform([128, 64, 32, 255])).unwrap().replace(0, &checker).unwrap();
+        assert_eq!(&Texture::parse(&gamma).unwrap().mip(1).unwrap()[..], &[128, 128, 128, 255]);
+    }
+
+    #[test]
+    fn the_reflectivity_is_the_mean_of_the_new_picture() {
+        let grey = solid(2, 2, [128, 128, 128, 64]);
+        let linear = Texture::parse(&uniform([188, 137, 99, 255])).unwrap().replace(0, &grey).unwrap();
+        assert!(close(reflectivity(&linear), [0.2158, 0.2158, 0.2158, 0.251]), "{:?}", reflectivity(&linear));
+        let gamma = Texture::parse(&uniform([128, 64, 32, 255])).unwrap().replace(0, &grey).unwrap();
+        assert!(close(reflectivity(&gamma), [0.502, 0.502, 0.502, 0.251]), "{:?}", reflectivity(&gamma));
+        // One channel keeps red, and an alpha the compiler left at zero over an opaque picture stays zero.
+        let mut t = Tex::new(27, 4, 4, 1);
+        t.reflectivity = [0.0; 4];
+        let out = Texture::parse(&t.file(&[0; 8])).unwrap().replace(0, &solid(4, 4, [128, 50, 50, 255])).unwrap();
+        assert!(close(reflectivity(&out), [0.502, 0.0, 0.0, 0.0]), "{:?}", reflectivity(&out));
+        let mut t = Tex::new(1, 4, 4, 1);
+        t.reflectivity = [0.0; 4];
+        let out = Texture::parse(&t.file(&[0; 8])).unwrap().replace(0, &solid(4, 4, [255, 255, 255, 255])).unwrap();
+        assert!(close(reflectivity(&out), [1.0, 1.0, 1.0, 0.0]), "{:?}", reflectivity(&out));
+    }
+
+    #[test]
+    fn the_compilers_own_offset_from_the_mean_is_kept() {
+        // A value the plain mean does not explain, as for a texture made from a larger or differently packed source.
+        let mut t = Tex::new(4, 2, 2, 1);
+        t.reflectivity = [0.3, 0.3, 0.9, 0.5];
+        let f = t.file(&[128, 128, 128, 255].repeat(4));
+        let tex = Texture::parse(&f).unwrap();
+        let same = tex.replace(0, &solid(2, 2, [128, 128, 128, 255])).unwrap();
+        assert_eq!(reflectivity(&same), [0.3, 0.3, 0.9, 0.5]);
+        let brighter = tex.replace(0, &solid(2, 2, [255, 255, 255, 255])).unwrap();
+        assert!(close(reflectivity(&brighter), [0.798, 0.798, 1.398, 0.5]), "{:?}", reflectivity(&brighter));
+    }
+
+    #[test]
+    fn resize_ends_the_chain_where_the_compiler_does() {
+        let mips = |format: u8, w: u16, h: u16, n: u8, to: (u32, u32)| {
+            let t = Tex::new(format, w, h, n);
+            let size: u64 = (0..n).map(|m| Format(format).face_bytes((w >> m).max(1), (h >> m).max(1)).unwrap()).sum();
+            let f = t.file(&vec![0; size as usize]);
+            let out = Texture::parse(&f).unwrap().resize(&solid(to.0, to.1, [1, 2, 3, 255])).unwrap();
+            Texture::parse(&out).unwrap().header().mip_count
+        };
+        // One mip stays one mip; block formats stop before a side drops under 4; plain ones go down to 1x1.
+        assert_eq!(mips(28, 64, 64, 1, (128, 128)), 1);
+        assert_eq!(mips(20, 16, 16, 3, (6, 6)), 1);
+        assert_eq!(mips(20, 16, 16, 3, (64, 8)), 2);
+        assert_eq!(mips(4, 8, 8, 4, (64, 16)), 7);
+        // A chain the compiler cut short keeps its smallest size.
+        assert_eq!(mips(20, 64, 64, 2, (128, 128)), 3);
     }
 
     #[test]
