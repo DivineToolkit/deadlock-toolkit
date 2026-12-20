@@ -234,3 +234,23 @@ fn the_plain_view_shaped_after_its_document_is_the_document() {
     report.print();
     report.assert_all_pass();
 }
+
+/// No game block holds an empty typed array, so mending leaves every one alone.
+#[test]
+#[ignore = "reads the installed game; every KV3 block"]
+fn mended_leaves_every_game_block_alone() {
+    let Some(corpus) = Corpus::open() else { return };
+    let mut report = Report::default();
+    corpus.for_each(&filter(1, None), |item| {
+        for (kind, block) in kv3_blocks(item.bytes) {
+            let name = format!("{}/{kind}", item.extension);
+            match s2_kv3::mended(block) {
+                Ok(None) => report.pass(&name),
+                Ok(Some(_)) => report.fail(&name, item.path, "a game block was mended"),
+                Err(e) => report.fail(&name, item.path, &e.to_string()),
+            }
+        }
+    });
+    report.print();
+    report.assert_all_pass();
+}
