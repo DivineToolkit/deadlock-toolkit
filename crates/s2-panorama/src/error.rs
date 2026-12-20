@@ -19,6 +19,8 @@ pub enum Error {
     PathNul,
     #[error("{count} images, a table holds at most 65535")]
     TooManyImages { count: usize },
+    #[error("a {got:?} file, not a {want:?}")]
+    WrongKind { want: Kind, got: Kind },
     #[error("{0:?} files have no image table")]
     NoTable(Kind),
     #[error("{0:?} files have no lead value of their own")]

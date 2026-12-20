@@ -28,6 +28,7 @@ pub mod link;
 pub mod style;
 mod sync;
 pub mod table;
+mod text;
 
 pub use data::{Data, ImageRef, MAX_PATH, SOURCE_CRC_VERSION};
 pub use error::{Error, Result};
