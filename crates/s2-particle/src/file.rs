@@ -77,6 +77,11 @@ impl ParticleFile {
         &self.doc
     }
 
+    #[cfg(feature = "schema")]
+    pub(crate) fn document_mut(&mut self) -> &mut Document {
+        &mut self.doc
+    }
+
     /// The definition as stored.
     pub fn system(&self) -> System<'_> {
         System::new(&self.doc.root)

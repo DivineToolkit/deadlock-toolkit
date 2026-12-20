@@ -49,8 +49,12 @@ fn every_particle_file_writes_back_byte_identical() {
 /// Keys the game's files carry that the schema no longer has; the engine never looks them up.
 #[cfg(feature = "schema")]
 const STALE: &[(&str, &str)] = &[
+    ("CParticleCollectionFloatInput", "m_bAbsoluteValue"),
+    ("CParticleCollectionRendererFloatInput", "m_bAbsoluteValue"),
+    ("CParticleFloatInput", "m_bAbsoluteValue"),
     ("CParticleSystemDefinition", "m_nMinCPULevel"),
     ("CParticleSystemDefinition", "m_nMinGPULevel"),
+    ("CPerParticleFloatInput", "m_bAbsoluteValue"),
     ("C_INIT_CreateSpiralSphere", "m_nControlPointNumber"),
     ("C_INIT_CreateSpiralSphere", "m_nDensity"),
     ("C_INIT_CreateSpiralSphere", "m_nOverrideCP"),
@@ -95,5 +99,191 @@ fn every_class_and_field_the_game_uses_is_in_the_schema() {
     println!("pairs not in the schema: {:?}", unknown_pairs.iter().map(|p| (p, pairs[&(p.0.to_owned(), p.1.to_owned())])).collect::<Vec<_>>());
     assert!(unknown_classes.is_empty(), "classes not in the schema: {unknown_classes:?}");
     assert!(wrong_list.is_empty(), "classes in a list they do not derive from: {wrong_list:?}");
-    assert_eq!(unknown_pairs, STALE, "the stale keys changed");
+    let top: Vec<_> = STALE.iter().copied().filter(|(_, f)| *f != "m_bAbsoluteValue").collect();
+    assert_eq!(unknown_pairs, top, "the stale keys changed");
+}
+
+#[cfg(feature = "schema")]
+mod typed_gate {
+    use std::collections::BTreeMap;
+
+    use s2_kv3::{Node, NodeRef, Val, Version};
+    use s2_particle::schema::Type;
+    use s2_particle::typed::{FloatMap, FloatSource, ObjectRef, Value, VecInput};
+
+    #[derive(Default)]
+    pub struct Tally {
+        pub forms: BTreeMap<String, usize>,
+        pub failures: BTreeMap<String, (usize, String)>,
+        pub stale: BTreeMap<(String, String), usize>,
+        pub values: usize,
+    }
+
+    impl Tally {
+        fn fail(&mut self, what: String, path: &str) {
+            let e = self.failures.entry(what).or_insert((0, path.to_owned()));
+            e.0 += 1;
+        }
+    }
+
+    fn to_node(n: NodeRef<'_>) -> Node {
+        Node { ty: n.ty, flag: n.flag, value: n.value.clone() }
+    }
+
+    fn type_name(ty: Type) -> String {
+        match ty {
+            Type::FloatInput(_) => "FloatInput".into(),
+            Type::VecInput(_) => "VecInput".into(),
+            Type::Enum(_) => "Enum".into(),
+            Type::Resource(_) => format!("Resource {}", ty.resource_extension().unwrap_or("?")),
+            Type::FixedString(_) => "FixedString".into(),
+            t => format!("{t:?}"),
+        }
+    }
+
+    fn form(v: &Value, n: NodeRef<'_>) -> String {
+        let table = if matches!(n.value, Val::Object(_)) { "table" } else { "bare" };
+        let e = |e: &s2_particle::typed::EnumValue| e.name.map_or_else(|| e.value.to_string(), str::to_owned);
+        match v {
+            Value::FloatInput(f) => {
+                let src = match &f.source {
+                    FloatSource::Literal(_) => "literal".to_owned(),
+                    FloatSource::Random { .. } => "random".to_owned(),
+                    FloatSource::ControlPoint { .. } => "control point".to_owned(),
+                    FloatSource::Other(x) => e(x),
+                    _ => "?".to_owned(),
+                };
+                let map = match &f.map {
+                    FloatMap::Direct => String::new(),
+                    FloatMap::Curve(_) => " + curve".to_owned(),
+                    FloatMap::Other(x) => format!(" + {}", e(x)),
+                    _ => " + ?".to_owned(),
+                };
+                format!("{table} {src}{map}")
+            }
+            Value::VecInput(x) => {
+                let k = match x {
+                    VecInput::Literal(_) => "literal".to_owned(),
+                    VecInput::LiteralColor(_) => "literal colour".to_owned(),
+                    VecInput::ControlPoint { .. } => "control point".to_owned(),
+                    VecInput::Random { .. } => "random".to_owned(),
+                    VecInput::Components(_) => "components".to_owned(),
+                    VecInput::Gradient { .. } => "gradient".to_owned(),
+                    VecInput::Other(x) => e(x),
+                    _ => "?".to_owned(),
+                };
+                format!("{table} {k}")
+            }
+            Value::Transform(t) => format!("{table} {}", e(&t.kind)),
+            Value::Model(m) => format!("{table} {}", e(&m.kind)),
+            Value::Color(c) => format!("{} components", 3 + usize::from(c.alpha.is_some())),
+            Value::Enum(x) if x.name.is_none() => "number without a name".to_owned(),
+            Value::Enum(_) if n.as_str().is_some_and(|s| s.parse::<i64>().is_ok()) => "decimal string".to_owned(),
+            Value::Curve(c) => format!("{} keys", if c.keys.is_empty() { "no" } else { "with" }),
+            Value::Gradient(g) => format!("{} stops", if g.stops.is_empty() { "no" } else { "with" }),
+            Value::Float(_) if s2_kv3::WireType::Double != n.ty && !matches!(n.ty, s2_kv3::WireType::DoubleZero | s2_kv3::WireType::DoubleOne) => {
+                "stored as an integer".to_owned()
+            }
+            _ => String::new(),
+        }
+    }
+
+    fn value(t: &mut Tally, ty: Type, n: NodeRef<'_>, version: Version, at: &str) {
+        let name = type_name(ty);
+        let v = match Value::read(ty, n) {
+            Ok(v) => v,
+            Err(e) => return t.fail(format!("{name}: read: {e}"), at),
+        };
+        t.values += 1;
+        *t.forms.entry(format!("{name}: {}", form(&v, n))).or_default() += 1;
+        let original = to_node(n);
+        match v.to_node(ty, Some(&original), version) {
+            Ok(back) if back == original => {}
+            Ok(_) => t.fail(format!("{name}: written back differs"), at),
+            Err(e) => t.fail(format!("{name}: write back: {e}"), at),
+        }
+        match v.to_node(ty, None, version).map(|fresh| Value::read(ty, NodeRef { ty: fresh.ty, flag: fresh.flag, value: &fresh.value })) {
+            // NaN reads back as NaN; -0.0 is stored as the zero constant, as the game's saver does.
+            Ok(Ok(again)) if again == v || format!("{again:?}") == format!("{v:?}") => {}
+            Ok(Ok(_)) => t.fail(format!("{name}: a fresh node reads differently"), at),
+            Ok(Err(e)) | Err(e) => t.fail(format!("{name}: fresh node: {e}"), at),
+        }
+    }
+
+    pub fn object(t: &mut Tally, o: ObjectRef<'_>, version: Version, at: &str) {
+        // The function lists are walked through `Function::typed`.
+        let lists = o.class().name == s2_particle::DEFINITION_CLASS;
+        for (k, n) in o.stored().filter(|(k, _)| !(lists && s2_particle::List::from_key(k).is_some())) {
+            let f = match o.field(k) {
+                Ok(f) => f,
+                Err(_) => {
+                    *t.stale.entry((o.class().name.to_owned(), k.to_owned())).or_default() += 1;
+                    continue;
+                }
+            };
+            let path = format!("{at} {}.{k}", o.class().name);
+            match f.field.ty {
+                Type::Class(_) => match o.object(k) {
+                    Ok(inner) => object(t, inner, version, &path),
+                    Err(e) => t.fail(format!("Class: {e}"), &path),
+                },
+                Type::Vec(inner) if matches!(*inner, Type::Class(_) | Type::Pointer(_)) => match o.objects(k) {
+                    Ok(items) => items.into_iter().for_each(|i| object(t, i, version, &path)),
+                    Err(e) => t.fail(format!("Vec: {e}"), &path),
+                },
+                Type::Vec(inner) => match n.value {
+                    Val::Array(_) | Val::Typed(_) => n.items().for_each(|i| value(t, *inner, i, version, &path)),
+                    _ => t.fail("Vec: not an array".to_owned(), &path),
+                },
+                Type::Pointer(_) | Type::Other(_) => *t.forms.entry(format!("{}: not modelled", type_name(f.field.ty))).or_default() += 1,
+                ty => {
+                    value(t, ty, n, version, &path);
+                    // An input stored as a table: its members too.
+                    if matches!(n.value, Val::Object(_)) && matches!(ty, Type::FloatInput(_) | Type::VecInput(_) | Type::TransformInput | Type::ModelInput) {
+                        match o.object(k) {
+                            Ok(inner) => object(t, inner, version, &path),
+                            Err(e) => t.fail(format!("input table: {e}"), &path),
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "schema")]
+#[test]
+#[ignore = "reads the installed game"]
+fn every_value_reads_and_writes_back_identical() {
+    let Some(corpus) = Corpus::open() else { return };
+    let mut t = typed_gate::Tally::default();
+    let mut unknown_class = Report::default();
+    corpus.for_each(&filter(), |item| {
+        let Ok(p) = ParticleFile::read(item.bytes) else { return unknown_class.fail("read", item.path, "read") };
+        let version = p.kv3_version();
+        let sys = p.system();
+        match sys.typed() {
+            Ok(o) => typed_gate::object(&mut t, o, version, item.path),
+            Err(e) => return unknown_class.fail("definition", item.path, &e.to_string()),
+        }
+        for f in sys.all_functions() {
+            match f.typed() {
+                Ok(o) => typed_gate::object(&mut t, o, version, item.path),
+                Err(e) => unknown_class.fail("function", item.path, &e.to_string()),
+            }
+        }
+        unknown_class.pass("file");
+    });
+    println!("{} values read", t.values);
+    for (k, v) in &t.forms {
+        println!("{v:8} {k}");
+    }
+    println!("stale keys: {:?}", t.stale);
+    for (k, (n, at)) in &t.failures {
+        println!("FAIL {n:6} {k} (first: {at})");
+    }
+    unknown_class.assert_all_pass();
+    assert!(t.failures.is_empty(), "{} kinds of failure", t.failures.len());
+    let stale: Vec<(&str, &str)> = t.stale.keys().map(|(c, f)| (c.as_str(), f.as_str())).collect();
+    assert_eq!(stale, STALE);
 }

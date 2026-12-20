@@ -3857,7 +3857,7 @@ static CLASSES: &[Class] = &[
         Field { name: "m_previewState", ty: Type::Class("ParticlePreviewState_t"), default: None, min_version: None, max_version: None },
     ] },
     Class { name: "ParticleControlPointDriver_t", parent: None, list: None, min_version: None, max_version: None, replacement: None, obsolete: false, gpu: false, dump_defaults: true, fields: &[
-        Field { name: "m_iControlPoint", ty: Type::Other("ParticleParamID_t"), default: None, min_version: None, max_version: None },
+        Field { name: "m_iControlPoint", ty: Type::Int32, default: None, min_version: None, max_version: None },
         Field { name: "m_iAttachType", ty: Type::Enum("ParticleAttachment_t"), default: Some(DefaultValue::Str("PATTACH_ABSORIGIN_FOLLOW")), min_version: None, max_version: None },
         Field { name: "m_attachmentName", ty: Type::String, default: None, min_version: None, max_version: None },
         Field { name: "m_vecOffset", ty: Type::Vector, default: None, min_version: None, max_version: None },

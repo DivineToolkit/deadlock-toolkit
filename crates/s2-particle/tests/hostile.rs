@@ -15,6 +15,7 @@ fn never_panics_on_truncated_or_damaged_files() {
                 assert_eq!(again.write().unwrap(), out);
                 let sys = p.system();
                 let _ = (sys.all_functions(), sys.children(), sys.references(), sys.behavior_version());
+                typed(&p);
             }
         };
         for n in 0..f.len() {
@@ -29,3 +30,17 @@ fn never_panics_on_truncated_or_damaged_files() {
         }
     }
 }
+
+#[cfg(feature = "schema")]
+fn typed(p: &ParticleFile) {
+    let sys = p.system();
+    let objects = sys.typed().into_iter().chain(sys.all_functions().into_iter().filter_map(|f| f.typed().ok()));
+    for o in objects {
+        for (_, f) in s2_particle::schema::schema().fields(o.class().name) {
+            let _ = (o.get(f.name), o.effective(f.name), o.object(f.name), o.objects(f.name));
+        }
+    }
+}
+
+#[cfg(not(feature = "schema"))]
+fn typed(_: &ParticleFile) {}

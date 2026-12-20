@@ -1,0 +1,237 @@
+//! Schema-checked views over class instances: the definition, functions and embedded objects.
+
+use s2_kv3::{Node, NodeRef, Val, Version, MAX_DEPTH};
+
+use super::defaults::{class_of, default_node, DefaultSource};
+use super::kv::{self, node_ref, Members};
+use super::value::set;
+use super::{Value, ValueError};
+use crate::schema::{schema, Class, Field, Type};
+
+/// What a field reads as.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Effective {
+    /// Stored in the file.
+    Stored(Value),
+    /// Absent: the engine reads the default.
+    Default(Value, DefaultSource),
+    /// Absent, and its default is not known.
+    Unknown,
+}
+
+impl Effective {
+    pub fn value(&self) -> Option<&Value> {
+        match self {
+            Effective::Stored(v) | Effective::Default(v, _) => Some(v),
+            Effective::Unknown => None,
+        }
+    }
+}
+
+/// A field of an object: its schema entry and the stored node, if any.
+#[derive(Debug, Clone, Copy)]
+pub struct FieldRef<'a> {
+    /// The class that declares the field.
+    pub owner: &'static Class,
+    pub field: &'static Field,
+    pub node: Option<NodeRef<'a>>,
+}
+
+fn lookup(class: &'static Class, name: &str) -> Result<(&'static Class, &'static Field), ValueError> {
+    schema().field(class.name, name).ok_or_else(|| ValueError::UnknownField { class: class.name, field: name.to_owned() })
+}
+
+/// The class an object of a pointer or class type is: its `_class` when stored, else the declared class.
+fn class_for(declared: &'static str, members: &[(String, Node)]) -> Result<&'static Class, ValueError> {
+    let s = schema();
+    let name = members.iter().find(|(k, _)| k == "_class").and_then(|(_, n)| kv::text(node_ref(n))).unwrap_or(declared);
+    s.class(name).ok_or_else(|| ValueError::UnknownClass(name.to_owned()))
+}
+
+/// The class an embedded field or list item holds, if it holds objects.
+fn object_class(ty: Type) -> Option<&'static str> {
+    match ty {
+        Type::Class(c) | Type::Pointer(c) => Some(c),
+        Type::Vec(inner) => object_class(*inner),
+        _ => None,
+    }
+}
+
+/// An instance of a schema class as stored.
+#[derive(Debug, Clone, Copy)]
+pub struct ObjectRef<'a> {
+    class: &'static Class,
+    members: &'a [(String, Node)],
+}
+
+impl<'a> ObjectRef<'a> {
+    pub(crate) fn new(class: &'static Class, members: &'a [(String, Node)]) -> Self {
+        ObjectRef { class, members }
+    }
+
+    pub(crate) fn of(declared: &'static str, members: &'a [(String, Node)]) -> Result<Self, ValueError> {
+        Ok(ObjectRef { class: class_for(declared, members)?, members })
+    }
+
+    pub fn class(&self) -> &'static Class {
+        self.class
+    }
+
+    /// The members as stored, `_class` left out.
+    pub fn stored(&self) -> impl Iterator<Item = (&'a str, NodeRef<'a>)> + 'a {
+        self.members.iter().filter(|(k, _)| k != "_class").map(|(k, n)| (k.as_str(), node_ref(n)))
+    }
+
+    /// Stored members the schema does not have; the engine never reads them.
+    pub fn unknown_fields(&self) -> Vec<&'a str> {
+        let class = self.class;
+        self.stored().map(|(k, _)| k).filter(|k| lookup(class, k).is_err()).collect()
+    }
+
+    /// A field by name; an error when the class has no such field.
+    pub fn field(&self, name: &str) -> Result<FieldRef<'a>, ValueError> {
+        let (owner, field) = lookup(self.class, name)?;
+        let node = self.members.iter().find(|(k, _)| k == name).map(|(_, n)| node_ref(n));
+        Ok(FieldRef { owner, field, node })
+    }
+
+    /// The stored value; `None` when absent.
+    pub fn get(&self, name: &str) -> Result<Option<Value>, ValueError> {
+        let f = self.field(name)?;
+        f.node.map(|n| Value::read(f.field.ty, n)).transpose()
+    }
+
+    /// The value the engine reads: stored, or the default.
+    pub fn effective(&self, name: &str) -> Result<Effective, ValueError> {
+        let f = self.field(name)?;
+        if let Some(n) = f.node {
+            return Value::read(f.field.ty, n).map(Effective::Stored);
+        }
+        match default_node(f.owner, f.field) {
+            Some((node, source)) => Value::read(f.field.ty, node_ref(&node)).map(|v| Effective::Default(v, source)),
+            None => Ok(Effective::Unknown),
+        }
+    }
+
+    /// An embedded object field, or an input stored as a table, as an instance of its class. An absent field reads as
+    /// its default; an input stored bare (a number, a vector) has no members to show: read it with [`ObjectRef::effective`].
+    pub fn object(&self, name: &str) -> Result<ObjectRef<'a>, ValueError> {
+        let f = self.field(name)?;
+        let c = class_of(f.field.ty).ok_or(ValueError::WrongType { field: f.field.name, ty: f.field.ty, wanted: "class or input" })?;
+        match f.node.map(|n| n.value) {
+            None if matches!(f.field.ty, Type::Class(_)) => ObjectRef::of(c, &[]),
+            None => Err(ValueError::NotAnObject(format!("{name} (absent: read its default with `effective`)"))),
+            Some(Val::Object(m)) => ObjectRef::of(c, m),
+            Some(_) => Err(ValueError::NotAnObject(name.to_owned())),
+        }
+    }
+
+    /// The objects of a list field (`CUtlVector` of a class or of pointers); null pointers are left out.
+    pub fn objects(&self, name: &str) -> Result<Vec<ObjectRef<'a>>, ValueError> {
+        let f = self.field(name)?;
+        let c = match f.field.ty {
+            Type::Vec(inner) => object_class(*inner),
+            _ => None,
+        }
+        .ok_or(ValueError::WrongType { field: f.field.name, ty: f.field.ty, wanted: "list of objects" })?;
+        let Some(n) = f.node else { return Ok(Vec::new()) };
+        let items = kv::items(n).ok_or_else(|| ValueError::NotAnObject(name.to_owned()))?;
+        items
+            .into_iter()
+            .filter(|i| !matches!(i.ty, s2_kv3::WireType::Null))
+            .map(|i| match i.value {
+                Val::Object(m) => ObjectRef::of(c, m),
+                _ => Err(ValueError::NotAnObject(name.to_owned())),
+            })
+            .collect()
+    }
+}
+
+/// An instance of a schema class to edit. Every setter refuses what the engine would refuse or misread.
+#[derive(Debug)]
+pub struct ObjectMut<'a> {
+    class: &'static Class,
+    members: &'a mut Members,
+    version: Version,
+    /// Nesting of this object's container; the root is 0.
+    depth: usize,
+}
+
+impl<'a> ObjectMut<'a> {
+    pub(crate) fn new(class: &'static Class, members: &'a mut Members, version: Version, depth: usize) -> Self {
+        ObjectMut { class, members, version, depth }
+    }
+
+    pub fn class(&self) -> &'static Class {
+        self.class
+    }
+
+    pub fn as_ref(&self) -> ObjectRef<'_> {
+        ObjectRef { class: self.class, members: self.members }
+    }
+
+    /// Sets a field; nothing changes when it already reads as the value, stored or by default.
+    pub fn set(&mut self, name: &str, value: &Value) -> Result<(), ValueError> {
+        let (_, field) = lookup(self.class, name)?;
+        let current = self.members.iter().find(|(k, _)| k == name).map(|(_, n)| n);
+        let node = value.to_node(field.ty, current, self.version)?;
+        if self.depth + kv::depth(&node) >= MAX_DEPTH {
+            return Err(ValueError::TooDeep);
+        }
+        set(self.members, self.class.name, name, value, self.version)
+    }
+
+    /// Removes a field so the engine reads its default; returns whether it was stored.
+    pub fn reset(&mut self, name: &str) -> Result<bool, ValueError> {
+        lookup(self.class, name)?;
+        let before = self.members.len();
+        self.members.retain(|(k, _)| k != name);
+        Ok(self.members.len() != before)
+    }
+
+    /// An embedded object field, or an input stored as a table, to edit. An absent field is first stored as its
+    /// default, so the engine reads the same until a member changes; an input stored bare is refused (set a value).
+    pub fn object(&mut self, name: &str) -> Result<ObjectMut<'_>, ValueError> {
+        let (owner, field) = lookup(self.class, name)?;
+        let c = class_of(field.ty).ok_or(ValueError::WrongType { field: field.name, ty: field.ty, wanted: "class or input" })?;
+        if self.depth + 1 >= MAX_DEPTH {
+            return Err(ValueError::TooDeep);
+        }
+        if !self.members.iter().any(|(k, _)| k == name) {
+            let seed = match default_node(owner, field) {
+                Some((n, _)) if matches!(n.value, Val::Object(_)) => n,
+                _ => return Err(ValueError::UnknownDefault { class: owner.name, field: field.name }),
+            };
+            self.members.push((name.to_owned(), seed));
+        }
+        let (version, depth) = (self.version, self.depth + 1);
+        let node = self.members.iter_mut().find(|(k, _)| k == name).map(|(_, n)| n).ok_or_else(|| ValueError::NotAnObject(name.to_owned()))?;
+        let Val::Object(m) = &mut node.value else { return Err(ValueError::NotAnObject(name.to_owned())) };
+        Ok(ObjectMut { class: class_for(c, m)?, members: m, version, depth })
+    }
+
+    /// One object of a list field to edit.
+    pub fn item(&mut self, name: &str, index: usize) -> Result<ObjectMut<'_>, ValueError> {
+        let (_, field) = lookup(self.class, name)?;
+        let c = match field.ty {
+            Type::Vec(inner) => object_class(*inner),
+            _ => None,
+        }
+        .ok_or(ValueError::WrongType { field: field.name, ty: field.ty, wanted: "list of objects" })?;
+        let (version, depth) = (self.version, self.depth + 2);
+        let missing = || ValueError::NotAnObject(format!("{name}[{index}]"));
+        let node = self.members.iter_mut().find(|(k, _)| k == name).map(|(_, n)| n).ok_or_else(missing)?;
+        let m = match &mut node.value {
+            Val::Array(a) => match a.get_mut(index).map(|n| &mut n.value) {
+                Some(Val::Object(m)) => m,
+                _ => return Err(missing()),
+            },
+            Val::Typed(t) => match t.items.get_mut(index) {
+                Some(Val::Object(m)) => m,
+                _ => return Err(missing()),
+            },
+            _ => return Err(missing()),
+        };
+        Ok(ObjectMut { class: class_for(c, m)?, members: m, version, depth })
+    }
+}

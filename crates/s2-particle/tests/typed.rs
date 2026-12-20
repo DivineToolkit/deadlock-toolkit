@@ -1,0 +1,281 @@
+#![cfg(feature = "schema")]
+
+mod common;
+
+use common::*;
+use s2_kv3::{Flag, Node, NodeRef, Val, Version, WireType};
+use s2_particle::schema::Type;
+use s2_particle::typed::{
+    Color, Curve, CurveKey, DefaultSource, Effective, EnumValue, FloatInput, FloatMap, FloatSource, Gradient, GradientStop, TransformInput, Value, ValueError,
+    VecInput,
+};
+use s2_particle::{Format, List, ParticleFile};
+
+fn read(root: Node, version: Version) -> ParticleFile {
+    ParticleFile::read(&file(root, version, Format::CURRENT)).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn nref(n: &Node) -> NodeRef<'_> {
+    NodeRef { ty: n.ty, flag: n.flag, value: &n.value }
+}
+
+fn float_table(members: Vec<(&str, Node)>) -> Node {
+    obj(members)
+}
+
+#[test]
+fn float_inputs_read_every_form() {
+    let pf = Type::FloatInput("CPerParticleFloatInput");
+    let lit = |v| Value::FloatInput(FloatInput::literal(v));
+    assert_eq!(Value::read(pf, nref(&dbl(2.5))).unwrap(), lit(2.5));
+    assert_eq!(Value::read(pf, nref(&int(3))).unwrap(), lit(3.0));
+    assert_eq!(Value::read(pf, nref(&Node::new(WireType::True, Val::None))).unwrap(), lit(1.0));
+    assert_eq!(Value::read(pf, nref(&s("4.5"))).unwrap(), lit(4.5));
+    // A table reads absent members from the float input's defaults: random max is 1.
+    let random = float_table(vec![("m_nType", s("PF_TYPE_RANDOM_UNIFORM")), ("m_flRandomMin", dbl(0.5))]);
+    let Value::FloatInput(f) = Value::read(pf, nref(&random)).unwrap() else { panic!() };
+    let FloatSource::Random { min, max, mode, seed, sign_flip } = f.source else { panic!("{f:?}") };
+    assert_eq!((min, max, mode.name, seed, sign_flip), (0.5, 1.0, Some("PF_RANDOM_MODE_CONSTANT"), 0, false));
+    let cp = float_table(vec![("m_nType", s("PF_TYPE_CONTROL_POINT_COMPONENT")), ("m_nControlPoint", int(3)), ("m_nVectorComponent", int(1))]);
+    let Value::FloatInput(f) = Value::read(pf, nref(&cp)).unwrap() else { panic!() };
+    assert_eq!(f.source, FloatSource::ControlPoint { control_point: 3, component: 1 });
+    let curve = float_table(vec![
+        ("m_nType", s("PF_TYPE_PARTICLE_AGE_NORMALIZED")),
+        ("m_nMapType", s("PF_MAP_TYPE_CURVE")),
+        (
+            "m_Curve",
+            obj(vec![
+                ("m_spline", arr(vec![obj(vec![("x", dbl(0.0)), ("y", dbl(2.0)), ("m_flSlopeIncoming", dbl(0.5)), ("m_flSlopeOutgoing", dbl(0.5))])])),
+                ("m_tangents", arr(vec![obj(vec![("m_nIncomingTangent", s("CURVE_TANGENT_SPLINE")), ("m_nOutgoingTangent", s("CURVE_TANGENT_SPLINE"))])])),
+                ("m_vDomainMins", vec3([0.0, 0.0, 0.0])),
+            ]),
+        ),
+    ]);
+    // A two-number domain is required: three is refused.
+    assert!(Value::read(pf, nref(&curve)).is_err());
+}
+
+#[test]
+fn curves_and_gradients_read() {
+    let curve = obj(vec![
+        ("m_spline", arr(vec![obj(vec![("x", dbl(0.0)), ("y", dbl(2.0)), ("m_flSlopeIncoming", dbl(0.5)), ("m_flSlopeOutgoing", dbl(0.25))])])),
+        ("m_tangents", arr(vec![obj(vec![("m_nIncomingTangent", s("CURVE_TANGENT_SPLINE")), ("m_nOutgoingTangent", s("CURVE_TANGENT_LINEAR"))])])),
+        ("m_vDomainMins", arr(vec![dbl(0.0), dbl(0.0)])),
+        ("m_vDomainMaxs", arr(vec![dbl(1.0), dbl(2.0)])),
+    ]);
+    let Value::Curve(c) = Value::read(Type::Curve, nref(&curve)).unwrap() else { panic!() };
+    assert_eq!(c.keys, [CurveKey { x: 0.0, y: 2.0, slope_in: 0.5, slope_out: 0.25 }]);
+    assert_eq!(c.tangents, [("CURVE_TANGENT_SPLINE".to_string(), "CURVE_TANGENT_LINEAR".to_string())]);
+    assert_eq!(c.domain_max, [1.0, 2.0]);
+    let grad = obj(vec![("m_Stops", arr(vec![obj(vec![("m_flPosition", dbl(0.25)), ("m_Color", arr(vec![int(255), int(0), int(10)]))])]))]);
+    let Value::Gradient(g) = Value::read(Type::Gradient, nref(&grad)).unwrap() else { panic!() };
+    assert_eq!(g.stops, [GradientStop { position: 0.25, color: Color::rgb(255, 0, 10) }]);
+    assert!(Value::read(Type::Gradient, nref(&dbl(1.0))).is_err());
+}
+
+#[test]
+fn vec_inputs_read_bare_and_table_forms() {
+    let pv = Type::VecInput("CPerParticleVecInput");
+    assert_eq!(Value::read(pv, nref(&vec3([1.0, 2.0, 3.0]))).unwrap(), Value::VecInput(VecInput::Literal([1.0, 2.0, 3.0])));
+    assert_eq!(Value::read(pv, nref(&s("PVEC_COLOR_BLACK"))).unwrap(), Value::VecInput(VecInput::LiteralColor(Color::rgba(0, 0, 0, 255))));
+    assert!(Value::read(pv, nref(&s("other"))).is_err());
+    // A control point value's scale defaults to one.
+    let cp = obj(vec![("m_nType", s("PVEC_TYPE_CP_VALUE")), ("m_nControlPoint", int(2))]);
+    assert_eq!(Value::read(pv, nref(&cp)).unwrap(), Value::VecInput(VecInput::ControlPoint { control_point: 2, scale: [1.0; 3] }));
+    let comps = obj(vec![("m_nType", s("PVEC_TYPE_FLOAT_COMPONENTS")), ("m_FloatComponentY", dbl(5.0))]);
+    let Value::VecInput(VecInput::Components(c)) = Value::read(pv, nref(&comps)).unwrap() else { panic!() };
+    assert_eq!(c[1], FloatInput::literal(5.0));
+    assert_eq!(c[0], FloatInput::literal(0.0));
+}
+
+#[test]
+fn transform_inputs_follow_the_preload() {
+    // A bare number is a control point clamped to 0..=63; the rest takes the defaults.
+    for (stored, cp) in [(int(5), 5), (int(-3), 0), (int(99), 63), (dbl(2.9), 2), (s("7"), 7)] {
+        let Value::Transform(t) = Value::read(Type::TransformInput, nref(&stored)).unwrap() else { panic!() };
+        assert_eq!((t.kind.name, t.control_point, t.use_orientation), (Some("PT_TYPE_CONTROL_POINT"), cp, true));
+    }
+    let Value::Transform(t) = Value::read(Type::TransformInput, nref(&obj(vec![("m_nControlPoint", int(1))]))).unwrap() else { panic!() };
+    assert_eq!((t.kind.name, t.control_point), (Some("PT_TYPE_CONTROL_POINT"), 1));
+}
+
+#[test]
+fn enums_and_resources_read_as_the_engine_does() {
+    let e = Type::Enum("ParticleEndcapMode_t");
+    assert_eq!(Value::read(e, nref(&s("PARTICLE_ENDCAP_ENDCAP_ON"))).unwrap(), Value::Enum(EnumValue { value: 1, name: Some("PARTICLE_ENDCAP_ENDCAP_ON") }));
+    assert_eq!(Value::read(e, nref(&s("-1"))).unwrap(), Value::Enum(EnumValue { value: -1, name: Some("PARTICLE_ENDCAP_ALWAYS_ON") }));
+    assert_eq!(Value::read(e, nref(&int(7))).unwrap(), Value::Enum(EnumValue { value: 7, name: None }));
+    assert!(matches!(Value::read(e, nref(&s("NOPE"))), Err(ValueError::UnknownEnumName { .. })));
+    let tex = Type::Resource("InfoForResourceTypeCTextureBase");
+    assert_eq!(Value::read(tex, nref(&res("a.vtex"))).unwrap(), Value::Resource("a.vtex".into()));
+    assert_eq!(Value::read(tex, nref(&s(""))).unwrap(), Value::Resource(String::new()));
+    assert_eq!(Value::read(tex, nref(&s("a.vtex"))), Err(ValueError::Unflagged("a.vtex".into())));
+    assert!(Value::read(Type::Color, nref(&arr(vec![int(256), int(0), int(0)]))).is_err());
+}
+
+fn renderer_file(version: Version) -> ParticleFile {
+    read(
+        definition(vec![
+            ("m_nBehaviorVersion", int(12)),
+            (
+                "m_Renderers",
+                typed_objects(vec![class(
+                    "C_OP_RenderSprites",
+                    vec![("m_flAlphaScale", dbl(0.5)), ("m_vecTexturesInput", typed_objects(vec![obj(vec![("m_hTexture", res("materials/a.vtex"))])]))],
+                )]),
+            ),
+            ("m_Operators", typed_objects(vec![class("C_OP_Decay", vec![])])),
+        ]),
+        version,
+    )
+}
+
+#[test]
+fn setting_a_value_to_itself_changes_nothing() {
+    for version in [Version::V4, Version::V5] {
+        let mut p = renderer_file(version);
+        let before = p.write().unwrap();
+        let mut f = p.function_mut(List::Renderers, 0).unwrap();
+        f.set("m_flAlphaScale", &Value::FloatInput(FloatInput::literal(0.5))).unwrap();
+        // Absent and at its default: still not written.
+        let mut decay = p.function_mut(List::Operators, 0).unwrap();
+        decay.set("m_bRopeDecay", &Value::Bool(false)).unwrap();
+        let mut d = p.definition_mut().unwrap();
+        d.set("m_nMaxParticles", &Value::Int(1000)).unwrap();
+        assert_eq!(p.write().unwrap(), before);
+    }
+}
+
+#[test]
+fn edits_keep_the_stored_form() {
+    let mut p = renderer_file(Version::V5);
+    let mut f = p.function_mut(List::Renderers, 0).unwrap();
+    f.set("m_flAlphaScale", &Value::FloatInput(FloatInput::literal(0.75))).unwrap();
+    let random = FloatInput {
+        source: FloatSource::Random {
+            min: 1.0,
+            max: 2.0,
+            mode: EnumValue::named("ParticleFloatRandomMode_t", "PF_RANDOM_MODE_CONSTANT").unwrap(),
+            seed: 0,
+            sign_flip: false,
+        },
+        map: FloatMap::Direct,
+    };
+    f.set("m_flRadiusScale", &Value::FloatInput(random.clone())).unwrap();
+    let o = f.as_ref();
+    assert_eq!(o.get("m_flAlphaScale").unwrap(), Some(Value::FloatInput(FloatInput::literal(0.75))));
+    assert_eq!(o.get("m_flRadiusScale").unwrap(), Some(Value::FloatInput(random)));
+    // A bare literal stays bare; a new random is a short table with what differs from the defaults.
+    let alpha = o.field("m_flAlphaScale").unwrap().node.unwrap();
+    assert_eq!(alpha.as_f64(), Some(0.75));
+    let radius = o.field("m_flRadiusScale").unwrap().node.unwrap();
+    let keys: Vec<_> = radius.members().map(|(k, _)| k).collect();
+    assert_eq!(keys, ["m_nType", "m_flRandomMin", "m_flRandomMax"]);
+    let out = p.write().unwrap();
+    let again = ParticleFile::read(&out).unwrap();
+    let f = again.system().functions(List::Renderers)[0].function().unwrap().typed().unwrap();
+    assert_eq!(f.get("m_flAlphaScale").unwrap(), Some(Value::FloatInput(FloatInput::literal(0.75))));
+}
+
+#[test]
+fn table_members_change_in_place() {
+    let table = obj(vec![("m_nType", s("PF_TYPE_LITERAL")), ("m_flLiteralValue", dbl(2.0)), ("m_flLOD0", dbl(9.0))]);
+    let mut p = read(definition(vec![("m_Operators", typed_objects(vec![class("C_OP_Decay", vec![("m_flOpStrength", table)])]))]), Version::V5);
+    let mut f = p.function_mut(List::Operators, 0).unwrap();
+    f.set("m_flOpStrength", &Value::FloatInput(FloatInput::literal(3.0))).unwrap();
+    let n = f.as_ref().field("m_flOpStrength").unwrap().node.unwrap();
+    let members: Vec<_> = n.members().map(|(k, v)| (k, v.as_f64())).collect();
+    assert_eq!(members, [("m_nType", None), ("m_flLiteralValue", Some(3.0)), ("m_flLOD0", Some(9.0))]);
+    // The table's members are reachable too.
+    let mut table = f.object("m_flOpStrength").unwrap();
+    table.set("m_flLOD0", &Value::Float(1.0)).unwrap();
+    assert_eq!(table.as_ref().get("m_flLOD0").unwrap(), Some(Value::Float(1.0)));
+}
+
+#[test]
+fn an_absent_input_is_seeded_with_its_field_default() {
+    let mut p = renderer_file(Version::V5);
+    let mut f = p.function_mut(List::Operators, 0).unwrap();
+    // `m_flOpStrength` is declared by an abstract base: its default is not in the dump, so no seed.
+    assert!(matches!(f.object("m_flOpStrength"), Err(ValueError::UnknownDefault { .. })));
+    let mut p = read(definition(vec![("m_Initializers", typed_objects(vec![class("C_INIT_RingWave", vec![])]))]), Version::V5);
+    let mut f = p.function_mut(List::Initializers, 0).unwrap();
+    let mut t = f.object("m_flParticlesPerOrbit").unwrap();
+    assert_eq!(t.as_ref().get("m_flLiteralValue").unwrap(), Some(Value::Float(-1.0)));
+    t.set("m_flLiteralValue", &Value::Float(4.0)).unwrap();
+    assert_eq!(f.as_ref().effective("m_flParticlesPerOrbit").unwrap(), Effective::Stored(Value::FloatInput(FloatInput::literal(4.0))));
+}
+
+#[test]
+fn writes_the_engine_would_refuse_are_errors() {
+    let mut p = renderer_file(Version::V5);
+    let mut f = p.function_mut(List::Renderers, 0).unwrap();
+    assert!(matches!(f.set("m_flNotAField", &Value::Float(1.0)), Err(ValueError::UnknownField { .. })));
+    assert!(matches!(f.set("m_flAlphaScale", &Value::Float(1.0)), Err(ValueError::WrongType { .. })));
+    assert!(matches!(f.set("m_nOpEndCapState", &Value::Enum(EnumValue { value: 5, name: None })), Err(ValueError::UnknownEnumValue { .. })));
+    assert!(matches!(
+        f.set("m_nOpEndCapState", &Value::Enum(EnumValue { value: 5, name: Some("PARTICLE_ENDCAP_ENDCAP_ON") })),
+        Err(ValueError::UnknownEnumName { .. })
+    ));
+    assert!(matches!(f.set("m_nOpTimeOffsetSeed", &Value::Int(1 << 40)), Err(ValueError::OutOfRange { .. })));
+    assert!(matches!(f.set("m_Notes", &Value::String("a\0b".into())), Err(ValueError::OutOfRange { .. })));
+    let mut d = p.definition_mut().unwrap();
+    assert!(matches!(d.set("_class", &Value::String("X".into())), Err(ValueError::UnknownField { .. })));
+    assert!(matches!(d.set("m_Operators", &Value::Int(1)), Err(ValueError::WrongType { .. })));
+    // A resource is always written with its flag.
+    d.set("m_hSnapshot", &Value::Resource("particles/x.vsnap".into())).unwrap();
+    let n = d.as_ref().field("m_hSnapshot").unwrap().node.unwrap();
+    assert_eq!(n.flag, Some(Flag::Resource));
+    d.set("m_hSnapshot", &Value::Resource(String::new())).unwrap();
+    assert_eq!(d.as_ref().field("m_hSnapshot").unwrap().node.unwrap().flag, None);
+}
+
+#[test]
+fn fixed_strings_keep_their_bound() {
+    let mut p = read(definition(vec![("m_Initializers", typed_objects(vec![class("C_INIT_CreateOnModel", vec![])]))]), Version::V5);
+    let mut f = p.function_mut(List::Initializers, 0).unwrap();
+    f.set("m_HitboxSetName", &Value::String("x".repeat(127))).unwrap();
+    assert!(matches!(f.set("m_HitboxSetName", &Value::String("x".repeat(128))), Err(ValueError::OutOfRange { .. })));
+}
+
+#[test]
+fn functions_are_added_only_where_the_engine_keeps_them() {
+    let mut p = renderer_file(Version::V5);
+    assert!(matches!(p.insert_function(List::Operators, 0, "C_OP_NotAClass"), Err(ValueError::UnknownClass(_))));
+    assert!(matches!(p.insert_function(List::Operators, 0, "C_OP_RenderSprites"), Err(ValueError::WrongList { .. })));
+    assert!(matches!(p.insert_function(List::Operators, 0, "CParticleFunctionOperator"), Err(ValueError::UnknownClass(_))));
+    // Behavior version 12 drops the old sequential path initializer on load.
+    assert!(matches!(p.insert_function(List::Initializers, 0, "C_INIT_CreateSequentialPath"), Err(ValueError::VersionGate { .. })));
+    let mut f = p.insert_function(List::Initializers, 0, "C_INIT_RandomColor").unwrap();
+    f.set("m_ColorMin", &Value::Color(Color::rgb(10, 20, 30))).unwrap();
+    p.insert_function(List::Operators, 9, "C_OP_FadeOutSimple").unwrap();
+    let out = p.write().unwrap();
+    let again = ParticleFile::read(&out).unwrap();
+    let sys = again.system();
+    let classes: Vec<_> = sys.all_functions().iter().map(|f| f.class()).collect();
+    assert_eq!(classes, ["C_INIT_RandomColor", "C_OP_Decay", "C_OP_FadeOutSimple", "C_OP_RenderSprites"]);
+    let init = sys.functions(List::Initializers)[0].function().unwrap().typed().unwrap();
+    assert_eq!(init.get("m_ColorMin").unwrap(), Some(Value::Color(Color::rgb(10, 20, 30))));
+    let mut p = again;
+    p.remove_function(List::Operators, 0).unwrap();
+    p.remove_function(List::Operators, 0).unwrap();
+    assert!(matches!(p.remove_function(List::Operators, 0), Err(ValueError::NoFunction { .. })));
+    let back = ParticleFile::read(&p.write().unwrap()).unwrap();
+    assert!(back.system().functions(List::Operators).is_empty());
+}
+
+#[test]
+fn defaults_name_their_source() {
+    let p = renderer_file(Version::V5);
+    let sys = p.system();
+    let d = sys.typed().unwrap();
+    assert_eq!(d.effective("m_nMaxParticles").unwrap(), Effective::Default(Value::Int(1000), DefaultSource::Dump));
+    assert_eq!(d.effective("m_nBehaviorVersion").unwrap(), Effective::Stored(Value::Int(12)));
+    assert_eq!(d.effective("m_flConstantRotation").unwrap(), Effective::Default(Value::Float(0.0), DefaultSource::TypeDefault));
+    let f = sys.functions(List::Operators)[0].function().unwrap().typed().unwrap();
+    assert_eq!(f.class().name, "C_OP_Decay");
+    assert!(f.unknown_fields().is_empty());
+    let _ = Curve::default();
+    let _ = Gradient::default();
+    let _ = TransformInput::control_point(1).unwrap();
+}

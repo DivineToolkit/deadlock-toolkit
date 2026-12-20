@@ -188,7 +188,8 @@ fn ty_expr(ty: &str, classes: &BTreeMap<String, Class>, enums: &BTreeMap<String,
     let ty = ty.trim();
     let simple = match ty {
         "bool" => Some("Type::Bool"),
-        "int32" => Some("Type::Int32"),
+        // Not a schema type; the game stores it as an int.
+        "int32" | "ParticleParamID_t" => Some("Type::Int32"),
         "uint32" => Some("Type::UInt32"),
         "uint16" => Some("Type::UInt16"),
         "float32" => Some("Type::Float32"),

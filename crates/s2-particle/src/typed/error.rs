@@ -1,0 +1,38 @@
+use s2_kv3::WireType;
+
+use crate::schema::Type;
+use crate::List;
+
+/// Why a typed read or write was refused. Every write the engine would refuse or misread is one of these.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum ValueError {
+    #[error("{0} is not a class the engine knows, so the engine would refuse the whole file")]
+    UnknownClass(String),
+    #[error("{class} is not a {list} class")]
+    WrongList { class: String, list: List },
+    #[error("behavior version {version} drops {class} on load")]
+    VersionGate { class: &'static str, version: i64 },
+    #[error("{class} has no field {field}")]
+    UnknownField { class: &'static str, field: String },
+    #[error("{field} is a {ty:?}, not a {wanted}")]
+    WrongType { field: &'static str, ty: Type, wanted: &'static str },
+    #[error("{what} is stored as a {found:?}, which the engine does not read as one")]
+    Shape { what: &'static str, found: WireType },
+    #[error("resource string {0:?} has no resource flag, so the engine refuses the whole file")]
+    Unflagged(String),
+    #[error("{name:?} is not a value of {enum_name}")]
+    UnknownEnumName { enum_name: &'static str, name: String },
+    #[error("{value} is not a value of {enum_name}")]
+    UnknownEnumValue { enum_name: &'static str, value: i64 },
+    #[error("{what} {value} does not fit")]
+    OutOfRange { what: &'static str, value: String },
+    #[error("{class}.{field} is absent and its default is not known")]
+    UnknownDefault { class: &'static str, field: &'static str },
+    #[error("the value would nest deeper than 64, so the engine would refuse the whole file")]
+    TooDeep,
+    #[error("no function at {list}[{index}]")]
+    NoFunction { list: List, index: usize },
+    #[error("{0} is not an object")]
+    NotAnObject(String),
+}

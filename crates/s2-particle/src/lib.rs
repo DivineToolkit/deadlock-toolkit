@@ -7,6 +7,8 @@ mod file;
 mod format;
 #[cfg(feature = "schema")]
 pub mod schema;
+#[cfg(feature = "schema")]
+pub mod typed;
 mod view;
 
 pub use error::{Error, Result};

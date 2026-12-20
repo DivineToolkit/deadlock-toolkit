@@ -80,6 +80,11 @@ impl<'a> System<'a> {
         System { members }
     }
 
+    #[cfg(feature = "schema")]
+    pub(crate) fn raw_members(&self) -> &'a [(String, Node)] {
+        self.members
+    }
+
     /// Every member in stored order, `_class` included.
     pub fn members(&self) -> impl Iterator<Item = (&'a str, NodeRef<'a>)> + 'a {
         self.members.iter().map(|(k, n)| (k.as_str(), node_ref(n)))
@@ -168,6 +173,11 @@ impl<'a> Function<'a> {
                 _ => None,
             })
             .unwrap_or_default()
+    }
+
+    #[cfg(feature = "schema")]
+    pub(crate) fn members(&self) -> &'a [(String, Node)] {
+        self.members
     }
 
     /// The members other than `_class`, in stored order.
