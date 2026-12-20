@@ -9,11 +9,13 @@ use s2_vpk::VpkArchive;
 #[test]
 #[ignore = "reads the installed game"]
 fn the_entry_for_the_installed_build_matches_the_game() {
+    // Like the sibling gates, a missing install skips (`open` says so on stderr).
     let Some(corpus) = Corpus::open() else { return };
     let install = corpus.install();
     let build = install.build_id();
     let data = build.map_or_else(dl_data::newest, dl_data::for_build);
-    println!("build {build:?}: entry {:?}, covered {}", data.builds, build.is_some_and(|b| data.covers(b)));
+    let covered = build.is_some_and(|b| data.covers(b));
+    println!("build {build:?}: entry {:?}, covered {covered}", data.builds);
     let vpk = VpkArchive::open(install.game_vpk()).unwrap();
     let all: Vec<&str> = vpk.entries().iter().map(|e| e.path()).collect();
     let mut report = Report::default();
@@ -23,17 +25,11 @@ fn the_entry_for_the_installed_build_matches_the_game() {
     for f in [&p.particles.heat_template, &p.scripts.heroes, &p.scripts.abilities].into_iter().chain(&p.physics.donors) {
         check("file", f, vpk.get(f).is_some());
     }
-    for dir in [
-        &p.particles.abilities,
-        &p.animation.graphs,
-        &p.animation.hero_graph,
-        &p.materials.defaults,
-        &p.panorama.images,
-        &p.panorama.styles,
-        &p.voice.events,
-        &p.voice.sounds,
-    ] {
-        check("folder", dir, all.iter().any(|x| x.starts_with(dir.as_str())));
+    // A prefix: each hero's graph file starts with it.
+    let hero = &p.animation.hero_graph;
+    check("name", hero, all.iter().any(|x| x.starts_with(hero.as_str()) && x.ends_with(".vnmgraph_c")));
+    for dir in [&p.particles.abilities, &p.animation.graphs, &p.materials.defaults, &p.panorama.images, &p.panorama.styles, &p.voice.events, &p.voice.sounds] {
+        check("folder", dir, all.iter().any(|x| x.starts_with(dir.as_str()) && x.len() > dir.len()));
     }
     let hero_events = format!("{}{}", p.voice.events, p.voice.hero_events);
     check("name", &hero_events, all.iter().any(|x| x.starts_with(&hero_events)));
@@ -52,25 +48,31 @@ fn the_entry_for_the_installed_build_matches_the_game() {
 
     // Every material key in some material.
     let k = &data.keys.material;
-    let mut seen = [false; 6];
+    let mut seen = [0usize; 6];
     corpus.for_each(&Filter { extensions: vec!["vmat_c".into()], ..Default::default() }, |item| {
         let Ok(doc) = s2_resource::kv3::data_document(item.bytes, Default::default()) else { return };
         let v = doc.to_value();
         let Some(params) = v.get(&k.textures).and_then(Value::as_array) else { return };
-        seen[0] = true;
+        seen[0] += 1;
         for param in params {
             let name = param.get(&k.name).and_then(Value::as_str);
-            seen[1] |= name.is_some();
-            seen[2] |= param.get(&k.value).and_then(Value::as_str).is_some();
+            seen[1] += usize::from(name.is_some());
+            seen[2] += usize::from(param.get(&k.value).and_then(Value::as_str).is_some());
             let Some(name) = name else { continue };
-            seen[3] |= name.starts_with(k.color.as_str());
-            seen[4] |= name == k.transmissive_color;
-            seen[5] |= name == k.outline_mask;
+            seen[3] += usize::from(name.starts_with(k.color.as_str()));
+            seen[4] += usize::from(name == k.transmissive_color);
+            seen[5] += usize::from(name == k.outline_mask);
         }
     });
-    for (key, ok) in [&k.textures, &k.name, &k.value, &k.color, &k.transmissive_color, &k.outline_mask].into_iter().zip(seen) {
-        check("material key", key, ok);
+    for (key, count) in [&k.textures, &k.name, &k.value, &k.color, &k.transmissive_color, &k.outline_mask].into_iter().zip(seen) {
+        println!("material key {key}: {count} textures or materials");
+        check("material key", key, count > 0);
     }
     report.print();
     report.assert_all_pass();
+    assert!(
+        covered,
+        "installed build {build:?} is outside every dl-data range ({:?} was used): add a new entry for it, or extend a range, in crates/dl-data/data",
+        data.builds
+    );
 }
