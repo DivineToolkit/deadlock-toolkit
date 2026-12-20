@@ -3,6 +3,7 @@ use std::io::Cursor;
 use intel_tex_2::{bc1, bc3, bc4, bc5, bc7, RSurface, RgSurface, RgbaSurface};
 
 use crate::header::u32_at;
+use crate::image::rgba_len;
 use crate::texture::raw_sizes;
 use crate::{Error, ExtraKind, Flags, Format, Image, Limits, Pixels, Result, Texture};
 
@@ -11,6 +12,11 @@ impl Texture<'_> {
     /// box-filtered, encoded in the texture's own format. Other layers, the DATA block and the other blocks are kept;
     /// compressed mips are written raw and the mip table lists their raw sizes.
     pub fn replace(&self, layer: u32, image: &Image) -> Result<Vec<u8>> {
+        self.replace_with(layer, image, Limits::default())
+    }
+
+    /// [`Texture::replace`] with `limits`: `max_bytes` bounds the raw size of all mips together.
+    pub fn replace_with(&self, layer: u32, image: &Image, limits: Limits) -> Result<Vec<u8>> {
         let h = self.header();
         let format = h.format;
         if !encodable(format) {
@@ -28,6 +34,10 @@ impl Texture<'_> {
         if layer >= layers {
             return Err(Error::Target { mip: 0, layer, mips: h.mip_count, layers });
         }
+        let size: u64 = layout.levels.iter().map(|l| l.raw_bytes as u64).sum();
+        if size > limits.max_bytes as u64 {
+            return Err(Error::UnpackedTooLarge { size, max: limits.max_bytes });
+        }
         let mut current = rgba8(image, format)?.to_vec();
         let (mut w, mut hh) = (usize::from(h.width), usize::from(h.height));
         let mut mips = Vec::with_capacity(layout.levels.len());
@@ -37,7 +47,7 @@ impl Texture<'_> {
                 current = downsample(&current, w, hh, lw, lh);
                 (w, hh) = (lw, lh);
             }
-            let mut bytes = self.level_bytes(level, Limits::default())?.into_owned();
+            let mut bytes = self.level_bytes(level, limits)?.into_owned();
             let at = layer as usize * level.face_bytes;
             bytes[at..at + level.face_bytes].copy_from_slice(&encode(format, &current, w, hh));
             mips.push(bytes);
@@ -194,7 +204,7 @@ fn encodable(f: Format) -> bool {
 }
 
 fn rgba8(image: &Image, format: Format) -> Result<&[u8]> {
-    let want = image.width as usize * image.height as usize * 4;
+    let want = rgba_len(image.width, image.height);
     match &image.pixels {
         Pixels::Rgba8(px) if px.len() == want => Ok(px),
         Pixels::Rgba8(px) => Err(Error::ImageLen { got: px.len(), want }),
@@ -289,7 +299,7 @@ fn downsample(src: &[u8], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<u8>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{lz4, mip_table, ramp, Tex};
+    use crate::testutil::{lz4, mip_table, ramp, zstd, Tex};
     use crate::Compression;
 
     fn solid(w: u32, h: u32, p: [u8; 4]) -> Image {
@@ -313,6 +323,23 @@ mod tests {
         // The rounded mean of the four pixels: (0+1+2+3+2)/4, ... (255+255+0+0+2)/4.
         assert_eq!(&back.layer(1, 1).unwrap()[..], &[2, 12, 22, 128]);
         assert_eq!(&back.layer(1, 0).unwrap()[..], &px[..4]);
+    }
+
+    #[test]
+    fn replace_is_bound_by_the_limit_on_all_mips_together() {
+        // A 64x64 RGBA8888 array of 1024 layers with two mips of zeros: 16 MiB and 4 MiB raw from a few KB stored.
+        let (r0, r1) = (64 * 64 * 4 * 1024, 32 * 32 * 4 * 1024);
+        let (p0, p1) = (zstd(&vec![0u8; r0]), zstd(&vec![0u8; r1]));
+        let mut t = Tex::new(4, 64, 64, 2);
+        (t.flags, t.depth) = (Flags::ARRAY.0, 1024);
+        t.extra = vec![(4, mip_table(2, &[p0.len() as u32, p1.len() as u32]))];
+        let f = t.file(&[&p1[..], &p0].concat());
+        let tex = Texture::parse(&f).unwrap();
+        let image = solid(64, 64, [1, 2, 3, 4]);
+        // Each mip fits under 17 MiB, together they do not.
+        let got = tex.replace_with(0, &image, Limits::new(17 << 20)).map(|v| v.len());
+        assert!(matches!(got, Err(Error::UnpackedTooLarge { size, max }) if size == (r0 + r1) as u64 && max == 17 << 20), "{got:?}");
+        assert!(tex.replace_with(0, &image, Limits::new(r0 + r1)).is_ok());
     }
 
     #[test]
@@ -405,6 +432,12 @@ mod tests {
         assert_eq!((h.flags, h.format, h.width, h.height, h.mip_count), (Flags(0x0108), Format::PNG_DXT5, 3, 2, 1));
         let f = Tex::new(4, 2, 2, 1).file(&[0; 16]);
         assert!(matches!(Texture::parse(&f).unwrap().png_replacement(&image), Err(Error::Unsupported(Format::RGBA8888))));
+    }
+
+    #[test]
+    fn an_image_whose_size_overflows_is_refused() {
+        let huge = Image { width: 1 << 31, height: 1 << 31, pixels: Pixels::Rgba8(Vec::new()) };
+        assert!(matches!(png(&huge), Err(Error::ImageLen { got: 0, .. })));
     }
 
     #[test]
