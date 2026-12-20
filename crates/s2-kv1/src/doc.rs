@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 
+use crate::cond::{condition_holds, Symbols};
 use crate::encoding::Encoding;
 use crate::error::{Error, Result};
 
@@ -184,6 +185,12 @@ impl Pair {
     /// The condition on the pair, such as `[$WIN32]`.
     pub fn condition(&self) -> Option<Cow<'_, str>> {
         self.pre.as_ref().or(self.post.as_ref()).map(|c| String::from_utf8_lossy(&c.raw))
+    }
+
+    /// Whether the engine keeps the pair: the condition after a text value decides, else the one after the key; a
+    /// condition that does not parse drops the pair.
+    pub fn holds(&self, symbols: &Symbols) -> bool {
+        self.post.as_ref().or(self.pre.as_ref()).is_none_or(|c| condition_holds(&String::from_utf8_lossy(&c.raw), symbols) == Some(true))
     }
 
     pub(crate) fn write(&self, out: &mut Vec<u8>) {
