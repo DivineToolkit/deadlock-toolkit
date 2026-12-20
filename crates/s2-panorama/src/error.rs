@@ -37,6 +37,8 @@ pub enum Error {
     NoReferences(Kind),
     #[error("the body is not UTF-8 text: {0}")]
     NotText(#[from] std::str::Utf8Error),
+    #[error(transparent)]
+    Style(#[from] crate::style::StyleError),
     #[cfg(feature = "layout")]
     #[error(transparent)]
     Layout(#[from] crate::layout::LayoutError),

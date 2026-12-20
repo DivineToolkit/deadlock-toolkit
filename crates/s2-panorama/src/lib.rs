@@ -25,6 +25,7 @@ mod kind;
 #[cfg(feature = "layout")]
 pub mod layout;
 pub mod link;
+pub mod style;
 mod sync;
 pub mod table;
 
