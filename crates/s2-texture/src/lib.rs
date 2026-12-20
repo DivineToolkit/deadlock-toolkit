@@ -4,6 +4,8 @@
 mod error;
 mod format;
 mod header;
+#[cfg(test)]
+mod hostile_tests;
 mod layout;
 mod sheet;
 #[cfg(test)]
