@@ -462,9 +462,6 @@ fn chain(recipe: &Recipe, top: &[u8], width: usize, height: usize, mips: usize) 
 
 /// Mips for a resize to `width` x `height`, the chain ending as the original's ends.
 fn chain_len(h: &Header, width: u16, height: u16) -> u8 {
-    if h.mip_count <= 1 {
-        return 1;
-    }
     let block = h.format.block_bytes().is_some();
     // Block formats stop before the short side drops under 4, others at 1x1.
     let natural = |w: u16, hh: u16| -> u8 {
@@ -477,8 +474,12 @@ fn chain_len(h: &Header, width: u16, height: u16) -> u8 {
         n
     };
     let full = natural(width, height);
+    // An original whose one mip is all its size allows, a 4x4 block texture, had a whole chain.
     if h.mip_count >= natural(h.width, h.height) {
         return full;
+    }
+    if h.mip_count <= 1 {
+        return 1;
     }
     // A chain cut short keeps its smallest long side.
     let floor = (h.width.max(h.height) >> (h.mip_count - 1)).max(1);
@@ -1052,6 +1053,8 @@ mod tests {
         assert_eq!(mips(4, 8, 8, 4, (64, 16)), 7);
         // A chain the compiler cut short keeps its smallest size.
         assert_eq!(mips(20, 64, 64, 2, (128, 128)), 3);
+        // A 4x4 block texture's one mip is its whole chain, so a larger size gets the whole chain too.
+        assert_eq!((mips(27, 4, 4, 1, (1024, 1024)), mips(20, 8, 8, 1, (64, 64))), (9, 1));
     }
 
     #[test]
