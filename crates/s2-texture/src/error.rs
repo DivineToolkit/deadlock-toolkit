@@ -27,6 +27,8 @@ pub enum Error {
     MipTable(&'static str),
     #[error("mip {mip} is {size} bytes, more than the {max} allowed")]
     TooLarge { mip: u8, size: u64, max: usize },
+    #[error("the unpacked texture is {size} bytes, more than the {max} allowed")]
+    UnpackedTooLarge { size: u64, max: usize },
     #[error("mip {mip} does not decompress")]
     Decompress { mip: u8 },
     #[error("no mip {mip} layer {layer}: the texture has {mips} mips and {layers} layers at that mip")]

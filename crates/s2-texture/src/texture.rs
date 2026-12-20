@@ -159,11 +159,20 @@ impl<'a> Texture<'a> {
 
     /// Every mip stored raw: the compressed mip table, if any, lists the raw sizes, which the game reads as is.
     pub fn unpacked(&self) -> Result<Vec<u8>> {
+        self.unpacked_with(Limits::default())
+    }
+
+    /// [`Texture::unpacked`] with `limits`: `max_bytes` bounds each mip and the pixels together.
+    pub fn unpacked_with(&self, limits: Limits) -> Result<Vec<u8>> {
         let layout = self.layout()?;
         let Some(table) = layout.table else { return self.rebuild(self.data.to_vec(), self.pixels.to_vec()) };
+        let size: u64 = layout.levels.iter().map(|l| l.raw_bytes as u64).sum();
+        if size > limits.max_bytes as u64 {
+            return Err(Error::UnpackedTooLarge { size, max: limits.max_bytes });
+        }
         let mut pixels = Vec::new();
         for level in layout.levels.iter().rev() {
-            pixels.extend_from_slice(&self.level_bytes(level, Limits::default())?);
+            pixels.extend_from_slice(&self.level_bytes(level, limits)?);
         }
         let mut data = self.data.to_vec();
         raw_sizes(&mut data, table.sizes_at, &layout.levels);
@@ -189,10 +198,32 @@ fn lz4(src: &[u8], size: usize) -> Option<Vec<u8>> {
     (n == n_dst).then_some(dst)
 }
 
+// One 4-byte RLE block expands to 128 KiB, so no frame holds more than this many bytes per stored byte.
+const ZSTD_RATIO: u64 = 1 << 15;
+
+/// How much to reserve for a frame that must give `size` bytes: its own content size when it states one, never more than the frame can hold.
+fn zstd_reserve(src: &[u8], size: usize) -> Option<usize> {
+    if size as u64 > (src.len() as u64).saturating_mul(ZSTD_RATIO) {
+        return None;
+    }
+    match zstd_safe::get_frame_content_size(src).ok()? {
+        Some(n) if n != size as u64 => None,
+        Some(_) => Some(size),
+        // No content size: start small and grow in `zstd`.
+        None => Some(size.min(src.len().saturating_mul(4).max(4096))),
+    }
+}
+
 fn zstd(src: &[u8], size: usize) -> Option<Vec<u8>> {
-    let mut dst = Vec::with_capacity(size);
-    let n = zstd_safe::decompress(&mut dst, src).ok()?;
-    (n == size && dst.len() == size).then_some(dst)
+    let mut cap = zstd_reserve(src, size)?;
+    loop {
+        let mut dst = Vec::with_capacity(cap);
+        match zstd_safe::decompress(&mut dst, src) {
+            Ok(n) => return (n == size && dst.len() == size).then_some(dst),
+            Err(_) if cap < size => cap = cap.saturating_mul(2).min(size),
+            Err(_) => return None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -307,6 +338,57 @@ mod tests {
             d.extra = vec![(4, mip_table(method, &[1024, 256, 64]))];
             assert_eq!(back.data(), &d.data()[..]);
         }
+    }
+
+    #[test]
+    fn unpacking_is_bound_by_the_limit_on_the_total() {
+        // 4096x4096 RGBA8888 of zeros packs into a few KB and unpacks to 64 MiB.
+        let packed = zstd(&vec![0u8; 4096 * 4096 * 4]);
+        let mut t = Tex::new(4, 4096, 4096, 1);
+        t.extra = vec![(4, mip_table(2, &[packed.len() as u32]))];
+        let f = t.file(&packed);
+        let tex = Texture::parse(&f).unwrap();
+        let small = Limits { max_bytes: 1 << 20 };
+        assert!(matches!(tex.unpacked_with(small), Err(Error::TooLarge { .. } | Error::UnpackedTooLarge { .. })));
+        assert_eq!(tex.unpacked().unwrap().len(), f.len() - packed.len() + 4096 * 4096 * 4);
+        // Each mip is under the limit, together they are not: 1024 + 256 + 64 bytes against 1100.
+        let (m0, m1, m2) = (vec![5u8; 1024], ramp(256, 3), ramp(64, 9));
+        let mut t = Tex::new(4, 16, 16, 3);
+        let p0 = lz4(&m0);
+        t.extra = vec![(4, mip_table(1, &[p0.len() as u32, 256, 64]))];
+        let f = t.file(&[&m2[..], &m1, &p0].concat());
+        let tex = Texture::parse(&f).unwrap();
+        assert!(matches!(tex.unpacked_with(Limits { max_bytes: 1100 }), Err(Error::UnpackedTooLarge { size: 1344, max: 1100 })));
+        assert!(tex.unpacked_with(Limits { max_bytes: 1344 }).is_ok());
+    }
+
+    #[test]
+    fn a_zstd_frame_is_not_trusted_to_reserve_what_it_claims() {
+        let zeros = zstd(&vec![0u8; 65536]);
+        assert_eq!(zstd_reserve(&zeros, 65536), Some(65536));
+        // A frame header claiming 1 GiB in 9 bytes, then one that claims another size than the mip's.
+        let claim = [&[0x28u8, 0xB5, 0x2F, 0xFD, 0xA0][..], &(1u32 << 30).to_le_bytes()].concat();
+        assert_eq!(zstd_reserve(&claim, 1 << 30), None);
+        assert_eq!(zstd_reserve(&zeros, 65535), None);
+        assert_eq!(super::zstd(&claim, 1 << 30), None);
+        // A frame without a content size still unpacks, growing from a small start.
+        let mut c = zstd_safe::CCtx::create();
+        let (data, mut out) = (ramp(70000, 1), Vec::with_capacity(zstd_safe::compress_bound(70000)));
+        c.compress_stream2(
+            &mut zstd_safe::OutBuffer::around(&mut out),
+            &mut zstd_safe::InBuffer::around(&data),
+            zstd_safe::zstd_sys::ZSTD_EndDirective::ZSTD_e_continue,
+        )
+        .unwrap();
+        c.compress_stream2(
+            &mut zstd_safe::OutBuffer::around(&mut out),
+            &mut zstd_safe::InBuffer::around(&[]),
+            zstd_safe::zstd_sys::ZSTD_EndDirective::ZSTD_e_end,
+        )
+        .unwrap();
+        assert_eq!(zstd_safe::get_frame_content_size(&out).unwrap(), None);
+        assert_eq!(super::zstd(&out, 70000), Some(data));
+        assert_eq!(super::zstd(&out, 70001), None);
     }
 
     #[test]
