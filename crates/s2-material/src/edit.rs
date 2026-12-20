@@ -6,7 +6,7 @@ use s2_kv3::{Flag, Node, Typed, Val, Value as Kv, Version, WireType};
 use s2_resource::rerl::ExtRef;
 
 use crate::kind::{name_order, Kind, Value, ValueType};
-use crate::material::{item_name, list_items, member, member_mut, Material, CHILDREN, NAME, SHADER};
+use crate::material::{item_name, list_items, member, member_mut, Material, CHILDREN, NAME, RENDER_ATTRIBUTES, SHADER};
 use crate::{Error, Result};
 
 /// The most items a list may hold; the game's largest has 120.
@@ -379,6 +379,53 @@ impl Material<'_> {
             self.red2_edited = true;
         }
     }
+
+    /// The attribute hashes the material's expressions read (`19`, `1F`), each once, in list order; blobs that do
+    /// not decode are skipped.
+    pub fn expression_attributes(&self) -> Vec<u32> {
+        let mut out = Vec::new();
+        for kind in [Kind::Dynamic, Kind::DynamicTexture] {
+            for p in self.params(kind) {
+                let Value::Expression(b) = p.value else { continue };
+                for h in crate::expr::Expr::decode(b).map(|e| e.attributes()).unwrap_or_default() {
+                    if !out.contains(&h) {
+                        out.push(h);
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Makes `m_renderAttributesUsed` the set of attributes the expressions read, as every game file has it: names no
+    /// expression reads leave, and a read attribute not yet listed is appended under its name from `names` (or from
+    /// the list itself). Returns the hashes no name was found for. The game's own order within the list follows no
+    /// rule found yet, so existing entries keep theirs.
+    pub fn sync_render_attributes(&mut self, names: &[&str]) -> Result<Vec<u32>> {
+        let read = self.expression_attributes();
+        let old: Vec<String> = self.render_attributes().iter().map(|s| (*s).to_owned()).collect();
+        let hash = |n: &str| crate::expr::attribute_hash(n);
+        let mut list: Vec<String> = old.iter().filter(|n| read.contains(&hash(n))).cloned().collect();
+        let mut unnamed = Vec::new();
+        for h in read {
+            if list.iter().any(|n| hash(n) == h) {
+                continue;
+            }
+            match names.iter().find(|n| hash(n) == h) {
+                Some(n) if !n.contains('\0') => list.push((*n).to_owned()),
+                _ => unnamed.push(h),
+            }
+        }
+        if list != old {
+            let version = self.version();
+            let node =
+                Node::from_value(&Kv::Array(list.into_iter().map(Kv::String).collect()), version).map_err(|source| Error::Kv3 { block: "DATA", source })?;
+            let slot = member_mut(&mut self.data.root, RENDER_ATTRIBUTES).ok_or(Error::Shape { at: RENDER_ATTRIBUTES.to_owned(), reason: "missing" })?;
+            *slot = node;
+            self.data_edited = true;
+        }
+        Ok(unnamed)
+    }
 }
 
 // Removes one occurrence; whether there was one.
@@ -600,6 +647,32 @@ mod tests {
         let out = m.to_bytes().unwrap();
         let back = Material::parse(&out).unwrap();
         assert_eq!(back.get(Kind::Dynamic, "g_flSelfIllumScale1"), Some(Value::Expression(&ok)));
+    }
+
+    #[test]
+    fn render_attributes_follow_the_expressions() {
+        let bytes = sample();
+        let mut m = Material::parse(&bytes).unwrap();
+        // The sample's expression reads a hash no name gives; the list holds $SELFILLUM, which it does not read.
+        assert_eq!(m.expression_attributes(), [0x0403_0201]);
+        assert_eq!(m.sync_render_attributes(&[]).unwrap(), [0x0403_0201]);
+        assert!(m.render_attributes().is_empty());
+        let code = crate::expr::Expr::from_ops([
+            crate::expr::Op::Attribute(crate::expr::attribute_hash("$SELFILLUM")),
+            crate::expr::Op::Attribute(crate::expr::attribute_hash("$Color")),
+            crate::expr::Op::Mul,
+            crate::expr::Op::End,
+        ])
+        .encode();
+        m.set(Kind::Dynamic, "g_flSelfIllumScale1", Value::Expression(&code)).unwrap();
+        assert!(m.sync_render_attributes(&["$COLOR", "$SELFILLUM"]).unwrap().is_empty());
+        assert_eq!(m.render_attributes(), ["$SELFILLUM", "$COLOR"]);
+        let out = m.to_bytes().unwrap();
+        assert_eq!(Material::parse(&out).unwrap().render_attributes(), ["$SELFILLUM", "$COLOR"]);
+        // In step already: nothing moves.
+        let before = m.to_bytes().unwrap();
+        m.sync_render_attributes(&[]).unwrap();
+        assert_eq!(m.to_bytes().unwrap(), before);
     }
 
     #[test]

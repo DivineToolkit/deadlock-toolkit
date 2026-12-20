@@ -7,6 +7,7 @@
 
 mod edit;
 mod error;
+pub mod expr;
 mod kind;
 mod material;
 #[cfg(feature = "shader")]
