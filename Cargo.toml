@@ -12,9 +12,12 @@ s2-kv3 = { path = "crates/s2-kv3" }
 s2-resource = { path = "crates/s2-resource" }
 s2-testkit = { path = "crates/s2-testkit" }
 s2-vpk = { path = "crates/s2-vpk" }
+bcdec_rs = "0.2.1"
 crc32fast = "1.5"
 foldhash = "0.2"
 hashbrown = { version = "0.17", default-features = false }
+image = { version = "0.25.10", default-features = false }
+intel_tex_2 = "0.5.0"
 lz4-sys = "1.11.1"
 md-5 = "0.10"
 memchr = "2.8"

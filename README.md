@@ -6,6 +6,7 @@ Rust crates for Deadlock and Source 2 files.
 - `s2-kv3`: read and write binary KeyValues3 (v4 and v5), byte-exact, with edits by path.
 - `s2-kv1`: read and write Valve's text KeyValues (KV1) byte for byte, with edits that keep the layout.
 - `s2-resource`: read and write the container around every compiled (`*_c`) file; with the `kv3` feature, read its DATA block as KeyValues3.
+- `s2-texture`: read and write compiled textures (`vtex_c`) byte for byte; decode to RGBA and rebuild mips (features `decode`, `encode`).
 - `dl-game`: find the Deadlock install, its build and its addon slots.
 - `dl-data`: facts about the shipped game that change with patches (paths, templates, donors, key names), one entry per range of builds.
 - `s2-testkit`: corpus tests over the installed game (not published).

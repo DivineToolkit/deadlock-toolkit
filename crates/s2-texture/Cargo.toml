@@ -1,0 +1,25 @@
+[package]
+name = "s2-texture"
+description = "Reader and writer for Source 2 compiled textures (vtex_c)"
+edition.workspace = true
+version.workspace = true
+
+[features]
+decode = ["dep:bcdec_rs", "dep:image", "image/png", "image/jpeg"]
+encode = ["decode", "dep:intel_tex_2"]
+
+[dependencies]
+bcdec_rs = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
+intel_tex_2 = { workspace = true, optional = true }
+lz4-sys.workspace = true
+s2-kv3.workspace = true
+s2-resource.workspace = true
+thiserror.workspace = true
+zstd-safe.workspace = true
+
+[dev-dependencies]
+s2-testkit.workspace = true
+
+[lints]
+workspace = true
