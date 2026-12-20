@@ -172,3 +172,141 @@ fn broken_files_are_errors() {
     assert!(search_paths(b"\"GameInfo\" {", None, Path::new(GAME), &Settings::default()).is_err());
     assert!(search_paths(GAMEINFO.as_bytes(), Some(b"\"GameInfo\" {"), Path::new(GAME), &Settings::default()).is_err());
 }
+
+fn ids(gi: &str, branch: Option<&str>, s: &Settings, id: &str) -> Vec<String> {
+    let base = engine_path(Path::new(GAME), "");
+    search_paths(gi.as_bytes(), branch.map(str::as_bytes), Path::new(GAME), s)
+        .unwrap()
+        .into_iter()
+        .filter(|p| p.id == id)
+        .map(|p| p.path.strip_prefix(&base).unwrap_or(&p.path).to_owned())
+        .collect()
+}
+
+#[test]
+fn only_the_first_write_counts() {
+    let s = Settings::default();
+    assert_eq!(ids(&with("Write w1\nGame citadel\nWrite w2"), None, &s, "DEFAULT_WRITE_PATH"), [r"w1\"]);
+    // Without one, the first `Game` is the write path.
+    assert_eq!(ids(&with("Game g1\nGame g2"), None, &s, "DEFAULT_WRITE_PATH"), [r"g1\"]);
+}
+
+#[test]
+fn the_default_mod_is_the_first_game() {
+    let s = Settings::default();
+    assert_eq!(ids(&with("Game g1\nGame g2"), None, &s, "MOD"), [r"g1\"]);
+    assert_eq!(ids(&with("Game g1\nMod m\nGame g2"), None, &s, "MOD"), [r"m\"]);
+}
+
+#[test]
+fn the_audio_language_decides_audio_lines() {
+    let lines = with("Game_AudioLanguage a_*LANGUAGE*\nGame_UILanguage u_*language*\nGame citadel");
+    let audio_only = Settings::default().with_audio_language("german");
+    assert_eq!(ids(&lines, None, &audio_only, "GAME"), [r"a_german\", r"citadel\", r"core\"]);
+    let ui = Settings::default().with_language("french");
+    assert_eq!(ids(&lines, None, &ui, "GAME"), [r"a_french\", r"u_french\", r"citadel\", r"core\"]);
+    let both = Settings::default().with_language("french").with_audio_language("english");
+    assert_eq!(ids(&lines, None, &both, "GAME"), [r"u_french\", r"citadel\", r"core\"]);
+}
+
+#[test]
+fn the_first_kept_root_block_is_read() {
+    let s = Settings::default();
+    let two = format!("{}{}", with("Game first"), with("Game second"));
+    assert_eq!(ids(&two, None, &s, "GAME"), [r"first\", r"core\"]);
+    let skipped = format!("\"GameInfo\" [$OSX] {{ FileSystem {{ SearchPaths {{ Game osx }} }} }}\n{}", with("Game second"));
+    assert_eq!(ids(&skipped, None, &s, "GAME"), [r"second\", r"core\"]);
+}
+
+#[test]
+fn conditions_pick_the_file_system_and_search_paths() {
+    let s = Settings::default();
+    let fs = "\"GameInfo\" { FileSystem [$OSX] { SearchPaths { Game osx } } FileSystem { SearchPaths { Game win } } }";
+    assert_eq!(ids(fs, None, &s, "GAME"), [r"win\", r"core\"]);
+    let sp = "\"GameInfo\" { FileSystem { SearchPaths [!$WIN32] { Game osx } SearchPaths { Game win } } }";
+    assert_eq!(ids(sp, None, &s, "GAME"), [r"win\", r"core\"]);
+    // Only the first of each name counts.
+    let later = "\"GameInfo\" { FileSystem { SearchPaths { Game one } SearchPaths { Game two } } }";
+    assert_eq!(ids(later, None, &s, "GAME"), [r"one\", r"core\"]);
+}
+
+#[test]
+fn non_tools_lines_follow_the_setting() {
+    let lines = with("Game_NonTools nt\nGame citadel");
+    assert_eq!(ids(&lines, None, &Settings::default(), "GAME"), [r"nt\", r"citadel\", r"core\"]);
+    assert_eq!(ids(&lines, None, &Settings::default().with_non_tools(false), "GAME"), [r"citadel\", r"core\"]);
+}
+
+#[test]
+fn a_pak_already_mounted_is_not_added_again() {
+    let p = search_paths(with("Game citadel/PAK01.vpk\nGame citadel").as_bytes(), None, Path::new(GAME), &Settings::default()).unwrap();
+    let order = mount_order(&p, |dir| if dir.ends_with(r"citadel\") { vec!["pak01_dir.vpk".into(), "pak02_dir.vpk".into()] } else { Vec::new() });
+    let game: Vec<(String, Kind)> = order.iter().filter(|m| m.id == "GAME").map(|m| (m.path.clone(), m.kind)).collect();
+    let g = |s: &str| format!(r"{GAME}\{s}");
+    assert_eq!(
+        game,
+        [(g(r"citadel\PAK01.vpk"), Kind::Vpk), (g(r"citadel\pak02.vpk"), Kind::Pak(2)), (g(r"citadel\"), Kind::Folder), (g(r"core\"), Kind::Folder)]
+    );
+}
+
+#[test]
+fn search_paths_compare_without_case() {
+    assert_eq!(ids(&with("Game citadel\nGame CITADEL\nGame Core"), None, &Settings::default(), "GAME"), [r"citadel\", r"Core\"]);
+}
+
+#[test]
+fn a_text_pair_at_the_root_fails_the_load() {
+    for gi in [format!("\"x\" \"y\"\n{}", with("Game a")), format!("{}\n\"x\" \"y\"", with("Game a")), format!("{}\n\"x\" [$OSX] \"y\"", with("Game a"))] {
+        assert!(search_paths(gi.as_bytes(), None, Path::new(GAME), &Settings::default()).is_err(), "{gi}");
+    }
+    assert!(search_paths(b"", None, Path::new(GAME), &Settings::default()).is_err());
+    assert!(search_paths(b"  \n", None, Path::new(GAME), &Settings::default()).unwrap().is_empty());
+}
+
+#[test]
+fn the_branch_file_merges_as_an_update() {
+    let s = Settings::default();
+    // The first `SearchPaths` goes; the branch keys then update the next one, a value at a time.
+    let main = "\"GameInfo\" { FileSystem { SearchPaths { Game a } SearchPaths { Game b\nWrite w\nGame c } } }";
+    assert_eq!(ids(main, Some(&with("Game x")), &s, "GAME"), [r"c\", r"x\", r"core\"]);
+    // A branch `FileSystem` that is text replaces the block: nothing is mounted.
+    assert!(ids(&with("Game a"), Some("\"GameInfo\" { FileSystem \"none\" }"), &s, "GAME").is_empty());
+    // A branch without `SearchPaths` leaves them, other keys merge.
+    assert_eq!(ids(&with("Game a"), Some("\"GameInfo\" { FileSystem { Other { } } }"), &s, "GAME"), [r"a\", r"core\"]);
+    // A branch adding the file system to a main file without one.
+    assert_eq!(ids("\"GameInfo\" { game x }", Some(&with("Game b")), &s, "GAME"), [r"b\", r"core\"]);
+    // Text `SearchPaths` in the branch: no lines, only the defaults.
+    assert_eq!(ids(&with("Game a"), Some("\"GameInfo\" { FileSystem { SearchPaths \"\" } }"), &s, "GAME"), [r"core\"]);
+    // An empty branch file is not read.
+    assert_eq!(ids(&with("Game a"), Some(""), &s, "GAME"), [r"a\", r"core\"]);
+}
+
+#[test]
+fn grouped_folders_skip_paks_a_sibling_has() {
+    let folder = |path: &str, id: &str, group: u32| SearchPath { id: id.into(), path: path.into(), key: String::new(), kind: Kind::Folder, group };
+    let paths =
+        [folder(r"C:\a\", "GAME", 3), folder(r"C:\b\", "GAME", 3), folder(r"C:\c\", "MOD", 3), folder(r"C:\d\", "GAME", 0), folder(r"C:\e\", "GAME", 4)];
+    let order = mount_order(&paths, |dir| match dir {
+        r"C:\a\" => vec!["pak01_dir.vpk".into()],
+        r"C:\b\" => vec!["PAK01_DIR.VPK".into(), "pak02_dir.vpk".into()],
+        _ => vec!["pak01_dir.vpk".into(), "pak02_dir.vpk".into()],
+    });
+    let paks: Vec<&str> = order.iter().filter(|p| matches!(p.kind, Kind::Pak(_))).map(|p| p.path.as_str()).collect();
+    // `b` shares group 3 and the ID with `a`, which has pak01; `c` has another ID, `d` no group, `e` another group.
+    assert_eq!(
+        paks,
+        [
+            r"C:\a\pak01.vpk",
+            r"C:\b\pak02.vpk",
+            r"C:\c\pak01.vpk",
+            r"C:\c\pak02.vpk",
+            r"C:\d\pak01.vpk",
+            r"C:\d\pak02.vpk",
+            r"C:\e\pak01.vpk",
+            r"C:\e\pak02.vpk"
+        ]
+    );
+    // Gameinfo paths are never grouped.
+    let p = search_paths(GAMEINFO.as_bytes(), None, Path::new(GAME), &Settings::default()).unwrap();
+    assert!(p.iter().all(|p| p.group == 0));
+}

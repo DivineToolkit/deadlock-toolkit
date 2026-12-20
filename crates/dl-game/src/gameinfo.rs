@@ -1,10 +1,11 @@
 //! `gameinfo.gi`: the search paths the engine mounts, in its order.
 //!
-//! The engine reads the file as KeyValues without escapes, drops pairs whose `[$X]` condition is false, and lets a
-//! `FileSystem/SearchPaths` block of `gameinfo_branchspecific.gi` replace the main one. It walks `SearchPaths` in
-//! order; only whole key names count, case ignored. Each value is joined to the `game` folder and normalised
-//! (`/` to `\`, repeated separators, `./`, `../`). Every path added is scanned for `pak01_dir.vpk` ..
-//! `pak99_dir.vpk`, and every pak of any path is searched before every loose folder.
+//! The engine reads the file as KeyValues without escapes and drops pairs whose `[$X]` condition is false; every
+//! root pair must be a block and the first one kept is the file. A `gameinfo_branchspecific.gi` with
+//! `FileSystem/SearchPaths` deletes the main one, then merges in as an update. The walk takes the first
+//! `FileSystem/SearchPaths` in order; only whole key names count, case ignored. Each value is joined to the `game`
+//! folder and normalised (`/` to `\`, repeated separators, `./`, `../`). Every path added is scanned for
+//! `pak01_dir.vpk` .. `pak99_dir.vpk`, and every pak of any path is searched before every loose folder.
 
 use std::path::Path;
 
@@ -23,6 +24,8 @@ pub struct SearchPath {
     /// The `SearchPaths` key that added it, as written; empty for a path the engine adds itself.
     pub key: String,
     pub kind: Kind,
+    /// The file system's search-path group; 0 for every path `gameinfo.gi` adds.
+    pub group: u32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,19 +258,118 @@ pub enum GameInfoError {
     Parse { file: &'static str, reason: String },
 }
 
-fn parse(bytes: &[u8], file: &'static str) -> Result<Document, GameInfoError> {
-    Document::parse_with(bytes, Options::default().with_escapes(false)).map_err(|e| GameInfoError::Parse { file, reason: e.to_string() })
+// A pair the engine kept, as its KeyValues tree holds it.
+#[derive(Clone)]
+struct Node {
+    key: String,
+    val: Val,
 }
 
-/// The first pair named `key` that the engine keeps.
-fn find<'a>(block: &'a Block, key: &str, s: &Symbols) -> Option<&'a Pair> {
-    block.iter().find(|p| p.holds(s) && p.key().eq_ignore_ascii_case(key))
+#[derive(Clone)]
+enum Val {
+    Text(String),
+    Block(Vec<Node>),
 }
 
-// `GameInfo` is the file's first kept block; `FileSystem/SearchPaths` the first of each name in it.
-fn search_block<'a>(doc: &'a Document, s: &Symbols) -> Option<&'a Pair> {
-    let root = doc.root().iter().find(|p| p.holds(s) && p.block().is_some())?.block()?;
-    find(find(root, "FileSystem", s)?.block()?, "SearchPaths", s)
+fn tree(block: &Block, s: &Symbols) -> Vec<Node> {
+    block
+        .iter()
+        .filter(|p| p.holds(s))
+        .map(|p| Node {
+            key: p.key().into_owned(),
+            val: match p.block() {
+                Some(b) => Val::Block(tree(b, s)),
+                None => Val::Text(p.text().unwrap_or_default().into_owned()),
+            },
+        })
+        .collect()
+}
+
+// `LoadFromBuffer`: every root pair must be a block; the first one kept is the file.
+fn load(bytes: &[u8], file: &'static str, s: &Symbols) -> Result<Vec<Node>, GameInfoError> {
+    let fail = |reason: String| GameInfoError::Parse { file, reason };
+    let doc = Document::parse_with(bytes, Options::default().with_escapes(false)).map_err(|e| fail(e.to_string()))?;
+    if let Some(p) = doc.root().iter().find(|p| p.block().is_none()) {
+        return Err(fail(format!("expected '{{' after {:?}", p.key())));
+    }
+    Ok(doc.root().iter().find(|p| p.holds(s)).and_then(Pair::block).map(|b| tree(b, s)).unwrap_or_default())
+}
+
+// `FindKey` with a `/` path, case ignored: the indexes down to the first match.
+fn locate(mut nodes: &[Node], path: &str) -> Option<Vec<usize>> {
+    let mut at = Vec::new();
+    let mut parts = path.split('/').peekable();
+    while let Some(part) = parts.next() {
+        let i = nodes.iter().position(|n| n.key.eq_ignore_ascii_case(part))?;
+        at.push(i);
+        if parts.peek().is_some() {
+            let Val::Block(b) = &nodes[i].val else { return None };
+            nodes = b;
+        }
+    }
+    Some(at)
+}
+
+fn get<'a>(nodes: &'a [Node], path: &str) -> Option<&'a Node> {
+    let at = locate(nodes, path)?;
+    let (&last, steps) = at.split_last()?;
+    let mut nodes = nodes;
+    for &i in steps {
+        let Val::Block(b) = &nodes[i].val else { return None };
+        nodes = b;
+    }
+    nodes.get(last)
+}
+
+// The list holding the last index of `at`, and that index.
+fn parent_mut<'a>(mut nodes: &'a mut Vec<Node>, at: &[usize]) -> Option<(&'a mut Vec<Node>, usize)> {
+    let (&last, steps) = at.split_last()?;
+    for &i in steps {
+        let Val::Block(b) = &mut nodes.get_mut(i)?.val else { return None };
+        nodes = b;
+    }
+    Some((nodes, last))
+}
+
+fn remove(nodes: &mut Vec<Node>, path: &str) {
+    if let Some((list, i)) = locate(nodes, path).and_then(|at| parent_mut(nodes, &at)) {
+        list.remove(i);
+    }
+}
+
+// Appending to a text value makes it a block.
+fn push(dst: &mut Val, node: Node) {
+    match dst {
+        Val::Block(b) => b.push(node),
+        Val::Text(_) => *dst = Val::Block(vec![node]),
+    }
+}
+
+// `MergeFrom` in update mode: blocks merge into the first of the same name or are copied; a value replaces the
+// first of its name, and goes last.
+fn merge(dst: &mut Val, src: &[Node]) {
+    for n in src {
+        let Val::Block(children) = &n.val else { continue };
+        if n.key.is_empty() {
+            merge(dst, children);
+            continue;
+        }
+        let at = if let Val::Block(b) = &*dst { locate(b, &n.key) } else { None };
+        match (&mut *dst, at) {
+            (Val::Block(b), Some(at)) => {
+                if let Some((list, i)) = parent_mut(b, &at) {
+                    merge(&mut list[i].val, children);
+                }
+            }
+            (dst, _) => push(dst, n.clone()),
+        }
+    }
+    for n in src.iter().filter(|n| matches!(n.val, Val::Text(_))) {
+        if let Val::Block(b) = dst {
+            remove(b, &n.key);
+        }
+        push(dst, n.clone());
+    }
 }
 
 /// The search paths `gameinfo.gi` (and `gameinfo_branchspecific.gi`, if given) make, in the order they are added,
@@ -275,14 +377,29 @@ fn search_block<'a>(doc: &'a Document, s: &Symbols) -> Option<&'a Pair> {
 /// `FileSystem/SearchPaths` key the engine mounts nothing from the file.
 pub fn search_paths(gameinfo: &[u8], branch: Option<&[u8]>, game_dir: &Path, settings: &Settings) -> Result<Vec<SearchPath>, GameInfoError> {
     let s = &settings.symbols;
-    let main = parse(gameinfo, "gameinfo.gi")?;
-    let branch = branch.map(|b| parse(b, "gameinfo_branchspecific.gi")).transpose()?;
-    let Some(block) = branch.as_ref().and_then(|b| search_block(b, s)).or_else(|| search_block(&main, s)) else { return Ok(Vec::new()) };
+    if gameinfo.is_empty() {
+        return Err(GameInfoError::Parse { file: "gameinfo.gi", reason: "empty file".into() });
+    }
+    let mut main = Val::Block(load(gameinfo, "gameinfo.gi", s)?);
+    if let Some(b) = branch.filter(|b| !b.is_empty()) {
+        let b = load(b, "gameinfo_branchspecific.gi", s)?;
+        if let (Val::Block(m), Some(_)) = (&mut main, get(&b, "FileSystem/SearchPaths")) {
+            remove(m, "FileSystem/SearchPaths");
+        }
+        merge(&mut main, &b);
+    }
+    let Val::Block(main) = main else { return Ok(Vec::new()) };
+    let Some(Val::Block(fs)) = get(&main, "FileSystem").map(|n| &n.val) else { return Ok(Vec::new()) };
+    let Some(block) = get(fs, "SearchPaths") else { return Ok(Vec::new()) };
+    let lines: &[Node] = match &block.val {
+        Val::Block(b) => b,
+        Val::Text(_) => &[],
+    };
     let mut w = Walk { out: Vec::new(), game_dir };
-    let (mut first_game, mut has_mod, mut has_write) = (None::<String>, false, false);
-    for p in block.block().into_iter().flatten() {
-        let (Some(value), true) = (p.text(), p.holds(s)) else { continue };
-        let key = p.key();
+    let (mut first_game, mut has_mod, mut has_write) = (None::<&str>, false, false);
+    for p in lines {
+        let Val::Text(value) = &p.val else { continue };
+        let key = p.key.as_str();
         let lower = key.to_ascii_lowercase();
         match lower.as_str() {
             "game_audiolanguage" | "game_uilanguage" => {
@@ -290,37 +407,37 @@ pub fn search_paths(gameinfo: &[u8], branch: Option<&[u8]>, game_dir: &Path, set
                 if lang.is_empty() || lang.eq_ignore_ascii_case("english") {
                     continue;
                 }
-                if let Some(v) = replace_language(&value, lang) {
-                    w.add("GAME", &v, &key);
+                if let Some(v) = replace_language(value, lang) {
+                    w.add("GAME", &v, key);
                 }
             }
-            "game_lowviolence" if settings.low_violence => w.add("GAME", &value, &key),
-            "game_nontools" if settings.non_tools => w.add("GAME", &value, &key),
+            "game_lowviolence" if settings.low_violence => w.add("GAME", value, key),
+            "game_nontools" if settings.non_tools => w.add("GAME", value, key),
             "game" => {
-                w.add("GAME", &value, &key);
-                w.add("GAMEBIN", &format!("{value}\\bin\\win64"), &key);
-                w.add("GAMEBIN", &format!("{value}\\bin"), &key);
-                first_game.get_or_insert_with(|| value.clone().into_owned());
+                w.add("GAME", value, key);
+                w.add("GAMEBIN", &format!("{value}\\bin\\win64"), key);
+                w.add("GAMEBIN", &format!("{value}\\bin"), key);
+                first_game.get_or_insert(value);
             }
             "mod" => {
                 has_mod = true;
-                w.add("MOD", &value, &key);
+                w.add("MOD", value, key);
             }
-            "addonroot" => w.add("ADDONS", &value, &key),
-            "officialaddonroot" => w.add("OFFICIAL_ADDONS", &value, &key),
+            "addonroot" => w.add("ADDONS", value, key),
+            "officialaddonroot" => w.add("OFFICIAL_ADDONS", value, key),
             "write" if !has_write => {
                 has_write = true;
-                w.add("DEFAULT_WRITE_PATH", &value, &key);
+                w.add("DEFAULT_WRITE_PATH", value, key);
             }
             _ => {}
         }
     }
     let first = first_game.unwrap_or_default();
     if !has_mod {
-        w.add("MOD", &first, "");
+        w.add("MOD", first, "");
     }
     if !has_write {
-        w.add("DEFAULT_WRITE_PATH", &first, "");
+        w.add("DEFAULT_WRITE_PATH", first, "");
     }
     w.add("GAME", "core", "");
     Ok(w.out)
@@ -338,33 +455,45 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    // A path already there under the same ID is not added again.
+    // A path already there under the same ID is not added again; the file system's names ignore case.
     fn add(&mut self, id: &str, value: &str, key: &str) {
         let path = engine_path(self.game_dir, value);
-        if self.out.iter().any(|p| p.id == id && p.path == path) {
+        if self.out.iter().any(|p| p.id.eq_ignore_ascii_case(id) && p.path.eq_ignore_ascii_case(&path)) {
             return;
         }
         let kind = if is_vpk(path.as_bytes()) { Kind::Vpk } else { Kind::Folder };
-        self.out.push(SearchPath { id: id.into(), path, key: key.into(), kind });
+        self.out.push(SearchPath { id: id.into(), path, key: key.into(), kind, group: 0 });
     }
 }
 
 /// The search order: the paks each folder holds (by `list`, the folder's file names in the order the OS gives them),
-/// then the folders. Within each group, the order the paths were added.
+/// then the folders. Within each group, the order the paths were added. A folder in a non-zero `group` skips a pak
+/// that an earlier folder of that group and ID also holds.
 pub fn mount_order(paths: &[SearchPath], mut list: impl FnMut(&str) -> Vec<String>) -> Vec<SearchPath> {
-    let mut paks = Vec::new();
+    let mut paks: Vec<SearchPath> = Vec::new();
     let mut loose = Vec::new();
-    for p in paths {
+    let mut listed: Vec<Vec<String>> = Vec::with_capacity(paths.len());
+    for (at, p) in paths.iter().enumerate() {
+        listed.push(if p.kind == Kind::Folder { list(&p.path) } else { Vec::new() });
         if p.kind != Kind::Folder {
             paks.push(p.clone());
             continue;
         }
         loose.push(p.clone());
-        for name in list(&p.path) {
-            let Some(n) = parse_slot(&name) else { continue };
+        for name in &listed[at] {
+            let Some(n) = parse_slot(name) else { continue };
+            let sibling_has = |(q, names): (&SearchPath, &Vec<String>)| {
+                q.group == p.group
+                    && q.id.eq_ignore_ascii_case(&p.id)
+                    && !q.path.eq_ignore_ascii_case(&p.path)
+                    && names.iter().any(|m| m.eq_ignore_ascii_case(name))
+            };
+            if p.group != 0 && paths[..at].iter().zip(&listed).any(sibling_has) {
+                continue;
+            }
             let path = format!("{}pak{n:02}.vpk", p.path);
-            if !paks.iter().any(|q: &SearchPath| q.id == p.id && q.path.eq_ignore_ascii_case(&path)) {
-                paks.push(SearchPath { id: p.id.clone(), path, key: p.key.clone(), kind: Kind::Pak(n) });
+            if !paks.iter().any(|q| q.id.eq_ignore_ascii_case(&p.id) && q.path.eq_ignore_ascii_case(&path)) {
+                paks.push(SearchPath { id: p.id.clone(), path, key: p.key.clone(), kind: Kind::Pak(n), group: 0 });
             }
         }
     }
