@@ -39,6 +39,11 @@ pub fn event_hash(name: &str) -> u32 {
     murmur2(name.to_ascii_lowercase().as_bytes(), EVENT_HASH_SEED)
 }
 
+/// The compiler's duration for an event with no sound longer than 0: `len(line_text) * 0.05 + 0.5`, as f32.
+pub fn text_duration(line_text: &str) -> f64 {
+    f64::from(line_text.len() as f32 * 0.05 + 0.5)
+}
+
 /// One event: its name and fields.
 #[derive(Debug, Clone, Copy)]
 pub struct Event<'a> {
@@ -241,8 +246,9 @@ impl SoundEvents {
     }
 
     /// Sets `vsnd_duration` by the compiler's rule: the longest of the event's sounds. The compiler measures
-    /// each source file, so for a sound compiled from a 44.1 kHz source this equals its `m_flDuration`; a sound
-    /// replaced through this crate is its own source. `sounds` are the compiled files the event names.
+    /// each source file (WAV: frames / rate), so for a sound compiled from a 44.1 kHz source this equals its
+    /// `m_flDuration`; a sound replaced through this crate is its own source. `sounds` are the compiled files
+    /// the event names. With no sound longer than 0 the compiler falls back to [`text_duration`].
     pub fn update_duration(&mut self, name: &str, sounds: &[&Sound]) -> Result<f64> {
         let mut longest: Option<f64> = None;
         for s in sounds {
@@ -250,6 +256,12 @@ impl SoundEvents {
             longest = Some(longest.map_or(d, |l| l.max(d)));
         }
         let d = longest.ok_or_else(|| Error::Events(format!("no sounds given for {name:?}")))?;
+        if d <= 0.0 {
+            let text = self.get(name).and_then(|e| e.text("line_text")).unwrap_or_default();
+            let d = text_duration(text);
+            self.set_vsnd_duration(name, d)?;
+            return Ok(d);
+        }
         self.set_vsnd_duration(name, d)?;
         Ok(f64::from(d as f32))
     }
@@ -445,6 +457,9 @@ mod tests {
         assert_eq!(e.update_duration("UI.Two", &[&short, &long]).unwrap(), f64::from(0.1f32));
         assert_eq!(e.get("UI.Two").unwrap().vsnd_duration(), Some(f64::from(0.1f32)));
         assert!(e.update_duration("UI.Two", &[]).is_err());
+        let empty = Sound::parse(&pcm16_file(1, 0)).unwrap();
+        e.set_field("UI.Two", "line_text", &Value::String("Hello".into())).unwrap();
+        assert_eq!(e.update_duration("UI.Two", &[&empty]).unwrap(), f64::from(5.0f32 * 0.05 + 0.5));
     }
 
     #[test]

@@ -245,17 +245,16 @@ fn wire_diff(a: &s2_kv3::Document, b: &s2_kv3::Document) -> String {
     "same types, other difference".into()
 }
 
-/// Task 4: the curve's layout exactly from its levels, and the levels from the decoded stream within a tolerance.
-/// The compiler measured its source before any gain it applied, so each file is compared after one gain factor
-/// (the median ratio of stored to measured levels); the factor is reported.
+/// Task 4: the curve's layout exactly from its levels, and the levels measured on the decoded stream within a
+/// tolerance (the compiler measured its source before encoding, so the MP3's coding error remains). The median
+/// ratio of stored to measured levels is reported per file.
 #[cfg(feature = "decode")]
 #[test]
 #[ignore = "reads the installed game"]
 fn envelopes_follow_the_stream() {
     use s2_sound::{curve, envelope_points, window_samples, EnvelopeMode};
-    /// Mean relative difference of the levels after the file's gain: mono, stereo. Stereo sources were mixed
-    /// or processed before compiling in ways the stream does not show, so their bound is wider.
-    const TOLERANCE: [f64; 2] = [0.02, 0.10];
+    /// Mean relative difference of the non-zero levels.
+    const TOLERANCE: f64 = 0.05;
     let Some(corpus) = Corpus::open() else { return };
     let start = Instant::now();
     let (mut layout, mut shape, mut decoded, mut levels) = (Report::default(), Report::default(), Report::default(), Report::default());
@@ -311,18 +310,18 @@ fn envelopes_follow_the_stream() {
             return if ok { levels.pass(&group) } else { levels.fail(&group, item.path, "stored all zero, measured not") };
         }
         ratios.sort_by(f64::total_cmp);
-        let gain = ratios[ratios.len() / 2];
-        let err = ratios.iter().map(|r| (r / gain - 1.0).abs()).sum::<f64>() / ratios.len() as f64;
-        c.add(format!("gain {}", if (gain - 1.0).abs() < 0.01 { "within 1% of 1".to_string() } else { format!("{:.2}", gain) }));
-        // A level stored as zero (or not) against the measure only counts where the gained level is more than a
+        let median = ratios[ratios.len() / 2];
+        let err = ratios.iter().map(|r| (r - 1.0).abs()).sum::<f64>() / ratios.len() as f64;
+        c.add(format!("median stored / measured {}", if (median - 1.0).abs() < 0.01 { "within 1% of 1".to_string() } else { format!("{median:.2}") }));
+        // A level stored as zero (or not) against the measure only counts where the measured level is more than a
         // factor of two away from the threshold.
         let flips = e
             .points
             .iter()
             .zip(&mine)
-            .filter(|(a, b)| (a.y > 0.0) != (b.y * gain >= e.threshold))
+            .filter(|(a, b)| (a.y > 0.0) != (b.y > e.threshold))
             .filter(|(_, b)| {
-                let measured = b.y.max(1e-9) * gain;
+                let measured = b.y.max(1e-9);
                 (measured / e.threshold).ln().abs() > std::f64::consts::LN_2
             })
             .count();
@@ -336,11 +335,11 @@ fn envelopes_follow_the_stream() {
             }
         ));
         if worst.len() < 8 || err > worst[worst.len() - 1].0 {
-            worst.push((err, format!("{} gain {gain:.3}", item.path)));
+            worst.push((err, format!("{} median ratio {median:.3}", item.path)));
             worst.sort_by(|a, b| b.0.total_cmp(&a.0));
             worst.truncate(8);
         }
-        if err <= TOLERANCE[(i.channels as usize).clamp(1, 2) - 1] && flips == 0 {
+        if err <= TOLERANCE && flips == 0 {
             levels.pass(&group);
         } else {
             levels.fail(&group, item.path, &format!("mean error {err:.3}, {flips} zero flips"));
@@ -355,8 +354,8 @@ fn envelopes_follow_the_stream() {
     layout.assert_all_pass();
     shape.assert_all_pass();
     decoded.assert_all_pass();
-    // 57 of 95,610 are outside the bound on build 27334807 (sources processed before compiling).
-    levels.assert_rate_at_least("", 0.999);
+    // Build 27334807: 10 of 95,610 are further off (sources edited after compiling, or MP3 coding error).
+    levels.assert_rate_at_least("", 0.9998);
 }
 
 /// Task 5: every event file rebuilt, a no-op edit of every event identical, every name hashed without a

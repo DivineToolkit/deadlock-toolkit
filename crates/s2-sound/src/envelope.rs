@@ -24,33 +24,37 @@ impl EnvelopeMode {
     }
 }
 
-/// Window length in samples per channel: `rate * window_ms / 1000`, rounded.
+/// Window length in samples per channel, as the compiler computes it in f32: `(int)(window_ms / 1000 * rate)`.
 pub fn window_samples(rate: u32, window_ms: f64) -> Result<u32> {
-    let w = (f64::from(rate) * window_ms / 1000.0).round();
-    if !(1.0..=f64::from(u32::MAX)).contains(&w) {
+    let w = (window_ms as f32 / 1000.0 * rate as f32).trunc();
+    if !(1.0..=i32::MAX as f32).contains(&w) {
         return Err(Error::Envelope(format!("a window of {window_ms} ms at {rate} Hz has no samples")));
     }
     Ok(w as u32)
 }
 
-/// The curve for interleaved samples in -1..1: `count / window` points, point `k` measuring samples
-/// `k*window .. (k+1)*window`, at `x = (f32)(k*window) / (f32)rate`; a level below `threshold` is 0;
-/// each slope is the f32 slope to the next point (0 after the last), and a point's incoming slope is the
-/// previous point's outgoing one.
+/// The compiler's curve for interleaved samples in -1..1: `frames / window` points, point `k` measuring frames
+/// `k*window .. (k+1)*window`. Peak: the largest absolute sample of any channel. RMS: the square root of the
+/// mean over the window's frames of each frame's largest squared channel sample (summed in f64). A level not
+/// above `threshold` is 0. Positions and slopes as [`curve`].
 pub fn envelope_points(samples: &[f32], channels: u32, rate: u32, mode: EnvelopeMode, window_ms: f64, threshold: f64) -> Result<Vec<CurvePoint>> {
     let ch = channels as usize;
     if ch == 0 || !samples.len().is_multiple_of(ch) {
         return Err(Error::Envelope(format!("{} samples is not a whole number of {channels}-channel frames", samples.len())));
     }
     let win = window_samples(rate, window_ms)? as usize;
+    let threshold = threshold as f32;
     let frames = samples.len() / ch;
     let mut ys = Vec::with_capacity(frames / win);
     for chunk in samples.chunks_exact(win * ch) {
         let level = match mode {
-            EnvelopeMode::Rms => (chunk.iter().map(|v| f64::from(*v) * f64::from(*v)).sum::<f64>() / chunk.len() as f64).sqrt(),
-            EnvelopeMode::Peak => chunk.iter().fold(0f64, |m, v| m.max(f64::from(v.abs()))),
+            EnvelopeMode::Rms => {
+                let sum: f64 = chunk.chunks_exact(ch).map(|f| f64::from(f.iter().fold(0f32, |m, v| m.max(v * v)))).sum();
+                (sum * (1.0 / win as f64)).sqrt() as f32
+            }
+            EnvelopeMode::Peak => chunk.iter().fold(0f32, |m, v| m.max(v.abs())),
         };
-        ys.push(if level >= threshold { level as f32 } else { 0.0 });
+        ys.push(if level > threshold { level } else { 0.0 });
     }
     Ok(curve(&ys, win as u32, rate))
 }
@@ -153,12 +157,12 @@ mod tests {
 
     #[test]
     fn rms_and_peak_per_whole_window() {
-        // 2 channels, 10 Hz, 100 ms windows: one sample frame per window.
+        // 2 channels, 10 Hz, 100 ms windows: one frame per window; RMS takes each frame's loudest channel.
         let s = [0.5, -0.5, 0.3, 0.4, 0.001, 0.0, 0.9];
         assert!(envelope_points(&s, 2, 10, EnvelopeMode::Rms, 100.0, 0.01).is_err());
         let p = envelope_points(&s[..6], 2, 10, EnvelopeMode::Rms, 100.0, 0.01).unwrap();
         let ys: Vec<f32> = p.iter().map(|p| p.y as f32).collect();
-        assert_eq!(ys, [0.5, (0.125f64).sqrt() as f32, 0.0]);
+        assert_eq!(ys, [0.5, 0.4, 0.0]);
         let p = envelope_points(&s[..6], 2, 10, EnvelopeMode::Peak, 100.0, 0.01).unwrap();
         assert_eq!(p.iter().map(|p| p.y as f32).collect::<Vec<_>>(), [0.5, 0.4, 0.0]);
         assert_eq!(p.iter().map(|p| p.x as f32).collect::<Vec<_>>(), [0.0, 0.1, 0.2]);
@@ -174,7 +178,7 @@ mod tests {
         let c = curve(&[0.0; 7610], 2205, 44100);
         assert_eq!(c[7609].x, 380.4499816894531);
         assert!(window_samples(44100, 0.0).is_err());
-        assert_eq!((window_samples(44100, 50.0).unwrap(), window_samples(22050, 20.0).unwrap()), (2205, 441));
+        assert_eq!((window_samples(44100, 50.0).unwrap(), window_samples(22050, 20.0).unwrap(), window_samples(11025, 20.0).unwrap()), (2205, 441, 220));
     }
 
     #[test]
