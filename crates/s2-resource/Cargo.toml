@@ -4,7 +4,12 @@ description = "Reader and writer for the Source 2 compiled resource container"
 edition.workspace = true
 version.workspace = true
 
+[features]
+# The DATA block read as KeyValues3.
+kv3 = ["dep:s2-kv3"]
+
 [dependencies]
+s2-kv3 = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [dev-dependencies]

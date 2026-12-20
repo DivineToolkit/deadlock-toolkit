@@ -16,5 +16,7 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo clippy -p s2-kv3 --all-targets --all-features -- -D warnings
+      - run: cargo clippy -p s2-resource --all-targets --all-features -- -D warnings
       - run: cargo test
       - run: cargo test -p s2-kv3 --all-features
+      - run: cargo test -p s2-resource --all-features

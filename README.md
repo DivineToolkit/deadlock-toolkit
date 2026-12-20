@@ -5,7 +5,7 @@ Rust crates for Deadlock and Source 2 files.
 - `s2-vpk`: read and write VPK archives.
 - `s2-kv3`: read and write binary KeyValues3 (v4 and v5), byte-exact, with edits by path.
 - `s2-kv1`: read and write Valve's text KeyValues (KV1) byte for byte, with edits that keep the layout.
-- `s2-resource`: read and write the container around every compiled (`*_c`) file.
+- `s2-resource`: read and write the container around every compiled (`*_c`) file; with the `kv3` feature, read its DATA block as KeyValues3.
 - `dl-game`: find the Deadlock install, its build and its addon slots.
 - `s2-testkit`: corpus tests over the installed game (not published).
 

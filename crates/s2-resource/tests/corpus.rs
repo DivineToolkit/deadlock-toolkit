@@ -112,3 +112,30 @@ fn every_resource_rewrites_byte_for_byte() {
     report.print();
     report.assert_all_pass();
 }
+
+/// Every DATA block that holds KeyValues3 reads as a document through the container.
+#[cfg(feature = "kv3")]
+#[test]
+#[ignore = "reads the installed game"]
+fn every_kv3_data_block_reads_as_a_document() {
+    let Some(corpus) = Corpus::open() else { return };
+    let mut report = Report::default();
+    each_resource(&corpus, |vpk, e| {
+        if SAMPLED.contains(&e.extension()) {
+            return;
+        }
+        let bytes = vpk.read_verified(e).unwrap();
+        let Some(data) = Resource::parse(&bytes).ok().and_then(|r| r.data().ok()) else { return };
+        // The binary KV3 magics: a version byte, then `3VK`; or the legacy `VKV\x03`.
+        let magic = data.get(..4).map(|m| u32::from_le_bytes([m[0], m[1], m[2], m[3]]));
+        if !magic.is_some_and(|m| m & 0xFFFF_FF00 == 0x4B56_3300 || m == 0x0356_4B56) {
+            return;
+        }
+        match s2_resource::kv3::data_document(&bytes, Default::default()) {
+            Ok(_) => report.pass(e.extension()),
+            Err(err) => report.fail(e.extension(), e.path(), &err.to_string()),
+        }
+    });
+    report.print();
+    report.assert_all_pass();
+}

@@ -4,6 +4,8 @@ mod buf;
 mod error;
 mod fourcc;
 mod header;
+#[cfg(feature = "kv3")]
+pub mod kv3;
 pub mod rerl;
 mod resource;
 
