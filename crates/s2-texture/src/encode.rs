@@ -40,9 +40,11 @@ impl Texture<'_> {
             return Err(Error::UnpackedTooLarge { size, max: limits.max_bytes });
         }
         let ycocg = self.ycocg_target(image)?;
-        let mut current = rgba8(image, format)?.to_vec();
+        let top = rgba8(image, format)?;
+        let mut current = top.to_vec();
         let (mut w, mut hh) = (usize::from(h.width), usize::from(h.height));
         let mut mips = Vec::with_capacity(layout.levels.len());
+        let mut level32 = None;
         for level in &layout.levels {
             let (lw, lh) = (usize::from(level.width), usize::from(level.height));
             if (lw, lh) != (w, hh) {
@@ -51,10 +53,18 @@ impl Texture<'_> {
             }
             let mut bytes = self.level_bytes(level, limits)?.into_owned();
             let at = layer as usize * level.face_bytes;
-            bytes[at..at + level.face_bytes].copy_from_slice(&encode(format, ycocg, &current, w, hh));
+            let encoded = encode(format, ycocg, &current, w, hh);
+            if (w, hh) == (32, 32) {
+                level32 = Some((current.clone(), encoded.clone()));
+            }
+            bytes[at..at + level.face_bytes].copy_from_slice(&encoded);
             mips.push(bytes);
         }
         let mut data = self.data().to_vec();
+        // The thumbnail shows the first layer.
+        if layer == 0 {
+            self.set_thumbnail(&mut data, top, usize::from(h.width), usize::from(h.height), level32, ycocg);
+        }
         let mut pixels = Vec::new();
         match layout.table {
             Some(t) => raw_sizes(&mut data, t.sizes_at, &layout.levels),
@@ -101,14 +111,20 @@ impl Texture<'_> {
         let mut levels = Vec::with_capacity(usize::from(mips));
         let mut current = rgba.to_vec();
         let (mut w, mut hh) = (usize::from(width), usize::from(height));
+        let mut level32 = None;
         for mip in 0..mips {
             let (lw, lh) = ((usize::from(width) >> mip).max(1), (usize::from(height) >> mip).max(1));
             if (lw, lh) != (w, hh) {
                 current = downsample(&current, w, hh, lw, lh);
                 (w, hh) = (lw, lh);
             }
-            levels.push(encode(format, ycocg, &current, w, hh));
+            let encoded = encode(format, ycocg, &current, w, hh);
+            if (w, hh) == (32, 32) {
+                level32 = Some((current.clone(), encoded.clone()));
+            }
+            levels.push(encoded);
         }
+        self.set_thumbnail(&mut data, rgba, usize::from(width), usize::from(height), level32, ycocg);
         if let Some(e) = h.find(ExtraKind::COMPRESSED_MIP_SIZE) {
             let rel = u32_at(&data, e.offset + 4).ok_or(Error::MipTable("runs past the DATA block"))?;
             if u32_at(&data, e.offset + 8) != Some(u32::from(mips)) {
@@ -122,6 +138,37 @@ impl Texture<'_> {
         }
         let pixels = levels.iter().rev().flatten().copied().collect();
         self.rebuild(data, pixels)
+    }
+
+    /// Rebuilds the 32x32 DXT5 thumbnail (extra kind 1) in `data` from the new picture, in the form the game's files hold it:
+    /// a DXT5 texture's own 32x32 mip when it has one, else the picture squeezed to 32x32 by area; one-channel and two-channel
+    /// formats keep only red, or red and green; YCoCg stays YCoCg; an alpha the original left at zero stays zero.
+    fn set_thumbnail(&self, data: &mut [u8], top: &[u8], w: usize, h: usize, level32: Option<(Vec<u8>, Vec<u8>)>, ycocg: bool) {
+        let Some(e) = self.header().find(ExtraKind::FALLBACK_BITS) else { return };
+        let Some(at) = (e.offset + e.size).checked_sub(1024).filter(|at| *at >= e.offset) else { return };
+        let Some(slot) = data.get_mut(at..at + 1024) else { return };
+        let format = self.header().format;
+        if let Some((_, bytes)) = &level32 {
+            if format == Format::DXT5 && !ycocg {
+                slot.copy_from_slice(bytes);
+                return;
+            }
+        }
+        let clear = no_alpha(slot);
+        let mut px = match level32 {
+            Some((rgba, _)) => rgba,
+            None => area32(top, w, h),
+        };
+        for p in px.as_chunks_mut::<4>().0 {
+            match format {
+                Format::ATI1N => p[1..].fill(0),
+                Format::ATI2N => p[2..].fill(0),
+                _ if clear => p[3] = 0,
+                _ => {}
+            }
+        }
+        let thumb = if ycocg { encode_ycocg(&px, 32, 32) } else { strips(&px, 32, 32, 16, bc3::compress_blocks_into) };
+        slot.copy_from_slice(&thumb);
     }
 
     /// Whether the mips are scaled YCoCg; such a texture has no alpha, so the image must be opaque.
@@ -330,6 +377,32 @@ fn ycocg_block(rgba: &[u8]) -> [u8; 64] {
         o[0] = clamp(scale * (i32::from(o[0]) - 128) + 128) as u8;
         o[1] = clamp(scale * (i32::from(o[1]) - 128) + 128) as u8;
         o[2] = code;
+    }
+    out
+}
+
+/// Whether every pixel of a DXT5 thumbnail has alpha 0.
+fn no_alpha(dxt5: &[u8]) -> bool {
+    let mut px = [0u8; 64];
+    dxt5.as_chunks::<16>().0.iter().all(|b| {
+        bcdec_rs::bc3(b, &mut px, 16);
+        px.as_chunks::<4>().0.iter().all(|p| p[3] == 0)
+    })
+}
+
+/// The image squeezed to 32x32, each pixel the mean of the source pixels under it (the nearest one when enlarging).
+fn area32(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
+    let mut out = vec![0u8; 32 * 32 * 4];
+    for oy in 0..32 {
+        let (y0, y1) = (oy * h / 32, ((oy + 1) * h / 32).max(oy * h / 32 + 1));
+        for ox in 0..32 {
+            let (x0, x1) = (ox * w / 32, ((ox + 1) * w / 32).max(ox * w / 32 + 1));
+            let n = ((y1 - y0) * (x1 - x0)) as u64;
+            for c in 0..4 {
+                let sum: u64 = (y0..y1).flat_map(|y| (x0..x1).map(move |x| u64::from(rgba[(y * w + x) * 4 + c]))).sum();
+                out[(oy * 32 + ox) * 4 + c] = ((sum + n / 2) / n) as u8;
+            }
+        }
     }
     out
 }
@@ -562,6 +635,93 @@ mod tests {
         assert!(matches!(tex.replace(0, &solid(4, 4, [9, 9, 9, 128])), Err(Error::YcocgAlpha)));
         assert!(matches!(tex.resize(&solid(8, 8, [9, 9, 9, 0])), Err(Error::YcocgAlpha)));
         assert!(tex.replace(0, &solid(4, 4, [9, 9, 9, 255])).is_ok());
+    }
+
+    // The thumbnail of a written file as RGBA.
+    fn thumb(file: &[u8]) -> Vec<u8> {
+        let tex = Texture::parse(file).unwrap();
+        let bytes = tex.extra(ExtraKind::FALLBACK_BITS).unwrap();
+        let mut out = vec![0u8; 32 * 32 * 4];
+        for (i, b) in bytes.as_chunks::<16>().0.iter().enumerate() {
+            let at = (i / 8 * 4 * 32 + i % 8 * 4) * 4;
+            bcdec_rs::bc3(b, &mut out[at..], 32 * 4);
+        }
+        out
+    }
+
+    fn near(px: &[u8], want: [u8; 4], tol: u8) -> bool {
+        px.as_chunks::<4>().0.iter().all(|p| (0..4).all(|c| p[c].abs_diff(want[c]) <= tol))
+    }
+
+    // A DXT5 thumbnail whose alpha is 255 (both alpha endpoints 255) and colour black.
+    fn opaque_thumb() -> Vec<u8> {
+        [255u8, 255, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0].repeat(64)
+    }
+
+    #[test]
+    fn replace_and_resize_rebuild_the_thumbnail_of_the_first_layer() {
+        let mut t = Tex::new(4, 16, 16, 1);
+        (t.flags, t.depth) = (Flags::ARRAY.0, 2);
+        t.extra = vec![(1, opaque_thumb())];
+        let f = t.file(&[0; 2 * 1024]);
+        let tex = Texture::parse(&f).unwrap();
+        let out = tex.replace(0, &solid(16, 16, [200, 100, 50, 255])).unwrap();
+        assert!(near(&thumb(&out), [200, 100, 50, 255], 4));
+        // Another layer leaves it alone.
+        let out = tex.replace(1, &solid(16, 16, [200, 100, 50, 255])).unwrap();
+        assert_eq!(Texture::parse(&out).unwrap().extra(ExtraKind::FALLBACK_BITS), Some(&opaque_thumb()[..]));
+        let mut t = Tex::new(28, 16, 16, 1);
+        t.extra = vec![(1, opaque_thumb())];
+        let f = t.file(&[0; 1024]);
+        let out = Texture::parse(&f).unwrap().resize(&solid(64, 8, [10, 250, 90, 255])).unwrap();
+        assert!(near(&thumb(&out), [10, 250, 90, 255], 4));
+    }
+
+    #[test]
+    fn a_dxt5_thumbnail_is_its_own_32x32_mip() {
+        let mut t = Tex::new(2, 64, 64, 2);
+        t.extra = vec![(1, opaque_thumb())];
+        let f = t.file(&[0; 1024 + 4096]);
+        let px: Vec<u8> = (0..64 * 64u32).flat_map(|i| [(i % 64 * 4) as u8, (i / 64 * 4) as u8, 7, (i % 3 * 100) as u8]).collect();
+        let out = Texture::parse(&f).unwrap().replace(0, &Image::rgba8(64, 64, px).unwrap()).unwrap();
+        let back = Texture::parse(&out).unwrap();
+        assert_eq!(back.extra(ExtraKind::FALLBACK_BITS), Some(&back.mip(1).unwrap()[..]));
+    }
+
+    #[test]
+    fn thumbnails_keep_only_the_channels_the_format_has() {
+        let image = solid(8, 8, [200, 100, 50, 255]);
+        for (format, want) in [(27, [200, 0, 0, 0]), (21, [200, 100, 0, 0])] {
+            let mut t = Tex::new(format, 8, 8, 1);
+            t.extra = vec![(1, opaque_thumb())];
+            let f = t.file(&vec![0; Format(format).face_bytes(8, 8).unwrap() as usize]);
+            let out = Texture::parse(&f).unwrap().replace(0, &image).unwrap();
+            assert!(near(&thumb(&out), want, 4), "{format}");
+        }
+        // A thumbnail the compiler left without alpha keeps none.
+        let mut t = Tex::new(4, 8, 8, 1);
+        t.extra = vec![(1, vec![0; 1024])];
+        let out = Texture::parse(&t.file(&[0; 256])).unwrap().replace(0, &image).unwrap();
+        assert!(near(&thumb(&out), [200, 100, 50, 0], 4));
+    }
+
+    #[test]
+    fn a_ycocg_thumbnail_is_ycocg() {
+        let mut t = Tex::new(2, 8, 8, 1);
+        t.extra = vec![(1, opaque_thumb())];
+        let f = marked(&t, &[0; 64]);
+        let out = Texture::parse(&f).unwrap().replace(0, &solid(8, 8, [180, 120, 60, 255])).unwrap();
+        let mut px = thumb(&out);
+        crate::decode::ycocg_to_rgb(&mut px);
+        assert!(near(&px, [180, 120, 60, 255], 6));
+    }
+
+    #[test]
+    fn a_thumbnail_entry_shorter_than_a_thumbnail_is_kept() {
+        let mut t = Tex::new(4, 2, 2, 1);
+        t.extra = vec![(1, vec![7; 16])];
+        let out = Texture::parse(&t.file(&[0; 16])).unwrap().replace(0, &solid(2, 2, [1, 2, 3, 4])).unwrap();
+        assert_eq!(Texture::parse(&out).unwrap().extra(ExtraKind::FALLBACK_BITS), Some(&[7u8; 16][..]));
     }
 
     #[test]
