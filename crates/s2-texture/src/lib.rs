@@ -5,6 +5,7 @@ mod error;
 mod format;
 mod header;
 mod layout;
+mod sheet;
 #[cfg(test)]
 mod testutil;
 mod texture;
@@ -14,4 +15,5 @@ pub use error::{Error, Result};
 pub use format::{Flags, Format};
 pub use header::{Extra, ExtraKind, Header, HEADER_LEN};
 pub use layout::{Compression, Layout, Level, MipTable, MAX_MIPS};
+pub use sheet::{Sequence, Sheet, SheetFrame, SheetImage};
 pub use texture::{Limits, Texture, MAX_BYTES};

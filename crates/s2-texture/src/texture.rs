@@ -5,7 +5,7 @@ use s2_resource::{FourCC, Resource, ResourceError};
 
 use crate::header::u16_at;
 use crate::layout::{self, Compression, Layout, Level};
-use crate::{ycocg, Error, ExtraKind, Header, Result};
+use crate::{sheet, ycocg, Error, ExtraKind, Header, Result, Sheet};
 
 /// Largest buffer a decompressed mip or a decoded image may take by default: 1 GiB.
 pub const MAX_BYTES: usize = 1 << 30;
@@ -95,6 +95,12 @@ impl<'a> Texture<'a> {
 
     pub fn is_ycocg(&self) -> bool {
         ycocg::detect(&self.resource)
+    }
+
+    /// The sprite sheet, if the texture has one.
+    pub fn sheet(&self) -> Option<Result<Sheet>> {
+        let e = self.header.find(ExtraKind::SHEET)?;
+        Some(sheet::parse(self.data, e.offset))
     }
 
     /// One whole mip, every layer, decompressed when stored compressed.
