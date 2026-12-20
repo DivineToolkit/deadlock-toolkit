@@ -6,6 +6,8 @@ mod decode;
 #[cfg(feature = "encode")]
 mod encode;
 mod error;
+#[cfg(feature = "encode")]
+mod filter;
 mod format;
 mod header;
 #[cfg(test)]

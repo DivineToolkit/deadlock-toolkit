@@ -5,22 +5,27 @@ const MARK: &str = "YCoCg Conversion";
 
 /// The texture compiler names a YCoCg conversion among the special dependencies of the edit info.
 pub(crate) fn detect(r: &Resource<'_>) -> bool {
+    names(r, MARK)
+}
+
+/// Whether a special dependency of the edit info names `phrase` (such as the mip filter, "Mip None").
+pub(crate) fn names(r: &Resource<'_>, phrase: &str) -> bool {
     for kind in [FourCC::RED2, FourCC::REDI] {
         let Some((_, block)) = r.find(kind) else { continue };
         match s2_kv3::decode(block) {
-            Ok(doc) if named(&doc.to_value()) => return true,
+            Ok(doc) if named(&doc.to_value(), phrase) => return true,
             Ok(_) => {}
             // Old REDI blocks are not KV3; the name is plain text there.
-            Err(_) if block.windows(MARK.len()).any(|w| w == MARK.as_bytes()) => return true,
+            Err(_) if block.windows(phrase.len()).any(|w| w == phrase.as_bytes()) => return true,
             Err(_) => {}
         }
     }
     false
 }
 
-fn named(v: &Value) -> bool {
+fn named(v: &Value, phrase: &str) -> bool {
     let deps = v.get("m_SpecialDependencies").and_then(Value::as_array).unwrap_or_default();
-    deps.iter().any(|d| d.get("m_String").and_then(Value::as_str).is_some_and(|s| s.contains(MARK)))
+    deps.iter().any(|d| d.get("m_String").and_then(Value::as_str).is_some_and(|s| s.contains(phrase)))
 }
 
 #[cfg(test)]
