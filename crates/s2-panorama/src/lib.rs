@@ -14,9 +14,12 @@
 //! own: a kind-3 fill size, or the header size of an inline DXT5 image (formats 17, 18, 30); such a texture ignores
 //! every table. To ship a larger image, give the texture its new fill size and leave the styles and layouts alone.
 //! Dynamic images (`vpdi`) tables are read but never put in the size dictionary. Edits that change which images a
-//! file names keep the table and `RERL` in step through [`File::sync_images`] and the file-level edits built on it. [`link`] turns the names files use into the resource
-//! paths the engine opens; the `layout` module (feature `layout`) reads and edits a layout's tree, which is what the
-//! engine builds the layout from.
+//! file names keep the table and `RERL` in step through [`File::sync_images`] and the file-level edits built on it.
+//! [`link`] turns the names files use into the resource paths the engine opens; the `layout` module (feature
+//! `layout`) reads and edits a layout's tree, which is what the engine builds the layout from. [`style`] scans a
+//! style's text as the engine's loader does, edits its values and URLs, checks values, and runs the engine's define
+//! replacement over the styles a layout loads; the `index` module (feature `layout`) indexes images, tokens and
+//! includes over a set of files.
 
 mod data;
 mod error;
