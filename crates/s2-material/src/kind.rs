@@ -140,9 +140,37 @@ pub struct Param<'a> {
     pub value: Value<'a>,
 }
 
-/// The compiler's order for list items: by name, ASCII case ignored.
+/// The compiler's order for list items: `V_stricmp_fast`, the comparator of its sort. ASCII letters fold to
+/// lowercase and bytes compare as signed chars, so a byte from 0x80 up sorts before every ASCII byte.
 pub fn name_order(a: &str, b: &str) -> Ordering {
-    a.bytes().map(|c| c.to_ascii_lowercase()).cmp(b.bytes().map(|c| c.to_ascii_lowercase()))
+    stricmp(a.as_bytes(), b.as_bytes()).cmp(&0)
+}
+
+// tier0 `V_stricmp_fast`; a missing byte reads as the terminating NUL.
+fn stricmp(a: &[u8], b: &[u8]) -> i32 {
+    let fold = |c: u8| i32::from(c.to_ascii_lowercase() as i8);
+    let mut i = 0;
+    loop {
+        let (x, y) = (a.get(i).copied().unwrap_or(0), b.get(i).copied().unwrap_or(0));
+        if x == y {
+            if x == 0 {
+                return 0;
+            }
+        } else if y == 0 {
+            return i32::from(x as i8);
+        } else if fold(x) != fold(y) {
+            return fold(x) - fold(y);
+        }
+        i += 1;
+    }
+}
+
+/// A plausible `m_shaderName`: a `.vfx` file name without folders, as every game material has.
+pub fn shader_stem(shader: &str) -> Option<&str> {
+    let n = shader.len().checked_sub(4)?;
+    let (stem, ext) = (shader.get(..n)?, shader.get(n..)?);
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
+    (ext.eq_ignore_ascii_case(".vfx") && !stem.is_empty() && stem.chars().all(plain)).then_some(stem)
 }
 
 #[cfg(test)]
@@ -155,6 +183,28 @@ mod tests {
         assert_eq!(name_order("g_vColorTint1", "g_VCOLORTINT1"), Ordering::Equal);
         assert_eq!(name_order("a_b", "aB"), Ordering::Less);
         assert_eq!(name_order("F_ALPHA_TEST", "F_ALPHA"), Ordering::Greater);
+        // Lowercase folding: `_` (0x5F) lies between `Z` and `a`.
+        assert_eq!(name_order("a_", "aZ"), Ordering::Less);
+        assert_eq!(name_order("A_", "Az"), Ordering::Less);
+    }
+
+    #[test]
+    fn order_compares_signed_bytes() {
+        // A byte from 0x80 up is negative as a char: it sorts first, even against the shorter name.
+        assert_eq!(name_order("é", "a"), Ordering::Less);
+        assert_eq!(name_order("aé", "a"), Ordering::Less);
+        assert_eq!(name_order("a", "aé"), Ordering::Greater);
+        assert_eq!(name_order("ab", "a"), Ordering::Greater);
+        assert_eq!(name_order("", ""), Ordering::Equal);
+    }
+
+    #[test]
+    fn shader_names_must_be_vfx_files() {
+        assert_eq!(shader_stem("pbr.vfx"), Some("pbr"));
+        assert_eq!(shader_stem("Projected_Decals.VFX"), Some("Projected_Decals"));
+        for bad in ["", ".vfx", "pbr", "pbr.vmat", "shaders/pbr.vfx", "a\\b.vfx", "a b.vfx", "pbr.vfx\0", "compute_arealight_umbra_depth_cs.vmat"] {
+            assert_eq!(shader_stem(bad), None, "{bad:?}");
+        }
     }
 
     #[test]

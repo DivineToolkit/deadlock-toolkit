@@ -35,7 +35,9 @@ pub struct Rule {
     pub rule: String,
     /// The features it names, in order (for `REQUIRES`, the first needs the others).
     pub features: Vec<String>,
-    /// The rule's number arguments (`m_nExtraRuleData`), up to the last feature named.
+    /// `m_nExtraRuleData` up to its first -1: `[n, count]` in every game shader, `count` being the number of
+    /// features named. `ALLOW_NUM` allows at most `n` of them set; `REQUIRES` needs, when the first is set, `n` of the
+    /// others set (the rule messages say so; the evaluating code was not read).
     pub extra: Vec<i64>,
     pub message: String,
 }
@@ -231,11 +233,9 @@ fn data_of(name: &str, file: &str, bytes: &[u8]) -> Result<Kv> {
     Ok(doc.to_value())
 }
 
-/// The stem of a `.vfx` name: `pbr.vfx` → `pbr`.
+/// The stem of a `.vfx` name: `pbr.vfx` → `pbr` (see [`crate::shader_stem`]).
 pub fn stem(shader: &str) -> Option<&str> {
-    let n = shader.len().checked_sub(4)?;
-    let (stem, ext) = (shader.get(..n)?, shader.get(n..)?);
-    (ext.eq_ignore_ascii_case(".vfx") && !stem.is_empty() && !stem.contains(['/', '\\'])).then_some(stem)
+    crate::shader_stem(shader)
 }
 
 // `shaders/vfx/pbr_pc_50_ps.vcs` with prefix `shaders/vfx/pbr_pc_50_` → `ps`.
@@ -244,18 +244,27 @@ fn program_of<'p>(path: &'p str, prefix: &str) -> Option<&'p str> {
 }
 
 impl ShaderInfo {
-    /// Reads a shader from the first archive that has its features file; `vpks` in the game's search order.
+    /// Reads a shader as the engine finds it: `CVfx::CreateFromVcs` opens each `.vcs` on its own through the `GAME`
+    /// search path, so every file comes from the first archive in `vpks` that has it. The game's order is addon
+    /// archives first, then `citadel`, then `core` (`CMaterialSystem2::Init` adds each `GAME` path's
+    /// `shaders_pc.vpk` in that order).
     pub fn load(vpks: &[&VpkArchive], shader: &str) -> Result<ShaderInfo> {
         let stem = stem(shader).ok_or_else(|| bad(shader, "not a .vfx name"))?.to_ascii_lowercase();
         let prefix = format!("shaders/vfx/{stem}_pc_50_");
         let features = format!("{prefix}features.vcs");
-        let vpk = vpks.iter().find(|v| v.get(&features).is_some()).ok_or_else(|| bad(shader, format!("no {features} in the archives")))?;
-        let mut names: Vec<String> =
-            vpk.entries().iter().map(|e| e.path().to_owned()).filter(|p| program_of(p, &prefix).is_some_and(|x| !x.contains('/'))).collect();
+        if !vpks.iter().any(|v| v.get(&features).is_some()) {
+            return Err(bad(shader, format!("no {features} in the archives")));
+        }
+        let mut names: Vec<String> = vpks
+            .iter()
+            .flat_map(|v| v.entries().iter().map(|e| e.path().to_owned()))
+            .filter(|p| program_of(p, &prefix).is_some_and(|x| !x.contains('/')))
+            .collect();
         names.sort_by_key(|p| (*p != features, p.clone()));
+        names.dedup();
         let mut files = Vec::with_capacity(names.len());
         for n in &names {
-            let e = vpk.get(n).ok_or_else(|| bad(shader, format!("{n} vanished")))?;
+            let (vpk, e) = vpks.iter().find_map(|v| v.get(n).map(|e| (v, e))).ok_or_else(|| bad(shader, format!("{n} vanished")))?;
             if e.size() > MAX_FILE {
                 return Err(bad(shader, format!("{n} is larger than {MAX_FILE} bytes")));
             }
@@ -297,7 +306,7 @@ impl ShaderInfo {
                     .filter_map(|(_, ix)| ix.as_i64().and_then(|ix| usize::try_from(ix).ok()))
                     .filter_map(|ix| features.get(ix).map(|f| f.name.clone()))
                     .collect();
-                let extra = arr(r, "m_nExtraRuleData").iter().take(named.len()).filter_map(Kv::as_i64).collect();
+                let extra = arr(r, "m_nExtraRuleData").iter().map_while(Kv::as_i64).take_while(|x| *x >= 0).collect();
                 Rule { rule: s(r, "m_rule"), features: named, extra, message: s(r, "m_szErrorString") }
             })
             .collect();
@@ -395,7 +404,7 @@ mod tests {
             ("m_rule", st("VFX_RULE_ALLOW_NUM")),
             ("m_argTypeArray", Kv::Array(vec![st("VFX_RULE_TYPE_FEATURE"), st("VFX_RULE_TYPE_FEATURE"), st("VFX_RULE_TYPE_UNKNOWN")])),
             ("m_argIndexArray", ints(&[1, 0, -1])),
-            ("m_nExtraRuleData", ints(&[1, 1, 1])),
+            ("m_nExtraRuleData", ints(&[1, 2, -1])),
             ("m_szErrorString", st("not together")),
         ]);
         let input = obj(vec![
@@ -459,6 +468,7 @@ mod tests {
         assert_eq!(s.feature("f_alpha_test").map(|f| f.max), Some(1));
         assert_eq!(s.rules[0].features, ["F_TRANSLUCENT", "F_ALPHA_TEST"]);
         assert_eq!(s.rules[0].message, "not together");
+        assert_eq!(s.rules[0].extra, [1, 2]);
         let r = s.variable("g_flAlphaTestReference1").unwrap();
         assert_eq!(r.min, Some(Lanes::Float([0.01, 0.0, 0.0, 0.0])));
         assert_eq!(r.default, Some(Lanes::Float([0.5, 0.0, 0.0, 0.0])));

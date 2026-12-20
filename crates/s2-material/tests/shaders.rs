@@ -168,4 +168,11 @@ fn every_shader_loads_and_every_param_is_accounted_for() {
     assert_eq!(unresolved, ["compute_arealight_umbra_depth_cs.vmat"]);
     // Every param is either declared or counted above; only the one material of the unresolved name is left out.
     assert_eq!(check.failed(), 1);
+    // set_shader takes every game name but the .vmat one; the checked variant also needs it to resolve.
+    let mut m = parsed[0].1.clone();
+    let refused: Vec<&String> = names.iter().filter(|n| m.set_shader(n).is_err()).collect();
+    assert_eq!(refused, ["compute_arealight_umbra_depth_cs.vmat"]);
+    assert!(m.set_shader_checked(&vpks, "pbr.vfx").is_ok_and(|s| s.name == "pbr.vfx"));
+    assert!(m.set_shader_checked(&vpks, "nosuch.vfx").is_err());
+    assert_eq!(m.shader(), "pbr.vfx");
 }

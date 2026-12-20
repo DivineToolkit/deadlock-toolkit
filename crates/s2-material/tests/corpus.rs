@@ -5,7 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-use s2_material::{name_order, Kind, Material, Value};
+use s2_material::{name_order, Kind, Material, TextureOrigin, Value};
 use s2_resource::rerl::ExtRef;
 use s2_resource::FourCC;
 use s2_testkit::{Corpus, Filter, Item, Report};
@@ -109,7 +109,12 @@ fn setting_every_value_to_itself_keeps_every_byte() {
         // Also the name and the shader.
         let (name, shader) = (m0.name().to_owned(), m0.shader().to_owned());
         m.set_name(&name).unwrap();
-        m.set_shader(&shader).unwrap();
+        // One game material names a .vmat as its shader, which set_shader refuses.
+        if shader.ends_with(".vfx") {
+            m.set_shader(&shader).unwrap();
+        } else {
+            assert!(m.set_shader(&shader).is_err());
+        }
         match (failed, m.to_bytes()) {
             (Some(e), _) => same.fail(&g, path, &e),
             (None, Ok(out)) if out == *bytes => same.pass(&g),
@@ -153,7 +158,7 @@ fn items_follow_the_compiler_order() {
     let Some(all) = materials() else { return };
     let start = Instant::now();
     let (mut sorted, mut reinsert) = (Report::default(), Report::default());
-    let (mut items, mut duplicates, mut byte_order_differs, mut standalone_added) = (0usize, 0usize, 0usize, 0usize);
+    let (mut items, mut duplicates, mut byte_order_differs, mut standalone) = (0usize, 0usize, 0usize, 0usize);
     for (path, bytes) in &all {
         let Ok(m0) = Material::parse(bytes) else { continue };
         let g = group(&m0);
@@ -175,27 +180,16 @@ fn items_follow_the_compiler_order() {
                 let value = m0.params(kind).nth(i).map(|p| p.value);
                 let Some(value) = value else { continue };
                 let mut m = m0.clone();
-                let r = m.remove(kind, name).and_then(|_| m.insert(kind, name, value)).and_then(|_| m.to_bytes());
-                // A texture the child list does not name (a standalone .vtex resource) is added to it on insert.
-                let standalone = match value {
-                    Value::Texture(t) if !m0.child_resources().contains(&t) => Some(t),
-                    _ => None,
-                };
-                match r {
-                    Ok(out) if out == *bytes => reinsert.pass(&gk),
-                    Ok(out) if standalone.is_some() => {
-                        let back = Material::parse(&out).unwrap();
-                        let mut kids = m0.child_resources();
-                        kids.extend(standalone);
-                        kids.sort();
-                        let data = |m: &Material<'_>| m.resource().find(FourCC::DATA).map(|(_, b)| b.to_vec());
-                        if back.child_resources() == kids && data(&back) == data(&m0) && back.references() == m0.references() {
-                            reinsert.pass(&format!("{gk} (standalone texture, child list gains it)"));
-                            standalone_added += 1;
-                        } else {
-                            reinsert.fail(&gk, path, &format!("{name}: bytes differ"));
-                        }
+                // A texture the child list does not name is a standalone .vtex resource.
+                let r = match value {
+                    Value::Texture(t) if kind == Kind::Texture && !m0.child_resources().contains(&t) => {
+                        standalone += 1;
+                        m.remove(kind, name).and_then(|_| m.insert_texture(name, t, TextureOrigin::Standalone))
                     }
+                    _ => m.remove(kind, name).and_then(|_| m.insert(kind, name, value)),
+                };
+                match r.and_then(|_| m.to_bytes()) {
+                    Ok(out) if out == *bytes => reinsert.pass(&gk),
                     Ok(_) => reinsert.fail(&gk, path, &format!("{name}: bytes differ")),
                     Err(e) => reinsert.fail(&gk, path, &format!("{name}: {e}")),
                 }
@@ -203,7 +197,7 @@ fn items_follow_the_compiler_order() {
         }
     }
     println!(
-        "{items} items removed and re-inserted in {:.1} s; {duplicates} items skipped (their name is listed twice); {byte_order_differs} neighbour pairs whose byte order differs; {standalone_added} standalone textures",
+        "{items} items removed and re-inserted in {:.1} s; {duplicates} items skipped (their name is listed twice); {byte_order_differs} neighbour pairs whose byte order differs; {standalone} of them standalone textures (re-inserted as such)",
         start.elapsed().as_secs_f64()
     );
     println!("\n## sorted, ASCII case ignored\n");

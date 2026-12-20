@@ -12,13 +12,32 @@ use crate::{Error, Result};
 /// The most items a list may hold; the game's largest has 120.
 pub const MAX_ITEMS: usize = 4096;
 
-/// A `.vtex` reference as DATA and RERL store it: lowercase, `/`, without `_c`.
+/// The longest expression the engine keeps whole: it stores the length as a u16.
+pub const MAX_EXPRESSION: usize = u16::MAX as usize;
+
+/// Whether the RED2 child list names a texture. The compiler lists every texture it built from images for the
+/// material and never a standalone texture compiled from its own `.vtex` source. The engine does not read the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TextureOrigin {
+    /// Built for this material: listed once per slot.
+    Compiled,
+    /// A texture of its own (`.vtex` source): not listed.
+    Standalone,
+}
+
+/// A `.vtex` reference as DATA and RERL store it: lowercase, `/`, without `_c`, relative to the game folder.
 pub fn texture_ref(path: &str) -> Result<String> {
     let bad = |reason| Error::TexturePath { path: path.to_owned(), reason };
     if path.contains('\0') {
         return Err(bad("it has a NUL byte"));
     }
     let name = ExtRef::named(path).name;
+    if name.starts_with('/') || name.contains(':') {
+        return Err(bad("it is not relative to the game folder"));
+    }
+    if name.split('/').any(|p| p == "..") {
+        return Err(bad("it climbs out with .."));
+    }
     if name.ends_with(".vtex_c") {
         return Err(bad("it names the compiled file; drop the _c"));
     }
@@ -37,6 +56,7 @@ pub(crate) fn value_node(name: &str, v: Value<'_>, version: Version) -> Result<N
         Value::Float(f) => Kv::Double(finite(f)?),
         Value::Vector(l) => Kv::Array(l.iter().map(|&f| finite(f).map(Kv::Double)).collect::<Result<_>>()?),
         Value::Texture(t) => return Ok(Node { ty: WireType::String, flag: Some(Flag::Resource), value: Val::String(texture_ref(t)?) }),
+        Value::Expression(b) if b.len() > MAX_EXPRESSION => return Err(Error::ExpressionTooLong { name: name.to_owned(), len: b.len() }),
         Value::Expression(b) => Kv::Blob(b.to_vec()),
         Value::String(s) if s.contains('\0') => return Err(Error::Nul),
         Value::String(s) => Kv::String(s.to_owned()),
@@ -123,24 +143,61 @@ impl Material<'_> {
     }
 
     /// Points a texture slot at another `.vtex` and keeps RERL and RED2's child list in step; returns how many items
-    /// changed. The path is stored lowercase with `/` and without `_c`, as the compiler stores it.
+    /// changed. The path is stored lowercase with `/` and without `_c`, as the compiler stores it. The new texture
+    /// takes the old one's [`TextureOrigin`]: listed in the child list if the old one was.
     pub fn set_texture(&mut self, name: &str, path: &str) -> Result<usize> {
+        self.repoint(name, path, None)
+    }
+
+    /// [`Material::set_texture`] with the new texture's origin given: a compiled texture is listed in the child
+    /// list, a standalone one is not.
+    pub fn set_texture_as(&mut self, name: &str, path: &str, origin: TextureOrigin) -> Result<usize> {
+        self.repoint(name, path, Some(origin))
+    }
+
+    fn repoint(&mut self, name: &str, path: &str, origin: Option<TextureOrigin>) -> Result<usize> {
         let node = value_node(name, Value::Texture(path), self.version())?;
         let new = match &node.value {
             Val::String(s) => s.clone(),
             _ => return Err(Error::TexturePath { path: path.to_owned(), reason: "it is not a .vtex path" }),
         };
         let (n, old) = self.replace_values(Kind::Texture, name, &node)?;
-        for o in old {
-            self.child_swap(Some(&o), Some(&new));
+        if let Some(mut kids) = self.children() {
+            for o in old {
+                let listed = take_one(&mut kids, &o);
+                let origin = origin.unwrap_or(if listed { TextureOrigin::Compiled } else { TextureOrigin::Standalone });
+                if origin == TextureOrigin::Compiled {
+                    kids.push(new.clone());
+                }
+            }
+            self.set_children(kids);
         }
         self.sync_refs();
         Ok(n)
     }
 
-    /// Sets `m_shaderName`; params the new shader does not declare are ignored by the engine.
+    /// Sets `m_shaderName` to a `.vfx` file name without folders (anything else loads `error.vfx`). The engine
+    /// ignores params the new shader does not declare and clamps values to its ranges; features, texture packings
+    /// and expressions are not checked here.
     pub fn set_shader(&mut self, shader: &str) -> Result<()> {
+        if crate::shader_stem(shader).is_none() {
+            return Err(Error::BadShader(shader.to_owned()));
+        }
         self.set_root_str(SHADER, shader)
+    }
+
+    /// [`Material::set_shader`] for a shader that must resolve in `vpks` (searched as [`ShaderInfo::load`]
+    /// does); returns what the shader declares.
+    ///
+    /// [`ShaderInfo::load`]: crate::shader::ShaderInfo::load
+    #[cfg(feature = "shader")]
+    pub fn set_shader_checked(&mut self, vpks: &[&s2_vpk::VpkArchive], shader: &str) -> Result<crate::shader::ShaderInfo> {
+        if crate::shader_stem(shader).is_none() {
+            return Err(Error::BadShader(shader.to_owned()));
+        }
+        let info = crate::shader::ShaderInfo::load(vpks, shader)?;
+        self.set_root_str(SHADER, shader)?;
+        Ok(info)
     }
 
     /// Sets `m_materialName` (the file's own path without `_c` in every game file; only logs read it).
@@ -158,8 +215,18 @@ impl Material<'_> {
         Ok(())
     }
 
-    /// Adds an item at the compiler's place: after every item whose name sorts before or equal, ASCII case ignored.
+    /// Adds an item at the compiler's place in [`name_order`]. A texture param counts as
+    /// [`TextureOrigin::Compiled`] (see [`Material::insert_texture`]).
     pub fn insert(&mut self, kind: Kind, name: &str, value: Value<'_>) -> Result<()> {
+        self.insert_as(kind, name, value, TextureOrigin::Compiled)
+    }
+
+    /// Adds a texture param whose texture has the given origin.
+    pub fn insert_texture(&mut self, name: &str, path: &str, origin: TextureOrigin) -> Result<()> {
+        self.insert_as(Kind::Texture, name, Value::Texture(path), origin)
+    }
+
+    fn insert_as(&mut self, kind: Kind, name: &str, value: Value<'_>, origin: TextureOrigin) -> Result<()> {
         check_name(name)?;
         check_type(kind, &value)?;
         let node = value_node(name, value, self.version())?;
@@ -192,7 +259,10 @@ impl Material<'_> {
         reshape(list);
         self.data_edited = true;
         if let Some(t) = texture {
-            self.child_swap(None, Some(&t));
+            if let (Some(mut kids), TextureOrigin::Compiled) = (self.children(), origin) {
+                kids.push(t);
+                self.set_children(kids);
+            }
             self.sync_refs();
         }
         Ok(())
@@ -241,8 +311,11 @@ impl Material<'_> {
         reshape(list);
         self.data_edited = true;
         if kind == Kind::Texture {
-            for t in gone {
-                self.child_swap(Some(&t), None);
+            if let Some(mut kids) = self.children() {
+                for t in gone {
+                    take_one(&mut kids, &t);
+                }
+                self.set_children(kids);
             }
             self.sync_refs();
         }
@@ -282,37 +355,40 @@ impl Material<'_> {
         }
     }
 
-    /// RED2's child list holds each texture param once per slot, sorted; one occurrence of `old` gives way to `new`.
-    fn child_swap(&mut self, old: Option<&str>, new: Option<&str>) {
-        if old == new {
+    /// RED2's child list as strings; `None` when there is no RED2 or no list of strings.
+    fn children(&self) -> Option<Vec<String>> {
+        let list = member(&self.red2.as_ref()?.root, CHILDREN)?;
+        let s = |v: &Val| if let Val::String(s) = v { Some(s.clone()) } else { None };
+        match &list.value {
+            Val::Typed(t) if t.elem == WireType::String => Some(t.items.iter().filter_map(s).collect()),
+            Val::Array(a) if a.iter().all(|n| n.ty == WireType::String) => Some(a.iter().filter_map(|n| s(&n.value)).collect()),
+            _ => None,
+        }
+    }
+
+    /// Stores the child list byte-sorted, as every game file has it; an unchanged list keeps its node.
+    fn set_children(&mut self, mut kids: Vec<String>) {
+        kids.sort();
+        if self.children().as_ref() == Some(&kids) {
             return;
         }
         let Some(red2) = self.red2.as_mut() else { return };
-        let Some(list) = member(&red2.root, CHILDREN) else { return };
-        let mut kids: Vec<String> = match &list.value {
-            Val::Typed(t) if t.elem == WireType::String => t.items.iter().filter_map(|v| if let Val::String(s) = v { Some(s.clone()) } else { None }).collect(),
-            Val::Array(a) if a.iter().all(|n| n.ty == WireType::String) => {
-                a.iter().filter_map(|n| if let Val::String(s) = &n.value { Some(s.clone()) } else { None }).collect()
-            }
-            _ => return,
-        };
-        let present = old.and_then(|o| kids.iter().position(|k| k == o));
-        match (old, present, new) {
-            (Some(_), Some(i), Some(n)) => kids[i] = n.to_owned(),
-            (Some(_), Some(i), None) => {
-                kids.remove(i);
-            }
-            (None, _, Some(n)) => kids.push(n.to_owned()),
-            // A slot the list did not name stays unnamed.
-            _ => return,
-        }
-        kids.sort();
-        let version = red2.header.version;
-        let Ok(node) = Node::from_value(&Kv::Array(kids.into_iter().map(Kv::String).collect()), version) else { return };
+        let Ok(node) = Node::from_value(&Kv::Array(kids.into_iter().map(Kv::String).collect()), red2.header.version) else { return };
         if let Some(slot) = member_mut(&mut red2.root, CHILDREN) {
             *slot = node;
             self.red2_edited = true;
         }
+    }
+}
+
+// Removes one occurrence; whether there was one.
+fn take_one(kids: &mut Vec<String>, t: &str) -> bool {
+    match kids.iter().position(|k| k == t) {
+        Some(i) => {
+            kids.remove(i);
+            true
+        }
+        None => false,
     }
 }
 
@@ -493,7 +569,10 @@ mod tests {
         let out = m.to_bytes().unwrap();
         let back = Material::parse(&out).unwrap();
         assert_eq!((back.shader(), back.name()), ("generic.vfx", "materials/test/other.vmat"));
-        assert!(matches!(m.set_shader("a\0"), Err(Error::Nul)));
+        for bad in ["a\0.vfx", "pbr", "shaders/pbr.vfx", "pbr.vmat", ""] {
+            assert!(matches!(m.set_shader(bad), Err(Error::BadShader(_))), "{bad:?}");
+        }
+        assert_eq!(m.shader(), "generic.vfx");
     }
 
     #[test]
@@ -502,5 +581,86 @@ mod tests {
         assert!(texture_ref("a.vtex_c").is_err());
         assert!(texture_ref("a/.vtex").is_err());
         assert!(texture_ref("a\0.vtex").is_err());
+        for outside in ["c:/x.vtex", "C:\\x.vtex", "../x.vtex", "materials/../../x.vtex", "/x.vtex", "\\x.vtex"] {
+            assert!(texture_ref(outside).is_err(), "{outside}");
+        }
+        assert_eq!(texture_ref("materials/./x.vtex").unwrap(), "materials/x.vtex");
+    }
+
+    #[test]
+    fn expressions_longer_than_the_engine_keeps_are_refused() {
+        let bytes = sample();
+        let mut m = Material::parse(&bytes).unwrap();
+        let long = vec![1u8; MAX_EXPRESSION + 1];
+        assert!(matches!(m.set(Kind::Dynamic, "g_flSelfIllumScale1", Value::Expression(&long)), Err(Error::ExpressionTooLong { .. })));
+        assert!(matches!(m.insert(Kind::Dynamic, "g_flOther", Value::Expression(&long)), Err(Error::ExpressionTooLong { .. })));
+        let mut ok = vec![1u8; MAX_EXPRESSION];
+        ok[MAX_EXPRESSION - 1] = 0;
+        m.set(Kind::Dynamic, "g_flSelfIllumScale1", Value::Expression(&ok)).unwrap();
+        let out = m.to_bytes().unwrap();
+        let back = Material::parse(&out).unwrap();
+        assert_eq!(back.get(Kind::Dynamic, "g_flSelfIllumScale1"), Some(Value::Expression(&ok)));
+    }
+
+    #[test]
+    fn a_repoint_resorts_rerl_and_the_child_list() {
+        let bytes = sample();
+        let mut m = Material::parse(&bytes).unwrap();
+        // a.vtex (g_tColor) moves after b.vtex (g_tNormal): both lists re-sort.
+        m.set_texture("g_tColor", "materials/test/z.vtex").unwrap();
+        let out = m.to_bytes().unwrap();
+        let back = Material::parse(&out).unwrap();
+        let names: Vec<_> = back.references().unwrap().iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["materials/test/b.vtex", "materials/test/z.vtex"]);
+        assert_eq!(back.child_resources(), ["materials/test/b.vtex", "materials/test/z.vtex"]);
+        // And back: both sorted again.
+        let mut m = back;
+        m.set_texture("g_tColor", "materials/test/a.vtex").unwrap();
+        assert_eq!(m.to_bytes().unwrap(), bytes);
+    }
+
+    #[test]
+    fn standalone_textures_stay_out_of_the_child_list() {
+        let bytes = sample();
+        let mut m = Material::parse(&bytes).unwrap();
+        m.set_texture_as("g_tColor", "materials/test/own.vtex", TextureOrigin::Standalone).unwrap();
+        assert_eq!(m.child_resources(), ["materials/test/b.vtex"]);
+        assert_eq!(m.references().unwrap().len(), 2);
+        // The slot keeps its origin on a plain repoint.
+        m.set_texture("g_tColor", "materials/test/own2.vtex").unwrap();
+        assert_eq!(m.child_resources(), ["materials/test/b.vtex"]);
+        // A compiled texture is listed again.
+        m.set_texture_as("g_tColor", "materials/test/a.vtex", TextureOrigin::Compiled).unwrap();
+        assert_eq!(m.to_bytes().unwrap(), bytes);
+        m.insert_texture("g_tMetalness", "materials/test/m.vtex", TextureOrigin::Standalone).unwrap();
+        assert_eq!(m.child_resources(), ["materials/test/a.vtex", "materials/test/b.vtex"]);
+        assert_eq!(m.references().unwrap().len(), 3);
+        m.remove(Kind::Texture, "g_tMetalness").unwrap();
+        assert_eq!(m.to_bytes().unwrap(), bytes);
+    }
+
+    #[test]
+    fn lists_past_255_items_use_the_long_array() {
+        let bytes = sample();
+        let mut m = Material::parse(&bytes).unwrap();
+        let names: Vec<String> = (0..253).map(|i| format!("g_flX{i:03}")).collect();
+        for n in &names {
+            m.insert(Kind::Float, n, Value::Float(0.5)).unwrap();
+        }
+        assert_eq!(m.len(Kind::Float), 256);
+        let ty = |m: &Material<'_>| member(&m.data().root, "m_floatParams").unwrap().ty;
+        assert_eq!(ty(&m), WireType::ArrayTyped);
+        let out = m.to_bytes().unwrap();
+        let back = Material::parse(&out).unwrap();
+        assert_eq!(back.len(Kind::Float), 256);
+        assert_eq!(ty(&back), WireType::ArrayTyped);
+        assert_eq!(back.get(Kind::Float, "g_flX252"), Some(Value::Float(0.5)));
+        // 255 items fit the byte-length array again.
+        m.remove(Kind::Float, "g_flX000").unwrap();
+        assert_eq!(ty(&m), WireType::ArrayTypedByteLength);
+        for n in &names[1..] {
+            m.remove(Kind::Float, n).unwrap();
+        }
+        assert_eq!(m.to_bytes().unwrap(), bytes);
     }
 }

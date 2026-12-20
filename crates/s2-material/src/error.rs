@@ -37,6 +37,10 @@ pub enum Error {
     TexturePath { path: String, reason: &'static str },
     #[error("a string with a NUL byte cannot be stored")]
     Nul,
+    #[error("{name:?}: an expression of {len} bytes is longer than the engine keeps (65,535)")]
+    ExpressionTooLong { name: String, len: usize },
+    #[error("{0:?} is not a shader name (a .vfx file name without folders)")]
+    BadShader(String),
     #[error("{kind} would hold more than {max} items")]
     TooMany { kind: Kind, max: usize },
     #[error("shader {name:?}: {reason}")]
