@@ -20,6 +20,8 @@ mod data;
 mod error;
 mod file;
 mod kind;
+#[cfg(feature = "layout")]
+pub mod layout;
 pub mod link;
 pub mod table;
 

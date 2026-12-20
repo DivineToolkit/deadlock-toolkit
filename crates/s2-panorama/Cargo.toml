@@ -25,3 +25,10 @@ s2-vpk.workspace = true
 [lints]
 workspace = true
 
+[[test]]
+name = "layout"
+required-features = ["layout"]
+
+[[test]]
+name = "links"
+required-features = ["layout"]

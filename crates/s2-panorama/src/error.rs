@@ -28,6 +28,9 @@ pub enum Error {
     ImageExists(String),
     #[error("the body is not UTF-8 text: {0}")]
     NotText(#[from] std::str::Utf8Error),
+    #[cfg(feature = "layout")]
+    #[error(transparent)]
+    Layout(#[from] crate::layout::LayoutError),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
