@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::ffi::c_int;
+use std::sync::OnceLock;
 
 use s2_resource::{FourCC, Resource, ResourceError};
 
@@ -28,10 +29,12 @@ pub struct Texture<'a> {
     data: &'a [u8],
     header: Header,
     pixels: &'a [u8],
+    ycocg: OnceLock<bool>,
 }
 
 impl<'a> Texture<'a> {
     /// Reads the container and the texture header. The mip layout is checked by [`Texture::layout`].
+    /// The pixels start where the last block ends, which is the container's size field in every game texture.
     pub fn parse(bytes: &'a [u8]) -> Result<Self> {
         let resource = Resource::parse(bytes)?;
         let (index, data) = resource.find(FourCC::DATA).ok_or(ResourceError::MissingBlock(FourCC::DATA))?;
@@ -40,7 +43,7 @@ impl<'a> Texture<'a> {
             return Err(Error::DataNotLast);
         }
         let header = Header::parse(data)?;
-        Ok(Texture { pixels: resource.trailing(), resource, data, header })
+        Ok(Texture { pixels: resource.trailing(), resource, data, header, ycocg: OnceLock::new() })
     }
 
     pub fn resource(&self) -> &Resource<'a> {
@@ -94,7 +97,7 @@ impl<'a> Texture<'a> {
     }
 
     pub fn is_ycocg(&self) -> bool {
-        ycocg::detect(&self.resource)
+        *self.ycocg.get_or_init(|| ycocg::detect(&self.resource))
     }
 
     /// The sprite sheet, if the texture has one.
@@ -135,7 +138,8 @@ impl<'a> Texture<'a> {
     }
 
     pub(crate) fn level_bytes(&self, level: &Level, limits: Limits) -> Result<Cow<'a, [u8]>> {
-        let stored = &self.pixels[level.offset..level.offset + level.stored_bytes];
+        let stored = self.pixels.get(level.offset..level.offset.saturating_add(level.stored_bytes));
+        let stored = stored.ok_or(Error::Layout { need: (level.offset as u64).saturating_add(level.stored_bytes as u64), have: self.pixels.len() })?;
         if level.compression == Compression::None {
             return Ok(Cow::Borrowed(stored));
         }
@@ -257,6 +261,14 @@ mod tests {
         assert_eq!(tex.rebuild(tex.data().to_vec(), tex.pixels().to_vec()).unwrap(), f);
         assert_eq!(tex.unpacked().unwrap(), f);
         assert!(!tex.is_ycocg());
+    }
+
+    #[test]
+    fn the_pixels_start_at_the_size_field() {
+        let (t, px) = bgra();
+        let f = t.file(&px);
+        let tex = Texture::parse(&f).unwrap();
+        assert_eq!(f.len() - tex.pixels().len(), tex.resource().header().size as usize);
     }
 
     #[test]
@@ -418,6 +430,18 @@ mod tests {
         assert!(matches!(Texture::parse(&f).unwrap().mip(0), Err(Error::Decompress { mip: 0 })));
         let small = Limits { max_bytes: 512 };
         assert!(matches!(Texture::parse(&f).unwrap().mip_with(0, small), Err(Error::TooLarge { mip: 0, size: 1024, max: 512 })));
+    }
+
+    #[test]
+    fn a_level_outside_the_pixels_is_an_error() {
+        let (t, px) = bgra();
+        let f = t.file(&px);
+        let tex = Texture::parse(&f).unwrap();
+        let mut level = tex.layout().unwrap().levels[0];
+        level.offset = 100;
+        assert!(matches!(tex.level_bytes(&level, Limits::default()), Err(Error::Layout { need: 228, have: 160 })));
+        level.offset = usize::MAX;
+        assert!(tex.level_bytes(&level, Limits::default()).is_err());
     }
 
     #[test]

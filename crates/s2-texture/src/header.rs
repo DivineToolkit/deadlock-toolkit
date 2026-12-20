@@ -26,7 +26,7 @@ pub struct Extra {
     pub size: usize,
 }
 
-/// The texture header. The DATA block stays as bytes; this is a typed view of it.
+/// The texture header. The DATA block stays as bytes; this is a typed view of it, and changing a field here does not change what `rebuild` writes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Header {
     pub version: u16,
@@ -71,6 +71,9 @@ impl Header {
         if count > 0 {
             // Offsets count from their own field, as in the resource container.
             let table = 32 + u64::from(dword(32)?);
+            if table < HEADER_LEN as u64 {
+                return Err(Error::ExtraOverlap { offset: table });
+            }
             let end = table + 12 * u64::from(count);
             if end > data.len() as u64 {
                 return Err(Error::ExtraTable { offset: table, count, len: data.len() });
@@ -154,6 +157,10 @@ mod tests {
         let mut table = t.data();
         table[36] = 9;
         assert!(matches!(Header::parse(&table), Err(Error::ExtraTable { offset: 40, count: 9, .. })));
+        // The table cannot start inside the 40-byte header: an offset of 0 would put it at 32.
+        let mut overlap = t.data();
+        overlap[32..36].fill(0);
+        assert!(matches!(Header::parse(&overlap), Err(Error::ExtraOverlap { offset: 32 })));
         let mut payload = t.data();
         payload[48] = 0xF0;
         assert!(matches!(Header::parse(&payload), Err(Error::ExtraRange { index: 0, kind: 1, .. })));
