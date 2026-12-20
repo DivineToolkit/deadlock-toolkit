@@ -52,7 +52,7 @@ fn samples() -> Vec<Vec<u8>> {
 /// Everything a reader may call; a rebuilt file reads back with the same DATA block and pixels.
 fn exercise(bytes: &[u8], case: &str) {
     let start = Instant::now();
-    let small = Limits { max_bytes: 1 << 20 };
+    let small = Limits::new(1 << 20);
     let run = catch_unwind(AssertUnwindSafe(|| {
         let Ok(t) = Texture::parse(bytes) else { return };
         let _ = (t.fill_size(), t.display_size(), t.display_mip_size(200), t.is_ycocg(), t.sheet());
@@ -119,6 +119,6 @@ fn huge_claims_fail_before_allocating() {
     z.extra = vec![(4, mip_table(2, &[64]))];
     let f = z.file(&[0; 64]);
     let tex = Texture::parse(&f).unwrap();
-    assert!(matches!(tex.mip_with(0, Limits { max_bytes: 1 << 20 }), Err(Error::TooLarge { .. })));
+    assert!(matches!(tex.mip_with(0, Limits::new(1 << 20)), Err(Error::TooLarge { .. })));
     assert!(matches!(tex.mip(0), Err(Error::Decompress { .. })));
 }

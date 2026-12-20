@@ -10,6 +10,7 @@ impl Texture<'_> {
         self.decode_with(mip, layer, Limits::default())
     }
 
+    /// [`Texture::decode`] with `limits` on the decompressed mip and the decoded image.
     pub fn decode_with(&self, mip: u8, layer: u32, limits: Limits) -> Result<Image> {
         let format = self.header().format;
         if format.is_inline() {
@@ -224,7 +225,7 @@ mod tests {
         let tex = Texture::parse(&f).unwrap();
         assert_eq!(rgba(&tex.decode(0, 0).unwrap()), [0, 0, 0, 0, 1, 2, 3, 255]);
         assert!(matches!(tex.decode(1, 0), Err(Error::Target { mip: 1, .. })));
-        assert!(matches!(tex.decode_with(0, 0, Limits { max_bytes: 4 }), Err(Error::TooLarge { mip: 0, size: 8, max: 4 })));
+        assert!(matches!(tex.decode_with(0, 0, Limits::new(4)), Err(Error::TooLarge { mip: 0, size: 8, max: 4 })));
         // The format number and the header's size and mip count do not choose or shape the image.
         let img = Texture::parse(&Tex::new(15, 9, 9, 3).file(&bytes)).unwrap().decode(0, 0).unwrap();
         assert_eq!((img.width, img.height, rgba(&img)), (2, 1, &[0, 0, 0, 0, 1, 2, 3, 255][..]));
@@ -253,7 +254,7 @@ mod tests {
         assert!(matches!(decode(&Tex::new(34, 1, 1, 1), &[0; 4]), Err(Error::Unsupported(Format(34)))));
         let tex = Tex::new(4, 64, 64, 1);
         let f = tex.file(&[0; 64 * 64 * 4]);
-        let small = Limits { max_bytes: 1000 };
+        let small = Limits::new(1000);
         assert!(matches!(Texture::parse(&f).unwrap().decode_with(0, 0, small), Err(Error::TooLarge { size: 16384, max: 1000, .. })));
     }
 }

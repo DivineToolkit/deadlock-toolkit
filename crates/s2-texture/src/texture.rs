@@ -11,14 +11,24 @@ use crate::{sheet, ycocg, Error, ExtraKind, Header, Result, Sheet};
 /// Largest buffer a decompressed mip or a decoded image may take by default: 1 GiB.
 pub const MAX_BYTES: usize = 1 << 30;
 
+/// Memory bounds for reading; build with [`Limits::new`] or `Limits::default()`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Limits {
+    /// Largest buffer a decompressed mip or a decoded image may take; `replace_with` and `unpacked_with` also bound the mips' total by it.
     pub max_bytes: usize,
+}
+
+impl Limits {
+    /// Limits with `max_bytes` as the bound.
+    pub const fn new(max_bytes: usize) -> Self {
+        Limits { max_bytes }
+    }
 }
 
 impl Default for Limits {
     fn default() -> Self {
-        Limits { max_bytes: MAX_BYTES }
+        Limits::new(MAX_BYTES)
     }
 }
 
@@ -46,10 +56,12 @@ impl<'a> Texture<'a> {
         Ok(Texture { pixels: resource.trailing(), resource, data, header, ycocg: OnceLock::new() })
     }
 
+    /// The container the texture was read from.
     pub fn resource(&self) -> &Resource<'a> {
         &self.resource
     }
 
+    /// The typed view of the DATA block's header.
     pub fn header(&self) -> &Header {
         &self.header
     }
@@ -70,6 +82,7 @@ impl<'a> Texture<'a> {
         self.data.get(e.offset..e.offset + e.size)
     }
 
+    /// Where every mip and layer sits in the pixel data, or why the data does not fit.
     pub fn layout(&self) -> Result<Layout> {
         layout::compute(&self.header, self.data, self.pixels.len())
     }
@@ -96,6 +109,7 @@ impl<'a> Texture<'a> {
         (half(w), half(h))
     }
 
+    /// Whether the edit info names the YCoCg conversion.
     pub fn is_ycocg(&self) -> bool {
         *self.ycocg.get_or_init(|| ycocg::detect(&self.resource))
     }
@@ -111,6 +125,7 @@ impl<'a> Texture<'a> {
         self.mip_with(mip, Limits::default())
     }
 
+    /// [`Texture::mip`] with `limits` on the decompressed size.
     pub fn mip_with(&self, mip: u8, limits: Limits) -> Result<Cow<'a, [u8]>> {
         let layout = self.layout()?;
         let level = layout.levels.get(usize::from(mip)).ok_or(Error::Target { mip, layer: 0, mips: self.header.mip_count, layers: 0 })?;
@@ -122,6 +137,7 @@ impl<'a> Texture<'a> {
         self.layer_with(mip, layer, Limits::default())
     }
 
+    /// [`Texture::layer`] with `limits` on the decompressed size.
     pub fn layer_with(&self, mip: u8, layer: u32, limits: Limits) -> Result<Cow<'a, [u8]>> {
         let layout = self.layout()?;
         let target = |layers| Error::Target { mip, layer, mips: self.header.mip_count, layers };
@@ -361,7 +377,7 @@ mod tests {
         t.extra = vec![(4, mip_table(2, &[packed.len() as u32]))];
         let f = t.file(&packed);
         let tex = Texture::parse(&f).unwrap();
-        let small = Limits { max_bytes: 1 << 20 };
+        let small = Limits::new(1 << 20);
         assert!(matches!(tex.unpacked_with(small), Err(Error::TooLarge { .. } | Error::UnpackedTooLarge { .. })));
         assert_eq!(tex.unpacked().unwrap().len(), f.len() - packed.len() + 4096 * 4096 * 4);
         // Each mip is under the limit, together they are not: 1024 + 256 + 64 bytes against 1100.
@@ -371,8 +387,8 @@ mod tests {
         t.extra = vec![(4, mip_table(1, &[p0.len() as u32, 256, 64]))];
         let f = t.file(&[&m2[..], &m1, &p0].concat());
         let tex = Texture::parse(&f).unwrap();
-        assert!(matches!(tex.unpacked_with(Limits { max_bytes: 1100 }), Err(Error::UnpackedTooLarge { size: 1344, max: 1100 })));
-        assert!(tex.unpacked_with(Limits { max_bytes: 1344 }).is_ok());
+        assert!(matches!(tex.unpacked_with(Limits::new(1100)), Err(Error::UnpackedTooLarge { size: 1344, max: 1100 })));
+        assert!(tex.unpacked_with(Limits::new(1344)).is_ok());
     }
 
     #[test]
@@ -473,7 +489,7 @@ mod tests {
         t.extra = vec![(4, mip_table(1, &[20]))];
         let f = t.file(&[0xF0; 20]);
         assert!(matches!(Texture::parse(&f).unwrap().mip(0), Err(Error::Decompress { mip: 0 })));
-        let small = Limits { max_bytes: 512 };
+        let small = Limits::new(512);
         assert!(matches!(Texture::parse(&f).unwrap().mip_with(0, small), Err(Error::TooLarge { mip: 0, size: 1024, max: 512 })));
     }
 
