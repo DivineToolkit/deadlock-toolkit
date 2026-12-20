@@ -169,7 +169,7 @@ impl Texture<'_> {
         let (stored, linear) = (recipe.mean(&old, false), recipe.mean(&old, true));
         let refl = h.reflectivity.map(f64::from);
         let off = |m: [f64; 4]| (0..3).map(|c| (refl[c] - m[c]).abs()).fold(0.0, f64::max);
-        // Equal means (grey or flat pictures) tell nothing; the stored values are the default.
+        // Equal means (only 0 and 255 values, or near them) tell nothing; the stored values are the default.
         recipe.linear = !ycocg && off(linear) + 1e-4 < off(stored);
         let model = if recipe.linear { linear } else { stored };
         // What the plain mean does not explain (a larger or differently packed source, an alpha left at zero) stays.
@@ -180,8 +180,9 @@ impl Texture<'_> {
     /// Mip 0 of layer 0 of a DXT5 texture as stored, without the YCoCg inverse.
     fn raw_dxt5(&self, limits: Limits) -> Option<Pixels> {
         let (w, h) = (usize::from(self.header().width), usize::from(self.header().height));
+        let len = w.checked_mul(h)?.checked_mul(4).filter(|n| *n <= limits.max_bytes)?;
         let src = self.layer_with(0, 0, limits).ok()?;
-        let mut out = vec![0u8; w.checked_mul(h)?.checked_mul(4)?];
+        let mut out = vec![0u8; len];
         let mut block = [0u8; 64];
         for (i, b) in src.as_chunks::<16>().0.iter().enumerate().take(w.div_ceil(4) * h.div_ceil(4)) {
             let (bx, by) = (i % w.div_ceil(4) * 4, i / w.div_ceil(4) * 4);
@@ -820,6 +821,17 @@ mod tests {
         assert!(matches!(tex.replace(0, &solid(4, 4, [9, 9, 9, 128])), Err(Error::YcocgAlpha)));
         assert!(matches!(tex.resize(&solid(8, 8, [9, 9, 9, 0])), Err(Error::YcocgAlpha)));
         assert!(tex.replace(0, &solid(4, 4, [9, 9, 9, 255])).is_ok());
+    }
+
+    #[test]
+    fn a_stored_dxt5_view_is_bound_by_the_limit() {
+        // 64x64 DXT5: 4 KiB stored, 16 KiB as RGBA.
+        let f = marked(&Tex::new(2, 64, 64, 1), &[0; 4096]);
+        let tex = Texture::parse(&f).unwrap();
+        assert!(tex.raw_dxt5(Limits::new(4096)).is_none());
+        assert!(tex.raw_dxt5(Limits::new(16384)).is_some());
+        // The replacement still goes through, without the old picture's mean.
+        assert!(tex.replace_with(0, &solid(64, 64, [9, 9, 9, 255]), Limits::new(4096)).is_ok());
     }
 
     // The thumbnail of a written file as RGBA.
