@@ -63,6 +63,15 @@ const STALE: &[(&str, &str)] = &[
     ("C_OP_RenderSprites", "m_nSelfIllumPerParticle"),
 ];
 
+/// Stale keys of older formats that the format converters read and remove.
+#[cfg(feature = "schema")]
+const CONVERTED_AWAY: &[(&str, &str)] = &[
+    ("C_INIT_CreateSpiralSphere", "m_nControlPointNumber"),
+    ("C_INIT_CreateSpiralSphere", "m_nDensity"),
+    ("C_INIT_CreateSpiralSphere", "m_nOverrideCP"),
+    ("C_OP_MaxVelocity", "m_nOverrideCP"),
+];
+
 #[cfg(feature = "schema")]
 #[test]
 #[ignore = "reads the installed game"]
@@ -259,7 +268,11 @@ fn every_value_reads_and_writes_back_identical() {
     let mut t = typed_gate::Tally::default();
     let mut unknown_class = Report::default();
     corpus.for_each(&filter(), |item| {
-        let Ok(p) = ParticleFile::read(item.bytes) else { return unknown_class.fail("read", item.path, "read") };
+        let Ok(mut p) = ParticleFile::read(item.bytes) else { return unknown_class.fail("read", item.path, "read") };
+        // The typed view reads what the engine reads: the converted tree.
+        if let Err(e) = p.upgrade() {
+            return unknown_class.fail("upgrade", item.path, &e.to_string());
+        }
         let version = p.kv3_version();
         let sys = p.system();
         match sys.typed() {
@@ -284,8 +297,10 @@ fn every_value_reads_and_writes_back_identical() {
     }
     unknown_class.assert_all_pass();
     assert!(t.failures.is_empty(), "{} kinds of failure", t.failures.len());
+    // The converters read and remove four stale keys; the rest the engine never looks up.
     let stale: Vec<(&str, &str)> = t.stale.keys().map(|(c, f)| (c.as_str(), f.as_str())).collect();
-    assert_eq!(stale, STALE);
+    let kept: Vec<(&str, &str)> = STALE.iter().copied().filter(|p| !CONVERTED_AWAY.contains(p)).collect();
+    assert_eq!(stale, kept);
 }
 
 /// Fields the game stores at their default anyway, as `(class, field)`: the compiler writes these renderer flags and
@@ -351,7 +366,10 @@ fn present_fields_differ_from_their_defaults() {
     let mut coverage = [0usize; 3];
     let mut errors: BTreeMap<String, usize> = BTreeMap::new();
     corpus.for_each(&filter(), |item| {
-        let Ok(p) = ParticleFile::read(item.bytes) else { return };
+        let Ok(mut p) = ParticleFile::read(item.bytes) else { return };
+        if p.upgrade().is_err() {
+            return;
+        }
         defaults_tally(p.system(), &mut by_field, &mut coverage, &mut errors);
     });
     let mut listed: Vec<_> = errors.iter().collect();

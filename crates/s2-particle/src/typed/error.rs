@@ -35,4 +35,8 @@ pub enum ValueError {
     NoFunction { list: List, index: usize },
     #[error("{0} is not an object")]
     NotAnObject(String),
+    #[error("the file is in {0}, which the engine converts on load: upgrade it first, or a value written now would be converted again")]
+    NotCurrent(crate::Format),
+    #[error("{class}.{field} is in the schema: reset it instead")]
+    KnownField { class: &'static str, field: String },
 }

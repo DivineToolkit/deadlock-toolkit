@@ -4,7 +4,7 @@ use std::fmt;
 
 use s2_kv3::{Flag, Node, NodeRef, Path, Val, WireType};
 
-use crate::{Error, Result};
+use crate::{Error, Format, Result};
 
 /// The class every particle DATA block is an instance of.
 pub const DEFINITION_CLASS: &str = "CParticleSystemDefinition";
@@ -69,15 +69,21 @@ impl fmt::Display for List {
 #[derive(Debug, Clone, Copy)]
 pub struct System<'a> {
     members: &'a [(String, Node)],
+    format: Format,
 }
 
 impl<'a> System<'a> {
-    pub(crate) fn new(root: &'a Node) -> Self {
+    pub(crate) fn new(root: &'a Node, format: Format) -> Self {
         let members = match &root.value {
             Val::Object(m) => m.as_slice(),
             _ => &[],
         };
-        System { members }
+        System { members, format }
+    }
+
+    /// The format the tree is in; the engine converts it to the current one before reading.
+    pub fn format(&self) -> Format {
+        self.format
     }
 
     #[cfg(feature = "schema")]
@@ -106,7 +112,7 @@ impl<'a> System<'a> {
         items(node)
             .enumerate()
             .map(|(index, (ty, v))| match (ty, v) {
-                (WireType::Object, Val::Object(m)) => Entry::Function(Function { list, index, members: m }),
+                (WireType::Object, Val::Object(m)) => Entry::Function(Function { list, index, members: m, format: self.format }),
                 _ => Entry::Null,
             })
             .collect()
@@ -163,9 +169,15 @@ pub struct Function<'a> {
     /// Position in the list, nulls counted.
     pub index: usize,
     members: &'a [(String, Node)],
+    format: Format,
 }
 
 impl<'a> Function<'a> {
+    /// The format of the file the function is in.
+    pub fn format(&self) -> Format {
+        self.format
+    }
+
     pub fn class(&self) -> &'a str {
         member(self.members, "_class")
             .and_then(|n| match &n.value {

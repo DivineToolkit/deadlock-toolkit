@@ -6,23 +6,36 @@ use super::kv::{build, Members};
 use super::{ObjectMut, ObjectRef, ValueError};
 use crate::schema::{schema, Class};
 use crate::view::{member, DEFINITION_CLASS};
-use crate::{Function, List, ParticleFile, System};
+use crate::{Format, Function, List, ParticleFile, System};
 
 fn definition_class() -> Result<&'static Class, ValueError> {
     schema().class(DEFINITION_CLASS).ok_or_else(|| ValueError::UnknownClass(DEFINITION_CLASS.to_owned()))
 }
 
+/// The typed view reads values as the engine does, which holds only for a tree in the current format.
+fn current(format: Format) -> Result<(), ValueError> {
+    if format.is_current() {
+        Ok(())
+    } else {
+        Err(ValueError::NotCurrent(format))
+    }
+}
+
 impl<'a> Function<'a> {
-    /// The function as an instance of its schema class; an error when the class is unknown.
+    /// The function as an instance of its schema class; an error when the class is unknown or the file is not in the
+    /// current format (upgrade it first).
     pub fn typed(&self) -> Result<ObjectRef<'a>, ValueError> {
+        current(self.format())?;
         let class = schema().class(self.class()).ok_or_else(|| ValueError::UnknownClass(self.class().to_owned()))?;
         Ok(ObjectRef::new(class, self.members()))
     }
 }
 
 impl<'a> System<'a> {
-    /// The definition as an instance of `CParticleSystemDefinition`.
+    /// The definition as an instance of `CParticleSystemDefinition`; an error when the file is not in the current
+    /// format (upgrade it first).
     pub fn typed(&self) -> Result<ObjectRef<'a>, ValueError> {
+        current(self.format())?;
         Ok(ObjectRef::new(definition_class()?, self.raw_members()))
     }
 }
@@ -75,6 +88,7 @@ impl ParticleFile {
     /// The definition to edit; its function lists are changed with [`ParticleFile::insert_function`] and
     /// [`ParticleFile::remove_function`].
     pub fn definition_mut(&mut self) -> Result<ObjectMut<'_>, ValueError> {
+        current(self.format())?;
         let class = definition_class()?;
         let version = self.kv3_version();
         let Val::Object(m) = &mut self.document_mut().root.value else { return Err(ValueError::NotAnObject(DEFINITION_CLASS.to_owned())) };
@@ -83,6 +97,7 @@ impl ParticleFile {
 
     /// A function to edit, by its position in the list (nulls counted).
     pub fn function_mut(&mut self, list: List, index: usize) -> Result<ObjectMut<'_>, ValueError> {
+        current(self.format())?;
         let version = self.kv3_version();
         let missing = ValueError::NoFunction { list, index };
         let Val::Object(root) = &mut self.document_mut().root.value else { return Err(missing) };
@@ -99,6 +114,7 @@ impl ParticleFile {
     /// Adds a function of a class at `index` (the end when past it) and returns it to edit. Refuses a class the
     /// engine does not know, one of another list, and one the definition's behavior version drops on load.
     pub fn insert_function(&mut self, list: List, index: usize, class: &str) -> Result<ObjectMut<'_>, ValueError> {
+        current(self.format())?;
         let behavior = self.system().behavior_version();
         let c = admit(class, list, behavior)?;
         let version = self.kv3_version();
@@ -140,6 +156,7 @@ impl ParticleFile {
 
     /// Removes the entry at `index` (a function or a null).
     pub fn remove_function(&mut self, list: List, index: usize) -> Result<(), ValueError> {
+        current(self.format())?;
         let missing = ValueError::NoFunction { list, index };
         let Val::Object(root) = &mut self.document_mut().root.value else { return Err(missing) };
         let node = root.iter_mut().find(|(k, _)| k == list.key()).map(|(_, n)| n).ok_or(missing.clone())?;

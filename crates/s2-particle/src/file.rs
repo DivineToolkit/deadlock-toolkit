@@ -1,8 +1,9 @@
 use s2_kv3::{DecodeOptions, Document, Version};
-use s2_resource::{FourCC, Resource, ResourceBuf, ResourceError};
+use s2_resource::{rerl, FourCC, Resource, ResourceBuf, ResourceError};
 
+use crate::convert::{self, Upgraded};
 use crate::view::{self, System};
-use crate::{Error, Format, Result};
+use crate::{side, Error, Format, Result};
 
 /// Largest KV3 heap a DATA block may decode into by default: 64 MiB (game files need under 1 MiB).
 pub const MAX_HEAP: u64 = 64 << 20;
@@ -33,11 +34,13 @@ pub struct ParticleFile {
     data: usize,
     doc: Document,
     blocks: Vec<(FourCC, Option<Vec<u8>>)>,
+    tail: Vec<u8>,
 }
 
 impl ParticleFile {
     /// Reads what the particle loader reads: resource version 1, a DATA block, a `CParticleSystemDefinition`
-    /// whose function lists hold objects with `_class` or nulls.
+    /// whose function lists hold objects with `_class` or nulls. A file in a format the engine cannot convert reads
+    /// (it is kept byte for byte) but refuses [`ParticleFile::upgrade`] and the typed view.
     pub fn read(bytes: &[u8]) -> Result<Self> {
         Self::read_with(bytes, Limits::default())
     }
@@ -51,20 +54,82 @@ impl ParticleFile {
         let doc = s2_kv3::decode_with(block, DecodeOptions { max_heap_bytes: Some(limits.max_heap_bytes), ..Default::default() })?;
         view::check(&doc.root)?;
         let blocks = res.blocks().iter().enumerate().map(|(i, b)| (b.kind, res.block(i).map(<[u8]>::to_vec))).collect();
-        Ok(ParticleFile { buf: res.to_buf(), data, doc, blocks })
+        Ok(ParticleFile { buf: res.to_buf(), data, doc, blocks, tail: res.trailing().to_vec() })
     }
 
-    /// The file with the DATA block encoded again; an unchanged file gives its original bytes.
+    /// The file with DATA encoded again and the side blocks the compiler derives from it rebuilt: RERL from the
+    /// flagged references (added before RED2 when the first one appears, dropped with the last) and, from `vpcf63`
+    /// on, RED2's particle entries. An unchanged file gives its original bytes.
     pub fn write(&self) -> Result<Vec<u8>> {
         view::check(&self.doc.root)?;
+        let data = self.doc.encode()?;
+        let refs = side::rerl(&self.doc.root);
+        let red2 = match self.block(FourCC::RED2) {
+            Some(b) => side::red2(&self.doc, b, self.format())?,
+            None => None,
+        };
+        // A RERL that does not parse is replaced like a stale one.
+        let rerl_now = self.block(FourCC::RERL).map(|b| rerl::read(b).ok());
+        let rerl_new = match (&rerl_now, refs.is_empty()) {
+            (Some(Some(now)), _) if *now == refs => None,
+            (None, true) => None,
+            _ => Some(refs),
+        };
         let mut buf = self.buf.clone();
-        buf.replace(self.data, self.doc.encode()?)?;
+        buf.replace(self.data, data.clone())?;
+        if let (Some(bytes), Some(i)) = (&red2, buf.find(FourCC::RED2)) {
+            buf.replace(i, bytes.clone())?;
+        }
+        match (rerl_new, buf.find(FourCC::RERL)) {
+            (None, _) => {}
+            (Some(refs), Some(i)) if refs.is_empty() => buf.remove(i)?,
+            (Some(refs), Some(i)) => buf.replace(i, rerl::write(&refs))?,
+            (Some(refs), None) => match self.with_rerl_first(&rerl::write(&refs), &data, red2.as_deref())? {
+                Some(first) => buf = first,
+                // A null block cannot be laid out again: RERL goes last.
+                None => {
+                    buf.push(FourCC::RERL, rerl::write(&refs))?;
+                }
+            },
+        }
         Ok(buf.encode())
+    }
+
+    /// The container laid out again with RERL as its first block, as the compiler orders them; `None` when a block
+    /// is null.
+    fn with_rerl_first(&self, rerl: &[u8], data: &[u8], red2: Option<&[u8]>) -> Result<Option<ResourceBuf>> {
+        let mut buf = ResourceBuf::new(1);
+        buf.push(FourCC::RERL, rerl.to_vec())?;
+        for (kind, bytes) in &self.blocks {
+            let bytes = match (*kind, red2, bytes) {
+                (FourCC::DATA, _, _) => data,
+                (FourCC::RED2, Some(red2), _) => red2,
+                (_, _, Some(b)) => b,
+                (_, _, None) => return Ok(None),
+            };
+            buf.push(*kind, bytes.to_vec())?;
+        }
+        buf.set_tail(self.tail.clone());
+        Ok(Some(buf))
     }
 
     /// The particle format version the DATA GUID names.
     pub fn format(&self) -> Format {
         Format::of(self.doc.header.format)
+    }
+
+    /// Runs the engine's format converters on the tree, as the game does on load, and marks it `vpcf66`; a current
+    /// file is left as it is. Fails, changing nothing, for a format the engine cannot convert.
+    pub fn upgrade(&mut self) -> Result<Upgraded> {
+        let from = self.format();
+        if from.is_current() {
+            return Ok(Upgraded { from, objects: 0 });
+        }
+        let mut root = self.doc.root.clone();
+        let objects = convert::upgrade(&mut root, from, self.doc.header.version)?;
+        self.doc.root = root;
+        self.doc.header.format = Format::CURRENT.guid().unwrap_or(self.doc.header.format);
+        Ok(Upgraded { from, objects })
     }
 
     /// KV3 v4 or v5; independent of the particle format.
@@ -84,7 +149,7 @@ impl ParticleFile {
 
     /// The definition as stored.
     pub fn system(&self) -> System<'_> {
-        System::new(&self.doc.root)
+        System::new(&self.doc.root, self.format())
     }
 
     /// The bytes of the first block of a kind as read (`RERL`, `RED2`); DATA as read, not as edited.

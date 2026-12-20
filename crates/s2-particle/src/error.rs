@@ -20,6 +20,10 @@ pub enum Error {
     NotAnObject { path: Path, ty: WireType },
     #[error("{path} has no `_class` string, so the engine refuses the whole file")]
     MissingClass { path: Path },
+    #[error("the engine has no conversion from {0} to the current format, so it refuses the whole file")]
+    Unconvertible(crate::Format),
+    #[error("converting vpcf{from} at {path}: {reason}")]
+    Conversion { from: u8, path: Path, reason: &'static str },
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

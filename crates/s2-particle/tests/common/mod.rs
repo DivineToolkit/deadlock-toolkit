@@ -3,6 +3,7 @@
 
 use s2_kv3::{Compression, Document, Flag, Guid, Header, Node, Typed, Val, Version, WireType};
 use s2_particle::Format;
+use s2_resource::rerl::{self, ExtRef};
 use s2_resource::{FourCC, ResourceBuf};
 
 pub fn s(v: &str) -> Node {
@@ -61,8 +62,39 @@ pub fn file_with(resource_version: u16, data: Option<Vec<u8>>) -> Vec<u8> {
     buf.encode()
 }
 
+fn flagged<'a>(ty: WireType, flag: Option<Flag>, v: &'a Val, out: &mut Vec<&'a str>) {
+    match v {
+        Val::String(s) if ty == WireType::String && flag == Some(Flag::Resource) && !s.is_empty() => out.push(s),
+        Val::Object(m) => m.iter().for_each(|(_, n)| flagged(n.ty, n.flag, &n.value, out)),
+        Val::Array(a) => a.iter().for_each(|n| flagged(n.ty, n.flag, &n.value, out)),
+        Val::Typed(t) => t.items.iter().for_each(|i| flagged(t.elem, t.flag, i, out)),
+        _ => {}
+    }
+}
+
+/// The RERL the compiler writes for a tree, if it names anything.
+pub fn rerl_for(root: &Node) -> Option<Vec<u8>> {
+    let mut names = Vec::new();
+    flagged(root.ty, root.flag, &root.value, &mut names);
+    let mut refs: Vec<ExtRef> = names.into_iter().map(ExtRef::named).collect();
+    refs.sort_by(|a, b| a.name.cmp(&b.name));
+    refs.dedup();
+    (!refs.is_empty()).then(|| rerl::write(&refs))
+}
+
+/// A file laid out as the compiler does: RERL when the tree names resources, RED2, DATA.
+pub fn file_with_red2(root: Node, version: Version, format: Format, red2: Vec<u8>) -> Vec<u8> {
+    let mut buf = ResourceBuf::new(1);
+    if let Some(r) = rerl_for(&root) {
+        buf.push(FourCC::RERL, r).unwrap_or_else(|e| panic!("{e}"));
+    }
+    buf.push(FourCC::RED2, red2).unwrap_or_else(|e| panic!("{e}"));
+    buf.push(FourCC::DATA, block(root, version, format)).unwrap_or_else(|e| panic!("{e}"));
+    buf.encode()
+}
+
 pub fn file(root: Node, version: Version, format: Format) -> Vec<u8> {
-    file_with(1, Some(block(root, version, format)))
+    file_with_red2(root, version, format, b"red2 bytes".to_vec())
 }
 
 /// A small system with every kind of list entry, a child and references.

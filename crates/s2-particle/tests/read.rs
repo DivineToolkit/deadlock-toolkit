@@ -14,7 +14,7 @@ fn reads_and_writes_back_the_same_bytes() {
             assert_eq!(p.write().unwrap(), bytes);
             assert_eq!((p.format(), p.kv3_version()), (format, version));
             assert_eq!(p.block(FourCC::RED2), Some(&b"red2 bytes"[..]));
-            assert_eq!(p.block_kinds().collect::<Vec<_>>(), [FourCC::RED2, FourCC::DATA]);
+            assert_eq!(p.block_kinds().collect::<Vec<_>>(), [FourCC::RERL, FourCC::RED2, FourCC::DATA]);
         }
     }
 }
