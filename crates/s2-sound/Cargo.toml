@@ -1,0 +1,17 @@
+[package]
+name = "s2-sound"
+description = "Reader and writer for Source 2 compiled sounds (vsnd_c) and sound events (vsndevts_c)"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+s2-kv3.workspace = true
+s2-resource.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+s2-testkit.workspace = true
+
+[lints]
+workspace = true

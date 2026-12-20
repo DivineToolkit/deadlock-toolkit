@@ -1,0 +1,11 @@
+//! Source 2 compiled sounds (`vsnd_c`) and sound events (`vsndevts_c`), read and written as the game ships them.
+
+mod error;
+mod info;
+mod sound;
+#[cfg(test)]
+mod testutil;
+
+pub use error::{Error, Result};
+pub use info::{duration_of, CurvePoint, Envelope, Format, SoundInfo};
+pub use sound::{Limits, Sound, DEFAULT_CONTAINER, MAX_STREAM, SOUND_VERSION};

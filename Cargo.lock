@@ -471,6 +471,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "s2-sound"
+version = "0.1.0"
+dependencies = [
+ "s2-kv3",
+ "s2-resource",
+ "s2-testkit",
+ "thiserror",
+]
+
+[[package]]
 name = "s2-testkit"
 version = "0.1.0"
 dependencies = [
