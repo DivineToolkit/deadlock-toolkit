@@ -32,6 +32,7 @@ pub struct SheetImage {
 /// The sheet whose payload starts at `base` in the DATA block. Offsets count from their own field.
 pub(crate) fn parse(data: &[u8], base: usize) -> Result<Sheet> {
     let word = |at: usize| u32_at(data, at).ok_or(Error::Sheet("runs past the DATA block"));
+    let add = |a: usize, b: usize| a.checked_add(b).ok_or(Error::Sheet("runs past the DATA block"));
     let float = |at: usize| word(at).map(f32::from_bits);
     let rect = |at: usize| -> Result<[f32; 4]> { Ok([float(at)?, float(at + 4)?, float(at + 8)?, float(at + 12)?]) };
     // Every sequence, frame and image read counts against the block's size, so aliased lists cannot multiply.
@@ -44,18 +45,22 @@ pub(crate) fn parse(data: &[u8], base: usize) -> Result<Sheet> {
     take(count)?;
     let mut sequences = Vec::with_capacity(count);
     for s in 0..count {
-        let h = base + 8 + 32 * s;
-        let frames_at = h + 8 + word(h + 8)? as usize;
+        let h = add(add(base, 8)?, 32 * s)?;
+        let frames_at = add(add(h, 8)?, word(add(h, 8)?)? as usize)?;
         let n = word(h + 12)? as usize;
         take(n)?;
         let mut frames = Vec::with_capacity(n);
         for f in 0..n {
-            let fr = frames_at + 12 * f;
-            let images_at = fr + 4 + word(fr + 4)? as usize;
-            let m = word(fr + 8)? as usize;
+            let fr = add(frames_at, 12 * f)?;
+            let images_at = add(add(fr, 4)?, word(add(fr, 4)?)? as usize)?;
+            let m = word(add(fr, 8)?)? as usize;
             take(m)?;
-            let images =
-                (0..m).map(|i| Ok(SheetImage { cropped: rect(images_at + 32 * i)?, uncropped: rect(images_at + 32 * i + 16)? })).collect::<Result<_>>()?;
+            let images = (0..m)
+                .map(|i| {
+                    let at = add(images_at, 32 * i)?;
+                    Ok(SheetImage { cropped: rect(at)?, uncropped: rect(add(at, 16)?)? })
+                })
+                .collect::<Result<_>>()?;
             frames.push(SheetFrame { display_time: float(fr)?, images });
         }
         let flags = data.get(h + 4..h + 8).and_then(|b| b.try_into().ok()).ok_or(Error::Sheet("runs past the DATA block"))?;
