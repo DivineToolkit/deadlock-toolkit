@@ -25,7 +25,16 @@ fn exercise(bytes: &[u8]) {
         m.remapping(),
         m.refs(),
     );
-    let _ = (m.attachments(), m.attachments_agree(), m.oddities(), m.roles());
+    let _ = (m.attachments(), m.attachments_agree(), m.oddities(), m.roles(), m.camera_attachments(), m.physics());
+    #[cfg(feature = "mesh")]
+    if let Ok(bufs) = m.buffers() {
+        for b in bufs {
+            if let Ok(d) = m.decode_buffer(b.at) {
+                let mut e = m.clone();
+                let _ = e.set_buffer(b.at, &d).map(|()| e.to_bytes());
+            }
+        }
+    }
     for mesh in m.meshes() {
         let _ = (mesh.scene_objects(), mesh.skeleton(), mesh.attachments(), mesh.morph_set());
     }
@@ -35,8 +44,15 @@ fn exercise(bytes: &[u8]) {
     let _ = e.set_attachment("new", &AttachmentEdit { bone: Some("root".into()), ..Default::default() });
     let _ = e.replace_material(crate::testutil::MAT, "x.vmat");
     let _ = e.set_bone_flags("head", 1);
+    let _ = e.remove_attachment("standing_pivot");
+    if let Ok(Some(p)) = e.remove_physics() {
+        let _ = e.set_physics(p);
+    }
     if let Ok(out) = e.to_bytes() {
         let _ = Model::parse(&out).map(|m| m.attachments());
+    }
+    if let Ok(m) = Model::parse_with(bytes, crate::Limits::default().with_lenient(true)) {
+        let _ = m.to_bytes();
     }
 }
 

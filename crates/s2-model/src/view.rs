@@ -144,11 +144,40 @@ pub struct Attachment {
     pub ignore_rotation: bool,
 }
 
-/// Whether `client.dll` reads this attachment for the third-person or portrait camera.
+/// Whether `client.dll` reads this attachment by a name it holds itself: the third-person pivots
+/// (`standing_pivot`, `crouching_pivot`), the pose sets `near_NN`, `far_NN`, `gunaim_NN` and `portrait_camera`.
+/// Names a model's own data adds are in [`Model::camera_attachments`].
 pub fn is_camera_attachment(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     let set = |prefix: &str| n.strip_prefix(prefix).is_some_and(|d| d.len() == 2 && d.bytes().all(|b| b.is_ascii_digit()));
     matches!(n.as_str(), "standing_pivot" | "crouching_pivot" | "portrait_camera") || ["near_", "far_", "gunaim_"].iter().any(|p| set(p))
+}
+
+/// Who reads a camera attachment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum CameraUse {
+    /// `client.dll` third-person pivot (`standing_pivot`, `crouching_pivot`).
+    Pivot,
+    /// `client.dll` pose set `near`, `far` or `gunaim`, read from `_00` up to the first missing one.
+    PoseSet { set: &'static str, index: u32 },
+    /// `portrait_camera`, read by `client.dll` for item and hero portraits.
+    Portrait,
+    /// `CitadelModelSceneData_t.m_scenes.<scene>.m_settings.<entity>.m_strAttachmentName` (schema
+    /// `CitadelSceneSettings_t` in `client.dll`, "Camera Attachment").
+    Scene { scene: String },
+    /// `AttachmentCameraData[].attachment_name`: read by the tools only (asset preview, resource compiler).
+    Tool,
+}
+
+/// An attachment some camera definition names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CameraAttachment {
+    /// As the first definition names it.
+    pub name: String,
+    pub uses: Vec<CameraUse>,
+    /// Whether the model has it (looked up without regard to case, as the engine does).
+    pub present: bool,
 }
 
 /// A field reader that names the block and path in its errors.
@@ -300,6 +329,52 @@ impl Model<'_> {
     /// The attachments of the first mesh: the engine's set, since every game model has the same set in every `MDAT`.
     pub fn attachments(&self) -> Result<Vec<Attachment>> {
         self.meshes().next().map_or(Ok(Vec::new()), |m| m.attachments())
+    }
+
+    /// Every attachment a camera reads: the names `client.dll` holds (those the model has, pose sets up to the
+    /// first gap) and the names the model's key-value text gives its scene and tool cameras.
+    pub fn camera_attachments(&self) -> Result<Vec<CameraAttachment>> {
+        let have: Vec<String> = self.attachments()?.into_iter().map(|a| a.key).collect();
+        let has = |n: &str| have.iter().any(|h| h.eq_ignore_ascii_case(n));
+        let mut out: Vec<CameraAttachment> = Vec::new();
+        let mut add = |name: &str, u: CameraUse| match out.iter_mut().find(|c| c.name.eq_ignore_ascii_case(name)) {
+            Some(c) => c.uses.push(u),
+            None => out.push(CameraAttachment { name: name.to_owned(), uses: vec![u], present: has(name) }),
+        };
+        for n in ["standing_pivot", "crouching_pivot"] {
+            if has(n) {
+                add(n, CameraUse::Pivot);
+            }
+        }
+        for set in ["near", "far", "gunaim"] {
+            for index in 0..100u32 {
+                let n = format!("{set}_{index:02}");
+                if !has(&n) {
+                    break;
+                }
+                add(&n, CameraUse::PoseSet { set, index });
+            }
+        }
+        if has("portrait_camera") {
+            add("portrait_camera", CameraUse::Portrait);
+        }
+        let text = self.info()?.key_value_text;
+        let doc = crate::kvtext::parse(&text).map_err(Error::KeyValueText)?;
+        if let Some(scenes) = doc.get("CitadelModelSceneData_t").and_then(|d| d.get("m_scenes")) {
+            for (scene, v) in scenes.members() {
+                for (_, entity) in v.get("m_settings").map_or(&[][..], |s| s.members()) {
+                    if let Some(n) = entity.get("m_strAttachmentName").and_then(crate::kvtext::Text::as_str).filter(|n| !n.is_empty()) {
+                        add(n, CameraUse::Scene { scene: scene.clone() });
+                    }
+                }
+            }
+        }
+        for cam in doc.get("AttachmentCameraData").map_or(&[][..], |a| a.items()) {
+            if let Some(n) = cam.get("attachment_name").and_then(crate::kvtext::Text::as_str).filter(|n| !n.is_empty()) {
+                add(n, CameraUse::Tool);
+            }
+        }
+        Ok(out)
     }
 
     /// Whether every mesh carries the same attachments.

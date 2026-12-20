@@ -19,6 +19,7 @@ struct Gate {
     views: Report,
     noop: Report,
     edits: Report,
+    phys: Report,
     n: BTreeMap<String, usize>,
 }
 
@@ -146,6 +147,26 @@ fn views(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
         if m.mesh_count() > 1 {
             g.count(format!("multi-mesh files with the same attachments everywhere {}", m.attachments_agree().map_err(e)?), 1);
         }
+        // Camera names: the engine's set, then the model's own scene and tool cameras.
+        let cams = m.camera_attachments().map_err(e)?;
+        let have: Vec<String> = m.attachments().map_err(e)?.into_iter().map(|a| a.key.to_ascii_lowercase()).collect();
+        for c in &cams {
+            for u in &c.uses {
+                let kind = match u {
+                    s2_model::CameraUse::Pivot => "pivot".to_owned(),
+                    s2_model::CameraUse::PoseSet { set, .. } => format!("pose set {set}"),
+                    s2_model::CameraUse::Portrait => "portrait".to_owned(),
+                    s2_model::CameraUse::Scene { .. } => format!("scene {}", c.name),
+                    s2_model::CameraUse::Tool => format!("tool {}", c.name),
+                    _ => "other".to_owned(),
+                };
+                g.count(format!("camera use {kind} present {}", c.present), 1);
+            }
+        }
+        // The app's prefix rule, against the names cameras read.
+        for h in have.iter().filter(|h| ["near_", "far_", "gunaim_", "portrait_camera"].iter().any(|p| h.starts_with(p))) {
+            g.count(format!("prefix-rule attachment read by a camera {}", cams.iter().any(|c| c.name.eq_ignore_ascii_case(h))), 1);
+        }
         let hero = item.path.starts_with("models/heroes");
         if hero {
             let names: Vec<String> = m.attachments().map_err(e)?.into_iter().map(|a| a.key).collect();
@@ -168,7 +189,10 @@ fn no_op(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
         let mut touched = false;
         if let Some(a) = m.attachments()?.first() {
             let i = &a.influences[0];
-            e.set_attachment(&a.key, &AttachmentEdit { influence: 0, bone: Some(i.bone.clone()), offset: Some(i.offset), rotation: Some(i.rotation) })?;
+            e.set_attachment(
+                &a.key,
+                &AttachmentEdit { influence: 0, bone: Some(i.bone.clone()), offset: Some(i.offset), rotation: Some(i.rotation), ..Default::default() },
+            )?;
             touched = true;
         }
         let materials: std::collections::BTreeSet<String> =
@@ -308,7 +332,13 @@ fn real_edits(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
                 return Err(format!("block {i} did not come back"));
             }
         }
-        g.count(format!("inverse gives the same file {}", again == item.bytes), 1);
+        if again != item.bytes {
+            return Err("the inverse edits did not give the file back".into());
+        }
+        g.count("inverse gives the same file", 1);
+        if !Model::parse(&out).map_err(err)?.attachments_agree().map_err(err)? {
+            return Err("the meshes disagree after the edits".into());
+        }
         // A new attachment: only the new entry's leaves appear, in every mesh.
         if let Some(b) = bones.first() {
             let mut add = m.clone();
@@ -328,12 +358,50 @@ fn real_edits(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
                 return Err("the new attachment is not in every mesh".into());
             }
             g.count("attachment added in every mesh", 1);
+            // Removing it again gives the file back.
+            let mut back = m2.clone();
+            back.remove_attachment("S2_MODEL_TEST").map_err(err)?;
+            if back.to_bytes().map_err(err)? != item.bytes {
+                return Err("removing the added attachment did not give the file back".into());
+            }
         }
         Ok(())
     })();
     match r {
         Ok(()) => g.edits.pass("hero"),
         Err(why) => g.edits.fail("hero", item.path, &why),
+    }
+}
+
+// Physics taken out and put back through the API gives the file again.
+fn physics(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
+    if m.physics().is_none() {
+        return;
+    }
+    let r: Result<(), String> = (|| {
+        let err = |e: s2_model::Error| e.to_string();
+        let mut e = m.clone();
+        let p = e.remove_physics().map_err(err)?.ok_or("no physics came out")?;
+        let without = e.to_bytes().map_err(err)?;
+        let w = Model::parse(&without).map_err(err)?;
+        if w.physics().is_some() || !w.oddities().is_empty() || w.block_count() + 1 != m.block_count() {
+            return Err(format!("without physics: {:?}", w.oddities()));
+        }
+        e.set_physics(p).map_err(err)?;
+        if e.to_bytes().map_err(err)? != item.bytes {
+            return Err("put back, the bytes differ".into());
+        }
+        // From the file without physics, too.
+        let mut w2 = Model::parse(&without).map_err(err)?;
+        w2.set_physics(m.physics().unwrap().to_vec()).map_err(err)?;
+        if w2.to_bytes().map_err(err)? != item.bytes {
+            return Err("put back from the written file, the bytes differ".into());
+        }
+        Ok(())
+    })();
+    match r {
+        Ok(()) => g.phys.pass("vmdl_c"),
+        Err(why) => g.phys.fail("vmdl_c", item.path, &why),
     }
 }
 
@@ -352,6 +420,7 @@ fn every_model_maps_views_and_edits() {
         block_map(&mut g, item, &m);
         views(&mut g, item, &m);
         no_op(&mut g, item, &m);
+        physics(&mut g, item, &m);
         if item.path.starts_with("models/heroes") {
             real_edits(&mut g, item, &m);
         }
@@ -360,9 +429,14 @@ fn every_model_maps_views_and_edits() {
     for (k, n) in &g.n {
         println!("{n:>8}  {k}");
     }
-    for (name, r) in
-        [("block map", &g.parse), ("rebuild identical", &g.same), ("typed views", &g.views), ("no-op edits", &g.noop), ("real edits on hero models", &g.edits)]
-    {
+    for (name, r) in [
+        ("block map", &g.parse),
+        ("rebuild identical", &g.same),
+        ("typed views", &g.views),
+        ("no-op edits", &g.noop),
+        ("real edits on hero models", &g.edits),
+        ("physics out and back", &g.phys),
+    ] {
         println!("\n## {name}\n");
         r.print();
     }
@@ -371,4 +445,5 @@ fn every_model_maps_views_and_edits() {
     g.views.assert_all_pass();
     g.noop.assert_all_pass();
     g.edits.assert_all_pass();
+    g.phys.assert_all_pass();
 }

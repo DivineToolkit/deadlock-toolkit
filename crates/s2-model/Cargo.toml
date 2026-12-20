@@ -5,10 +5,14 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+[features]
+mesh = ["dep:zstd-safe"]
+
 [dependencies]
 s2-kv3.workspace = true
 s2-resource.workspace = true
 thiserror.workspace = true
+zstd-safe = { workspace = true, optional = true }
 
 [dev-dependencies]
 s2-testkit.workspace = true

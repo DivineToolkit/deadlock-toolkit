@@ -6,7 +6,7 @@ use s2_resource::rerl;
 use crate::error::{Error, Result};
 use crate::kv::{self, member};
 use crate::model::{Kv3Block, Model};
-use crate::view::attachment;
+use crate::view::{attachment, Attachment, Influence};
 
 /// A change to one influence of an attachment; `None` keeps the stored value.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -18,6 +18,10 @@ pub struct AttachmentEdit {
     pub offset: Option<[f32; 3]>,
     /// Quaternion x, y, z, w.
     pub rotation: Option<[f32; 4]>,
+    pub weight: Option<f32>,
+    pub root_transform: Option<bool>,
+    /// `m_bIgnoreRotation`, for the whole attachment.
+    pub ignore_rotation: Option<bool>,
 }
 
 const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
@@ -91,55 +95,183 @@ pub(crate) fn template(version: Version) -> Node {
 }
 
 // A new single-bone attachment shaped like `like`.
+#[cfg(test)]
 pub(crate) fn new_attachment(like: Node, version: Version, name: &str, bone: &str, offset: [f32; 3], rotation: [f32; 4]) -> Result<Node, EditError> {
+    let a = Attachment {
+        key: name.to_owned(),
+        name: name.to_owned(),
+        influences: vec![Influence { bone: bone.to_owned(), offset, rotation, weight: 1.0, root_transform: false }],
+        slots: 0,
+        ignore_rotation: false,
+    };
+    shaped(like, version, &a)
+}
+
+// An attachment with the values of `a`, in the wire shape of `like`; slots past its influences are empty.
+fn shaped(like: Node, version: Version, a: &Attachment) -> Result<Node, EditError> {
     let header = s2_kv3::Header { version, format: s2_kv3::Guid::GENERIC, compression: s2_kv3::Compression::None, dict_id: 0 };
     let mut d = Document::new(header, like);
     let v = Path::root().key("value");
-    d.set_str(&Path::root().key("key"), name)?;
-    d.set_str(&v.clone().key("m_name"), name)?;
+    d.set_str(&Path::root().key("key"), &a.key)?;
+    d.set_str(&v.clone().key("m_name"), &a.name)?;
     let slots = d.get(&v.clone().key("m_influenceNames")).map_or(0, |n| n.len());
     for k in 0..slots {
-        let (b, o, r, w) = if k == 0 { (bone, offset, rotation, 1.0) } else { ("", [0.0; 3], IDENTITY, 0.0) };
-        set_slot(&mut d, &v, k, b, o, r, w)?;
+        match a.influences.get(k) {
+            Some(i) => {
+                set_slot(&mut d, &v, k, &i.bone, i.offset, i.rotation, i.weight)?;
+                d.set_bool(&v.clone().key("m_bInfluenceRootTransform").index(k), i.root_transform)?;
+            }
+            None => set_slot(&mut d, &v, k, "", [0.0; 3], IDENTITY, 0.0)?,
+        }
     }
-    d.set_number(&v.clone().key("m_nInfluences"), Number::UInt(1))?;
-    d.set_bool(&v.key("m_bIgnoreRotation"), false)?;
+    d.set_number(&v.clone().key("m_nInfluences"), Number::UInt(a.influences.len().max(1) as u64))?;
+    d.set_bool(&v.key("m_bIgnoreRotation"), a.ignore_rotation)?;
     Ok(d.root)
 }
 
+/// Checks a new material name as the engine will load it: a `.vmat` path, without the compiled `_c` suffix.
+fn check_material(name: &str) -> Result<()> {
+    let bad = |reason| Err(Error::MaterialName { name: name.to_owned(), reason });
+    let lower = name.to_ascii_lowercase();
+    if name.is_empty() {
+        return bad("empty: the engine loads it as no material");
+    }
+    if lower.ends_with("_c") {
+        return bad("ends in _c: the engine adds _c itself");
+    }
+    if !lower.ends_with(".vmat") {
+        return bad("not a .vmat path");
+    }
+    Ok(())
+}
+
 impl Model<'_> {
+    // Bones an attachment may follow: the model skeleton's, else (props without one) the meshes' own.
     fn bone_names(&self) -> Result<Vec<String>> {
-        Ok(self.skeleton()?.into_iter().map(|b| b.name).collect())
+        let mut names: Vec<String> = self.skeleton()?.into_iter().map(|b| b.name).collect();
+        if names.is_empty() {
+            for m in self.meshes() {
+                names.extend(m.skeleton()?.bones.into_iter().map(|b| b.name));
+            }
+        }
+        Ok(names)
     }
 
-    /// Sets one influence of the attachment `name` in every mesh, adding the attachment where a mesh lacks it.
-    /// A new attachment needs `bone` and influence 0; its offset and rotation default to zero and identity.
+    /// Sets one influence of the attachment `name` in every mesh. A mesh without it gets the whole attachment
+    /// as the other meshes have it, so all meshes stay identical; when no mesh has it, it is made from the edit,
+    /// which then needs `bone` and influence 0 (offset, rotation and weight default to zero, identity and 1).
     pub fn set_attachment(&mut self, name: &str, e: &AttachmentEdit) -> Result<()> {
         if self.mdats.is_empty() {
             return Err(Error::NoMeshes);
         }
-        let bones = self.bone_names()?;
         if let Some(b) = &e.bone {
             // An empty name is a slot without a bone, as unused slots and some game attachments have.
+            // A model without any bone is not checked: three game props name "root" with no skeleton at all.
+            let bones = self.bone_names()?;
             if !b.is_empty() && !bones.is_empty() && !bones.iter().any(|n| n == b) {
                 return Err(Error::NoBone(b.clone()));
             }
         }
-        // A model-wide template keeps new entries shaped like the model's own.
-        let like = self.mdats.iter().find_map(|b| {
+        let mut mdats = self.mdats.clone();
+        // The attachment as the meshes that have it carry it: they must agree.
+        let mut source: Option<(Version, Node, Attachment)> = None;
+        for b in &mdats {
+            let Some(i) = find_attachment(&b.doc, name) else { continue };
+            let n = b.doc.get(&attachments_path().index(i)).ok_or_else(|| Error::NoAttachment(name.to_owned()))?;
+            let a = attachment(n).ok_or_else(|| Error::Field { index: b.index, path: format!("m_attachments[{i}]"), want: "an attachment" })?;
+            match &source {
+                Some((_, _, s)) if *s != a => return Err(Error::AttachmentsDisagree(name.to_owned())),
+                Some(_) => {}
+                None => source = Some((b.doc.header.version, Node { ty: n.ty, flag: n.flag, value: n.value.clone() }, a)),
+            }
+        }
+        let like = mdats.iter().find_map(|b| {
             Some((b.doc.header.version, b.doc.get(&attachments_path())?.items().next().map(|x| Node { ty: x.ty, flag: x.flag, value: x.value.clone() })?))
         });
-        let mut mdats = self.mdats.clone();
         for b in &mut mdats {
-            upsert(b, name, e, like.as_ref())?;
+            if find_attachment(&b.doc, name).is_some() {
+                continue;
+            }
+            let version = b.doc.header.version;
+            let node = match &source {
+                Some((v, n, _)) if *v == version => n.clone(),
+                Some((_, _, a)) => shaped(shape_for(like.as_ref(), version), version, a).map_err(edit(b.index))?,
+                None => {
+                    let bone = e.bone.as_deref().ok_or_else(|| Error::NeedsBone(name.to_owned()))?;
+                    if e.influence != 0 {
+                        return Err(Error::Influence { name: name.to_owned(), influence: e.influence, count: 1 });
+                    }
+                    let a = Attachment {
+                        key: name.to_owned(),
+                        name: name.to_owned(),
+                        influences: vec![Influence {
+                            bone: bone.to_owned(),
+                            offset: e.offset.unwrap_or([0.0; 3]),
+                            rotation: e.rotation.unwrap_or(IDENTITY),
+                            weight: e.weight.unwrap_or(1.0),
+                            root_transform: e.root_transform.unwrap_or(false),
+                        }],
+                        slots: 0,
+                        ignore_rotation: e.ignore_rotation.unwrap_or(false),
+                    };
+                    shaped(shape_for(like.as_ref(), version), version, &a).map_err(edit(b.index))?
+                }
+            };
+            append(b, node)?;
+        }
+        for b in &mut mdats {
+            update(b, name, e)?;
+        }
+        // Every mesh ends with the same attachment.
+        let mut seen: Option<Attachment> = None;
+        for b in &mdats {
+            let i = find_attachment(&b.doc, name).ok_or_else(|| Error::NoAttachment(name.to_owned()))?;
+            let a = b.doc.get(&attachments_path().index(i)).and_then(attachment);
+            match (&seen, a) {
+                (_, None) => return Err(Error::AttachmentsDisagree(name.to_owned())),
+                (Some(s), Some(a)) if *s != a => return Err(Error::AttachmentsDisagree(name.to_owned())),
+                (None, Some(a)) => seen = Some(a),
+                _ => {}
+            }
         }
         self.mdats = mdats;
         Ok(())
     }
 
+    /// Removes the attachment `name` (any case) from every mesh; a list left empty becomes the plain empty array the saver writes.
+    pub fn remove_attachment(&mut self, name: &str) -> Result<()> {
+        let mut mdats = self.mdats.clone();
+        let mut found = false;
+        for b in &mut mdats {
+            let Some(i) = find_attachment(&b.doc, name) else { continue };
+            found = true;
+            let index = b.index;
+            let doc = b.doc_mut();
+            doc.remove(&attachments_path(), i).map_err(edit(index))?;
+            if doc.get(&attachments_path()).is_some_and(|n| n.is_empty()) {
+                let slot =
+                    kv::node_mut(&mut doc.root, &attachments_path()).ok_or_else(|| Error::Field { index, path: "m_attachments".into(), want: "an array" })?;
+                *slot = Node::new(WireType::Array, Val::Array(Vec::new()));
+            }
+        }
+        if !found {
+            return Err(Error::NoAttachment(name.to_owned()));
+        }
+        self.mdats = mdats;
+        Ok(())
+    }
+
+    /// Sets `m_modelInfo.m_keyValueText`, which must read as KV3 text.
+    pub fn set_key_value_text(&mut self, text: &str) -> Result<()> {
+        crate::kvtext::parse(text).map_err(Error::KeyValueText)?;
+        let index = self.data.index;
+        self.data.doc_mut().set_str(&Path::root().key("m_modelInfo").key("m_keyValueText"), text).map_err(edit(index))
+    }
+
     /// Replaces material `old` with `new` in every draw call and material group; returns how many references changed.
     /// The reference list follows; the engine itself loads each material by the name in the document.
     pub fn replace_material(&mut self, old: &str, new: &str) -> Result<usize> {
+        check_material(new)?;
         let mut mdats = self.mdats.clone();
         let mut data = self.data.clone();
         let mut n = 0;
@@ -164,6 +296,7 @@ impl Model<'_> {
 
     /// Sets the material of one draw call; the reference list keeps `old` while anything still names it.
     pub fn set_draw_material(&mut self, mesh: usize, object: usize, draw: usize, new: &str) -> Result<()> {
+        check_material(new)?;
         let missing = Error::NoDrawCall { mesh, object, draw };
         let at = self.meshes.get(mesh).ok_or(Error::NoDrawCall { mesh, object, draw })?.mdat;
         let path = Path::root().key("m_sceneObjects").index(object).key("m_drawCalls").index(draw).key("m_material");
@@ -192,57 +325,62 @@ impl Model<'_> {
     }
 }
 
-fn upsert(b: &mut Kv3Block, name: &str, e: &AttachmentEdit, like: Option<&(Version, Node)>) -> Result<()> {
-    let index = b.index;
-    if let Some(i) = find_attachment(&b.doc, name) {
-        let item = b.doc.get(&attachments_path().index(i)).and_then(attachment).ok_or_else(|| Error::Field {
-            index,
-            path: format!("m_attachments[{i}]"),
-            want: "an attachment",
-        })?;
-        if e.influence >= item.influences.len() {
-            return Err(Error::Influence { name: name.to_owned(), influence: e.influence, count: item.influences.len() });
-        }
-        let base = attachments_path().index(i).key("value");
-        let k = e.influence;
-        let doc = b.doc_mut();
-        if let Some(bone) = &e.bone {
-            doc.set_str(&base.clone().key("m_influenceNames").index(k), bone).map_err(edit(index))?;
-        }
-        if let Some(o) = e.offset {
-            set_vec(doc, &base.clone().key("m_vInfluenceOffsets").index(k), &o).map_err(edit(index))?;
-        }
-        if let Some(r) = e.rotation {
-            set_vec(doc, &base.key("m_vInfluenceRotations").index(k), &r).map_err(edit(index))?;
-        }
-        return Ok(());
-    }
-    let bone = e.bone.as_deref().ok_or_else(|| Error::NeedsBone(name.to_owned()))?;
-    if e.influence != 0 {
-        return Err(Error::Influence { name: name.to_owned(), influence: e.influence, count: 1 });
-    }
-    let version = b.doc.header.version;
-    let shape = match like {
+fn shape_for(like: Option<&(Version, Node)>, version: Version) -> Node {
+    match like {
         Some((v, n)) if *v == version => n.clone(),
         _ => template(version),
-    };
-    let node = new_attachment(shape, version, name, bone, e.offset.unwrap_or([0.0; 3]), e.rotation.unwrap_or(IDENTITY)).map_err(edit(index))?;
+    }
+}
+
+// Appends an attachment entry; an empty plain array becomes the typed array the saver writes for objects.
+fn append(b: &mut Kv3Block, node: Node) -> Result<()> {
+    let index = b.index;
     let doc = b.doc_mut();
     let list = attachments_path();
+    let typed = |node: Node| Node::new(WireType::ArrayTypedByteLength, Val::Typed(Typed { elem: WireType::Object, flag: None, items: vec![node.value] }));
     match doc.get(&list) {
-        // An empty plain array becomes the typed array the saver writes for objects.
         Some(n) if n.is_empty() && matches!(n.value, Val::Array(_)) => {
             let slot = kv::node_mut(&mut doc.root, &list).ok_or_else(|| Error::Field { index, path: "m_attachments".into(), want: "an array" })?;
-            *slot = Node::new(WireType::ArrayTypedByteLength, Val::Typed(Typed { elem: WireType::Object, flag: None, items: vec![node.value] }));
+            *slot = typed(node);
         }
         Some(_) => doc.push(&list, node).map_err(edit(index))?,
-        None => doc
-            .insert_member(
-                &Path::root(),
-                "m_attachments",
-                Node::new(WireType::ArrayTypedByteLength, Val::Typed(Typed { elem: WireType::Object, flag: None, items: vec![node.value] })),
-            )
-            .map_err(edit(index))?,
+        None => doc.insert_member(&Path::root(), "m_attachments", typed(node)).map_err(edit(index))?,
+    }
+    Ok(())
+}
+
+// The edit applied to a mesh that has the attachment.
+fn update(b: &mut Kv3Block, name: &str, e: &AttachmentEdit) -> Result<()> {
+    let index = b.index;
+    let i = find_attachment(&b.doc, name).ok_or_else(|| Error::NoAttachment(name.to_owned()))?;
+    let item = b.doc.get(&attachments_path().index(i)).and_then(attachment).ok_or_else(|| Error::Field {
+        index,
+        path: format!("m_attachments[{i}]"),
+        want: "an attachment",
+    })?;
+    if e.influence >= item.influences.len() {
+        return Err(Error::Influence { name: name.to_owned(), influence: e.influence, count: item.influences.len() });
+    }
+    let base = attachments_path().index(i).key("value");
+    let k = e.influence;
+    let doc = b.doc_mut();
+    if let Some(bone) = &e.bone {
+        doc.set_str(&base.clone().key("m_influenceNames").index(k), bone).map_err(edit(index))?;
+    }
+    if let Some(o) = e.offset {
+        set_vec(doc, &base.clone().key("m_vInfluenceOffsets").index(k), &o).map_err(edit(index))?;
+    }
+    if let Some(r) = e.rotation {
+        set_vec(doc, &base.clone().key("m_vInfluenceRotations").index(k), &r).map_err(edit(index))?;
+    }
+    if let Some(w) = e.weight {
+        doc.set_number(&base.clone().key("m_influenceWeights").index(k), Number::Double(f64::from(w))).map_err(edit(index))?;
+    }
+    if let Some(r) = e.root_transform {
+        doc.set_bool(&base.clone().key("m_bInfluenceRootTransform").index(k), r).map_err(edit(index))?;
+    }
+    if let Some(r) = e.ignore_rotation {
+        doc.set_bool(&base.key("m_bIgnoreRotation"), r).map_err(edit(index))?;
     }
     Ok(())
 }

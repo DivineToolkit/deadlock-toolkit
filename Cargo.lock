@@ -510,6 +510,7 @@ dependencies = [
  "s2-resource",
  "s2-testkit",
  "thiserror",
+ "zstd-safe",
 ]
 
 [[package]]

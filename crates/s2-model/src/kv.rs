@@ -65,6 +65,27 @@ pub(crate) fn node_mut<'a>(mut n: &'a mut Node, path: &Path) -> Option<&'a mut N
     Some(n)
 }
 
+/// About the heap a decoded document holds: nodes, values, keys and text.
+pub(crate) fn heap(doc: &s2_kv3::Document) -> u64 {
+    let strings: u64 = doc.strings.iter().map(|s| s.len() as u64 + 24).sum();
+    strings + node_heap(&doc.root)
+}
+
+fn node_heap(n: &Node) -> u64 {
+    std::mem::size_of::<Node>() as u64 + val_heap(&n.value)
+}
+
+fn val_heap(v: &Val) -> u64 {
+    match v {
+        Val::String(s) => s.len() as u64,
+        Val::Array(a) => a.iter().map(node_heap).sum(),
+        Val::Object(m) => m.iter().map(|(k, n)| k.len() as u64 + 24 + node_heap(n)).sum(),
+        Val::Typed(t) => t.items.iter().map(|i| std::mem::size_of::<Val>() as u64 + val_heap(i)).sum(),
+        Val::Blob(b) => b.len() as u64,
+        _ => 0,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -1,23 +1,66 @@
 //! A model read in place: its blocks, the role of each, and the decoded KV3 documents.
 
-use s2_kv3::{DecodeOptions, Document};
+use std::borrow::Cow;
+use std::collections::HashMap;
+
+use s2_kv3::{DecodeOptions, Document, Node, Path, Val, Value};
 use s2_resource::rerl::{self, ExtRef};
 use s2_resource::{FourCC, Resource};
 
 use crate::ctrl::{Ctrl, MeshEntry};
 use crate::error::{Error, RefKind, Result};
+use crate::kv;
 
-/// Memory bounds for reading; build with [`Limits::new`] or `Limits::default()`.
+/// Heap one KV3 decode may use per input byte, as `s2-kv3` allows by default.
+const PER_INPUT_BYTE: u64 = 4096;
+const FLOOR: u64 = 1 << 20;
+/// The most heap the decoded documents of one model may take by default.
+pub const MAX_MODEL_HEAP: u64 = 1 << 30;
+/// The largest decoded buffer by default.
+pub const MAX_BUFFER_BYTES: u64 = 256 << 20;
+
+/// Memory bounds and reading mode; build with [`Limits::new`] or `Limits::default()` and the `with_` methods.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct Limits {
     /// Most heap bytes one KV3 block may take when decoded; `None` keeps the KV3 reader's default.
     pub max_heap_bytes: Option<u64>,
+    /// Most heap bytes all decoded documents of the model may take together; `None` is [`Limits::model_heap_for`] of the file.
+    pub max_model_heap_bytes: Option<u64>,
+    /// Read KV3 blocks with empty typed arrays, which the engine refuses, and mend them on write.
+    pub lenient: bool,
+    /// Largest decoded buffer; `None` is [`MAX_BUFFER_BYTES`].
+    pub max_buffer_bytes: Option<u64>,
 }
 
 impl Limits {
     pub const fn new(max_heap_bytes: Option<u64>) -> Self {
-        Limits { max_heap_bytes }
+        Limits { max_heap_bytes, max_model_heap_bytes: None, lenient: false, max_buffer_bytes: None }
+    }
+
+    pub const fn with_model_heap(mut self, bytes: u64) -> Self {
+        self.max_model_heap_bytes = Some(bytes);
+        self
+    }
+
+    pub const fn with_lenient(mut self, lenient: bool) -> Self {
+        self.lenient = lenient;
+        self
+    }
+
+    pub const fn with_max_buffer_bytes(mut self, bytes: u64) -> Self {
+        self.max_buffer_bytes = Some(bytes);
+        self
+    }
+
+    /// The default model-wide heap limit for a file of `len` bytes: 4096 per byte plus 1 MiB, at most [`MAX_MODEL_HEAP`].
+    pub fn model_heap_for(len: usize) -> u64 {
+        (len as u64).saturating_mul(PER_INPUT_BYTE).saturating_add(FLOOR).min(MAX_MODEL_HEAP)
+    }
+
+    #[cfg(feature = "mesh")]
+    pub(crate) fn buffer_limit(&self) -> u64 {
+        self.max_buffer_bytes.unwrap_or(MAX_BUFFER_BYTES)
     }
 }
 
@@ -37,6 +80,17 @@ impl BufferList {
             Self::Vertex | Self::Tools => FourCC::MVTX,
         }
     }
+}
+
+/// Where one buffer of a mesh is stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BufferAt {
+    /// A description in a `CTRL` buffer list, its bytes in its own block.
+    List { mesh: usize, list: BufferList, buffer: usize },
+    /// A buffer inside the mesh's old-form `MBUF` block.
+    Vbib { mesh: usize, index: bool, buffer: usize },
+    /// A buffer inside the mesh's old-form `TBUF` block.
+    ToolsVbib { mesh: usize, buffer: usize },
 }
 
 /// What a block is for, by what refers to it.
@@ -78,6 +132,13 @@ pub enum Role {
     DistanceField,
 }
 
+impl Role {
+    // Found by FourCC, not by an index, so the block may move.
+    fn by_kind(self) -> bool {
+        matches!(self, Role::Data | Role::Ctrl | Role::Refs | Role::EditInfo)
+    }
+}
+
 /// Something the engine accepts that no game file has.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -96,11 +157,13 @@ pub(crate) struct Kv3Block {
     pub(crate) index: usize,
     pub(crate) doc: Document,
     original: Option<Box<Document>>,
+    // Made by an edit: always written.
+    fresh: bool,
 }
 
 impl Kv3Block {
     fn new(index: usize, doc: Document) -> Self {
-        Kv3Block { index, doc, original: None }
+        Kv3Block { index, doc, original: None, fresh: false }
     }
 
     /// The document to change; the first call keeps a copy of it as read.
@@ -113,7 +176,7 @@ impl Kv3Block {
 
     /// Whether the document differs from the block as read.
     pub(crate) fn changed(&self) -> bool {
-        self.original.as_deref().is_some_and(|o| *o != self.doc)
+        self.fresh || self.original.as_deref().is_some_and(|o| *o != self.doc)
     }
 }
 
@@ -124,10 +187,47 @@ pub(crate) struct MeshSlot {
     pub(crate) mdat: usize,
 }
 
+/// One entry of the block table as it now stands; `None` bytes is a null block.
+#[derive(Debug, Clone)]
+pub(crate) struct Slot<'a> {
+    pub(crate) kind: FourCC,
+    pub(crate) bytes: Option<Cow<'a, [u8]>>,
+}
+
+/// The model-wide heap budget for decoding.
+struct Decoder {
+    limit: u64,
+    used: u64,
+    per_block: Option<u64>,
+    lenient: bool,
+}
+
+impl Decoder {
+    fn decode(&mut self, index: usize, kind: FourCC, block: &[u8]) -> Result<Document> {
+        let remaining = self.limit.saturating_sub(self.used);
+        let own = self.per_block.unwrap_or_else(|| (block.len() as u64).saturating_mul(PER_INPUT_BYTE).saturating_add(FLOOR).min(s2_kv3::DEFAULT_MAX_HEAP));
+        let options = DecodeOptions { max_heap_bytes: Some(own.min(remaining)), keep_empty_typed: self.lenient };
+        let doc = match s2_kv3::decode_with(block, options) {
+            Err(s2_kv3::Error::TooLarge { value, .. }) if remaining < own => {
+                return Err(Error::TooLarge { need: self.used.saturating_add(value), limit: self.limit });
+            }
+            r => r.map_err(|source| Error::Kv3 { index, kind, source })?,
+        };
+        self.used = self.used.saturating_add(kv::heap(&doc));
+        if self.used > self.limit {
+            return Err(Error::TooLarge { need: self.used, limit: self.limit });
+        }
+        Ok(doc)
+    }
+}
+
 /// A compiled model (`vmdl_c`) read in place and checked as `meshsystem.dll` checks it on load.
 #[derive(Debug, Clone)]
 pub struct Model<'a> {
     pub(crate) res: Resource<'a>,
+    pub(crate) slots: Vec<Slot<'a>>,
+    // The first table index whose block moved, was added or removed.
+    moved_from: Option<usize>,
     pub(crate) ctrl: Option<(Kv3Block, Ctrl)>,
     pub(crate) data: Kv3Block,
     pub(crate) mdats: Vec<Kv3Block>,
@@ -136,6 +236,8 @@ pub struct Model<'a> {
     oddities: Vec<Oddity>,
     /// The reference list once an edit changed it.
     pub(crate) refs: Option<Vec<ExtRef>>,
+    mended: Vec<usize>,
+    pub(crate) limits: Limits,
 }
 
 impl<'a> Model<'a> {
@@ -144,63 +246,101 @@ impl<'a> Model<'a> {
         Self::parse_with(bytes, Limits::default())
     }
 
+    /// [`Model::parse`] with memory bounds; with `limits.lenient`, KV3 blocks with empty typed arrays are read and mended.
     pub fn parse_with(bytes: &'a [u8], limits: Limits) -> Result<Self> {
         let res = Resource::parse(bytes)?;
-        let options = DecodeOptions { max_heap_bytes: limits.max_heap_bytes, ..Default::default() };
-        let kinds: Vec<FourCC> = res.blocks().iter().map(|b| b.kind).collect();
-        let decode = |index: usize, block: &[u8]| {
-            let kind = kinds.get(index).copied().unwrap_or(FourCC::DATA);
-            s2_kv3::decode_with(block, options).map_err(|source| Error::Kv3 { index, kind, source })
+        let slots: Vec<Slot<'a>> = res.blocks().iter().enumerate().map(|(i, b)| Slot { kind: b.kind, bytes: res.block(i).map(Cow::Borrowed) }).collect();
+        let mut dec = Decoder {
+            limit: limits.max_model_heap_bytes.unwrap_or_else(|| Limits::model_heap_for(bytes.len())),
+            used: 0,
+            per_block: limits.max_heap_bytes,
+            lenient: limits.lenient,
         };
         let (data_index, data) = res.find(FourCC::DATA).ok_or(Error::NoData)?;
-        let data = Kv3Block::new(data_index, decode(data_index, data)?);
+        let data = Kv3Block::new(data_index, dec.decode(data_index, FourCC::DATA, data)?);
         let ctrl = match res.find(FourCC::CTRL) {
             Some((i, b)) => {
-                let doc = decode(i, b)?;
+                let doc = dec.decode(i, FourCC::CTRL, b)?;
                 let ctrl = Ctrl::read(&doc)?;
                 Some((Kv3Block::new(i, doc), ctrl))
             }
             None => None,
         };
-        let mut model = Model { res, ctrl: None, data, mdats: Vec::new(), meshes: Vec::new(), roles: Vec::new(), oddities: Vec::new(), refs: None };
+        let mut model = Model {
+            res,
+            slots,
+            moved_from: None,
+            ctrl: None,
+            data,
+            mdats: Vec::new(),
+            meshes: Vec::new(),
+            roles: Vec::new(),
+            oddities: Vec::new(),
+            refs: None,
+            mended: Vec::new(),
+            limits,
+        };
         if let Some((_, c)) = &ctrl {
+            let mut at: HashMap<usize, usize> = HashMap::new();
             for (m, entry) in c.meshes.iter().enumerate() {
-                let mdat = model.check_mesh(m, entry, &decode)?;
+                let mdat = model.check_mesh(m, entry, &mut dec, &mut at)?;
                 model.meshes.push(MeshSlot { entry: entry.clone(), mdat });
             }
             model.embedded(c)?;
         }
         model.ctrl = ctrl;
+        if limits.lenient {
+            model.mend();
+        }
         model.map_roles();
         Ok(model)
     }
 
+    // Empty typed arrays made plain, so the blocks are written as the engine reads them.
+    fn mend(&mut self) {
+        let blocks = std::iter::once(&mut self.data).chain(self.ctrl.as_mut().map(|(b, _)| b)).chain(self.mdats.iter_mut());
+        for b in blocks {
+            if b.doc.has_empty_typed() {
+                b.doc_mut().normalize();
+                self.mended.push(b.index);
+            }
+        }
+        self.mended.sort_unstable();
+    }
+
+    /// Blocks that a lenient read found with empty typed arrays and mended; written mended by [`Model::to_bytes`].
+    pub fn mended(&self) -> &[usize] {
+        &self.mended
+    }
+
     // The engine's per-mesh checks, in its order; returns the position of the decoded MDAT.
-    fn check_mesh(&mut self, m: usize, e: &MeshEntry, decode: &impl Fn(usize, &[u8]) -> Result<Document>) -> Result<usize> {
+    fn check_mesh(&mut self, m: usize, e: &MeshEntry, dec: &mut Decoder, at: &mut HashMap<usize, usize>) -> Result<usize> {
         let data = self.check(RefKind::MeshData, Some(m), e.data_block.into())?;
         if e.morph_block >= 0 {
             self.check(RefKind::Morph, Some(m), e.morph_block.into())?;
         }
-        let bytes = self.res.block(data).ok_or(Error::MissingBlock { kind: RefKind::MeshData, mesh: m, index: data })?;
+        let bytes = self.block(data).ok_or(Error::MissingBlock { kind: RefKind::MeshData, mesh: m, index: data })?;
         if e.vbib_block != -1 {
             let vbib = self.check(RefKind::Vbib, Some(m), e.vbib_block.into())?;
             if e.tools_vbib_block >= 0 {
                 self.check(RefKind::ToolsVbib, Some(m), e.tools_vbib_block.into())?;
             }
-            self.res.block(vbib).ok_or(Error::MissingBlock { kind: RefKind::Vbib, mesh: m, index: vbib })?;
+            self.block(vbib).ok_or(Error::MissingBlock { kind: RefKind::Vbib, mesh: m, index: vbib })?;
         } else if e.vertex_buffers.is_empty() {
             return Err(Error::MissingBuffers(m));
         }
-        if let Some(at) = self.mdats.iter().position(|b| b.index == data) {
-            return Ok(at);
+        if let Some(&p) = at.get(&data) {
+            return Ok(p);
         }
-        self.mdats.push(Kv3Block::new(data, decode(data, bytes)?));
+        let doc = dec.decode(data, FourCC::MDAT, bytes)?;
+        self.mdats.push(Kv3Block::new(data, doc));
+        at.insert(data, self.mdats.len() - 1);
         Ok(self.mdats.len() - 1)
     }
 
     fn embedded(&self, c: &Ctrl) -> Result<()> {
         if let Some(a) = c.animation {
-            let count = self.res.blocks().len();
+            let count = self.slots.len();
             let all = [(RefKind::AnimGroup, a.group_block), (RefKind::Animation, a.anim_block), (RefKind::Sequences, a.seqgroup_block)];
             // Each must be in the table or -1; the engine checks all three ranges before any kind.
             if let Some(&(kind, index)) = all.iter().find(|(_, i)| *i < -1 || *i as i64 >= count as i64) {
@@ -221,8 +361,8 @@ impl<'a> Model<'a> {
 
     // Index in the table and the FourCC there, as `sub_18000C210` checks them.
     fn check(&self, kind: RefKind, mesh: Option<usize>, index: i64) -> Result<usize> {
-        let count = self.res.blocks().len();
-        let found = usize::try_from(index).ok().and_then(|i| Some((i, self.res.blocks().get(i)?.kind)));
+        let count = self.slots.len();
+        let found = usize::try_from(index).ok().and_then(|i| Some((i, self.slots.get(i)?.kind)));
         let (at, got) = found.ok_or(Error::BadBlockIndex { kind, mesh, index, count })?;
         if got != kind.expected() {
             return Err(Error::BadBlockType { kind, mesh, index: at, got });
@@ -231,8 +371,7 @@ impl<'a> Model<'a> {
     }
 
     fn map_roles(&mut self) {
-        let blocks = self.res.blocks();
-        let mut roles: Vec<Vec<Role>> = vec![Vec::new(); blocks.len()];
+        let mut roles: Vec<Vec<Role>> = vec![Vec::new(); self.slots.len()];
         let mut odd = Vec::new();
         let mut put = |i: usize, r: Role| {
             if let Some(slot) = roles.get_mut(i) {
@@ -241,7 +380,7 @@ impl<'a> Model<'a> {
         };
         put(self.data.index, Role::Data);
         for (kind, role) in [(FourCC::CTRL, Role::Ctrl), (FourCC::RERL, Role::Refs), (FourCC::RED2, Role::EditInfo)] {
-            if let Some((i, _)) = self.res.find(kind) {
+            if let Some(i) = self.find(kind) {
                 put(i, role);
             }
         }
@@ -264,7 +403,7 @@ impl<'a> Model<'a> {
                     if d.block == -1 && list != BufferList::Index {
                         continue;
                     }
-                    let got = idx(d.block).and_then(|i| blocks.get(i).filter(|x| !x.is_null()).map(|x| (i, x.kind)));
+                    let got = idx(d.block).and_then(|i| self.slots.get(i).filter(|x| x.bytes.is_some()).map(|x| (i, x.kind)));
                     match got {
                         Some((i, kind)) => {
                             put(i, Role::Buffer { mesh: m, list, buffer: b });
@@ -290,7 +429,7 @@ impl<'a> Model<'a> {
                 }
             }
         }
-        for ((i, r), b) in roles.iter_mut().enumerate().zip(blocks) {
+        for ((i, r), b) in roles.iter_mut().enumerate().zip(&self.slots) {
             r.dedup();
             match r.len() {
                 0 => odd.push(Oddity::Unreferenced { index: i, kind: b.kind }),
@@ -302,8 +441,28 @@ impl<'a> Model<'a> {
         self.oddities = odd;
     }
 
+    /// The container as read; block indices after a block edit are those of [`Model::block`].
     pub fn resource(&self) -> &Resource<'a> {
         &self.res
+    }
+
+    /// Number of blocks in the table as it now stands.
+    pub fn block_count(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// A block's kind as the table now stands.
+    pub fn block_kind(&self, index: usize) -> Option<FourCC> {
+        self.slots.get(index).map(|s| s.kind)
+    }
+
+    /// A block's bytes as they now stand (edited KV3 documents are encoded by [`Model::to_bytes`]); `None` for a null block.
+    pub fn block(&self, index: usize) -> Option<&[u8]> {
+        self.slots.get(index)?.bytes.as_deref()
+    }
+
+    pub(crate) fn find(&self, kind: FourCC) -> Option<usize> {
+        self.slots.iter().position(|s| s.kind == kind && s.bytes.is_some())
     }
 
     /// Every block's roles, by block index; empty for a block nothing refers to.
@@ -336,8 +495,8 @@ impl<'a> Model<'a> {
         if let Some(r) = &self.refs {
             return Ok(r.clone());
         }
-        match self.res.find(FourCC::RERL) {
-            Some((_, b)) => Ok(rerl::read(b)?),
+        match self.find(FourCC::RERL).and_then(|i| self.block(i)) {
+            Some(b) => Ok(rerl::read(b)?),
             None => Ok(Vec::new()),
         }
     }
@@ -345,26 +504,160 @@ impl<'a> Model<'a> {
     /// The file with every changed document encoded in its own version and compression, as the game's saver
     /// writes it; unchanged blocks keep their bytes.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        let mut buf = self.res.to_buf();
+        let mut out: Vec<Slot<'_>> = self.slots.iter().map(|s| Slot { kind: s.kind, bytes: s.bytes.as_deref().map(Cow::Borrowed) }).collect();
         let blocks = std::iter::once(&self.data).chain(self.ctrl.as_ref().map(|(b, _)| b)).chain(&self.mdats);
         for b in blocks.filter(|b| b.changed()) {
             // Strings interned in first-use order, as the game's saver writes the edited tree.
             let mut doc = b.doc.clone();
             doc.strings = s2_kv3::Strings::new();
             let bytes = doc.encode().map_err(|source| Error::Encode { index: b.index, source })?;
-            buf.replace(b.index, bytes)?;
+            if let Some(s) = out.get_mut(b.index) {
+                s.bytes = Some(Cow::Owned(bytes));
+            }
         }
+        let n0 = self.res.blocks().len();
+        let mut from = self.moved_from.unwrap_or(n0).min(n0);
         if let Some(refs) = &self.refs {
-            let stored = self.res.find(FourCC::RERL);
-            if stored.and_then(|(_, b)| rerl::read(b).ok()).as_ref() != Some(refs) {
+            let stored = self.find(FourCC::RERL);
+            let same = stored.and_then(|i| self.block(i)).and_then(|b| rerl::read(b).ok()).as_ref() == Some(refs);
+            if !same {
                 match stored {
-                    Some((i, _)) => buf.replace(i, rerl::write(refs))?,
+                    Some(i) => out[i].bytes = Some(Cow::Owned(rerl::write(refs))),
                     None => {
-                        buf.push(FourCC::RERL, rerl::write(refs))?;
+                        out.push(Slot { kind: FourCC::RERL, bytes: Some(Cow::Owned(rerl::write(refs))) });
+                        from = from.min(n0);
                     }
                 }
             }
         }
+        let mut buf = self.res.to_buf();
+        for (i, s) in out.iter().enumerate().take(from) {
+            let edited = matches!(s.bytes, Some(Cow::Owned(_))) || matches!(self.slots.get(i).map(|x| &x.bytes), Some(Some(Cow::Owned(_))));
+            if let (true, Some(b)) = (edited, &s.bytes) {
+                buf.replace(i, b.to_vec())?;
+            }
+        }
+        for _ in from..n0 {
+            buf.remove(from)?;
+        }
+        for (i, s) in out.iter().enumerate().skip(from) {
+            let b = s.bytes.as_deref().ok_or(Error::Layout { index: i, reason: "a null block would have to move" })?;
+            buf.push(s.kind, b.to_vec())?;
+        }
         Ok(buf.encode())
+    }
+
+    // A block put at `at`; later blocks move up one index.
+    fn insert_block(&mut self, at: usize, kind: FourCC, bytes: Vec<u8>) {
+        self.slots.insert(at, Slot { kind, bytes: Some(Cow::Owned(bytes)) });
+        self.renumber(at, true);
+    }
+
+    fn remove_block(&mut self, at: usize) -> Option<Vec<u8>> {
+        let s = self.slots.remove(at);
+        self.renumber(at, false);
+        s.bytes.map(Cow::into_owned)
+    }
+
+    fn renumber(&mut self, at: usize, up: bool) {
+        self.moved_from = Some(self.moved_from.map_or(at, |m| m.min(at)));
+        let blocks = std::iter::once(&mut self.data).chain(self.ctrl.as_mut().map(|(b, _)| b)).chain(self.mdats.iter_mut());
+        for b in blocks.filter(|b| b.index >= at) {
+            b.index = if up { b.index + 1 } else { b.index.saturating_sub(1) };
+        }
+    }
+
+    // Whether every block from `at` on is found by kind or by nothing, and has bytes, so it may move.
+    fn movable_from(&self, at: usize) -> bool {
+        self.slots.iter().zip(&self.roles).skip(at).all(|(s, r)| s.bytes.is_some() && r.iter().all(|x| x.by_kind()))
+    }
+
+    fn refresh(&mut self) -> Result<()> {
+        if let Some((b, c)) = &mut self.ctrl {
+            *c = Ctrl::read(&b.doc)?;
+        }
+        self.map_roles();
+        Ok(())
+    }
+
+    /// The block map read again after a buffer count changed in `CTRL`.
+    #[cfg(feature = "mesh")]
+    pub(crate) fn refresh_buffers(&mut self) -> Result<()> {
+        self.refresh()?;
+        if let Some((_, c)) = &self.ctrl {
+            for (slot, e) in self.meshes.iter_mut().zip(&c.meshes) {
+                slot.entry = e.clone();
+            }
+        }
+        Ok(())
+    }
+
+    /// The `PHYS` block `CTRL.embedded_physics` points at.
+    pub fn physics(&self) -> Option<&[u8]> {
+        let p = usize::try_from(self.ctrl()?.physics_block?).ok()?;
+        self.block(p)
+    }
+
+    /// Puts an already built `PHYS` block (KV3, `VPhysXAggregateData_t`) in the model: in place of the one `CTRL`
+    /// points at, else as a new block just before `CTRL` (Valve's order) with `CTRL.embedded_physics.phys_data_block`
+    /// pointing at it. A model without `CTRL` gets one. Returns the block index.
+    pub fn set_physics(&mut self, block: Vec<u8>) -> Result<usize> {
+        let options = DecodeOptions { max_heap_bytes: self.limits.max_heap_bytes, keep_empty_typed: false };
+        let at_now = self.ctrl().and_then(|c| c.physics_block).and_then(|p| usize::try_from(p).ok());
+        s2_kv3::decode_with(&block, options).map_err(|source| Error::Kv3 { index: at_now.unwrap_or(self.slots.len()), kind: FourCC::PHYS, source })?;
+        if let Some(p) = at_now {
+            self.slots[p].bytes = Some(Cow::Owned(block));
+            return Ok(p);
+        }
+        let want = match &self.ctrl {
+            Some((b, _)) => b.index,
+            None => self.slots.iter().position(|s| [FourCC::RERL, FourCC::RED2, FourCC::DATA].contains(&s.kind)).unwrap_or(self.slots.len()),
+        };
+        let q = if self.movable_from(want) { want } else { self.slots.len() };
+        self.insert_block(q, FourCC::PHYS, block);
+        let member = Node::from_value(&Value::Object(vec![("phys_data_block".into(), Value::Int(q as i64))]), self.data.doc.header.version)
+            .map_err(|source| Error::Encode { index: q, source })?;
+        match &mut self.ctrl {
+            Some((b, _)) => {
+                let index = b.index;
+                let doc = b.doc_mut();
+                let Val::Object(m) = &mut doc.root.value else { return Err(Error::Ctrl { path: String::new(), reason: "not a table" }) };
+                if m.iter().any(|(k, _)| k == "embedded_physics") {
+                    return Err(Error::Layout { index, reason: "CTRL names physics in a form the crate does not write" });
+                }
+                let before = ["pool_size_hint_physics", "embedded_distancefield", "pool_size_hint"];
+                let pos = m.iter().position(|(k, _)| before.contains(&k.as_str())).unwrap_or(m.len());
+                m.insert(pos, ("embedded_physics".into(), member));
+            }
+            None => {
+                let h = self.data.doc.header;
+                let header = s2_kv3::Header { version: h.version, format: s2_kv3::Guid::GENERIC, compression: h.compression, dict_id: 0 };
+                let root = Node::new(s2_kv3::WireType::Object, Val::Object(vec![("embedded_physics".into(), member)]));
+                self.insert_block(q + 1, FourCC::CTRL, Vec::new());
+                let mut b = Kv3Block::new(q + 1, Document::new(header, root));
+                b.fresh = true;
+                self.ctrl = Some((b, Ctrl::default()));
+            }
+        }
+        self.refresh()?;
+        Ok(q)
+    }
+
+    /// Takes the `PHYS` block out and drops `CTRL.embedded_physics`; returns its bytes, `None` without physics.
+    /// `pool_size_hint_physics`, which no engine code reads, is left as it is.
+    pub fn remove_physics(&mut self) -> Result<Option<Vec<u8>>> {
+        let Some(p) = self.ctrl().and_then(|c| c.physics_block).and_then(|p| usize::try_from(p).ok()) else { return Ok(None) };
+        if self.roles.get(p).is_some_and(|r| r.len() > 1) {
+            return Err(Error::Layout { index: p, reason: "the physics block has another role" });
+        }
+        if !self.movable_from(p + 1) {
+            return Err(Error::Layout { index: p, reason: "a block after it is referenced by index" });
+        }
+        if let Some((b, _)) = &mut self.ctrl {
+            b.doc_mut().remove_member(&Path::root(), "embedded_physics").map_err(|source| Error::Edit { index: b.index, source })?;
+        }
+        let bytes = self.remove_block(p);
+        self.refresh()?;
+        Ok(bytes)
     }
 }
