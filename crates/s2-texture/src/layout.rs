@@ -5,6 +5,7 @@ use crate::{Error, ExtraKind, Flags, Header, Result};
 pub const MAX_MIPS: u8 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Compression {
     None,
     Lz4,
@@ -17,12 +18,10 @@ pub struct Level {
     pub mip: u8,
     pub width: u16,
     pub height: u16,
-    /// Slices at this mip: the header's depth, halved per mip for a volume texture.
-    pub depth: u16,
+    /// Slices at this mip: the array count, times the volume depth (halved per mip), else 1. The depth field means nothing without those flags.
+    pub depth: u32,
     /// Layers with pixels: slices times faces.
     pub layers: u32,
-    /// Layers stored: block formats store 4 when there are 2 or 3.
-    pub stored_layers: u32,
     pub face_bytes: usize,
     /// The whole mip, decompressed.
     pub raw_bytes: usize,
@@ -77,20 +76,20 @@ pub(crate) fn compute(h: &Header, data: &[u8], have: usize) -> Result<Layout> {
             return Err(Error::Zero { what });
         }
     }
+    // More mips than the sides allow is read as is, as the game does.
     if h.mip_count > MAX_MIPS {
         return Err(Error::MipCount(h.mip_count));
     }
     let table = mip_table(h, data)?;
-    let volume = h.flags.contains(Flags::VOLUME);
+    let (volume, array) = (h.flags.contains(Flags::VOLUME), h.flags.contains(Flags::ARRAY));
     let mut levels = Vec::with_capacity(usize::from(h.mip_count));
     let mut need = 0u64;
     for mip in 0..h.mip_count {
         let (width, height) = ((h.width >> mip).max(1), (h.height >> mip).max(1));
-        let depth = if volume { (h.depth >> mip).max(1) } else { h.depth };
+        let depth = if array { u32::from(h.depth) } else { 1 } * if volume { u32::from((h.depth >> mip).max(1)) } else { 1 };
         let face = h.format.face_bytes(width, height).ok_or(Error::Format(h.format))?;
-        let layers = u32::from(depth) * u32::from(h.faces());
-        let stored_layers = if h.format.block_bytes().is_some() && (2..4).contains(&layers) { 4 } else { layers };
-        let raw = face * u64::from(stored_layers);
+        let layers = depth.saturating_mul(u32::from(h.faces()));
+        let raw = face * u64::from(layers);
         let stored = match table {
             None => raw,
             Some(t) => {
@@ -117,7 +116,6 @@ pub(crate) fn compute(h: &Header, data: &[u8], have: usize) -> Result<Layout> {
             height,
             depth,
             layers,
-            stored_layers,
             face_bytes: size(face)?,
             raw_bytes: size(raw)?,
             offset: 0,

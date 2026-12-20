@@ -264,19 +264,24 @@ mod tests {
     }
 
     #[test]
-    fn block_volume_mips_with_two_or_three_slices_store_four() {
+    fn layers_are_array_count_times_faces_and_depth_counts_only_for_volumes() {
+        // Mips 2, 1, 0 of a 4x4 DXT1 volume: 1, 2 and 4 slices of 8 bytes, no padding to 4.
         let mut t = Tex::new(1, 4, 4, 3);
         (t.flags, t.depth) = (Flags::VOLUME.0, 4);
-        // Mips 2, 1, 0: one slice stored once, two slices stored as four, four slices.
-        let f = t.file(&ramp(8 + 32 + 32, 0));
+        let f = t.file(&ramp(8 + 16 + 32, 0));
         let l = Texture::parse(&f).unwrap().layout().unwrap();
-        let at: Vec<_> = l.levels.iter().map(|v| (v.depth, v.layers, v.stored_layers, v.raw_bytes)).collect();
-        assert_eq!(at, [(4, 4, 4, 32), (2, 2, 4, 32), (1, 1, 1, 8)]);
-        let mut rgba = Tex::new(4, 2, 2, 2);
-        (rgba.flags, rgba.depth) = (Flags::VOLUME.0, 2);
-        let f = rgba.file(&ramp(4 + 32, 0));
+        let at: Vec<_> = l.levels.iter().map(|v| (v.depth, v.layers, v.raw_bytes)).collect();
+        assert_eq!(at, [(4, 4, 32), (2, 2, 16), (1, 1, 8)]);
+        // An array of 3 cubes is 18 layers a mip; a depth without a flag is ignored.
+        let mut arr = Tex::new(1, 4, 4, 1);
+        (arr.flags, arr.depth) = (Flags::ARRAY.0 | Flags::CUBE.0, 3);
+        let f = arr.file(&ramp(18 * 8, 0));
+        assert_eq!(Texture::parse(&f).unwrap().layout().unwrap().levels[0].layers, 18);
+        let mut flat = Tex::new(1, 4, 4, 1);
+        flat.depth = 5;
+        let f = flat.file(&ramp(8, 0));
         let l = Texture::parse(&f).unwrap().layout().unwrap();
-        assert_eq!((l.levels[0].stored_layers, l.levels[1].stored_layers), (2, 1));
+        assert_eq!((l.levels[0].layers, l.slack), (1, 0));
     }
 
     #[test]
