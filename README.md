@@ -1,6 +1,6 @@
 # deadlock-toolkit
 
-Rust crates for Deadlock and Source 2 files.
+Rust crates for Deadlock and Source 2 files. Licensed under Apache-2.0 (see `LICENSE` and `NOTICE`).
 
 - `s2-vpk`: read and write VPK archives.
 - `s2-kv3`: read and write binary KeyValues3 (v4 and v5), byte-exact, with edits by path.

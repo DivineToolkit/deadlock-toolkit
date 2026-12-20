@@ -3,6 +3,7 @@ name = "s2-texture"
 description = "Reader and writer for Source 2 compiled textures (vtex_c)"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [features]
 decode = ["dep:bcdec_rs", "dep:image", "image/png", "image/jpeg"]

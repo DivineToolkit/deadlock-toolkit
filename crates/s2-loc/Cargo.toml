@@ -3,6 +3,7 @@ name = "s2-loc"
 description = "Read and edit Source 2 localization files exactly as the engine's localizer reads them"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [dependencies]
 s2-kv1.workspace = true

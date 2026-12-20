@@ -3,6 +3,7 @@ name = "dl-data"
 description = "Facts about the shipped Deadlock game that change with patches, one entry per range of builds"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }

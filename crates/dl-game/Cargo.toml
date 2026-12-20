@@ -3,6 +3,7 @@ name = "dl-game"
 description = "Find the Deadlock install and know its folders and addon slots"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [dependencies]
 s2-kv1.workspace = true

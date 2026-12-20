@@ -3,6 +3,7 @@ name = "s2-resource"
 description = "Reader and writer for the Source 2 compiled resource container"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 
 [features]
 # The DATA block read as KeyValues3.
