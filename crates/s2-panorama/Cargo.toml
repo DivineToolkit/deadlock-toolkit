@@ -11,15 +11,17 @@ layout = ["dep:s2-kv3"]
 
 [dependencies]
 crc32fast.workspace = true
+s2-kv1.workspace = true
 s2-kv3 = { workspace = true, optional = true }
 s2-resource.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-s2-kv1.workspace = true
+s2-kv3.workspace = true
 s2-testkit.workspace = true
 s2-texture.workspace = true
 s2-vpk.workspace = true
 
 [lints]
 workspace = true
+

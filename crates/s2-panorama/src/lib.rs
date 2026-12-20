@@ -9,13 +9,22 @@
 //! The lead u32: a vector image's is the CRC-32 of its body and is recomputed on write; a layout's is the CRC-32 of
 //! its source `.xml`; a style's comes from a compiler formula that is not known and is kept as read. The engine
 //! compares it only to skip a hot reload of an unchanged file.
+//!
+//! The image table ([`table`]) gives the size a texture is drawn at only when the texture has no fill size of its
+//! own (kind-3 extra data); a texture with one ignores every table. To ship a larger image, give the texture its
+//! new fill size and leave the styles and layouts alone. [`link`] turns the names files use into the resource
+//! paths the engine opens; the `layout` module (feature `layout`) reads and edits a layout's tree, which is what the
+//! engine builds the layout from.
 
 mod data;
 mod error;
 mod file;
 mod kind;
+pub mod link;
+pub mod table;
 
 pub use data::{Data, ImageRef, MAX_PATH, SOURCE_CRC_VERSION};
 pub use error::{Error, Result};
 pub use file::File;
 pub use kind::Kind;
+pub use table::{rebuild, ImageInfo, Rebuilt};

@@ -2,28 +2,15 @@
 //!
 //! cargo test -p s2-panorama --release --all-features --test corpus -- --ignored --nocapture
 
+mod common;
+
 use std::collections::BTreeMap;
+
+use common::panorama_files;
 
 use s2_panorama::{File, Kind};
 use s2_resource::{FourCC, Resource};
-use s2_testkit::{Corpus, Filter, Report};
-
-struct Game {
-    path: String,
-    bytes: Vec<u8>,
-    kind: Kind,
-}
-
-fn panorama_files(corpus: &Corpus) -> Vec<Game> {
-    let filter = Filter { extensions: Kind::ALL.iter().map(|k| format!("{}_c", k.extension())).collect(), ..Filter::default() };
-    let mut out = Vec::new();
-    corpus.for_each(&filter, |item| {
-        if let Some(kind) = Kind::from_path(item.path) {
-            out.push(Game { path: item.path.to_owned(), bytes: item.bytes.to_vec(), kind });
-        }
-    });
-    out
-}
+use s2_testkit::{Corpus, Report};
 
 fn blocks(r: &Resource<'_>) -> String {
     r.blocks().iter().map(|b| b.kind.to_string()).collect::<Vec<_>>().join(" ")

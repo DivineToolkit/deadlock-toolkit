@@ -272,4 +272,23 @@ mod tests {
         assert!(ImageRef::new("a\0b", 0, 0, None).is_err());
         assert!(ImageRef::new("a".repeat(259), 0, 0, None).is_ok());
     }
+
+    #[test]
+    fn hostile_bytes_never_panic() {
+        let d = style_v3();
+        for kind in Kind::ALL {
+            for cut in 0..=d.len() {
+                let _ = Data::parse(&d[..cut], kind, 3);
+            }
+            for at in 0..d.len() {
+                for b in [0x00, 0xff, b'\\', 0x80] {
+                    let mut e = d.clone();
+                    e[at] = b;
+                    if let Ok(x) = Data::parse(&e, kind, 3) {
+                        assert_eq!(Data::parse(&x.to_bytes(), kind, 3).unwrap().to_bytes(), x.to_bytes());
+                    }
+                }
+            }
+        }
+    }
 }
