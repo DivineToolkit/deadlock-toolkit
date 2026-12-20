@@ -12,6 +12,8 @@ pub mod schema;
 mod side;
 #[cfg(feature = "schema")]
 pub mod typed;
+#[cfg(feature = "schema")]
+pub mod validate;
 mod view;
 
 pub use error::{Error, Result};
