@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 
 pub mod addons;
+pub mod gameinfo;
 mod kv;
 
 use kv::Kv;
@@ -25,6 +26,8 @@ pub enum GameError {
     BadSlot(u8),
     #[error("{0:?} is not an addon name (pak01_dir.vpk to pak99_dir.vpk)")]
     BadSlotName(String),
+    #[error(transparent)]
+    GameInfo(#[from] gameinfo::GameInfoError),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,6 +93,29 @@ impl GameInstall {
 
     pub fn addons_dir(&self) -> PathBuf {
         self.citadel_dir().join("addons")
+    }
+
+    /// `game/citadel/gameinfo.gi`.
+    pub fn gameinfo(&self) -> PathBuf {
+        self.citadel_dir().join("gameinfo.gi")
+    }
+
+    /// The search paths the game mounts from its `gameinfo.gi` and `gameinfo_branchspecific.gi`, in the order
+    /// they are added, without the paks in them ([`gameinfo::mount_order`]).
+    pub fn search_paths(&self, settings: &gameinfo::Settings) -> Result<Vec<gameinfo::SearchPath>, GameError> {
+        let main = std::fs::read(self.gameinfo())?;
+        let branch = match std::fs::read(self.citadel_dir().join("gameinfo_branchspecific.gi")) {
+            Ok(b) if !b.is_empty() => Some(b),
+            Ok(_) => None,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.into()),
+        };
+        Ok(gameinfo::search_paths(&main, branch.as_deref(), &self.root.join("game"), settings)?)
+    }
+
+    /// Whether the game reads `citadel/addons`: a `Game` search path names it.
+    pub fn reads_addons(&self, settings: &gameinfo::Settings) -> Result<bool, GameError> {
+        Ok(gameinfo::reads_as_game(&self.search_paths(settings)?, &self.addons_dir()))
     }
 
     /// Steam's build id, from the app manifest next to `common/`.
@@ -282,6 +308,24 @@ mod tests {
     fn empty_library_paths_are_skipped() {
         let kv = kv::parse("\"libraryfolders\" { \"0\" { \"path\" \"\" } \"1\" \"\" \"2\" { \"path\" \"D:\\\\Lib\" } }");
         assert_eq!(library_paths(&kv), vec![PathBuf::from("D:\\Lib")]);
+    }
+
+    #[test]
+    fn addons_follow_the_gameinfo() {
+        let root = tmp_dir("gi");
+        install(&root);
+        let gi = root.join("game/citadel/gameinfo.gi");
+        std::fs::write(&gi, "\"GameInfo\" { FileSystem { SearchPaths { Game citadel/addons Game citadel } } }").unwrap();
+        let g = GameInstall::at(&root).unwrap();
+        let s = gameinfo::Settings::default();
+        assert!(g.reads_addons(&s).unwrap());
+        std::fs::write(&gi, "\"GameInfo\" { FileSystem { SearchPaths { Game citadel } } }").unwrap();
+        assert!(!g.reads_addons(&s).unwrap());
+        std::fs::write(root.join("game/citadel/gameinfo_branchspecific.gi"), "\"GameInfo\" { FileSystem { SearchPaths { Game citadel\\addons } } }").unwrap();
+        assert!(g.reads_addons(&s).unwrap());
+        std::fs::write(&gi, "\"GameInfo\" {").unwrap();
+        assert!(matches!(g.reads_addons(&s), Err(GameError::GameInfo(_))));
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]

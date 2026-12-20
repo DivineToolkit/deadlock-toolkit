@@ -110,6 +110,7 @@ dependencies = [
 name = "dl-game"
 version = "0.1.0"
 dependencies = [
+ "s2-kv1",
  "thiserror",
  "winreg",
 ]

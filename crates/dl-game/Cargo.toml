@@ -5,6 +5,7 @@ edition.workspace = true
 version.workspace = true
 
 [dependencies]
+s2-kv1.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]

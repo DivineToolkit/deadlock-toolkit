@@ -8,7 +8,7 @@ Rust crates for Deadlock and Source 2 files.
 - `s2-loc`: read localization files the way the engine's localizer does (its own reader, not KeyValues) and edit token values byte for byte.
 - `s2-resource`: read and write the container around every compiled (`*_c`) file; with the `kv3` feature, read its DATA block as KeyValues3.
 - `s2-texture`: read and write compiled textures (`vtex_c`) byte for byte; decode to RGBA and rebuild mips (features `decode`, `encode`).
-- `dl-game`: find the Deadlock install, its build and its addon slots.
+- `dl-game`: find the Deadlock install, its build and its addon slots; the search paths `gameinfo.gi` mounts, in the engine's order.
 - `dl-data`: facts about the shipped game that change with patches (paths, templates, donors, key names), one entry per range of builds.
 - `s2-testkit`: corpus tests over the installed game (not published).
 
