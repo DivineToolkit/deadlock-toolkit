@@ -95,6 +95,8 @@ pub fn condition_holds(raw: &str, symbols: &Symbols) -> Option<bool> {
 }
 
 /// The value of an expression, `None` when it does not parse (an empty one does not).
+///
+/// Any depth and length is read without recursion; the engine's own parser recurses and has no limit of its own.
 pub fn evaluate(expr: &str, symbols: &Symbols) -> Option<bool> {
     let mut p = Expr { s: expr.as_bytes(), cur: 0, pos: 0, symbols };
     p.cur = p.at(0);
@@ -106,24 +108,19 @@ pub fn evaluate(expr: &str, symbols: &Symbols) -> Option<bool> {
         p.cur = p.at(i);
         p.pos = i + 1;
     }
-    p.expr().ok().map(|n| value(n.as_deref()))
+    p.run()
 }
 
-enum Node {
-    Leaf(bool),
-    Not(Option<Box<Node>>),
-    Op(u8, Option<Box<Node>>, Option<Box<Node>>),
+// An expression being read: its value so far and how the next operand joins it.
+struct Level {
+    acc: bool,
+    op: Option<u8>,
+    not: bool,
 }
 
-type Tree = Option<Box<Node>>;
-
-fn value(n: Option<&Node>) -> bool {
-    match n {
-        None => false,
-        Some(Node::Leaf(b)) => *b,
-        Some(Node::Not(r)) => !value(r.as_deref()),
-        Some(Node::Op(b'&', l, r)) => value(l.as_deref()) & value(r.as_deref()),
-        Some(Node::Op(_, l, r)) => value(l.as_deref()) | value(r.as_deref()),
+impl Level {
+    const fn new() -> Self {
+        Level { acc: false, op: None, not: false }
     }
 }
 
@@ -156,57 +153,61 @@ impl Expr<'_> {
         }
     }
 
-    fn expr(&mut self) -> Result<Tree, ()> {
-        let mut node = self.unary()?;
+    // Each `(` opens a level; a missing operand (`None` in the engine's tree) is false.
+    fn run(&mut self) -> Option<bool> {
+        let mut levels = vec![Level::new()];
         loop {
-            if self.cur != b'|' && self.cur != b'&' {
-                return Ok(node);
-            }
-            let op = self.cur;
-            let next = self.at(self.pos);
-            self.pos += 1;
-            if op & next != op {
-                return Err(());
-            }
-            self.advance();
-            let mut right = self.primary()?;
-            while self.cur == b'!' {
+            // An operand.
+            let mut v = if self.cur == b'(' {
+                self.skip();
+                levels.push(Level::new());
+                continue;
+            } else if let Some(leaf) = self.symbol() {
                 self.advance();
-                let _dropped = right;
-                right = Some(Box::new(Node::Not(self.primary()?)));
+                leaf.ok()?
+            } else if self.cur == b'!' {
+                false
+            } else {
+                return None;
+            };
+            loop {
+                let top = levels.last_mut()?;
+                if top.not {
+                    v = !v;
+                }
+                // `!` drops the operand before it and applies to the next one.
+                if self.cur == b'!' {
+                    self.advance();
+                    top.not = true;
+                    break;
+                }
+                top.acc = match top.op {
+                    None => v,
+                    Some(b'&') => top.acc & v,
+                    Some(_) => top.acc | v,
+                };
+                if self.cur == b'|' || self.cur == b'&' {
+                    let op = self.cur;
+                    let next = self.at(self.pos);
+                    self.pos += 1;
+                    if op & next != op {
+                        return None;
+                    }
+                    self.advance();
+                    *top = Level { acc: top.acc, op: Some(op), not: false };
+                    break;
+                }
+                let done = levels.pop()?;
+                if levels.is_empty() {
+                    return Some(done.acc);
+                }
+                if self.cur != b')' {
+                    return None;
+                }
+                self.advance();
+                v = done.acc;
             }
-            node = Some(Box::new(Node::Op(op, node, right)));
         }
-    }
-
-    fn unary(&mut self) -> Result<Tree, ()> {
-        let mut node = self.primary()?;
-        while self.cur == b'!' {
-            self.advance();
-            let _dropped = node;
-            node = Some(Box::new(Node::Not(self.primary()?)));
-        }
-        Ok(node)
-    }
-
-    fn primary(&mut self) -> Result<Tree, ()> {
-        if self.cur == b'(' {
-            self.skip();
-            let node = self.expr()?;
-            if self.cur != b')' {
-                return Err(());
-            }
-            self.advance();
-            return Ok(node);
-        }
-        if let Some(leaf) = self.symbol() {
-            self.advance();
-            return Ok(Some(Box::new(Node::Leaf(leaf?))));
-        }
-        if self.cur == b'!' {
-            return Ok(None);
-        }
-        Err(())
     }
 
     /// A number or a `$` symbol starting at the current char: its value, an error when too long, `None` if neither.
@@ -229,6 +230,11 @@ impl Expr<'_> {
         if name.len() > MAX_SYMBOL {
             return Some(Err(()));
         }
-        Some(Ok(if digits { name.iter().any(|&d| d != b'0') } else { self.symbols.value(&String::from_utf8_lossy(&name)) }))
+        if digits {
+            // `V_atoi64` wraps; only the low 32 bits are tested.
+            let n = name.iter().fold(0u32, |n, &d| n.wrapping_mul(10).wrapping_add(u32::from(d - b'0')));
+            return Some(Ok(n != 0));
+        }
+        Some(Ok(self.symbols.value(&String::from_utf8_lossy(&name))))
     }
 }
