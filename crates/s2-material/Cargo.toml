@@ -17,6 +17,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 s2-testkit.workspace = true
+s2-texture = { path = "../s2-texture" }
 s2-vpk.workspace = true
 
 [lints]

@@ -43,6 +43,8 @@ pub enum Error {
     BadShader(String),
     #[error("{kind} would hold more than {max} items")]
     TooMany { kind: Kind, max: usize },
+    #[error("alpha: {0}")]
+    Alpha(String),
     #[error("shader {name:?}: {reason}")]
     Shader { name: String, reason: String },
     #[cfg(feature = "shader")]

@@ -5,6 +5,7 @@
 //! The engine reads only DATA (`materialsystem2`); RED2 is the compiler's dependency record and INSG is read by no
 //! engine module, so both are kept as they are apart from the child list.
 
+pub mod alpha;
 mod edit;
 mod error;
 pub mod expr;
