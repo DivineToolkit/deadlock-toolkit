@@ -8,7 +8,7 @@ pub const HEADER_LEN: usize = 40;
 pub struct ExtraKind(pub u32);
 
 impl ExtraKind {
-    /// A small mip in the texture's own format.
+    /// A 32x32 DXT5 thumbnail of the picture (1,024 bytes); `replace` and `resize` leave it as it was.
     pub const FALLBACK_BITS: Self = Self(1);
     pub const SHEET: Self = Self(2);
     /// Three `u16`: unused, width, height.
