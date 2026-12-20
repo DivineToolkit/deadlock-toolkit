@@ -3,6 +3,10 @@
 
 mod error;
 mod format;
+mod header;
+#[cfg(test)]
+mod testutil;
 
 pub use error::{Error, Result};
 pub use format::{Flags, Format};
+pub use header::{Extra, ExtraKind, Header, HEADER_LEN};
