@@ -13,6 +13,7 @@ s2-kv1 = { path = "crates/s2-kv1" }
 s2-kv3 = { path = "crates/s2-kv3" }
 s2-resource = { path = "crates/s2-resource" }
 s2-testkit = { path = "crates/s2-testkit" }
+s2-texture = { path = "crates/s2-texture" }
 s2-vpk = { path = "crates/s2-vpk" }
 bcdec_rs = "0.2.1"
 crc32fast = "1.5"

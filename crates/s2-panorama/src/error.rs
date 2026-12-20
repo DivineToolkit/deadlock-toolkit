@@ -1,0 +1,33 @@
+use crate::Kind;
+
+/// Why a file or an edit is refused; a refused edit changes nothing.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    #[error(transparent)]
+    Resource(#[from] s2_resource::ResourceError),
+    /// The table runs past DATA: the engine's buffer overflows and the load fails.
+    #[error("the image table needs more than the {len} bytes of DATA (entry {entry} of {count})")]
+    Truncated { len: usize, entry: usize, count: usize },
+    #[error("image path {index} is not UTF-8")]
+    PathNotUtf8 { index: usize },
+    /// The engine reads a path into 260 bytes with its NUL.
+    #[error("image path of {len} bytes, the engine reads at most {max}")]
+    PathTooLong { len: usize, max: usize },
+    #[error("an image path cannot hold a NUL byte")]
+    PathNul,
+    #[error("{count} images, a table holds at most 65535")]
+    TooManyImages { count: usize },
+    #[error("{0:?} files have no image table")]
+    NoTable(Kind),
+    #[error("{0:?} files have no lead value of their own")]
+    NoLead(Kind),
+    #[error("no image {0:?} in the table")]
+    NoImage(String),
+    #[error("image {0:?} is in the table already")]
+    ImageExists(String),
+    #[error("the body is not UTF-8 text: {0}")]
+    NotText(#[from] std::str::Utf8Error),
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;

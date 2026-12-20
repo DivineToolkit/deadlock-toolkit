@@ -447,6 +447,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "s2-panorama"
+version = "0.1.0"
+dependencies = [
+ "crc32fast",
+ "s2-kv1",
+ "s2-kv3",
+ "s2-resource",
+ "s2-testkit",
+ "s2-texture",
+ "s2-vpk",
+ "thiserror",
+]
+
+[[package]]
 name = "s2-resource"
 version = "0.1.0"
 dependencies = [

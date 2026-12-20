@@ -1,0 +1,25 @@
+[package]
+name = "s2-panorama"
+description = "Read and write Source 2 compiled Panorama UI files (styles, layouts, vector images, scripts) as the engine reads them"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[features]
+# The layout tree (`LaCo` block) read and edited as KeyValues3.
+layout = ["dep:s2-kv3"]
+
+[dependencies]
+crc32fast.workspace = true
+s2-kv3 = { workspace = true, optional = true }
+s2-resource.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+s2-kv1.workspace = true
+s2-testkit.workspace = true
+s2-texture.workspace = true
+s2-vpk.workspace = true
+
+[lints]
+workspace = true
