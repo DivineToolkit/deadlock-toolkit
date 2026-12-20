@@ -19,8 +19,33 @@ pub enum DefaultSource {
     Engine,
 }
 
-/// Defaults of fields the dump gives none for, read in `particles.dll` constructors.
-const ENGINE: &[(&str, &str, DefaultValue)] = &[];
+const F: &str = "CParticleFunction";
+
+/// Defaults of fields the dump gives none for, read in `particles.dll` constructors: the function base constructor
+/// `sub_1800A04E0` that every function class calls first and none overwrites, and the list bases each class sets at
+/// offset 480 (all emitters -1, all initializers -1, all pre-emission operators false).
+const ENGINE: &[(&str, &str, DefaultValue)] = &[
+    (F, "m_flOpStrength", DefaultValue::Members(&[("m_flLiteralValue", DefaultValue::Number(1.0))])),
+    (F, "m_nOpEndCapState", DefaultValue::Str("PARTICLE_ENDCAP_ALWAYS_ON")),
+    (F, "m_nToolsState", DefaultValue::Str("PARTICLE_TOOLS_STATE_ALWAYS_ON")),
+    (F, "m_flOpStartFadeInTime", DefaultValue::Number(0.0)),
+    (F, "m_flOpEndFadeInTime", DefaultValue::Number(0.0)),
+    (F, "m_flOpStartFadeOutTime", DefaultValue::Number(0.0)),
+    (F, "m_flOpEndFadeOutTime", DefaultValue::Number(0.0)),
+    (F, "m_flOpFadeOscillatePeriod", DefaultValue::Number(0.0)),
+    (F, "m_bNormalizeToStopTime", DefaultValue::Bool(false)),
+    (F, "m_flOpTimeOffsetMin", DefaultValue::Number(0.0)),
+    (F, "m_flOpTimeOffsetMax", DefaultValue::Number(0.0)),
+    (F, "m_nOpTimeOffsetSeed", DefaultValue::Number(0.0)),
+    (F, "m_nOpTimeScaleSeed", DefaultValue::Number(0.0)),
+    (F, "m_flOpTimeScaleMin", DefaultValue::Number(1.0)),
+    (F, "m_flOpTimeScaleMax", DefaultValue::Number(1.0)),
+    (F, "m_bDisableOperator", DefaultValue::Bool(false)),
+    (F, "m_Notes", DefaultValue::Str("")),
+    ("CParticleFunctionEmitter", "m_nEmitterIndex", DefaultValue::Number(-1.0)),
+    ("CParticleFunctionInitializer", "m_nAssociatedEmitterIndex", DefaultValue::Number(-1.0)),
+    ("CParticleFunctionPreEmission", "m_bRunOnce", DefaultValue::Bool(false)),
+];
 
 /// The node an absent field reads as, with where that comes from; `None` when it is not known.
 pub fn default_node(owner: &'static Class, field: &'static Field) -> Option<(Node, DefaultSource)> {
@@ -91,4 +116,37 @@ fn zero(ty: Type) -> Option<Node> {
         _ => return None,
     };
     build(&v, Version::V5).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engine_defaults_name_real_fields_and_build() {
+        let s = schema();
+        for (class, field, d) in ENGINE {
+            let (owner, f) = s.field(class, field).unwrap();
+            assert_eq!(owner.name, *class, "{field}");
+            assert!(from_default(f.ty, d).is_some(), "{class}.{field}");
+            assert_eq!(default_node(owner, f).map(|(_, s)| s), Some(DefaultSource::Engine));
+        }
+    }
+
+    #[test]
+    fn every_dump_default_builds() {
+        let s = schema();
+        for c in s.classes {
+            for f in c.fields {
+                if let (Some(d), false) = (&f.default, matches!(f.ty, Type::Other(_))) {
+                    let n = from_default(f.ty, d);
+                    let n = n.unwrap_or_else(|| panic!("{}.{}: {d:?}", c.name, f.name));
+                    // Value types read back; embedded classes are views, not values.
+                    if !matches!(f.ty, Type::Class(_) | Type::Vec(_) | Type::Pointer(_) | Type::Other(_)) {
+                        Value::read(f.ty, node_ref(&n)).unwrap_or_else(|e| panic!("{}.{}: {e}", c.name, f.name));
+                    }
+                }
+            }
+        }
+    }
 }

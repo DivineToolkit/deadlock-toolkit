@@ -287,3 +287,92 @@ fn every_value_reads_and_writes_back_identical() {
     let stale: Vec<(&str, &str)> = t.stale.keys().map(|(c, f)| (c.as_str(), f.as_str())).collect();
     assert_eq!(stale, STALE);
 }
+
+/// Fields the game stores at their default anyway, as `(class, field)`: the compiler writes these renderer flags and
+/// a few others even when they equal the default.
+#[cfg(feature = "schema")]
+fn defaults_tally(sys: s2_particle::System<'_>, out: &mut BTreeMap<String, [usize; 2]>, coverage: &mut [usize; 3], errors: &mut BTreeMap<String, usize>) {
+    use s2_particle::schema::schema;
+    use s2_particle::typed::{default_node, Effective, Value};
+
+    let objects = sys.typed().into_iter().chain(sys.all_functions().into_iter().filter_map(|f| f.typed().ok()));
+    for o in objects {
+        for (k, n) in o.stored() {
+            let Ok(f) = o.field(k) else { continue };
+            let Some((d, source)) = default_node(f.owner, f.field) else { continue };
+            let (Ok(stored), Ok(default)) = (Value::read(f.field.ty, n), Value::read(f.field.ty, s2_kv3::NodeRef { ty: d.ty, flag: d.flag, value: &d.value }))
+            else {
+                continue;
+            };
+            // The compiler keeps input tables even at their default (`SkipRemoveKeysInKV3AtFGDDefault`, custom default tests).
+            use s2_particle::schema::Type as T;
+            let input = matches!(f.field.ty, T::FloatInput(_) | T::VecInput(_) | T::TransformInput | T::ModelInput);
+            let e = out.entry(format!("{source:?}{} {}.{}", if input { "/input" } else { "" }, f.owner.name, f.field.name)).or_default();
+            e[0] += 1;
+            if stored == default {
+                e[1] += 1;
+            }
+        }
+        let value_type = |ty| {
+            !matches!(
+                ty,
+                s2_particle::schema::Type::Class(_)
+                    | s2_particle::schema::Type::Vec(_)
+                    | s2_particle::schema::Type::Pointer(_)
+                    | s2_particle::schema::Type::Other(_)
+            )
+        };
+        for (_, f) in schema().fields(o.class().name) {
+            if value_type(f.ty) && o.field(f.name).is_ok_and(|r| r.node.is_none()) {
+                match o.effective(f.name) {
+                    Ok(Effective::Default(..)) => coverage[0] += 1,
+                    Ok(Effective::Unknown) => {
+                        coverage[1] += 1;
+                        let owner = s2_particle::schema::schema().field(o.class().name, f.name).map_or("?", |(c, _)| c.name);
+                        *errors.entry(format!("unknown default: {owner}")).or_default() += 1;
+                    }
+                    Ok(Effective::Stored(_)) => coverage[2] += 1,
+                    Err(e) => {
+                        coverage[2] += 1;
+                        *errors.entry(format!("{}.{}: {e}", o.class().name, f.name)).or_default() += 1;
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "schema")]
+#[test]
+#[ignore = "reads the installed game"]
+fn present_fields_differ_from_their_defaults() {
+    let Some(corpus) = Corpus::open() else { return };
+    let mut by_field: BTreeMap<String, [usize; 2]> = BTreeMap::new();
+    let mut coverage = [0usize; 3];
+    let mut errors: BTreeMap<String, usize> = BTreeMap::new();
+    corpus.for_each(&filter(), |item| {
+        let Ok(p) = ParticleFile::read(item.bytes) else { return };
+        defaults_tally(p.system(), &mut by_field, &mut coverage, &mut errors);
+    });
+    let mut listed: Vec<_> = errors.iter().collect();
+    listed.sort_by(|a, b| b.1.cmp(a.1));
+    for (k, n) in listed.iter().take(12) {
+        println!("{n:8} {k}");
+    }
+    let mut per_source: BTreeMap<&str, [usize; 2]> = BTreeMap::new();
+    for (k, [n, eq]) in &by_field {
+        let s = per_source.entry(k.split(' ').next().unwrap_or("")).or_default();
+        s[0] += n;
+        s[1] += eq;
+    }
+    println!("present values with a known default, and how many equal it: {per_source:?}");
+    println!("absent fields: {} with a known default, {} unknown, {} failed", coverage[0], coverage[1], coverage[2]);
+    let mut at_default: Vec<_> = by_field.iter().filter(|(_, c)| c[1] > 0).collect();
+    at_default.sort_by(|a, b| b.1[1].cmp(&a.1[1]));
+    for (k, [n, eq]) in &at_default {
+        println!("{eq:7} of {n:7} {k}");
+    }
+    assert_eq!(coverage[2], 0);
+    let scalars_at_default: usize = per_source.iter().filter(|(k, _)| !k.contains("/input")).map(|(_, c)| c[1]).sum();
+    assert_eq!(scalars_at_default, 0, "a value the crate calls the default is stored: the compiler would have left it out");
+}

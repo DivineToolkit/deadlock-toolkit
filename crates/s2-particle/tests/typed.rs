@@ -138,6 +138,8 @@ fn setting_a_value_to_itself_changes_nothing() {
         let mut f = p.function_mut(List::Renderers, 0).unwrap();
         f.set("m_flAlphaScale", &Value::FloatInput(FloatInput::literal(0.5))).unwrap();
         // Absent and at its default: still not written.
+        f.set("m_flOpStrength", &Value::FloatInput(FloatInput::literal(1.0))).unwrap();
+        f.set("m_nOpEndCapState", &Value::Enum(EnumValue::named("ParticleEndcapMode_t", "PARTICLE_ENDCAP_ALWAYS_ON").unwrap())).unwrap();
         let mut decay = p.function_mut(List::Operators, 0).unwrap();
         decay.set("m_bRopeDecay", &Value::Bool(false)).unwrap();
         let mut d = p.definition_mut().unwrap();
@@ -196,8 +198,13 @@ fn table_members_change_in_place() {
 fn an_absent_input_is_seeded_with_its_field_default() {
     let mut p = renderer_file(Version::V5);
     let mut f = p.function_mut(List::Operators, 0).unwrap();
-    // `m_flOpStrength` is declared by an abstract base: its default is not in the dump, so no seed.
-    assert!(matches!(f.object("m_flOpStrength"), Err(ValueError::UnknownDefault { .. })));
+    // `m_flOpStrength` is declared by an abstract base: its default comes from the engine's constructor.
+    assert_eq!(f.object("m_flOpStrength").unwrap().as_ref().get("m_flLiteralValue").unwrap(), Some(Value::Float(1.0)));
+    let mut p = renderer_file(Version::V5);
+    let mut f = p.function_mut(List::Renderers, 0).unwrap();
+    // Renderer base fields are set per renderer class: not known.
+    assert!(matches!(f.object("m_flRadiusScale"), Err(ValueError::UnknownDefault { .. })));
+    assert_eq!(f.as_ref().effective("m_flDiffuseAmount").unwrap(), Effective::Unknown);
     let mut p = read(definition(vec![("m_Initializers", typed_objects(vec![class("C_INIT_RingWave", vec![])]))]), Version::V5);
     let mut f = p.function_mut(List::Initializers, 0).unwrap();
     let mut t = f.object("m_flParticlesPerOrbit").unwrap();
@@ -272,6 +279,8 @@ fn defaults_name_their_source() {
     assert_eq!(d.effective("m_nMaxParticles").unwrap(), Effective::Default(Value::Int(1000), DefaultSource::Dump));
     assert_eq!(d.effective("m_nBehaviorVersion").unwrap(), Effective::Stored(Value::Int(12)));
     assert_eq!(d.effective("m_flConstantRotation").unwrap(), Effective::Default(Value::Float(0.0), DefaultSource::TypeDefault));
+    let op = sys.functions(List::Operators)[0].function().unwrap().typed().unwrap();
+    assert_eq!(op.effective("m_flOpTimeScaleMax").unwrap(), Effective::Default(Value::Float(1.0), DefaultSource::Engine));
     let f = sys.functions(List::Operators)[0].function().unwrap().typed().unwrap();
     assert_eq!(f.class().name, "C_OP_Decay");
     assert!(f.unknown_fields().is_empty());
