@@ -346,14 +346,18 @@ fn encode_ycocg(rgba: &[u8], w: usize, h: usize) -> Vec<u8> {
     let code = |by: usize, bx: usize| u16::from(px[(by * 4 * pw + bx * 4) * 4 + 2] >> 3);
     let codes: Vec<u16> = (0..ph / 4).flat_map(|by| (0..pw / 4).map(move |bx| (by, bx))).map(|(by, bx)| code(by, bx)).collect();
     let mut out = strips(&px, pw, ph, 16, bc3::compress_blocks_into);
-    // Both endpoints keep the block's exact scale code in their 5 blue bits.
-    for (b, code) in out.as_chunks_mut::<16>().0.iter_mut().zip(codes) {
+    pin_codes(&mut out, &codes);
+    out
+}
+
+/// Both endpoints of every block keep the block's exact scale code in their 5 blue bits.
+fn pin_codes(blocks: &mut [u8], codes: &[u16]) {
+    for (b, code) in blocks.as_chunks_mut::<16>().0.iter_mut().zip(codes) {
         for at in [8, 10] {
             let c = (u16::from_le_bytes([b[at], b[at + 1]]) & !31) | code;
             b[at..at + 2].copy_from_slice(&c.to_le_bytes());
         }
     }
-    out
 }
 
 /// One 4x4 block of RGBA as the engine's scaled YCoCg: Co, Cg, the scale's code in blue, Y in alpha.
@@ -834,6 +838,25 @@ mod tests {
         assert!(tex.replace_with(0, &solid(64, 64, [9, 9, 9, 255]), Limits::new(4096)).is_ok());
     }
 
+    #[test]
+    fn ycocg_scale_changes_at_a_deviation_of_32_and_64() {
+        // Red above grey by x: Co deviates by (2x+2)>>2.
+        let blue = |x: u8| ycocg_block(&[100 + x, 100, 100, 255].repeat(16))[2];
+        assert_eq!([blue(62), blue(64), blue(126), blue(128)], [24, 8, 8, 0]);
+    }
+
+    #[test]
+    fn both_endpoints_take_the_blocks_scale_code() {
+        // Blue bits become the block's code; the other bits stay.
+        let mut out = [0u8; 32];
+        out[8..10].copy_from_slice(&0xABC5u16.to_le_bytes());
+        out[10..12].copy_from_slice(&0x1237u16.to_le_bytes());
+        out[24..26].copy_from_slice(&0xFFFFu16.to_le_bytes());
+        pin_codes(&mut out, &[3, 1]);
+        let at = |o: usize| u16::from_le_bytes([out[o], out[o + 1]]);
+        assert_eq!([at(8), at(10), at(24), at(26)], [0xABC3, 0x1223, 0xFFE1, 1]);
+    }
+
     // The thumbnail of a written file as RGBA.
     fn thumb(file: &[u8]) -> Vec<u8> {
         let tex = Texture::parse(file).unwrap();
@@ -872,6 +895,17 @@ mod tests {
         let f = t.file(&[0; 1024]);
         let out = Texture::parse(&f).unwrap().resize(&solid(64, 8, [10, 250, 90, 255])).unwrap();
         assert!(near(&thumb(&out), [10, 250, 90, 255], 4));
+    }
+
+    #[test]
+    fn the_thumbnail_comes_from_the_smallest_mip_of_at_least_32() {
+        // One white pixel per 4x4 block: mip 2 is flat at 16, a resample of mip 0 would miss the white ones.
+        let mut t = Tex::new(28, 128, 128, 3);
+        t.extra = vec![(1, opaque_thumb())];
+        let f = t.file(&vec![0; (128 * 128 + 64 * 64 + 32 * 32) * 4]);
+        let px: Vec<u8> = (0..128 * 128).flat_map(|i| if i % 4 == 0 && i / 128 % 4 == 0 { [255; 4] } else { [0, 0, 0, 255] }).collect();
+        let out = Texture::parse(&f).unwrap().replace(0, &Image::rgba8(128, 128, px).unwrap()).unwrap();
+        assert!(near(&thumb(&out), [16, 16, 16, 255], 3));
     }
 
     #[test]
