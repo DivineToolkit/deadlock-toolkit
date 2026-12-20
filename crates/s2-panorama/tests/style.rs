@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 
 use common::{image_info, panorama_files, Archives};
 use s2_panorama::link::{scheme, style_urls, NamedPaths, Scheme};
-use s2_panorama::style::{check_value, substitute, Check, ItemKind, Sheet};
+use s2_panorama::style::{check_value, Check, Dropped, ItemKind, Sheet};
 use s2_panorama::table::{is_image, source_name};
 use s2_panorama::{File, Kind};
 use s2_testkit::{Corpus, Report};
@@ -34,51 +34,8 @@ fn every_style_scans() {
     let mut url_kinds: BTreeMap<String, usize> = BTreeMap::new();
     let (mut decls, mut urls, mut frames) = (0, 0, 0);
     let mut exceptions = Vec::new();
-    let (mut checked, mut unchecked, mut invalid) = (BTreeMap::<String, usize>::new(), 0, Vec::new());
+    let (mut checked, mut unchecked, mut invalid, mut outside, mut with_imports) = (BTreeMap::<String, usize>::new(), 0, Vec::new(), 0, 0);
     let styles: Vec<_> = panorama_files(&corpus).into_iter().filter(|g| g.kind == Kind::Style).collect();
-    // Each style's text by resource path (first archive wins), for the defines of imported styles.
-    let mut texts: BTreeMap<String, String> = BTreeMap::new();
-    for g in &styles {
-        let f = File::parse(&g.bytes, g.kind).unwrap();
-        texts.entry(g.path.trim_end_matches("_c").to_owned()).or_insert_with(|| f.data().text().unwrap().to_owned());
-    }
-    let imported = |text: &str| -> Vec<(String, String)> {
-        let mut out = Vec::new();
-        let mut seen = Vec::new();
-        let mut todo: Vec<String> = Vec::new();
-        let push = |t: &str, todo: &mut Vec<String>| {
-            if let Ok(s) = Sheet::scan(t) {
-                for i in s.items().iter().filter(|i| i.kind == ItemKind::Import) {
-                    for u in s.urls().iter().filter(|u| s.items()[u.item].span == i.span) {
-                        todo.push(s.get(&u.span).trim_start_matches("s2r://").to_ascii_lowercase());
-                    }
-                }
-            }
-        };
-        push(text, &mut todo);
-        while let Some(p) = todo.pop() {
-            if seen.contains(&p) {
-                continue;
-            }
-            seen.push(p.clone());
-            if let Some(t) = texts.get(&p) {
-                push(t, &mut todo);
-                if let Ok(s) = Sheet::scan(t) {
-                    out.splice(0..0, s.defines().into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())));
-                }
-            }
-        }
-        out
-    };
-    // Defines of every style: a layout loads several styles and their defines meet.
-    let mut global: BTreeMap<String, String> = BTreeMap::new();
-    for t in texts.values() {
-        if let Ok(s) = Sheet::scan(t) {
-            for (k, v) in s.defines() {
-                global.entry(k.to_owned()).or_insert_with(|| v.to_owned());
-            }
-        }
-    }
     for g in styles.iter() {
         let name = format!("{}:{}", g.archive, g.path);
         let f = File::parse(&g.bytes, g.kind).unwrap();
@@ -109,18 +66,28 @@ fn every_style_scans() {
                 frames += i.blocks.len();
             }
         }
-        let mut defines = imported(text);
-        defines.extend(s.defines().into_iter().map(|(k, v)| (k.to_owned(), v.to_owned())));
-        let lookup = |n: &str| defines.iter().rev().find(|(k, _)| k == n).map(|(_, v)| v.as_str()).or_else(|| global.get(n).map(String::as_str));
-        for (_, _, d) in s.declarations() {
+        // Without a scope: own defines only (the scope gate is `tests/scope.rs`).
+        let loaded = s.load("", &[], &|_: &str| None).unwrap_or_default();
+        let without_imports = s.items().iter().all(|i| i.kind != ItemKind::Import);
+        for (i, (_, _, d)) in s.declarations().enumerate() {
             decls += 1;
             let p = s.get(&d.name).to_ascii_lowercase();
-            match check_value(&p, &substitute(s.get(&d.value), lookup)) {
+            let value = loaded.values.get(i).map_or(s.get(&d.value), String::as_str);
+            match check_value(&p, value) {
                 Check::Valid => *checked.entry(p.clone()).or_default() += 1,
-                Check::Invalid(why) => invalid.push(format!("{name}: {p}: {:?} ({why})", s.get(&d.value))),
+                Check::Invalid(_) => {}
                 _ => unchecked += 1,
             }
             *props.entry(p).or_default() += 1;
+        }
+        for (d, why) in s.invalid_values(None).unwrap() {
+            match why {
+                Dropped::Outside(_) => outside += 1,
+                why => invalid.push(format!("{name}: {}: {:?} ({why:?})", s.get(&d.name), s.get(&d.value))),
+            }
+        }
+        if !without_imports {
+            with_imports += 1;
         }
         // The scanner's URLs are the plain finder's, in order.
         let found: Vec<&str> = s.urls().iter().map(|u| s.get(&u.span)).collect();
@@ -197,14 +164,18 @@ fn every_style_scans() {
     println!("declarations {decls}, property names {}", props.len());
     println!("properties: {}", top.iter().map(|(k, v)| format!("{k} {v}")).collect::<Vec<_>>().join(", "));
     println!("urls {urls}: {url_kinds:?}");
-    println!("values checked valid {} ({checked:?}), unchecked {unchecked}, invalid {}", checked.values().sum::<usize>(), invalid.len());
+    println!("styles with an @import {with_imports}");
+    println!(
+        "values with own defines only: valid {} ({checked:?}), unchecked {unchecked}, refused but may use an outside define {outside}, invalid {}",
+        checked.values().sum::<usize>(),
+        invalid.len()
+    );
     for x in &invalid {
         println!("  invalid {x}");
     }
     scan.assert_all_pass();
     edit.assert_all_pass();
     assert_eq!(refs.failed(), 3, "only the three known table exceptions");
-    // Six values name defines that no game style has; the engine drops those declarations.
-    assert_eq!(invalid.len(), 6);
-    assert!(invalid.iter().all(|x| x.starts_with("citadel:panorama/styles/ability_panel.vcss_c: background-color") && x.contains("ModsColor")));
+    // Without a scope every refused value holds a word an outside define could give.
+    assert!(invalid.is_empty(), "{invalid:?}");
 }

@@ -40,3 +40,7 @@ required-features = ["layout"]
 [[test]]
 name = "index"
 required-features = ["layout"]
+
+[[test]]
+name = "scope"
+required-features = ["layout"]

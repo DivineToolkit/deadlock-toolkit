@@ -330,45 +330,66 @@ fn valid_if(ok: bool, why: &'static str) -> Check {
     }
 }
 
-/// `value` with every `@define` name it uses replaced by the define's value, as the game's styles use them: a
-/// whole word (`babaColor`), or a word followed by `&` and an alpha (`offBlack&aa` gives the colour with that
-/// alpha appended). Defines that use defines are followed up to 8 deep. How the engine substitutes was read from the
-/// game's files, not traced.
-pub fn substitute<'a>(value: &str, define: impl Fn(&str) -> Option<&'a str>) -> String {
+/// The engine's buffer for a declaration value, and for an `@define` value.
+pub const VALUE_CAP: usize = 4096;
+pub const DEFINE_CAP: usize = 1024;
+
+/// A define replacement that does not fit the engine's buffer: the engine drops the whole stylesheet (`An error
+/// occurred while replacing defines`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("the define replacement does not fit the engine's buffer")]
+pub struct Overflow;
+
+/// A define name byte: `[-0-9A-Za-z_]` (`0x43FFFFFF01FF9` from `-`).
+pub fn is_word(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+/// The words of `value` a define could replace, in order.
+pub fn words(value: &str) -> impl Iterator<Item = &str> {
+    let b = value.as_bytes();
+    let mut at = 0;
+    std::iter::from_fn(move || {
+        while at < b.len() && !is_word(b[at]) {
+            at += 1;
+        }
+        let start = at;
+        while at < b.len() && is_word(b[at]) {
+            at += 1;
+        }
+        (at > start).then(|| &value[start..at])
+    })
+}
+
+/// One pass of define replacement over `value` with one style's defines, as `sub_180166F70` runs it: a word
+/// starts at a word byte ([`is_word`]) that does not follow one (`#` does not stop it, so `#fff` can match `fff`),
+/// the whole word must be a define's name (case counts), one `&` after it is dropped (`offBlack&aa` is the colour
+/// with that alpha), and the inserted text is not read again. Before each replacement the current length plus the
+/// define's value must stay under `cap` ([`VALUE_CAP`], [`DEFINE_CAP`]).
+pub fn substitute<'a>(value: &str, cap: usize, define: impl Fn(&str) -> Option<&'a str>) -> Result<String, Overflow> {
     let mut out = value.to_owned();
-    for _ in 0..8 {
-        let mut next = String::with_capacity(out.len());
-        let mut changed = false;
-        let b = out.as_bytes();
-        let mut at = 0;
-        while at < b.len() {
-            let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_' || c == b'-';
-            let starts = (b[at].is_ascii_alphabetic() || b[at] == b'_') && (at == 0 || !word(b[at - 1]) && b[at - 1] != b'#');
-            if starts {
-                let end = b[at..].iter().position(|&c| !word(c)).map_or(b.len(), |n| at + n);
-                if let Some(v) = define(&out[at..end]) {
-                    next.push_str(v);
-                    changed = true;
-                    at = end;
-                    if b.get(at) == Some(&b'&') {
-                        at += 1;
-                    }
-                    continue;
+    let mut at = 0;
+    let mut after_word = false;
+    while let Some(&c) = out.as_bytes().get(at) {
+        let word = is_word(c);
+        if word && !after_word {
+            let b = out.as_bytes();
+            let end = b[at..].iter().position(|&x| !is_word(x)).map_or(b.len(), |n| at + n);
+            if let Some(v) = define(&out[at..end]) {
+                if out.len() + v.len() > cap.saturating_sub(1) {
+                    return Err(Overflow);
                 }
-                next.push_str(&out[at..end]);
-                at = end;
+                let cut = if b.get(end) == Some(&b'&') { end + 1 } else { end };
+                out.replace_range(at..cut, v);
+                at += v.len();
+                after_word = true;
                 continue;
             }
-            let ch = out[at..].chars().next().map_or(1, char::len_utf8);
-            next.push_str(&out[at..at + ch]);
-            at += ch;
         }
-        out = next;
-        if !changed {
-            break;
-        }
+        after_word = word;
+        at += 1;
     }
-    out
+    Ok(out)
 }
 
 /// Whether the engine's parser takes `value` (trimmed) for `property` (case ignored). Covered: `width`,
@@ -425,7 +446,7 @@ pub fn check_value(property: &str, value: &str) -> Check {
 
 /// `url(..)` as `sub_18014C760` reads it: an optional `"` or `'` that must be closed (by either quote), else the
 /// text up to a space or `)`.
-fn url(v: &str) -> Check {
+pub(crate) fn url(v: &str) -> Check {
     let Some(inner) = call(v, "url") else { return Check::Invalid("not url(..)") };
     let inner = skip(inner);
     match inner.as_bytes().first() {
@@ -453,18 +474,38 @@ mod tests {
     }
 
     #[test]
-    fn defines_are_substituted() {
+    fn defines_are_substituted_as_the_engine_does() {
         let d = |n: &str| match n {
             "offBlack" => Some("#101010"),
             "size" => Some("big"),
             "big" => Some("12px"),
+            "fff" => Some("red"),
+            "5" => Some("6px"),
+            "a" => Some("a a"),
+            "aa" => Some("zz"),
+            "e" => Some(""),
             _ => None,
         };
-        assert_eq!(substitute("offBlack&aa", d), "#101010aa");
-        assert_eq!(substitute("2px solid offBlack", d), "2px solid #101010");
-        assert_eq!(substitute("size", d), "12px");
-        assert_eq!(substitute("#offBlack x-offBlack", d), "#offBlack x-offBlack");
-        assert_eq!(check_value("wash-color", &substitute("offBlack&aa", d)), Check::Valid);
+        let s = |v| substitute(v, VALUE_CAP, d).unwrap();
+        assert_eq!(s("offBlack&aa"), "#101010aa");
+        assert_eq!(s("2px solid offBlack"), "2px solid #101010");
+        // One pass: inserted text is not read again.
+        assert_eq!(s("size"), "big");
+        // `#` does not stop a word; digits and `-` are word bytes; case counts.
+        assert_eq!(s("#fff"), "#red");
+        assert_eq!(s("5 x5 5-a"), "6px x5 5-a");
+        assert_eq!(s("x-offBlack OffBlack offBlack2"), "x-offBlack OffBlack offBlack2");
+        assert_eq!(s("(offBlack),offBlack.5"), "(#101010),#101010.6px");
+        // A word right after a replacement is not a word start; an empty value removes the word.
+        assert_eq!(s("a&aa"), "a aaa");
+        assert_eq!(s("e x"), " x");
+        // A define that names itself does not grow.
+        assert_eq!(s("a"), "a a");
+        assert_eq!(check_value("wash-color", &s("offBlack&aa")), Check::Valid);
+        // The buffer: the current length plus the value must stay under the cap.
+        assert_eq!(substitute("size", 8, d), Ok("big".to_owned()));
+        assert_eq!(substitute("size", 8, |_| Some("1234")), Err(Overflow));
+        assert_eq!(substitute("ab", 8, |_| Some("1234")), Ok("1234".to_owned()));
     }
 
     #[test]

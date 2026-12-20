@@ -666,6 +666,21 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_layout_sync_changes_nothing() {
+        let l = sample();
+        let bytes = layout_file(&l, &[("panorama/images/x_png.vtex", 10, 10)]);
+        let mut f = File::parse(&bytes, crate::Kind::Layout).unwrap();
+        let name = l.references()[1].path.clone().key("name");
+        // The tree takes the long name through the document; the table then refuses it.
+        let long = format!("panorama/images/{}_png.vtex", "x".repeat(300));
+        let info = |_: &str| Some(ImageInfo { width: 1, height: 1, source_crc: 1 });
+        let r = f.edit_layout(|l| Ok(l.document_mut().set_str(&name, &long)?), info);
+        assert!(matches!(r, Err(crate::Error::PathTooLong { .. })), "{r:?}");
+        assert_eq!(f.to_bytes().unwrap(), bytes);
+        assert_eq!(f.layout().unwrap(), l);
+    }
+
+    #[test]
     fn a_block_without_the_root_is_refused() {
         let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::None, dict_id: 0 };
         let doc = Document::new(header, obj(vec![("m_AST", obj(vec![]))]));
