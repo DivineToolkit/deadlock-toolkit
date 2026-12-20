@@ -1,5 +1,7 @@
 //! Sound event files (`vsndevts_c`): one table of fields per event name in the `DATA` block.
 
+use std::collections::HashMap;
+
 use s2_kv3::{DecodeOptions, Document, Node, NodeRef, Number, Path, Val, Value, WireType};
 use s2_resource::{FourCC, Resource, ResourceBuf};
 
@@ -102,6 +104,59 @@ impl<'a> Event<'a> {
 
     pub fn hash(&self) -> u32 {
         event_hash(self.name)
+    }
+}
+
+/// Two different event names with one hash, from different (or the same) files.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Collision {
+    pub name: String,
+    pub file: String,
+    pub other: String,
+    pub other_file: String,
+}
+
+/// The event names of the files loaded together, by hash: the engine refuses a name whose hash another name has.
+#[derive(Debug, Clone, Default)]
+pub struct EventIndex {
+    by_hash: HashMap<u32, (String, String)>,
+}
+
+impl EventIndex {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Adds every event of `events`, called `file`; returns the collisions found (a name seen before under the same
+    /// spelling is not one).
+    pub fn add(&mut self, file: &str, events: &SoundEvents) -> Vec<Collision> {
+        let mut found = Vec::new();
+        for e in events.events() {
+            match self.by_hash.get(&e.hash()) {
+                Some((other, other_file)) if other != e.name => {
+                    found.push(Collision { name: e.name.to_owned(), file: file.to_owned(), other: other.clone(), other_file: other_file.clone() });
+                }
+                Some(_) => {}
+                None => {
+                    self.by_hash.insert(e.hash(), (e.name.to_owned(), file.to_owned()));
+                }
+            }
+        }
+        found
+    }
+
+    /// The indexed name that has `name`'s hash under another spelling.
+    pub fn clash(&self, name: &str) -> Option<&str> {
+        self.by_hash.get(&event_hash(name)).map(|(n, _)| n.as_str()).filter(|n| *n != name)
+    }
+
+    /// Distinct hashes held.
+    pub fn len(&self) -> usize {
+        self.by_hash.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.by_hash.is_empty()
     }
 }
 
@@ -245,25 +300,39 @@ impl SoundEvents {
         self.set_field(name, "vsnd_duration", &Value::Double(f64::from(seconds as f32)))
     }
 
-    /// Sets `vsnd_duration` by the compiler's rule: the longest of the event's sounds. The compiler measures
+    /// Whether the compiler computes durations for this file: the root flag [`AUTO_DURATION_FLAG`], which counts
+    /// as set when absent.
+    pub fn auto_duration(&self) -> bool {
+        self.data.get(&Path::root().key(AUTO_DURATION_FLAG)).and_then(|n| n.as_bool()).unwrap_or(true)
+    }
+
+    /// Sets `vsnd_duration` as the compiler does: the longest of the event's sounds. The compiler measures
     /// each source file (WAV: frames / rate), so for a sound compiled from a 44.1 kHz source this equals its
     /// `m_flDuration`; a sound replaced through this crate is its own source. `sounds` are the compiled files
-    /// the event names. With no sound longer than 0 the compiler falls back to [`text_duration`].
-    pub fn update_duration(&mut self, name: &str, sounds: &[&Sound]) -> Result<f64> {
+    /// the event names. With no sound longer than 0 the compiler falls back to [`text_duration`] of `line_text`.
+    /// Returns the value written, or `None` when the compiler would write nothing: the file's flag is off
+    /// ([`SoundEvents::auto_duration`]), or the fallback has no `line_text`. [`SoundEvents::set_vsnd_duration`]
+    /// writes a value regardless.
+    pub fn update_duration(&mut self, name: &str, sounds: &[&Sound]) -> Result<Option<f64>> {
         let mut longest: Option<f64> = None;
         for s in sounds {
             let d = s.info()?.duration;
             longest = Some(longest.map_or(d, |l| l.max(d)));
         }
         let d = longest.ok_or_else(|| Error::Events(format!("no sounds given for {name:?}")))?;
-        if d <= 0.0 {
-            let text = self.get(name).and_then(|e| e.text("line_text")).unwrap_or_default();
-            let d = text_duration(text);
-            self.set_vsnd_duration(name, d)?;
-            return Ok(d);
+        if !self.auto_duration() {
+            return Ok(None);
         }
+        let d = if d > 0.0 {
+            f64::from(d as f32)
+        } else {
+            match self.get(name).and_then(|e| e.text("line_text")) {
+                Some(text) if !text.is_empty() => text_duration(text),
+                _ => return Ok(None),
+            }
+        };
         self.set_vsnd_duration(name, d)?;
-        Ok(f64::from(d as f32))
+        Ok(Some(d))
     }
 
     /// Adds an event at the end, with `fields` (a table) in the saver's layout, and lists it in `RED2`.
@@ -288,6 +357,15 @@ impl SoundEvents {
             }
         }
         Ok(())
+    }
+
+    /// As [`SoundEvents::insert`], and refuses a name whose hash another name in `index` (the files loaded together)
+    /// already has. The same name in another file is allowed: the engine takes the later definition.
+    pub fn insert_among(&mut self, name: &str, fields: &Value, index: &EventIndex) -> Result<()> {
+        if let Some(other) = index.clash(name) {
+            return Err(Error::HashCollision { name: name.to_owned(), other: other.to_owned() });
+        }
+        self.insert(name, fields)
     }
 
     /// Removes an event and its `RED2` entry.
@@ -391,6 +469,30 @@ mod tests {
     }
 
     #[test]
+    fn hash_known_answers() {
+        // Computed apart from this crate; the seed, the length mix, the lowercasing and every tail length matter.
+        for (name, want) in [
+            ("UI.Click", 0x2310_a9db),
+            ("ui.click", 0x2310_a9db),
+            ("a", 0x1e64_18e4),
+            ("ab", 0x9285_f738),
+            ("abc", 0x09f1_6337),
+            ("abcd", 0x6605_2e4d),
+            ("abcdef", 0xfa70_ca9d),
+            ("abcdefg", 0x4b36_bb7e),
+            // Names from the game's event files.
+            ("Pocket.Wpn.Reload.Start", 0x230f_01d1),
+            ("Generated.Vampirebat.Hero.Reveal.VO", 0x0006_986d),
+            ("astro_ping_necro_almost_respawn_ping_2d", 0x7600_0004),
+            ("Base.UI", 0x88ce_94ff),
+            ("Player.Death", 0x02c4_36fe),
+        ] {
+            assert_eq!(event_hash(name), want, "{name}");
+        }
+        assert_eq!(murmur2(b"abc", 0), 0x1357_7c9b);
+    }
+
+    #[test]
     fn reads_events_and_their_fields() {
         let f = sample();
         let e = SoundEvents::parse(&f).unwrap();
@@ -454,12 +556,50 @@ mod tests {
         let mut e = SoundEvents::parse(&sample()).unwrap();
         let short = Sound::parse(&pcm16_file(1, 441)).unwrap();
         let long = Sound::parse(&pcm16_file(2, 4410)).unwrap();
-        assert_eq!(e.update_duration("UI.Two", &[&short, &long]).unwrap(), f64::from(0.1f32));
+        assert_eq!(e.update_duration("UI.Two", &[&short, &long]).unwrap(), Some(f64::from(0.1f32)));
         assert_eq!(e.get("UI.Two").unwrap().vsnd_duration(), Some(f64::from(0.1f32)));
         assert!(e.update_duration("UI.Two", &[]).is_err());
         let empty = Sound::parse(&pcm16_file(1, 0)).unwrap();
         e.set_field("UI.Two", "line_text", &Value::String("Hello".into())).unwrap();
-        assert_eq!(e.update_duration("UI.Two", &[&empty]).unwrap(), f64::from(5.0f32 * 0.05 + 0.5));
+        assert_eq!(e.update_duration("UI.Two", &[&empty]).unwrap(), Some(f64::from(5.0f32 * 0.05 + 0.5)));
+    }
+
+    #[test]
+    fn nothing_is_written_where_the_compiler_writes_nothing() {
+        let empty = Sound::parse(&pcm16_file(1, 0)).unwrap();
+        let long = Sound::parse(&pcm16_file(1, 4410)).unwrap();
+        let mut e = SoundEvents::parse(&sample()).unwrap();
+        // No line text, then an empty one: no fallback value.
+        assert_eq!(e.update_duration("UI.Two", &[&empty]).unwrap(), None);
+        e.set_field("UI.Two", "line_text", &Value::String(String::new())).unwrap();
+        assert_eq!(e.update_duration("UI.Two", &[&empty]).unwrap(), None);
+        assert_eq!(e.get("UI.Two").unwrap().vsnd_duration(), None);
+        // A file with the flag off is left alone; an explicit set still writes.
+        let off = file(obj(vec![("A", obj(vec![])), (AUTO_DURATION_FLAG, Value::Bool(false))]), None);
+        let mut e = SoundEvents::parse(&off).unwrap();
+        assert!(!e.auto_duration());
+        assert_eq!(e.update_duration("A", &[&long]).unwrap(), None);
+        assert_eq!(e.get("A").unwrap().vsnd_duration(), None);
+        e.set_vsnd_duration("A", 0.1).unwrap();
+        assert_eq!(e.get("A").unwrap().vsnd_duration(), Some(f64::from(0.1f32)));
+        assert!(SoundEvents::parse(&sample()).unwrap().auto_duration());
+        assert!(SoundEvents::parse(&file(Value::Null, None)).unwrap().auto_duration());
+    }
+
+    #[test]
+    fn hashes_are_checked_across_files() {
+        let one = SoundEvents::parse(&sample()).unwrap();
+        let other = SoundEvents::parse(&file(obj(vec![("UI.Click", obj(vec![])), ("ui.CLICK", obj(vec![]))]), None)).unwrap();
+        let mut index = EventIndex::new();
+        assert!(index.add("a", &one).is_empty());
+        // The same name again is an override, not a collision; another spelling of one is.
+        let found = index.add("b", &other);
+        assert_eq!(found, [Collision { name: "ui.CLICK".into(), file: "b".into(), other: "UI.Click".into(), other_file: "a".into() }]);
+        assert_eq!((index.len(), index.clash("ui.click"), index.clash("UI.Click"), index.clash("UI.Three")), (2, Some("UI.Click"), None, None));
+        let mut e = SoundEvents::parse(&file(Value::Null, None)).unwrap();
+        assert!(matches!(e.insert_among("ui.click", &obj(vec![]), &index), Err(Error::HashCollision { .. })));
+        e.insert_among("UI.Click", &obj(vec![]), &index).unwrap();
+        e.insert_among("UI.Three", &obj(vec![]), &index).unwrap();
     }
 
     #[test]

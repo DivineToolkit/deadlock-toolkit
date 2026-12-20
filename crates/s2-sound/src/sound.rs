@@ -3,7 +3,7 @@ use s2_resource::rerl::{self, ExtRef};
 use s2_resource::{FourCC, Resource, ResourceBuf};
 
 use crate::info::{read_envelope, read_info};
-use crate::{Envelope, Error, Result, SoundInfo};
+use crate::{Envelope, Error, Issue, Result, SoundInfo};
 
 /// The only resource version the loader reads without its legacy path.
 pub const SOUND_VERSION: u16 = 5;
@@ -122,7 +122,8 @@ impl Sound {
         &self.ctrl
     }
 
-    /// Edits here are written by [`Sound::to_bytes`]; the typed setters keep the fields consistent.
+    /// Edits here are written by [`Sound::to_bytes`], which refuses a rate or channel count that disagrees with
+    /// the MP3 frames; [`Sound::to_bytes_unchecked`] writes it anyway. The typed setters keep the fields consistent.
     pub fn ctrl_mut(&mut self) -> &mut Document {
         &mut self.ctrl
     }
@@ -132,7 +133,23 @@ impl Sound {
     }
 
     /// The file: the original bytes when nothing changed, else the blocks in Valve's layout with the stream at the size field.
+    /// An edited header whose rate or channel count differs from the stream's is refused: the engine logs it and
+    /// decodes at the stream's values, so the file would not say what plays.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        if self.ctrl != self.parsed && self.has_stream() {
+            for issue in self.check_stream()?.issues {
+                match issue {
+                    Issue::Rate { header, stream } => return Err(Error::HeaderDisagrees { field: "m_nRate", header, stream }),
+                    Issue::Channels { header, stream } => return Err(Error::HeaderDisagrees { field: "m_nChannels", header, stream }),
+                    _ => {}
+                }
+            }
+        }
+        self.to_bytes_unchecked()
+    }
+
+    /// As [`Sound::to_bytes`], without the rate and channel check: for writing a header as the caller built it.
+    pub fn to_bytes_unchecked(&self) -> Result<Vec<u8>> {
         let mut buf = self.buf.clone();
         if self.ctrl != self.parsed {
             buf.replace(self.ctrl_index, self.ctrl.encode()?)?;
@@ -206,6 +223,22 @@ mod tests {
         // Back to the parsed value: the parsed bytes again.
         s.ctrl_mut().set_number(&at, (-1i64).into()).unwrap();
         assert_eq!(s.to_bytes().unwrap(), f);
+    }
+
+    #[test]
+    fn a_header_that_disagrees_with_the_frames_is_not_written() {
+        let mp3 = crate::mp3::tests::lame_stream(true, 3, 576, 0);
+        let f = file(&ctrl("MP3", 44100, 1, 3 * 1152 - 576, -1, 0, mp3.len() as u64), &mp3);
+        let mut s = Sound::parse(&f).unwrap();
+        let (rate, channels): (Path, Path) = ("m_vSound.m_nRate".parse().unwrap(), "m_vSound.m_nChannels".parse().unwrap());
+        s.ctrl_mut().set_number(&rate, 22050i64.into()).unwrap();
+        assert!(matches!(s.to_bytes(), Err(Error::HeaderDisagrees { field: "m_nRate", header: 22050, stream: 44100 })));
+        assert_eq!(Sound::parse(&s.to_bytes_unchecked().unwrap()).unwrap().info().unwrap().rate, 22050);
+        s.ctrl_mut().set_number(&rate, 44100i64.into()).unwrap();
+        s.ctrl_mut().set_number(&channels, 2u64.into()).unwrap();
+        assert!(matches!(s.to_bytes(), Err(Error::HeaderDisagrees { field: "m_nChannels", header: 2, stream: 1 })));
+        s.ctrl_mut().set_number(&channels, 1u64.into()).unwrap();
+        assert!(s.to_bytes().is_ok());
     }
 
     #[test]

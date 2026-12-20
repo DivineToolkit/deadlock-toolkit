@@ -26,6 +26,20 @@ impl Census {
     }
 }
 
+const WIRE_FIELDS: [&str; 8] = ["m_nFormat", "m_nRate", "m_nChannels", "m_nSampleCount", "m_flDuration", "m_nStreamingSize", "m_nLoopStart", "m_nLoopEnd"];
+
+/// A header field's value class (the constants 0, 1 and -1 apart) and its stored wire type.
+fn wire_of(doc: &s2_kv3::Document, key: &str) -> Option<(String, s2_kv3::WireType)> {
+    let n = doc.get(&format!("m_vSound.{key}").parse().unwrap())?;
+    let class = match n.as_f64() {
+        Some(v) if v == 0.0 || v == 1.0 || v == -1.0 => format!("{v}"),
+        Some(v) if v < 0.0 => "negative".to_string(),
+        Some(_) => "other".to_string(),
+        None => "text".to_string(),
+    };
+    Some((class, n.ty))
+}
+
 fn sounds(every_nth: usize) -> Filter {
     Filter { extensions: vec!["vsnd_c".into()], every_nth, ..Filter::default() }
 }
@@ -211,6 +225,8 @@ fn replacing_a_stream_with_itself_is_identity() {
         match s.replace_stream(stream, &Replace::new(loops).with_envelope(EnvelopeFrom::Keep)).and_then(|_| s.to_bytes()) {
             Ok(b) if b == item.bytes => scrambled.pass(&group),
             Ok(_) if s.ctrl() == original.ctrl() => scrambled.fail(&group, item.path, "same document, bytes differ"),
+            // A channel count of 1 is stored as Int64One (80,220) or UInt32One (724); nothing in the sound says which.
+            Ok(_) if s.info().ok() == Some(i) && other_mono_form(s.ctrl(), original.ctrl()) => scrambled.pass("channels 1 in the game's other constant"),
             Ok(_) if s.info().ok() == Some(i) => scrambled.fail(&group, item.path, &wire_diff(s.ctrl(), original.ctrl())),
             Ok(_) => scrambled.fail(&group, item.path, &format!("fields differ: {:?} vs {:?}", s.info().ok(), i)),
             Err(e) => scrambled.fail(&group, item.path, &e.to_string()),
@@ -231,6 +247,103 @@ fn replacing_a_stream_with_itself_is_identity() {
     println!("in {:.1?}", start.elapsed());
     plain.assert_all_pass();
     scrambled.assert_all_pass();
+}
+
+/// Task 3b: a mono donor given a real stereo stream (and the reverse) gets every changed header field in the
+/// wire type the game has for that field and value.
+#[test]
+#[ignore = "reads the installed game"]
+fn changed_header_fields_have_the_games_wire_types() {
+    use s2_kv3::WireType;
+    use s2_sound::{EnvelopeFrom, Format, Loop, Replace, Stream};
+    use std::collections::BTreeMap;
+    let Some(corpus) = Corpus::open() else { return };
+    // What the game stores per field and value class, and the donors and streams to cross.
+    let mut allowed: BTreeMap<(String, String), Vec<WireType>> = BTreeMap::new();
+    let (mut mono, mut stereo): (Vec<Sound>, Vec<Sound>) = (Vec::new(), Vec::new());
+    let mut seen = [0usize; 2];
+    corpus.for_each(&sounds(1), |item| {
+        let Ok(s) = Sound::parse(item.bytes) else { return };
+        let Ok(i) = s.info() else { return };
+        if !s.has_stream() || !i.format.plays() {
+            return;
+        }
+        for k in WIRE_FIELDS {
+            if let Some((class, ty)) = wire_of(s.ctrl(), k) {
+                let set = allowed.entry((k.to_owned(), class)).or_default();
+                if !set.contains(&ty) {
+                    set.push(ty);
+                }
+            }
+        }
+        // Every 40th mono sound as a donor; the first dozen stereo sounds of each format as streams, and every 400th stereo one as a donor.
+        let n = usize::from(i.channels != 1);
+        seen[n] += 1;
+        let first_dozen = n == 1 && stereo.iter().filter(|x| x.info().is_ok_and(|y| y.format == i.format)).count() < 12;
+        if (n == 0 && seen[0] % 40 == 0) || (n == 1 && (seen[1] % 400 == 0 || first_dozen)) {
+            if n == 0 {
+                mono.push(s)
+            } else {
+                stereo.push(s)
+            }
+        }
+    });
+    let mut r = Report::default();
+    let mut pairs = 0;
+    for (donors, streams, to) in [(&mono, &stereo, "stereo"), (&stereo, &mono, "mono")] {
+        for donor in donors {
+            let di = donor.info().unwrap();
+            for src in streams.iter().filter(|x| x.info().is_ok_and(|y| y.format != Format::Adpcm)).step_by(7).take(6) {
+                let si = src.info().unwrap();
+                let stream = match si.format {
+                    Format::Mp3 => Stream::Mp3(src.stream()),
+                    Format::Pcm16 => Stream::Pcm16 { data: src.stream(), rate: si.rate, channels: si.channels },
+                    _ => Stream::Pcm8 { data: src.stream(), rate: si.rate, channels: si.channels },
+                };
+                let mut s = donor.clone();
+                let group = format!("mono/stereo donor to {to}");
+                if let Err(e) = s.replace_stream(stream, &Replace::new(Loop::OneShot).with_envelope(EnvelopeFrom::Keep)) {
+                    r.fail(&group, "donor", &e.to_string());
+                    continue;
+                }
+                pairs += 1;
+                for k in WIRE_FIELDS {
+                    let Some((class, ty)) = wire_of(s.ctrl(), k) else { continue };
+                    let fits = allowed.get(&(k.to_owned(), class.clone())).is_some_and(|set| set.contains(&ty));
+                    if fits {
+                        r.pass(&format!("{k} {class}"));
+                    } else {
+                        r.fail(
+                            &format!("{k} {class}"),
+                            &format!("{di:?} -> {si:?}"),
+                            &format!("{ty:?} is not one of the game's {:?}", allowed.get(&(k.to_owned(), class.clone()))),
+                        );
+                    }
+                }
+                // The channel count by the rule: 2 is UInt32, 1 a signed constant.
+                let (_, ch) = wire_of(s.ctrl(), "m_nChannels").unwrap();
+                let want = if si.channels == 2 { WireType::UInt32 } else { WireType::Int64One };
+                if ch == want || (di.channels == si.channels && wire_of(donor.ctrl(), "m_nChannels").map(|x| x.1) == Some(ch)) {
+                    r.pass("channels rule");
+                } else {
+                    r.fail("channels rule", "donor", &format!("{ch:?}, wanted {want:?}"));
+                }
+            }
+        }
+    }
+    r.print();
+    println!("{pairs} donor and stream pairs; mono donors {}, stereo donors {}", mono.len(), stereo.len());
+    assert!(pairs > 1000);
+    r.assert_all_pass();
+}
+
+// Whether the only stored difference is the channel count's constant code (Int64One against UInt32One).
+fn other_mono_form(a: &s2_kv3::Document, b: &s2_kv3::Document) -> bool {
+    use s2_kv3::WireType::{Int64One, UInt32One};
+    let p: s2_kv3::Path = "m_vSound".parse().unwrap();
+    let (Some(x), Some(y)) = (a.get(&p), b.get(&p)) else { return false };
+    let diffs: Vec<_> = x.members().zip(y.members()).filter(|((_, n), (_, m))| n.ty != m.ty).map(|((k, n), (_, m))| (k, n.ty, m.ty)).collect();
+    matches!(diffs[..], [("m_nChannels", Int64One, UInt32One)] | [("m_nChannels", UInt32One, Int64One)])
 }
 
 // The first m_vSound field whose stored type differs.
@@ -363,14 +476,15 @@ fn envelopes_follow_the_stream() {
 #[test]
 #[ignore = "reads the installed game"]
 fn sound_events_rebuild_and_hash() {
-    use s2_sound::{event_hash, SoundEvents};
+    use s2_sound::{EventIndex, SoundEvents};
     use std::collections::HashMap;
     let Some(corpus) = Corpus::open() else { return };
     let start = Instant::now();
     let (mut same, mut noop) = (Report::default(), Report::default());
     let mut c = Census::default();
-    let mut hashes: HashMap<u32, String> = HashMap::new();
+    let mut index = EventIndex::new();
     let mut collisions = Vec::new();
+    let mut names: std::collections::HashSet<String> = std::collections::HashSet::new();
     // Each event's sounds and stored duration.
     let mut named: Vec<(Vec<String>, f64)> = Vec::new();
     let filter = Filter { extensions: vec!["vsndevts_c".into()], ..Filter::default() };
@@ -384,16 +498,16 @@ fn sound_events_rebuild_and_hash() {
             Ok(_) => same.fail("vsndevts_c", item.path, "bytes differ"),
             Err(err) => same.fail("vsndevts_c", item.path, &err.to_string()),
         }
+        collisions.extend(index.add(item.path, &e).into_iter().map(|x| format!("{} ({}) / {} ({})", x.name, x.file, x.other, x.other_file)));
+        c.add(format!("auto duration flag {}", if e.auto_duration() { "on (set or absent)" } else { "off" }));
+        if e.data().get(&"_auto_calc_vnsd_duration_".parse().unwrap()).is_some() {
+            c.add("auto duration flag present in the file");
+        }
         let mut edited = e.clone();
         for ev in e.events() {
             c.add("events");
-            let h = event_hash(ev.name);
-            match hashes.get(&h) {
-                Some(other) if other != ev.name => collisions.push(format!("{} / {other}", ev.name)),
-                Some(_) => c.add("name in more than one file"),
-                None => {
-                    hashes.insert(h, ev.name.to_owned());
-                }
+            if !names.insert(ev.name.to_owned()) {
+                c.add("name in more than one file");
             }
             let files: Vec<&str> = ev.vsnd_files();
             if let Some(d) = ev.vsnd_duration() {
@@ -437,8 +551,9 @@ fn sound_events_rebuild_and_hash() {
     same.print();
     noop.print();
     c.print("census");
-    println!("{} distinct names, collisions {collisions:?}, in {:.1?}", hashes.len(), start.elapsed());
+    println!("{} distinct names, {} hashes, collisions {collisions:?}, in {:.1?}", names.len(), index.len(), start.elapsed());
     same.assert_all_pass();
     noop.assert_all_pass();
     assert!(collisions.is_empty());
+    assert_eq!(index.len(), names.len());
 }

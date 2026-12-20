@@ -114,6 +114,17 @@ impl Mp3Layout {
         self.frames - u32::from(self.tag.is_some())
     }
 
+    /// Whether the LAME tag's CRC fails.
+    pub fn lame_crc_bad(&self) -> bool {
+        self.tag.as_ref().and_then(|t| t.lame.as_ref()).is_some_and(|x| !x.crc_ok)
+    }
+
+    /// `(tag, walked)` when the tag's frame count is not the audio frames found.
+    pub fn xing_frames_mismatch(&self) -> Option<(u32, u32)> {
+        let n = self.tag.as_ref()?.frames?;
+        (n != self.audio_frames()).then_some((n, self.audio_frames()))
+    }
+
     /// The decoded length per channel with the LAME delay and padding removed, as a gapless decoder plays it;
     /// without a LAME tag nothing is trimmed.
     pub fn gapless_samples(&self) -> u64 {
@@ -242,7 +253,12 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn lame_stream(mono: bool, audio_frames: u32, delay: u16, padding: u16) -> Vec<u8> {
-        let mut s = info_frame(mono, audio_frames, delay, padding);
+        lame_stream_claiming(mono, audio_frames, audio_frames, delay, padding)
+    }
+
+    /// As [`lame_stream`], with a tag that counts `claimed` frames (and a CRC that holds).
+    pub(crate) fn lame_stream_claiming(mono: bool, audio_frames: u32, claimed: u32, delay: u16, padding: u16) -> Vec<u8> {
+        let mut s = info_frame(mono, claimed, delay, padding);
         for i in 0..audio_frames {
             s.extend(frame(mono, i % 3 == 1));
         }
@@ -295,6 +311,17 @@ pub(crate) mod tests {
         let mut s = lame_stream(true, 2, 576, 0);
         s[50] ^= 1;
         assert!(!scan(&s).unwrap().tag.unwrap().lame.unwrap().crc_ok);
+    }
+
+    #[test]
+    fn tag_damage_is_told_apart() {
+        let l = scan(&lame_stream(true, 3, 576, 0)).unwrap();
+        assert_eq!((l.lame_crc_bad(), l.xing_frames_mismatch()), (false, None));
+        let l = scan(&lame_stream_claiming(true, 3, 5, 576, 0)).unwrap();
+        assert_eq!((l.lame_crc_bad(), l.xing_frames_mismatch()), (false, Some((5, 3))));
+        let mut s = lame_stream(true, 3, 576, 0);
+        s[50] ^= 1;
+        assert!(scan(&s).unwrap().lame_crc_bad());
     }
 
     #[test]

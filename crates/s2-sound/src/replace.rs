@@ -19,7 +19,8 @@ pub enum Stream<'a> {
 /// What happens to the loop points.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Loop {
-    /// Keep both as stored; a loop start past the new end is refused.
+    /// Keep both as stored; a loop start past the new end is refused. Positions that belonged to the old audio
+    /// are kept as they are, so for a looping donor given other audio choose [`Loop::Points`], [`Loop::Whole`] or [`Loop::OneShot`].
     #[default]
     Keep,
     /// Plays once: start -1, end 0.
@@ -35,6 +36,8 @@ pub enum Loop {
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum EnvelopeFrom<'a> {
     /// Kept when the stream bytes are unchanged; else measured from the new audio (an MP3 needs the `decode` feature).
+    /// For an MP3 this measures the decoded MP3, while the compiler measures the source it encoded from, so levels
+    /// differ by 1-2 % and more on bright attacks; pass the source samples as [`EnvelopeFrom::Samples`] when you have them.
     #[default]
     Auto,
     /// The stored curve stays as it is, even if it no longer fits the audio.
@@ -84,6 +87,12 @@ pub fn stream_fields(stream: Stream<'_>) -> Result<StreamFields> {
             if !l.uniform {
                 return Err(Error::Mp3("frames differ in version, rate or channels".into()));
             }
+            if l.lame_crc_bad() {
+                return Err(Error::Mp3("the LAME tag's CRC does not hold, so its delay and padding cannot be trusted".into()));
+            }
+            if let Some((tag, walked)) = l.xing_frames_mismatch() {
+                return Err(Error::Mp3(format!("the tag counts {tag} audio frames, the stream has {walked}")));
+            }
             if l.audio_frames() == 0 {
                 return Err(Error::Mp3("no audio frames".into()));
             }
@@ -122,24 +131,34 @@ fn loop_points(choice: Loop, kept: (i32, i32), count: u32) -> Result<(i32, i32)>
     Ok((start, end))
 }
 
-/// Writes `n` into `m_vSound.<key>` as the saver writes a new value: 0 and 1 as constants, else 32-bit
-/// (or a double), in the stored node's signed or unsigned family.
+/// Header numbers the schema declares unsigned; the others are signed.
+const UNSIGNED: [&str; 3] = ["m_nChannels", "m_nSampleCount", "m_nStreamingSize"];
+
+/// The value as the saver stores it: 0 and 1 are the signed constants in either family, else 32-bit
+/// (64-bit past it) in the field's schema family, a double as a double.
+fn header_value(key: &str, n: Number) -> Result<Value> {
+    let range = |v: i128| Error::Range { field: "m_vSound", value: v };
+    let wide: i128 = match n {
+        Number::Double(d) => return Ok(Value::Double(d)),
+        Number::Int(i) => i.into(),
+        Number::UInt(u) => u.into(),
+    };
+    Ok(match wide {
+        0 | 1 => Value::Int(wide as i64),
+        _ if UNSIGNED.contains(&key) => Value::UInt(u64::try_from(wide).map_err(|_| range(wide))?),
+        _ => Value::Int(i64::try_from(wide).map_err(|_| range(wide))?),
+    })
+}
+
+/// Writes `n` into `m_vSound.<key>` with the wire type the game's files have for that field and value.
 fn put_number(doc: &mut Document, key: &str, n: Number) -> Result<()> {
     let version = doc.header.version;
     let missing = || Error::Field("m_vSound");
+    let value = header_value(key, n)?;
     let Val::Object(root) = &mut doc.root.value else { return Err(missing()) };
     let Some((_, sound)) = root.iter_mut().find(|(k, _)| k == "m_vSound") else { return Err(missing()) };
     let Val::Object(fields) = &mut sound.value else { return Err(missing()) };
     let Some((_, node)) = fields.iter_mut().find(|(k, _)| k == key) else { return Err(missing()) };
-    let unsigned = matches!(node.ty, WireType::UInt8 | WireType::UInt16 | WireType::UInt32 | WireType::UInt64 | WireType::UInt32Zero | WireType::UInt32One);
-    let range = |v: i128| Error::Range { field: "m_vSound", value: v };
-    let value = match n {
-        Number::Double(d) => Value::Double(d),
-        Number::Int(i) if unsigned => Value::UInt(u64::try_from(i).map_err(|_| range(i.into()))?),
-        Number::UInt(u) if !unsigned => Value::Int(i64::try_from(u).map_err(|_| range(u.into()))?),
-        Number::Int(i) => Value::Int(i),
-        Number::UInt(u) => Value::UInt(u),
-    };
     *node = Node::from_value(&value, version)?;
     Ok(())
 }
@@ -147,7 +166,8 @@ fn put_number(doc: &mut Document, key: &str, n: Number) -> Result<()> {
 impl Sound {
     /// Puts `stream` in place of the audio and writes every header field the compiler derives from it:
     /// format, rate, channels, gapless sample count, `(f32)` duration, streaming size, and the loop points by `opts`.
-    /// A field already holding its value keeps its stored wire type. ADPCM cannot be written: the game does not play it.
+    /// A field already holding its value keeps its stored wire type; a changed one gets the type the game stores for
+    /// that value in that field (a channel count of 1 is the constant `Int64One`, 2 is `UInt32`). ADPCM cannot be written: the game does not play it.
     pub fn replace_stream(&mut self, stream: Stream<'_>, opts: &Replace<'_>) -> Result<()> {
         if !self.has_stream() {
             return Err(Error::NotPlayable(self.class().to_owned()));
@@ -299,6 +319,12 @@ mod tests {
     #[test]
     fn broken_mp3_streams_are_refused() {
         let mut s = Sound::parse(&pcm16_file(1, 4)).unwrap();
+        let lying = crate::mp3::tests::lame_stream_claiming(true, 2, 3, 576, 0);
+        let mut bad_crc = lame_stream(true, 2, 576, 0);
+        bad_crc[50] ^= 1;
+        for bad in [&lying, &bad_crc] {
+            assert!(matches!(s.replace_stream(Stream::Mp3(bad), &Replace::default()), Err(Error::Mp3(_))));
+        }
         let mut junk = lame_stream(true, 2, 576, 0);
         junk.push(0);
         let tag_only = lame_stream(true, 0, 576, 0);
@@ -306,5 +332,37 @@ mod tests {
             assert!(s.replace_stream(Stream::Mp3(bad), &Replace::default()).is_err());
         }
         assert_eq!(s.info().unwrap().format, Format::Pcm16);
+    }
+
+    fn wire(s: &Sound, key: &str) -> WireType {
+        s.ctrl().get(&path(&["m_vSound", key])).unwrap().ty
+    }
+
+    #[test]
+    fn a_changed_field_gets_the_wire_type_the_game_uses_for_its_value() {
+        use WireType::*;
+        // A mono donor stores its channel count as the constant Int64One.
+        let mut s = Sound::parse(&pcm16_file(1, 10)).unwrap();
+        assert_eq!(wire(&s, "m_nChannels"), Int64One);
+        let stereo = vec![0u8; 80];
+        s.replace_stream(Stream::Pcm16 { data: &stereo, rate: 22050, channels: 2 }, &Replace::new(Loop::Whole)).unwrap();
+        let got: Vec<WireType> =
+            ["m_nChannels", "m_nRate", "m_nSampleCount", "m_nStreamingSize", "m_nLoopStart", "m_nLoopEnd"].iter().map(|k| wire(&s, k)).collect();
+        assert_eq!(got, [UInt32, Int32, UInt32, UInt32, Int64Zero, Int64Zero]);
+        // And back to one channel, one sample, a loop from 3 to 7 is refused (count 1), a one-shot is not.
+        let one = [0u8; 2];
+        s.replace_stream(Stream::Pcm16 { data: &one, rate: 44100, channels: 1 }, &Replace::new(Loop::OneShot)).unwrap();
+        let got: Vec<WireType> =
+            ["m_nChannels", "m_nRate", "m_nSampleCount", "m_nStreamingSize", "m_nLoopStart", "m_nLoopEnd"].iter().map(|k| wire(&s, k)).collect();
+        assert_eq!(got, [Int64One, Int32, Int64One, UInt32, Int32, Int64Zero]);
+        let ten = vec![0u8; 20];
+        s.replace_stream(Stream::Pcm16 { data: &ten, rate: 44100, channels: 1 }, &Replace::new(Loop::Points { start: 3, end: 7 })).unwrap();
+        assert_eq!((wire(&s, "m_nLoopStart"), wire(&s, "m_nLoopEnd"), wire(&s, "m_nSampleCount")), (Int32, Int32, UInt32));
+        // A stereo donor given mono.
+        let mut s = Sound::parse(&pcm16_file(2, 10)).unwrap();
+        assert_eq!(wire(&s, "m_nChannels"), UInt32);
+        s.replace_stream(Stream::Pcm16 { data: &ten, rate: 44100, channels: 1 }, &Replace::default()).unwrap();
+        assert_eq!(wire(&s, "m_nChannels"), Int64One);
+        assert_eq!(Sound::parse(&s.to_bytes().unwrap()).unwrap().info().unwrap().channels, 1);
     }
 }

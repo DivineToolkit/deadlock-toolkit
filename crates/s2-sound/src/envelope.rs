@@ -101,13 +101,15 @@ fn curve_value(points: &[CurvePoint]) -> (Value, Value) {
 
 impl Sound {
     /// Rebuilds the curve from interleaved samples in -1..1 at the header's rate and channels, with the stored
-    /// mode, window and threshold, and sets the domain to the header's duration. A sound without an envelope is left alone.
+    /// mode, window and threshold, and sets the domain to `(f32)frames / (f32)rate` of `samples`, as the compiler does.
+    /// A sound without an envelope is left alone.
     pub fn set_envelope_from(&mut self, samples: &[f32]) -> Result<()> {
         let Some(env) = self.envelope()? else { return Ok(()) };
         let info = self.info()?;
         let mode = EnvelopeMode::from_name(&env.mode).ok_or_else(|| Error::Envelope(format!("mode {:?} is not known", env.mode)))?;
         let points = envelope_points(samples, info.channels, info.rate, mode, env.window_ms, env.threshold)?;
-        self.put_curve(&points, info.duration)
+        let frames = samples.len() / info.channels.max(1) as usize;
+        self.put_curve(&points, f64::from(frames as f32 / info.rate as f32))
     }
 
     /// Writes `points` as the curve, in the saver's layout, with the domain ending at `duration`.
@@ -170,6 +172,14 @@ mod tests {
         assert_eq!(p[1].slope_in, p[0].slope_out);
         // A partial window at the end has no point.
         assert_eq!(envelope_points(&[0.5; 5], 1, 20, EnvelopeMode::Rms, 100.0, 0.0).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_level_equal_to_the_threshold_is_zero() {
+        let level = |v: f32, threshold: f64| envelope_points(&[v, v], 1, 20, EnvelopeMode::Peak, 100.0, threshold).unwrap()[0].y;
+        assert_eq!((level(0.5, 0.5), level(0.5, 0.25), level(0.5, 0.5000001)), (0.0, 0.5, 0.0));
+        let rms = envelope_points(&[0.5, 0.5], 1, 20, EnvelopeMode::Rms, 100.0, 0.5).unwrap();
+        assert_eq!(rms[0].y, 0.0);
     }
 
     #[test]

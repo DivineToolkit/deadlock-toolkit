@@ -53,7 +53,7 @@ pub(crate) fn ctrl(format: &str, rate: i64, channels: u64, count: u64, loop_star
             obj(vec![
                 ("m_nRate", Value::Int(rate)),
                 ("m_nFormat", Value::String(format.into())),
-                ("m_nChannels", Value::UInt(channels)),
+                ("m_nChannels", if channels == 1 { Value::Int(1) } else { Value::UInt(channels) }),
                 ("m_nLoopStart", Value::Int(loop_start)),
                 ("m_nSampleCount", Value::UInt(count)),
                 ("m_flDuration", Value::Double(duration)),

@@ -30,8 +30,13 @@ pub enum Issue {
         header: u32,
         stream: u64,
     },
-    /// A LAME tag whose CRC does not hold.
+    /// A LAME tag whose CRC does not hold: its delay and padding cannot be trusted.
     LameCrc,
+    /// The Xing/Info tag counts other audio frames than the stream has.
+    XingFrames {
+        tag: u32,
+        stream: u32,
+    },
     /// ADPCM: no audio source in this build.
     Unplayable(Format),
     /// A loop start at or past the end.
@@ -85,8 +90,11 @@ pub(crate) fn check(info: &SoundInfo, stream: &[u8]) -> StreamCheck {
                 if l.first.channels != info.channels {
                     issues.push(Issue::Channels { header: info.channels, stream: l.first.channels });
                 }
-                if l.tag.as_ref().and_then(|t| t.lame.as_ref()).is_some_and(|x| !x.crc_ok) {
+                if l.lame_crc_bad() {
                     issues.push(Issue::LameCrc);
+                }
+                if let Some((tag, stream)) = l.xing_frames_mismatch() {
+                    issues.push(Issue::XingFrames { tag, stream });
                 }
                 let n = l.gapless_samples();
                 layout = Some(l);
@@ -160,6 +168,17 @@ mod tests {
             c.issues,
             [Issue::Rate { header: 22050, stream: 44100 }, Issue::Channels { header: 2, stream: 1 }, Issue::SampleCount { header: 5760, stream: 4884 }]
         );
+    }
+
+    #[test]
+    fn a_damaged_tag_is_reported() {
+        use crate::mp3::tests::lame_stream_claiming;
+        let sound = |s: &[u8]| Sound::parse(&file(&ctrl("MP3", 44100, 1, 5 * 1152 - 876, -1, 0, s.len() as u64), s)).unwrap();
+        let lying = lame_stream_claiming(true, 5, 7, 576, 300);
+        assert_eq!(sound(&lying).check_stream().unwrap().issues, [Issue::XingFrames { tag: 7, stream: 5 }]);
+        let mut bad = lame_stream(true, 5, 576, 300);
+        bad[50] ^= 1;
+        assert_eq!(sound(&bad).check_stream().unwrap().issues, [Issue::LameCrc]);
     }
 
     #[test]

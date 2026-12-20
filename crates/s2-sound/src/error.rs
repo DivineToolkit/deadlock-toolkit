@@ -31,6 +31,8 @@ pub enum Error {
     Mp3(String),
     #[error("PCM stream: {0}")]
     Pcm(String),
+    #[error("{field} in the header is {header} but the stream says {stream}; the engine would decode at the stream's value")]
+    HeaderDisagrees { field: &'static str, header: u32, stream: u32 },
     #[error("loop: {0}")]
     Loop(String),
     #[error("{what}: {len}, at most {max} allowed")]

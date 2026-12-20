@@ -17,7 +17,7 @@ pub use check::{pcm_samples, Issue, StreamCheck};
 pub use decode::{decode, Pcm, MAX_DECODED};
 pub use envelope::{curve, envelope_points, pcm_to_f32, window_samples, EnvelopeMode};
 pub use error::{Error, Result};
-pub use events::{event_hash, murmur2, text_duration, Event, SoundEvents, AUTO_DURATION_FLAG, EVENTS_VERSION, EVENT_HASH_SEED};
+pub use events::{event_hash, murmur2, text_duration, Collision, Event, EventIndex, SoundEvents, AUTO_DURATION_FLAG, EVENTS_VERSION, EVENT_HASH_SEED};
 pub use info::{duration_of, CurvePoint, Envelope, Format, SoundInfo};
 pub use replace::{stream_fields, EnvelopeFrom, Loop, Replace, Stream, StreamFields};
 pub use sound::{Limits, Sound, DEFAULT_CONTAINER, MAX_STREAM, SOUND_VERSION};
