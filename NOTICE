@@ -7,6 +7,12 @@ Used in crates/s2-kv3: the binary KeyValues3 lane layout, the v5 header totals, 
 reading of typed arrays and the shaping of plain values after a template. morphic adapts
 those algorithms from ValveResourceFormat (below).
 
+Used in crates/s2-texture: the conventions its decode and re-encode follow so that the
+output stays byte-identical to morphic's: the 2x2 mip filter and its rounding, block
+padding, the block encoder settings, the inline PNG file layout, the display size rule,
+black colour under clear inline pixels and the YCoCg inverse for DXT5 blocks. No code
+is copied.
+
 MIT License
 
 Copyright (c) 2026 esoc

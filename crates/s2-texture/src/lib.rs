@@ -3,6 +3,8 @@
 
 #[cfg(feature = "decode")]
 mod decode;
+#[cfg(feature = "encode")]
+mod encode;
 mod error;
 mod format;
 mod header;
@@ -16,6 +18,8 @@ mod testutil;
 mod texture;
 mod ycocg;
 
+#[cfg(feature = "encode")]
+pub use encode::{png_texture, png_texture_from};
 pub use error::{Error, Result};
 pub use format::{Flags, Format};
 pub use header::{Extra, ExtraKind, Header, HEADER_LEN};
