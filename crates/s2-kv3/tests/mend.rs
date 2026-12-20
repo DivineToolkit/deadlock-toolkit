@@ -70,6 +70,20 @@ fn has_empty_typed_stops_below_the_depth_limit() {
 }
 
 #[test]
+fn has_empty_typed_finds_the_deepest_array_a_block_can_hold() {
+    let doc = |wrap: usize| {
+        let mut root = typed(WireType::ArrayTypedByteLength, WireType::Int32, vec![]);
+        for _ in 0..wrap {
+            root = n(WireType::Array, Val::Array(vec![root]));
+        }
+        Document::new(header(Version::V4, Compression::None), root)
+    };
+    // The typed array sits `wrap` arrays down; decode accepts up to MAX_DEPTH - 1.
+    assert!(doc(s2_kv3::MAX_DEPTH - 1).has_empty_typed());
+    assert!(!doc(s2_kv3::MAX_DEPTH).has_empty_typed());
+}
+
+#[test]
 fn encode_kept_keeps_version_and_compression_and_moves_to_v5_only_when_it_must() {
     let plain = Document::new(header(Version::V4, LZ4), object(vec![("a", n(WireType::Int32, Val::Int(3)))]));
     assert_eq!(plain.encode_kept(None).unwrap(), plain.encode().unwrap());
