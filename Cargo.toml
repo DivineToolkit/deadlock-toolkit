@@ -9,6 +9,7 @@ version = "0.1.0"
 [workspace.dependencies]
 dl-game = { path = "crates/dl-game" }
 s2-kv3 = { path = "crates/s2-kv3" }
+s2-resource = { path = "crates/s2-resource" }
 s2-testkit = { path = "crates/s2-testkit" }
 s2-vpk = { path = "crates/s2-vpk" }
 crc32fast = "1.5"
@@ -21,6 +22,7 @@ serde = "1.0.228"
 serde_json = "1.0.157"
 tempfile = "3.27"
 thiserror = "2"
+toml = { version = "1.2.3", default-features = false, features = ["std", "parse", "serde"] }
 winreg = "0.56"
 zstd-safe = { version = "7.4.2", default-features = false, features = ["std", "zstdmt"] }
 

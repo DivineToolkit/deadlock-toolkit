@@ -1,0 +1,57 @@
+# Checked against the installed game by `tests/corpus.rs`.
+
+[builds]
+first = 27334807
+last = 27334807
+
+[paths.install]
+exe = "deadlock.exe"
+gameinfo = "gameinfo.gi"
+addons_line = "citadel/addons"
+
+[paths.particles]
+abilities = "particles/abilities/"
+heat_template = "particles/abilities/abrams/abrams_anim_leap_inair_sphere.vpcf_c"
+
+[paths.physics]
+donors = [
+    "models/heroes_wip/geist/geist.vmdl_c",
+    "models/heroes_wip/abrams/abrams.vmdl_c",
+    "models/heroes_staging/haze/haze.vmdl_c",
+    "models/heroes_staging/yamato_v2/yamato.vmdl_c",
+]
+
+[paths.animation]
+graphs = "animgraphs/animgraph2/"
+hero_graph = "animgraphs/animgraph2/hero/hero.vnmgraph+"
+menu_graph = "hero_ui"
+clips = "clips"
+
+[paths.materials]
+defaults = "materials/default/"
+
+[paths.panorama]
+images = "panorama/images/"
+styles = "panorama/styles/"
+hero_background = "hero_background_default.vcss_c"
+
+[paths.scripts]
+heroes = "scripts/heroes.vdata_c"
+abilities = "scripts/abilities.vdata_c"
+
+[paths.localization]
+hero_names = "resource/localization/citadel_gc_hero_names/"
+hero_names_english = "citadel_gc_hero_names_english.txt"
+
+[paths.voice]
+events = "soundevents/vo/"
+hero_events = "generated_vo_hero_"
+sounds = "sounds/vo/"
+
+[keys.material]
+textures = "m_textureParams"
+name = "m_name"
+value = "m_pValue"
+color = "g_tColor"
+transmissive_color = "g_tNprTransmissiveColor"
+outline_mask = "g_tNprOutlineMask"

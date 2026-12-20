@@ -1,0 +1,18 @@
+[package]
+name = "dl-data"
+description = "Facts about the shipped Deadlock game that change with patches, one entry per range of builds"
+edition.workspace = true
+version.workspace = true
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+toml.workspace = true
+
+[dev-dependencies]
+s2-kv3.workspace = true
+s2-resource = { workspace = true, features = ["kv3"] }
+s2-testkit.workspace = true
+s2-vpk.workspace = true
+
+[lints]
+workspace = true

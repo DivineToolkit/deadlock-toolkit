@@ -7,6 +7,7 @@ Rust crates for Deadlock and Source 2 files.
 - `s2-kv1`: read and write Valve's text KeyValues (KV1) byte for byte, with edits that keep the layout.
 - `s2-resource`: read and write the container around every compiled (`*_c`) file; with the `kv3` feature, read its DATA block as KeyValues3.
 - `dl-game`: find the Deadlock install, its build and its addon slots.
+- `dl-data`: facts about the shipped game that change with patches (paths, templates, donors, key names), one entry per range of builds.
 - `s2-testkit`: corpus tests over the installed game (not published).
 
 Corpus tests are `#[ignore]` and read the game at run time: `cargo test -- --ignored`, with `DEADLOCK_GAME_DIR` set to the install root or to a Steam folder (a set but wrong path fails the test); when it is unset, the install is discovered.
