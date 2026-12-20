@@ -10,6 +10,7 @@ Rust crates for Deadlock and Source 2 files. Licensed under Apache-2.0 (see `LIC
 - `s2-texture`: read and write compiled textures (`vtex_c`) byte for byte; decode to RGBA and rebuild mips (features `decode`, `encode`).
 - `s2-panorama`: read and write compiled Panorama UI files (styles, layouts, vector images, scripts) byte for byte: the DATA parts, the image table kept in step with `RERL`, links to other files, SVG and script text, and style text (a scan that refuses what drops the whole stylesheet in game, span edits, value checks, and the engine's define replacement over the styles a layout loads); with feature `layout`, the layout tree and indexes of images, tokens and includes over a set of files.
 - `s2-sound`: read and write compiled sounds (`vsnd_c`) byte for byte, with typed header fields.
+- `s2-sound`: read and write compiled sounds (`vsnd_c`) and sound events (`vsndevts_c`) byte for byte; replace a sound's MP3 or PCM stream with the header and envelope the compiler writes; event edits and the engine's event name hash; MP3 decoding behind the `decode` feature.
 - `dl-game`: find the Deadlock install, its build and its addon slots; the search paths `gameinfo.gi` mounts, in the engine's order.
 - `dl-data`: facts about the shipped game that change with patches (paths, templates, donors, key names), one entry per range of builds.
 - `s2-testkit`: corpus tests over the installed game (not published).

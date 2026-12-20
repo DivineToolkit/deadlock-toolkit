@@ -358,3 +358,88 @@ fn envelopes_follow_the_stream() {
     // 57 of 95,610 are outside the bound on build 27334807 (sources processed before compiling).
     levels.assert_rate_at_least("", 0.999);
 }
+
+/// Task 5: every event file rebuilt, a no-op edit of every event identical, every name hashed without a
+/// collision, and `vsnd_duration` against the duration rule.
+#[test]
+#[ignore = "reads the installed game"]
+fn sound_events_rebuild_and_hash() {
+    use s2_sound::{event_hash, SoundEvents};
+    use std::collections::HashMap;
+    let Some(corpus) = Corpus::open() else { return };
+    let start = Instant::now();
+    let (mut same, mut noop) = (Report::default(), Report::default());
+    let mut c = Census::default();
+    let mut hashes: HashMap<u32, String> = HashMap::new();
+    let mut collisions = Vec::new();
+    // Each event's sounds and stored duration.
+    let mut named: Vec<(Vec<String>, f64)> = Vec::new();
+    let filter = Filter { extensions: vec!["vsndevts_c".into()], ..Filter::default() };
+    corpus.for_each(&filter, |item| {
+        let e = match SoundEvents::parse(item.bytes) {
+            Ok(e) => e,
+            Err(err) => return same.fail("parse", item.path, &err.to_string()),
+        };
+        match e.to_bytes() {
+            Ok(b) if b == item.bytes => same.pass("vsndevts_c"),
+            Ok(_) => same.fail("vsndevts_c", item.path, "bytes differ"),
+            Err(err) => same.fail("vsndevts_c", item.path, &err.to_string()),
+        }
+        let mut edited = e.clone();
+        for ev in e.events() {
+            c.add("events");
+            let h = event_hash(ev.name);
+            match hashes.get(&h) {
+                Some(other) if other != ev.name => collisions.push(format!("{} / {other}", ev.name)),
+                Some(_) => c.add("name in more than one file"),
+                None => {
+                    hashes.insert(h, ev.name.to_owned());
+                }
+            }
+            let files: Vec<&str> = ev.vsnd_files();
+            if let Some(d) = ev.vsnd_duration() {
+                edited.set_vsnd_duration(ev.name, d).unwrap();
+            }
+            if !files.is_empty() {
+                edited.set_vsnd_files(ev.name, &files).unwrap();
+            }
+            if let Some(d) = ev.vsnd_duration() {
+                named.push((files.iter().map(|s| s.to_string()).collect(), d));
+            }
+        }
+        match edited.to_bytes() {
+            Ok(b) if b == item.bytes => noop.pass("vsndevts_c"),
+            Ok(_) => noop.fail("vsndevts_c", item.path, "a no-op edit changed the bytes"),
+            Err(err) => noop.fail("vsndevts_c", item.path, &err.to_string()),
+        }
+        if e.subassets().is_some_and(|s| s == e.events().map(|x| x.name).collect::<Vec<_>>()) {
+            c.add("files: RED2 list = events in order");
+        }
+    });
+    // The duration rule: the longest of the event's sounds.
+    let mut durations: HashMap<String, Option<f64>> = HashMap::new();
+    corpus.for_each(&sounds(1), |item| {
+        let d = Sound::parse(item.bytes).ok().and_then(|s| s.info().ok()).map(|i| i.duration);
+        durations.insert(item.path.to_owned(), d);
+    });
+    for (names, stored) in &named {
+        let ds: Option<Vec<f64>> = names.iter().map(|f| durations.get(&format!("{}_c", f.trim_end_matches("_c"))).copied().flatten()).collect();
+        let Some(ds) = ds.filter(|d| !d.is_empty()) else {
+            c.add("duration: a named sound is missing");
+            continue;
+        };
+        let rule = f64::from(ds.iter().cloned().fold(0.0, f64::max) as f32);
+        c.add(match (rule - stored).abs() {
+            0.0 => "duration: = longest sound",
+            x if x < 0.0015 => "duration: within 1.5 ms of the longest sound (source at another rate)",
+            _ => "duration: off by more (files changed since)",
+        });
+    }
+    same.print();
+    noop.print();
+    c.print("census");
+    println!("{} distinct names, collisions {collisions:?}, in {:.1?}", hashes.len(), start.elapsed());
+    same.assert_all_pass();
+    noop.assert_all_pass();
+    assert!(collisions.is_empty());
+}
