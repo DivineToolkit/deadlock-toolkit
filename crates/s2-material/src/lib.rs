@@ -9,6 +9,8 @@ mod edit;
 mod error;
 mod kind;
 mod material;
+#[cfg(feature = "shader")]
+pub mod shader;
 #[cfg(test)]
 mod testutil;
 
