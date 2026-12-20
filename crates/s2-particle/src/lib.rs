@@ -5,6 +5,8 @@
 mod error;
 mod file;
 mod format;
+#[cfg(feature = "schema")]
+pub mod schema;
 mod view;
 
 pub use error::{Error, Result};
