@@ -4,9 +4,9 @@ use std::sync::OnceLock;
 
 use s2_resource::{FourCC, Resource, ResourceError};
 
-use crate::header::u16_at;
+use crate::header::{u16_at, u32_at};
 use crate::layout::{self, Compression, Layout, Level};
-use crate::{sheet, ycocg, Error, ExtraKind, Header, Result, Sheet};
+use crate::{sheet, ycocg, Error, ExtraKind, Header, Result, Sheet, HEADER_LEN};
 
 /// Largest buffer a decompressed mip or a decoded image may take by default: 1 GiB.
 pub const MAX_BYTES: usize = 1 << 30;
@@ -178,6 +178,42 @@ impl<'a> Texture<'a> {
         Ok(buf.encode())
     }
 
+    /// The file with a fill-to-power-of-two entry of `width` x `height`: an existing entry takes the size, else one is
+    /// added after the last entry with the 128-byte payload of the game's files. Panorama draws an image at this size
+    /// when the entry has one, instead of the size its styles record; Valve's compiler writes it only for a source
+    /// picture of another size, so a caller adds it on purpose.
+    pub fn with_fill_size(&self, width: u16, height: u16) -> Result<Vec<u8>> {
+        if width == 0 || height == 0 {
+            return Err(Error::Zero { what: "fill size" });
+        }
+        let mut data = self.data.to_vec();
+        if let Some(e) = self.header.find(ExtraKind::FILL_TO_POWER_OF_TWO) {
+            let slot = data.get_mut(e.offset + 2..e.offset + 6).ok_or(Error::Zero { what: "fill entry" })?;
+            slot[..2].copy_from_slice(&width.to_le_bytes());
+            slot[2..].copy_from_slice(&height.to_le_bytes());
+            return self.rebuild(data, self.pixels.to_vec());
+        }
+        let count = self.header.extra.len();
+        let table = if count == 0 { HEADER_LEN } else { 32 + u32_at(&data, 32).map_or(0, |v| v as usize) };
+        let end = table + 12 * count;
+        // Payloads after the table move 12 bytes on; offsets count from their own field.
+        for (i, e) in self.header.extra.iter().enumerate().filter(|(_, e)| e.offset >= end) {
+            let at = table + 12 * i + 4;
+            let rel = (e.offset - at + 12) as u32;
+            data[at..at + 4].copy_from_slice(&rel.to_le_bytes());
+        }
+        let rel = (data.len() + 12 - (end + 4)) as u32;
+        let entry: Vec<u8> = [3u32, rel, 128].iter().flat_map(|v| v.to_le_bytes()).collect();
+        data.splice(end..end, entry);
+        let mut payload = vec![0u8; 128];
+        payload[2..4].copy_from_slice(&width.to_le_bytes());
+        payload[4..6].copy_from_slice(&height.to_le_bytes());
+        data.extend_from_slice(&payload);
+        data[32..36].copy_from_slice(&((table - 32) as u32).to_le_bytes());
+        data[36..40].copy_from_slice(&(count as u32 + 1).to_le_bytes());
+        self.rebuild(data, self.pixels.to_vec())
+    }
+
     /// Every mip stored raw: the compressed mip table, if any, lists the raw sizes, which the game reads as is. Slack after a table's mips is dropped.
     pub fn unpacked(&self) -> Result<Vec<u8>> {
         self.unpacked_with(Limits::default())
@@ -286,6 +322,29 @@ mod tests {
         let f = t.file(&px);
         let tex = Texture::parse(&f).unwrap();
         assert_eq!(f.len() - tex.pixels().len(), tex.resource().header().size as usize);
+    }
+
+    #[test]
+    fn a_fill_size_is_set_or_added_after_the_last_entry() {
+        // With an entry: only its size changes.
+        let (t, px) = bgra();
+        let out = Texture::parse(&t.file(&px)).unwrap().with_fill_size(16, 8).unwrap();
+        let back = Texture::parse(&out).unwrap();
+        assert_eq!((back.fill_size(), back.data().len(), back.pixels()), (Some((16, 8)), t.data().len(), &px[..]));
+        // Without one: a 12-byte entry after the thumbnail's, a 128-byte payload at the end, the thumbnail kept.
+        let mut t = Tex::new(28, 8, 4, 2);
+        t.extra = vec![(1, vec![7; 16])];
+        let out = Texture::parse(&t.file(&px)).unwrap().with_fill_size(8, 4).unwrap();
+        let back = Texture::parse(&out).unwrap();
+        let kinds: Vec<_> = back.header().extra.iter().map(|e| (e.kind.0, e.offset, e.size)).collect();
+        assert_eq!(kinds, [(1, 64, 16), (3, 80, 128)]);
+        assert_eq!((back.extra(ExtraKind::FALLBACK_BITS), back.fill_size(), back.display_size()), (Some(&[7u8; 16][..]), Some((8, 4)), (8, 4)));
+        assert_eq!((&back.data()[80..86], back.data().len(), back.pixels()), (&[0, 0, 8, 0, 4, 0][..], 208, &px[..]));
+        // No extra data at all: the table starts right after the header.
+        let out = Texture::parse(&Tex::new(28, 8, 4, 2).file(&px)).unwrap().with_fill_size(8, 4).unwrap();
+        let back = Texture::parse(&out).unwrap();
+        assert_eq!((back.fill_size(), &back.data()[32..40]), (Some((8, 4)), &[8, 0, 0, 0, 1, 0, 0, 0][..]));
+        assert!(matches!(back.with_fill_size(0, 4), Err(Error::Zero { what: "fill size" })));
     }
 
     #[test]
