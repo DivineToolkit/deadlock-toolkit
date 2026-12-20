@@ -127,6 +127,10 @@ impl Sound {
         &mut self.ctrl
     }
 
+    pub(crate) fn set_stream(&mut self, stream: Vec<u8>) {
+        self.stream = stream;
+    }
+
     /// The file: the original bytes when nothing changed, else the blocks in Valve's layout with the stream at the size field.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         let mut buf = self.buf.clone();

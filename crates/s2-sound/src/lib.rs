@@ -4,6 +4,7 @@ mod check;
 mod error;
 mod info;
 pub mod mp3;
+mod replace;
 mod sound;
 #[cfg(test)]
 mod testutil;
@@ -11,4 +12,5 @@ mod testutil;
 pub use check::{pcm_samples, Issue, StreamCheck};
 pub use error::{Error, Result};
 pub use info::{duration_of, CurvePoint, Envelope, Format, SoundInfo};
+pub use replace::{stream_fields, Loop, Replace, Stream, StreamFields};
 pub use sound::{Limits, Sound, DEFAULT_CONTAINER, MAX_STREAM, SOUND_VERSION};

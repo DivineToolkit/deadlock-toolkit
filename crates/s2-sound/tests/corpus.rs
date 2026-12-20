@@ -2,6 +2,8 @@
 //!
 //! cargo test -p s2-sound --release --all-features --test corpus -- --ignored --nocapture --test-threads 1
 
+#![expect(clippy::unwrap_used, reason = "setup failures should fail the test")]
+
 use std::collections::BTreeMap;
 use std::time::Instant;
 
@@ -166,4 +168,79 @@ fn streams_agree_with_their_headers() {
     c.print("census");
     println!("in {:.1?}", start.elapsed());
     r.assert_all_pass();
+}
+
+/// Task 3: every stream put back through the replace path, first into its own sound with every derived
+/// field scrambled, gives the original bytes.
+#[test]
+#[ignore = "reads the installed game"]
+fn replacing_a_stream_with_itself_is_identity() {
+    use s2_sound::{Format, Loop, Replace, Stream};
+    let Some(corpus) = Corpus::open() else { return };
+    let start = Instant::now();
+    let (mut plain, mut scrambled, mut encoded) = (Report::default(), Report::default(), Report::default());
+    corpus.for_each(&sounds(1), |item| {
+        let Ok(original) = Sound::parse(item.bytes) else { return plain.fail("parse", item.path, "does not parse") };
+        if !original.has_stream() {
+            return;
+        }
+        let Ok(i) = original.info() else { return plain.fail("info", item.path, "no header") };
+        let group = i.format.to_string();
+        let stream = match i.format {
+            Format::Mp3 => Stream::Mp3(original.stream()),
+            Format::Pcm16 => Stream::Pcm16 { data: original.stream(), rate: i.rate, channels: i.channels },
+            Format::Pcm8 => Stream::Pcm8 { data: original.stream(), rate: i.rate, channels: i.channels },
+            Format::Adpcm => return plain.fail(&group, item.path, "adpcm"),
+        };
+        let mut s = original.clone();
+        match s.replace_stream(stream, &Replace::default()).and_then(|_| s.to_bytes()) {
+            Ok(b) if b == item.bytes => plain.pass(&group),
+            Ok(_) => plain.fail(&group, item.path, "bytes differ"),
+            Err(e) => plain.fail(&group, item.path, &e.to_string()),
+        }
+        // Through a stream that changes every derived field, then back.
+        let mut s = original.clone();
+        let other = Stream::Pcm16 { data: &[0, 0, 0, 0], rate: 8000, channels: if i.channels == 1 { 2 } else { 1 } };
+        if let Err(e) = s.replace_stream(other, &Replace::new(Loop::OneShot)) {
+            return scrambled.fail(&group, item.path, &e.to_string());
+        }
+        let loops = match u32::try_from(i.loop_start) {
+            Ok(start) => Loop::Points { start, end: i.loop_end as u32 },
+            Err(_) => Loop::OneShot,
+        };
+        match s.replace_stream(stream, &Replace::new(loops)).and_then(|_| s.to_bytes()) {
+            Ok(b) if b == item.bytes => scrambled.pass(&group),
+            Ok(_) if s.ctrl() == original.ctrl() => scrambled.fail(&group, item.path, "same document, bytes differ"),
+            Ok(_) if s.info().ok() == Some(i) => scrambled.fail(&group, item.path, &wire_diff(s.ctrl(), original.ctrl())),
+            Ok(_) => scrambled.fail(&group, item.path, &format!("fields differ: {:?} vs {:?}", s.info().ok(), i)),
+            Err(e) => scrambled.fail(&group, item.path, &e.to_string()),
+        }
+        // The document written fresh, as an edited sound is.
+        let res = s2_resource::Resource::parse(item.bytes).unwrap();
+        let (_, ctrl) = res.find(s2_resource::FourCC(*b"CTRL")).unwrap();
+        match s.ctrl().encode() {
+            Ok(b) if b == ctrl => encoded.pass(&group),
+            Ok(b) if s2_kv3::payload(&b).ok() == s2_kv3::payload(ctrl).ok() => encoded.fail(&group, item.path, "payload identical, compressed bytes differ"),
+            Ok(_) => encoded.fail(&group, item.path, "payload differs"),
+            Err(e) => encoded.fail(&group, item.path, &e.to_string()),
+        }
+    });
+    plain.print();
+    scrambled.print();
+    encoded.print();
+    println!("in {:.1?}", start.elapsed());
+    plain.assert_all_pass();
+    scrambled.assert_all_pass();
+}
+
+// The first m_vSound field whose stored type differs.
+fn wire_diff(a: &s2_kv3::Document, b: &s2_kv3::Document) -> String {
+    let p: s2_kv3::Path = "m_vSound".parse().unwrap();
+    let (Some(x), Some(y)) = (a.get(&p), b.get(&p)) else { return "no m_vSound".into() };
+    for ((k, n), (_, m)) in x.members().zip(y.members()) {
+        if n.ty != m.ty {
+            return format!("{k} stored as {:?}, the game has {:?} (value {:?})", n.ty, m.ty, m.to_value());
+        }
+    }
+    "same types, other difference".into()
 }
