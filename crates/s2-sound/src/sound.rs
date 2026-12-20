@@ -67,7 +67,7 @@ impl Sound {
         }
         let stream = res.trailing();
         if stream.len() as u64 > limits.max_stream {
-            return Err(Error::TooLarge { len: stream.len() as u64, max: limits.max_stream });
+            return Err(Error::TooLarge { what: "stream bytes", len: stream.len() as u64, max: limits.max_stream });
         }
         let (ctrl_index, ctrl_bytes) = res.find(CTRL).ok_or(Error::MissingBlock(CTRL))?;
         let options = DecodeOptions { max_heap_bytes: Some(limits.max_kv3_heap), ..Default::default() };
@@ -248,7 +248,7 @@ mod tests {
     #[test]
     fn limits_bound_the_stream() {
         let f = pcm16_file(1, 8);
-        assert!(matches!(Sound::parse_with(&f, Limits::new(1 << 20, 8)), Err(Error::TooLarge { len: 16, max: 8 })));
+        assert!(matches!(Sound::parse_with(&f, Limits::new(1 << 20, 8)), Err(Error::TooLarge { len: 16, max: 8, .. })));
     }
 
     #[test]

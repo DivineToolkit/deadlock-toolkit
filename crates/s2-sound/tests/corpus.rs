@@ -175,7 +175,7 @@ fn streams_agree_with_their_headers() {
 #[test]
 #[ignore = "reads the installed game"]
 fn replacing_a_stream_with_itself_is_identity() {
-    use s2_sound::{Format, Loop, Replace, Stream};
+    use s2_sound::{EnvelopeFrom, Format, Loop, Replace, Stream};
     let Some(corpus) = Corpus::open() else { return };
     let start = Instant::now();
     let (mut plain, mut scrambled, mut encoded) = (Report::default(), Report::default(), Report::default());
@@ -201,14 +201,14 @@ fn replacing_a_stream_with_itself_is_identity() {
         // Through a stream that changes every derived field, then back.
         let mut s = original.clone();
         let other = Stream::Pcm16 { data: &[0, 0, 0, 0], rate: 8000, channels: if i.channels == 1 { 2 } else { 1 } };
-        if let Err(e) = s.replace_stream(other, &Replace::new(Loop::OneShot)) {
+        if let Err(e) = s.replace_stream(other, &Replace::new(Loop::OneShot).with_envelope(EnvelopeFrom::Keep)) {
             return scrambled.fail(&group, item.path, &e.to_string());
         }
         let loops = match u32::try_from(i.loop_start) {
             Ok(start) => Loop::Points { start, end: i.loop_end as u32 },
             Err(_) => Loop::OneShot,
         };
-        match s.replace_stream(stream, &Replace::new(loops)).and_then(|_| s.to_bytes()) {
+        match s.replace_stream(stream, &Replace::new(loops).with_envelope(EnvelopeFrom::Keep)).and_then(|_| s.to_bytes()) {
             Ok(b) if b == item.bytes => scrambled.pass(&group),
             Ok(_) if s.ctrl() == original.ctrl() => scrambled.fail(&group, item.path, "same document, bytes differ"),
             Ok(_) if s.info().ok() == Some(i) => scrambled.fail(&group, item.path, &wire_diff(s.ctrl(), original.ctrl())),
@@ -243,4 +243,118 @@ fn wire_diff(a: &s2_kv3::Document, b: &s2_kv3::Document) -> String {
         }
     }
     "same types, other difference".into()
+}
+
+/// Task 4: the curve's layout exactly from its levels, and the levels from the decoded stream within a tolerance.
+/// The compiler measured its source before any gain it applied, so each file is compared after one gain factor
+/// (the median ratio of stored to measured levels); the factor is reported.
+#[cfg(feature = "decode")]
+#[test]
+#[ignore = "reads the installed game"]
+fn envelopes_follow_the_stream() {
+    use s2_sound::{curve, envelope_points, window_samples, EnvelopeMode};
+    /// Mean relative difference of the levels after the file's gain: mono, stereo. Stereo sources were mixed
+    /// or processed before compiling in ways the stream does not show, so their bound is wider.
+    const TOLERANCE: [f64; 2] = [0.02, 0.10];
+    let Some(corpus) = Corpus::open() else { return };
+    let start = Instant::now();
+    let (mut layout, mut shape, mut decoded, mut levels) = (Report::default(), Report::default(), Report::default(), Report::default());
+    let mut c = Census::default();
+    let mut worst: Vec<(f64, String)> = Vec::new();
+    let every = std::env::var("ENVELOPE_EVERY").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+    corpus.for_each(&sounds(every), |item| {
+        let Ok(s) = Sound::parse(item.bytes) else { return layout.fail("parse", item.path, "does not parse") };
+        if !s.has_stream() {
+            return;
+        }
+        let (Ok(i), Ok(Some(e))) = (s.info(), s.envelope()) else { return };
+        let group = format!("{} {}ch {}ms", e.mode, i.channels, e.window_ms);
+        let win = window_samples(i.rate, e.window_ms).unwrap();
+        let ys: Vec<f32> = e.points.iter().map(|p| p.y as f32).collect();
+        if e.points.len() as u32 != i.sample_count / win {
+            layout.fail(&group, item.path, "point count is not count / window");
+        } else if curve(&ys, win, i.rate) != e.points {
+            layout.fail(&group, item.path, "x or slopes differ");
+        } else if e.domain_max[0] != i.duration || e.domain_min != [0.0, 0.0] || e.domain_max[1] != 1.0 {
+            layout.fail(&group, item.path, "domain");
+        } else if e.tangents.len() != e.points.len() || e.tangents.iter().any(|t| t.0 != "CURVE_TANGENT_LINEAR" || t.1 != "CURVE_TANGENT_LINEAR") {
+            layout.fail(&group, item.path, "tangents");
+        } else {
+            layout.pass(&group);
+        }
+        // The saver's layout for the spline and tangents as plain values is the stored one.
+        let same = ["m_spline", "m_tangents"].iter().all(|k| {
+            let at: s2_kv3::Path = format!("m_pEnvelopeAnalyzer.m_curve.{k}").parse().unwrap();
+            let stored = s.ctrl().get(&at).unwrap();
+            let fresh = s2_kv3::Node::from_value(&stored.to_value(), s.ctrl().header.version).unwrap();
+            fresh.ty == stored.ty && fresh.flag == stored.flag && &fresh.value == stored.value
+        });
+        if same {
+            shape.pass(&group);
+        } else {
+            shape.fail(&group, item.path, "saver layout differs");
+        }
+        let pcm = match s.decode() {
+            Ok(p) if p.frames() == i.sample_count as usize && p.rate == i.rate && p.channels == i.channels => {
+                decoded.pass(&group);
+                p
+            }
+            Ok(p) => return decoded.fail(&group, item.path, &format!("{} frames {} Hz {} ch", p.frames(), p.rate, p.channels)),
+            Err(err) => return decoded.fail(&group, item.path, &err.to_string()),
+        };
+        let mode = EnvelopeMode::from_name(&e.mode).unwrap();
+        let mine = envelope_points(&pcm.samples, pcm.channels, pcm.rate, mode, e.window_ms, 0.0).unwrap();
+        let mut ratios: Vec<f64> = e.points.iter().zip(&mine).filter(|(a, b)| a.y > 0.0 && b.y > 0.0).map(|(a, b)| a.y / b.y).collect();
+        if ratios.is_empty() {
+            c.add("levels: all below the threshold");
+            let ok = mine.iter().all(|p| p.y < 2.0 * e.threshold);
+            return if ok { levels.pass(&group) } else { levels.fail(&group, item.path, "stored all zero, measured not") };
+        }
+        ratios.sort_by(f64::total_cmp);
+        let gain = ratios[ratios.len() / 2];
+        let err = ratios.iter().map(|r| (r / gain - 1.0).abs()).sum::<f64>() / ratios.len() as f64;
+        c.add(format!("gain {}", if (gain - 1.0).abs() < 0.01 { "within 1% of 1".to_string() } else { format!("{:.2}", gain) }));
+        // A level stored as zero (or not) against the measure only counts where the gained level is more than a
+        // factor of two away from the threshold.
+        let flips = e
+            .points
+            .iter()
+            .zip(&mine)
+            .filter(|(a, b)| (a.y > 0.0) != (b.y * gain >= e.threshold))
+            .filter(|(_, b)| {
+                let measured = b.y.max(1e-9) * gain;
+                (measured / e.threshold).ln().abs() > std::f64::consts::LN_2
+            })
+            .count();
+        c.add(format!(
+            "mean level error {}",
+            match err {
+                x if x < 0.01 => "< 1%",
+                x if x < 0.02 => "1-2%",
+                x if x < 0.05 => "2-5%",
+                _ => ">= 5%",
+            }
+        ));
+        if worst.len() < 8 || err > worst[worst.len() - 1].0 {
+            worst.push((err, format!("{} gain {gain:.3}", item.path)));
+            worst.sort_by(|a, b| b.0.total_cmp(&a.0));
+            worst.truncate(8);
+        }
+        if err <= TOLERANCE[(i.channels as usize).clamp(1, 2) - 1] && flips == 0 {
+            levels.pass(&group);
+        } else {
+            levels.fail(&group, item.path, &format!("mean error {err:.3}, {flips} zero flips"));
+        }
+    });
+    for r in [&layout, &shape, &decoded, &levels] {
+        r.print();
+    }
+    c.print("census");
+    println!("largest errors: {worst:#?}");
+    println!("in {:.1?}", start.elapsed());
+    layout.assert_all_pass();
+    shape.assert_all_pass();
+    decoded.assert_all_pass();
+    // 57 of 95,610 are outside the bound on build 27334807 (sources processed before compiling).
+    levels.assert_rate_at_least("", 0.999);
 }

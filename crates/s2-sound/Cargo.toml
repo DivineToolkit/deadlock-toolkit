@@ -5,9 +5,15 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 
+[features]
+# MP3 decoding (pure Rust, MPL-2.0): samples for previews and the envelope of a new MP3 stream.
+decode = ["dep:symphonia-core", "dep:symphonia-bundle-mp3"]
+
 [dependencies]
 s2-kv3.workspace = true
 s2-resource.workspace = true
+symphonia-bundle-mp3 = { workspace = true, optional = true, features = ["mp3"] }
+symphonia-core = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [dev-dependencies]

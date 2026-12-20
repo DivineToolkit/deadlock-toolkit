@@ -31,16 +31,34 @@ pub enum Loop {
     Points { start: u32, end: u32 },
 }
 
-/// Options for [`Sound::replace_stream`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub struct Replace {
-    pub loops: Loop,
+/// Where the envelope curve of the new stream comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum EnvelopeFrom<'a> {
+    /// Kept when the stream bytes are unchanged; else measured from the new audio (an MP3 needs the `decode` feature).
+    #[default]
+    Auto,
+    /// The stored curve stays as it is, even if it no longer fits the audio.
+    Keep,
+    /// Measured from these samples: the new audio in -1..1, channels interleaved, at its own rate.
+    Samples(&'a [f32]),
 }
 
-impl Replace {
+/// Options for [`Sound::replace_stream`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
+pub struct Replace<'a> {
+    pub loops: Loop,
+    pub envelope: EnvelopeFrom<'a>,
+}
+
+impl<'a> Replace<'a> {
     pub fn new(loops: Loop) -> Self {
-        Replace { loops }
+        Replace { loops, envelope: EnvelopeFrom::Auto }
+    }
+
+    pub fn with_envelope(mut self, envelope: EnvelopeFrom<'a>) -> Self {
+        self.envelope = envelope;
+        self
     }
 }
 
@@ -81,7 +99,7 @@ pub fn stream_fields(stream: Stream<'_>) -> Result<StreamFields> {
     };
     let sample_count = u32::try_from(count).map_err(|_| Error::Range { field: "m_nSampleCount", value: count.into() })?;
     let streaming_size = u32::try_from(data.len()).ok().filter(|n| u64::from(*n) <= crate::MAX_STREAM);
-    let streaming_size = streaming_size.ok_or(Error::TooLarge { len: data.len() as u64, max: crate::MAX_STREAM })?;
+    let streaming_size = streaming_size.ok_or(Error::TooLarge { what: "stream bytes", len: data.len() as u64, max: crate::MAX_STREAM })?;
     Ok(StreamFields { format, rate, channels, sample_count, duration: duration_of(sample_count, rate), streaming_size })
 }
 
@@ -130,7 +148,7 @@ impl Sound {
     /// Puts `stream` in place of the audio and writes every header field the compiler derives from it:
     /// format, rate, channels, gapless sample count, `(f32)` duration, streaming size, and the loop points by `opts`.
     /// A field already holding its value keeps its stored wire type. ADPCM cannot be written: the game does not play it.
-    pub fn replace_stream(&mut self, stream: Stream<'_>, opts: &Replace) -> Result<()> {
+    pub fn replace_stream(&mut self, stream: Stream<'_>, opts: &Replace<'_>) -> Result<()> {
         if !self.has_stream() {
             return Err(Error::NotPlayable(self.class().to_owned()));
         }
@@ -162,8 +180,27 @@ impl Sound {
         set("m_nStreamingSize", old.streaming_size.into(), f.streaming_size.into())?;
         set("m_nLoopStart", old.loop_start.into(), loop_start.into())?;
         set("m_nLoopEnd", old.loop_end.into(), loop_end.into())?;
-        *self.ctrl_mut() = doc;
-        self.set_stream(data.to_vec());
+        let same = data == self.stream();
+        let decoded;
+        let samples = match opts.envelope {
+            EnvelopeFrom::Keep => None,
+            EnvelopeFrom::Auto if same => None,
+            EnvelopeFrom::Samples(s) => Some(s),
+            EnvelopeFrom::Auto => match self.envelope()? {
+                None => None,
+                Some(_) => {
+                    decoded = crate::decode(stream, crate::MAX_DECODED)?;
+                    Some(decoded.samples.as_slice())
+                }
+            },
+        };
+        let mut next = self.clone();
+        *next.ctrl_mut() = doc;
+        if let Some(s) = samples {
+            next.set_envelope_from(s)?;
+        }
+        next.set_stream(data.to_vec());
+        *self = next;
         Ok(())
     }
 }
@@ -178,7 +215,13 @@ mod tests {
     fn an_mp3_gets_the_compilers_header() {
         let mut s = Sound::parse(&pcm16_file(2, 10)).unwrap();
         let mp3 = lame_stream(true, 4, 576, 100);
-        s.replace_stream(Stream::Mp3(&mp3), &Replace::default()).unwrap();
+        let auto = s.clone().replace_stream(Stream::Mp3(&mp3), &Replace::default());
+        assert_eq!(auto.is_ok(), cfg!(feature = "decode"), "{auto:?}");
+        let silence = vec![0f32; 4 * 1152 - 676];
+        s.replace_stream(Stream::Mp3(&mp3), &Replace::default().with_envelope(EnvelopeFrom::Samples(&silence))).unwrap();
+        let e = s.envelope().unwrap().unwrap();
+        assert_eq!((e.points.len(), e.domain_max[0]), ((4 * 1152 - 676) / 882, s.info().unwrap().duration));
+        assert!(e.points.iter().all(|p| p.y == 0.0));
         let i = s.info().unwrap();
         let count = 4 * 1152 - 676;
         assert_eq!((i.format, i.rate, i.channels, i.sample_count, i.streaming_size), (Format::Mp3, 44100, 1, count, mp3.len() as u32));
@@ -195,6 +238,22 @@ mod tests {
         let mut s = Sound::parse(&f).unwrap();
         s.replace_stream(Stream::Mp3(&mp3), &Replace::default()).unwrap();
         assert_eq!(s.to_bytes().unwrap(), f);
+    }
+
+    #[test]
+    fn a_pcm_stream_measures_its_own_envelope() {
+        let mut s = Sound::parse(&pcm16_file(1, 10)).unwrap();
+        // Two windows of 882 samples: a loud one at half scale, a quiet one below the threshold.
+        let data: Vec<u8> = (0..1764).flat_map(|i| if i < 882 { 16384i16 } else { 100 }.to_le_bytes()).collect();
+        s.replace_stream(Stream::Pcm16 { data: &data, rate: 44100, channels: 1 }, &Replace::default()).unwrap();
+        let e = s.envelope().unwrap().unwrap();
+        let ys: Vec<f64> = e.points.iter().map(|p| p.y).collect();
+        assert_eq!(ys, [0.5, 0.0]);
+        assert_eq!(e.points[0].slope_out, f64::from(-0.5f32 / 0.02f32));
+        assert_eq!(e.points[1].slope_in, e.points[0].slope_out);
+        assert_eq!(e.domain_max[0], f64::from((1764.0f64 / 44100.0) as f32));
+        let again = Sound::parse(&s.to_bytes().unwrap()).unwrap();
+        assert_eq!(again.envelope().unwrap().unwrap(), e);
     }
 
     #[test]

@@ -33,8 +33,10 @@ pub enum Error {
     Pcm(String),
     #[error("loop: {0}")]
     Loop(String),
-    #[error("the stream is {len} bytes, at most {max} allowed")]
-    TooLarge { len: u64, max: u64 },
+    #[error("{what}: {len}, at most {max} allowed")]
+    TooLarge { what: &'static str, len: u64, max: u64 },
+    #[error("decoding MP3 needs the decode feature")]
+    NoDecoder,
     #[error("envelope: {0}")]
     Envelope(String),
     #[error("sound events: {0}")]
