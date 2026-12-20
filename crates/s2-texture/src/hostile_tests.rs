@@ -56,11 +56,15 @@ fn exercise(bytes: &[u8], case: &str) {
     let run = catch_unwind(AssertUnwindSafe(|| {
         let Ok(t) = Texture::parse(bytes) else { return };
         let _ = (t.fill_size(), t.display_size(), t.display_mip_size(200), t.is_ycocg(), t.sheet());
+        #[cfg(feature = "decode")]
+        let _ = t.decode_with(0, 0, small);
         if let Ok(l) = t.layout() {
             for level in &l.levels {
                 let _ = t.mip_with(level.mip, small);
                 for layer in [0, level.layers.saturating_sub(1), level.layers] {
                     let _ = t.layer_with(level.mip, layer, small);
+                    #[cfg(feature = "decode")]
+                    let _ = t.decode_with(level.mip, layer, small);
                 }
             }
             let _ = (t.unpacked(), t.unpacked_with(small));
