@@ -6,8 +6,10 @@ use crate::{Resource, ResourceError};
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum DataError {
+    /// The container did not parse, or has no DATA block.
     #[error(transparent)]
     Resource(#[from] ResourceError),
+    /// The DATA block is not a readable KV3 document.
     #[error(transparent)]
     Kv3(#[from] s2_kv3::Error),
 }
