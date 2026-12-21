@@ -184,9 +184,10 @@ impl Texture<'_> {
             Format::ATI2N => [false, false, true, true],
             _ => [false; 4],
         };
-        // Thumbnail and mean alpha follow the picture's; DXT1 and YCoCg keep no alpha, so keep the original's.
+        // Thumbnail and mean alpha follow the picture's alpha. DXT1 and YCoCg keep none, and an opaque picture over a
+        // texture made with no alpha input stays as that (the compiler cannot tell it from a file with no alpha).
         let mut dark = false;
-        if ycocg || h.format == Format::DXT1 {
+        if ycocg || h.format == Format::DXT1 || opaque(image) {
             let thumb = self.extra(ExtraKind::FALLBACK_BITS).and_then(|b| b.get(b.len().checked_sub(1024)?..));
             dark = thumb.is_some_and(no_alpha);
             unfilled[3] |= h.reflectivity[3] == 0.0 && thumb.is_none_or(no_alpha);
@@ -1085,7 +1086,27 @@ mod tests {
         assert_eq!((a(4, 10), a(20, 10)), (0, 255));
         let m = reflectivity(&out)[3];
         assert!((m - 0.5).abs() < 0.1, "{m}");
-        // An opaque picture: alpha 1 in both, as for a picture whose alpha is filled.
+        // One alpha under 255 is enough to bring alpha.
+        let mut px = vec![255; 8 * 8 * 4];
+        px[3] = 254;
+        let out = Texture::parse(&f).unwrap().replace(0, &Image::rgba8(8, 8, px).unwrap()).unwrap();
+        assert_eq!(thumb(&out).as_chunks::<4>().0.iter().map(|p| p[3]).min(), Some(254));
+        assert!(reflectivity(&out)[3] > 0.99);
+    }
+
+    #[test]
+    fn an_opaque_picture_keeps_the_no_alpha_state_of_the_original() {
+        // No alpha input: the compiler writes alpha 0 in both for a new opaque source too.
+        let mut t = Tex::new(20, 8, 8, 2);
+        t.extra = vec![(1, vec![0; 1024])];
+        t.reflectivity[3] = 0.0;
+        let f = crate::testutil::named_file(&t, &["Box"], &[0; 80]);
+        let out = Texture::parse(&f).unwrap().replace(0, &solid(8, 8, [200, 100, 50, 255])).unwrap();
+        assert!(thumb(&out).as_chunks::<4>().0.iter().all(|p| p[3] == 0));
+        assert_eq!(reflectivity(&out)[3], 0.0);
+        // An original that had an alpha input (made here by a translucent picture) keeps filling it.
+        let px: Vec<u8> = (0..64).flat_map(|i| [200, 100, 50, if i % 8 < 4 { 0 } else { 255 }]).collect();
+        let f = Texture::parse(&f).unwrap().replace(0, &Image::rgba8(8, 8, px).unwrap()).unwrap();
         let out = Texture::parse(&f).unwrap().replace(0, &solid(8, 8, [200, 100, 50, 255])).unwrap();
         assert_eq!(thumb(&out).as_chunks::<4>().0.iter().map(|p| p[3]).min(), Some(255));
         assert_eq!(reflectivity(&out)[3], 1.0);
