@@ -108,8 +108,8 @@ pub fn decode_vertices(stream: &[u8], count: usize, stride: usize) -> Result<Vec
         return Err(bad("vertex stream shorter than its tail"));
     }
     let per = block_size(stride);
-    // Every block takes at least one byte, so a short stream cannot ask for a large buffer.
-    if count > per.saturating_mul(rest.len()) {
+    // Every block takes a minimum of input, so a short stream cannot ask for a large buffer.
+    if min_input(count, per, stride, v1) > rest.len() - pad {
         return Err(bad("vertex stream too short for its count"));
     }
     let tail = &rest[rest.len() - tail_size..];
@@ -130,6 +130,15 @@ pub fn decode_vertices(stream: &[u8], count: usize, stride: usize) -> Result<Vec
         return Err(bad("vertex stream does not end at its tail"));
     }
     Ok(out)
+}
+
+// The fewest stream bytes `count` vertices take: a v1 block has `stride / 4` control bytes (all-zero planes
+// cost nothing more), a v0 block one header byte per 4 groups of each of its `stride` planes.
+fn min_input(count: usize, per: usize, stride: usize, v1: bool) -> usize {
+    let block = |n: usize| if v1 { stride / 4 } else { stride * n.div_ceil(GROUP).div_ceil(4) };
+    let (full, rest) = (count / per, count % per);
+    let last = if rest > 0 { block(rest) } else { 0 };
+    full.saturating_mul(block(per)).saturating_add(last)
 }
 
 fn vertex_block(r: &mut Reader<'_>, dst: &mut [u8], n: usize, stride: usize, last: &mut [u8; 256], channels: Option<&[u8]>) -> Result<()> {
@@ -795,6 +804,22 @@ mod tests {
     fn lcg(seed: &mut u32) -> u32 {
         *seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
         *seed >> 8
+    }
+
+    #[test]
+    fn vertex_count_is_bounded_by_what_the_blocks_must_hold() {
+        // One block of 256 zero vertices at stride 4: header, one control byte, the 24-byte tail.
+        let mut s = vec![0xA1, 0xAA];
+        s.extend_from_slice(&[0; 24]);
+        assert_eq!(decode_vertices(&s, 256, 4).unwrap(), vec![0; 1024]);
+        // A second block needs at least one more byte.
+        let Err(crate::Error::Codec(CodecError::Stream(why))) = decode_vertices(&s, 257, 4) else { panic!("accepted") };
+        assert_eq!(why, "vertex stream too short for its count");
+        // Version 0: a block of 16 vertices takes a header byte for each of the stride's planes.
+        let mut z = vec![0xA0];
+        z.extend_from_slice(&[0; 36]);
+        let Err(crate::Error::Codec(CodecError::Stream(why))) = decode_vertices(&z, 1000, 4) else { panic!("accepted") };
+        assert_eq!(why, "vertex stream too short for its count");
     }
 
     #[test]
