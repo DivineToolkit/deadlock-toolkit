@@ -167,3 +167,57 @@ fn a_buffer_edit_that_fails_to_store_leaves_the_model_unchanged() {
     assert!(m.to_bytes().unwrap() == before, "the model changed");
     assert_eq!(draw(&m, 0).vertex_count, 250);
 }
+
+// An old-layout model: two raw vertex buffers of `n` elements and one index buffer; the draw call binds `bound` of them.
+#[cfg(feature = "mesh")]
+fn old_model(n: usize, bound: &[u64]) -> Vec<u8> {
+    use crate::vbib::{Vbib, VbibBuffer, FLAG_RAW};
+    let vb = |fill: u8| VbibBuffer { count: n as u32, size_field: 4 | FLAG_RAW, attributes: vec![], data: vec![fill; 4 * n] };
+    let index = VbibBuffer { count: 3, size_field: 2 | FLAG_RAW, attributes: vec![], data: indices(&[0, 1, 2]) };
+    let mbuf = Vbib { vertex: vec![vb(1), vb(2)], index: vec![index] }.to_bytes();
+    let mut f = Resource::parse(&crate::testutil::old_form(Version::V5)).unwrap().to_buf();
+    f.replace(1, mbuf).unwrap();
+    let bytes = f.encode();
+    let mut m = Model::parse(&bytes).unwrap();
+    let at = m.meshes[0].mdat;
+    let base = Path::root().key("m_sceneObjects").index(0).key("m_drawCalls").index(0);
+    m.mdats[at].doc_mut().set_number(&base.clone().key("m_nVertexCount"), s2_kv3::Number::Int(n as i64)).unwrap();
+    let list = base.key("m_vertexBuffers");
+    for &h in &bound[1..] {
+        let v = Value::Object(vec![("m_hBuffer".into(), Value::UInt(h)), ("m_nBindOffsetBytes".into(), Value::UInt(0))]);
+        let node = s2_kv3::Node::from_value(&v, m.mdats[at].doc.header.version).unwrap();
+        m.mdats[at].doc_mut().push(&list, node).unwrap();
+    }
+    m.to_bytes().unwrap()
+}
+
+#[cfg(feature = "mesh")]
+#[test]
+fn a_new_count_on_an_old_form_mesh_reaches_its_draw_call() {
+    use crate::BufferAt;
+    let f = old_model(3, &[0]);
+    let vb = BufferAt::Vbib { mesh: 0, index: false, buffer: 0 };
+    let mut m = Model::parse(&f).unwrap();
+    m.set_buffer(vb, &[5; 20]).unwrap();
+    let g = m.to_bytes().unwrap();
+    let m2 = Model::parse(&g).unwrap();
+    assert_eq!((draw(&m2, 0).vertex_count, m2.decode_buffer(vb).unwrap().len()), (5, 20));
+    assert_eq!(m2.buffers().unwrap().iter().find(|b| b.at == vb).map(|b| b.count), Some(5));
+    m2.check_draw_calls(0).unwrap();
+}
+
+#[cfg(feature = "mesh")]
+#[test]
+fn growing_one_of_several_bound_vertex_buffers_is_refused() {
+    use crate::BufferAt;
+    let f = old_model(4, &[0, 1]);
+    let (a, b) = (BufferAt::Vbib { mesh: 0, index: false, buffer: 0 }, BufferAt::Vbib { mesh: 0, index: false, buffer: 1 });
+    let mut m = Model::parse(&f).unwrap();
+    // The other buffer has 4 elements, so the draw call could not draw 5.
+    assert!(matches!(m.set_buffer(a, &[5; 20]), Err(Error::DrawCall { mesh: 0, .. })));
+    assert!(matches!(m.set_buffer(b, &[5; 20]), Err(Error::DrawCall { mesh: 0, .. })));
+    assert!(m.to_bytes().unwrap() == f, "the model changed");
+    // A smaller count that still holds the indices is fine; the other buffer keeps its elements.
+    m.set_buffer(a, &[9; 12]).unwrap();
+    assert_eq!(draw(&m, 0).vertex_count, 3);
+}

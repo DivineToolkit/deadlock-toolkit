@@ -344,7 +344,7 @@ impl Model<'_> {
     /// to the decoded buffer change nothing, so the stored bytes stay Valve's. A new element count is written to the
     /// buffer's description and to every draw call that binds the buffer, which must draw all of it (base vertex
     /// or start index 0, count equal to the old count); otherwise the edit is refused. Draw calls the edit touches
-    /// are checked as [`Model::check_draw_calls`] checks them. Bounds are not changed. On an error the model is unchanged.
+    /// are checked as [`Model::check_draw_calls`] checks them. Bounds are not changed. A vertex buffer's new count may not pass another vertex buffer bound by the same draw call. On an error the model is unchanged.
     pub fn set_buffer(&mut self, at: BufferAt, data: &[u8]) -> Result<()> {
         let info = self.buffer_info(at)?;
         if info.stride == 0 && data.is_empty() && info.count == 0 {
@@ -384,6 +384,11 @@ impl Model<'_> {
                         return Err(refuse("it draws part of the buffer, so a new element count is ambiguous"));
                     }
                     *drawn = i64::from(count);
+                    // A draw call draws no more vertices than any buffer it binds holds.
+                    let short = |h: &u64| bound(old, mesh, false, *h).is_some_and(|b| b != at && infos.iter().any(|i| i.at == b && i.count < count));
+                    if !index && dc.vertex_buffers.iter().any(short) {
+                        return Err(refuse("it binds another vertex buffer with fewer elements than the new count"));
+                    }
                     counts.push(s2_kv3::Path::root().key("m_sceneObjects").index(o).key("m_drawCalls").index(d).key(key));
                 }
                 if index || count < info.count {
