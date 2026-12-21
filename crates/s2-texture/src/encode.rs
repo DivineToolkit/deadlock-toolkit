@@ -187,8 +187,10 @@ impl Texture<'_> {
         }
         let Ok(Pixels::Rgba8(old)) = self.decode_with(0, 0, limits).map(|i| i.pixels) else { return Ok(recipe) };
         let (w, hh) = (usize::from(h.width), usize::from(h.height));
+        // The stored mean was built with the file's own filters.
+        let built = Recipe { filters: self.mip_filters(), ..recipe };
         let off = |linear: bool| {
-            let m = generate(&recipe, Planes::from_rgba8(&old, w, hh, linear), usize::from(h.mip_count), |_, _| {});
+            let m = generate(&built, Planes::from_rgba8(&old, w, hh, linear), usize::from(h.mip_count), |_, _| {});
             (0..3).filter(|c| !unfilled[*c]).map(|c| (h.reflectivity[c] - m[c]).abs()).fold(0f32, f32::max)
         };
         // Pictures whose two means are equal (only 0 and 255, or near them) tell nothing; stored values are the default.
@@ -1102,6 +1104,18 @@ mod tests {
         assert_eq!(&Texture::parse(&linear).unwrap().mip(1).unwrap()[..], &[188, 188, 188, 255]);
         let gamma = Texture::parse(&uniform([128, 64, 32, 255])).unwrap().replace(0, &checker).unwrap();
         assert_eq!(&Texture::parse(&gamma).unwrap().mip(1).unwrap()[..], &[128, 128, 128, 255]);
+    }
+
+    #[test]
+    fn the_colour_space_is_read_with_the_filters_the_file_was_built_with() {
+        // Box-built grey texel and three nearly clear black ones; the stored mean is the box mean of stored values.
+        // Weighed by alpha the mean comes out near grey, which would read as sRGB.
+        let mut t = Tex::new(4, 2, 2, 2);
+        t.reflectivity = [128.0 / 255.0 / 4.0, 128.0 / 255.0 / 4.0, 128.0 / 255.0 / 4.0, 1.0];
+        let f = t.file(&[[0; 4], [128, 128, 128, 255], [0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 1]].concat());
+        let checker = Image::rgba8(2, 2, [[0, 0, 0, 255], [255, 255, 255, 255], [255, 255, 255, 255], [0, 0, 0, 255]].concat()).unwrap();
+        let out = Texture::parse(&f).unwrap().replace_filtered(0, &checker, MipFilters::ALPHA_TEST).unwrap();
+        assert_eq!(&Texture::parse(&out).unwrap().mip(1).unwrap()[..], &[128, 128, 128, 255]);
     }
 
     #[test]
