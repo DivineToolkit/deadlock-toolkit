@@ -181,9 +181,17 @@ fn check(g: &mut Gate, source: &str, item: &Item<'_>) {
     }
 }
 
-/// KV1 files of build 27334807: the VPKs and the disk together.
-const FILES: usize = 540;
-const BUILD: u64 = 27334807;
+/// What the corpus holds on each checked build: files (VPKs and disk together), UTF-16 files, text pairs.
+struct Counts {
+    build: u64,
+    files: usize,
+    utf16: usize,
+    pairs: usize,
+}
+
+/// One row per build, added after checking the numbers by hand; `scripts/regions.txt` lost 136 pairs in the second.
+const KNOWN: &[Counts] =
+    &[Counts { build: 27334807, files: 540, utf16: 2, pairs: 1_302_871 }, Counts { build: 27545739, files: 540, utf16: 2, pairs: 1_302_735 }];
 
 fn walk(corpus: &Corpus, mut each: impl FnMut(&str, &Item<'_>)) {
     let filter = Filter { extensions: EXTENSIONS.iter().map(|e| e.to_string()).collect(), every_nth: 1, max_per_extension: None };
@@ -221,11 +229,15 @@ fn every_kv1_file_round_trips() {
     for source in ["vpk", "disk"] {
         assert!(g.sources.get(source).is_some_and(|&n| n > 0), "no KV1 files from {source}: {:?}", g.sources);
     }
-    // The totals are known for one build; another build only has to find files in both places.
-    if corpus.install().build_id() == Some(BUILD) {
-        assert_eq!(g.files, FILES, "{:?}", g.sources);
-        assert_eq!(g.utf16, 2);
-    }
+    // Every claim above holds on any build; the totals only on a build that was checked by hand.
+    let build = corpus.install().build_id();
+    let Some(known) = KNOWN.iter().find(|k| Some(k.build) == build) else {
+        panic!(
+            "build {build:?} is not in KNOWN: every file parsed and round-tripped, but verify the totals ({} files, {} UTF-16, {} pairs, {:?}) and add a row",
+            g.files, g.utf16, g.pairs, g.sources
+        );
+    };
+    assert_eq!((g.files, g.utf16, g.pairs), (known.files, known.utf16, known.pairs), "build {}: {:?}", known.build, g.sources);
 }
 
 /// Tree of keys, conditions and values, to compare an edited file with what the edit meant.
