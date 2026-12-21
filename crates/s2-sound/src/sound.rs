@@ -48,6 +48,7 @@ pub struct Sound {
     parsed: Document,
     rerl: Option<Vec<u8>>,
     stream: Vec<u8>,
+    offset: Option<(u32, usize)>,
 }
 
 impl Sound {
@@ -60,12 +61,10 @@ impl Sound {
         if res.version() != SOUND_VERSION {
             return Err(Error::Version(res.version()));
         }
+        // The engine reads the stream from the size field, wherever the blocks end.
         let field = res.header().size;
         let end = res.header().end();
-        if field as usize != end {
-            return Err(Error::StreamOffset { field, end });
-        }
-        let stream = res.trailing();
+        let stream = bytes.get(field as usize..).unwrap_or_default();
         if stream.len() as u64 > limits.max_stream {
             return Err(Error::TooLarge { what: "stream bytes", len: stream.len() as u64, max: limits.max_stream });
         }
@@ -74,7 +73,15 @@ impl Sound {
         let ctrl = s2_kv3::decode_with(ctrl_bytes, options)?;
         let mut buf = res.to_buf();
         buf.set_tail(Vec::new());
-        Ok(Sound { buf, ctrl_index, parsed: ctrl.clone(), ctrl, rerl: res.find(FourCC::RERL).map(|(_, b)| b.to_vec()), stream: stream.to_vec() })
+        Ok(Sound {
+            buf,
+            ctrl_index,
+            parsed: ctrl.clone(),
+            ctrl,
+            rerl: res.find(FourCC::RERL).map(|(_, b)| b.to_vec()),
+            stream: stream.to_vec(),
+            offset: (field as usize != end).then_some((field, end)),
+        })
     }
 
     pub fn version(&self) -> u16 {
@@ -110,6 +117,12 @@ impl Sound {
         &self.stream
     }
 
+    /// The size field and the blocks' end when they differ. The engine reads the stream from the size field;
+    /// [`Sound::to_bytes`] writes it where the blocks end, as Valve's files have it.
+    pub fn stream_offset(&self) -> Option<(u32, usize)> {
+        self.offset
+    }
+
     /// The other resources a container names (its `RERL` block), empty when it has none.
     pub fn references(&self) -> Result<Vec<ExtRef>> {
         Ok(match &self.rerl {
@@ -132,7 +145,7 @@ impl Sound {
         self.stream = stream;
     }
 
-    /// The file: the original bytes when nothing changed, else the blocks in Valve's layout with the stream at the size field.
+    /// The file: the original bytes when nothing changed and the stream was at the blocks' end, else the blocks in Valve's layout with the stream at the size field.
     /// An edited header whose rate or channel count differs from the stream's is refused: the engine logs it and
     /// decodes at the stream's values, so the file would not say what plays.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
@@ -202,11 +215,26 @@ mod tests {
     }
 
     #[test]
-    fn a_size_field_away_from_the_blocks_end_is_refused() {
-        let mut f = pcm16_file(1, 4);
-        let field = u32::from_le_bytes([f[0], f[1], f[2], f[3]]) + 2;
-        f[..4].copy_from_slice(&field.to_le_bytes());
-        assert!(matches!(Sound::parse(&f), Err(Error::StreamOffset { .. })));
+    fn a_size_field_away_from_the_blocks_end_is_read_from_the_field_and_written_at_the_end() {
+        // Padding between the blocks and the stream, as other writers leave it: the engine reads from the field.
+        let f = pcm16_file(1, 4);
+        let end = u32::from_le_bytes([f[0], f[1], f[2], f[3]]);
+        let mut padded = f[..end as usize].to_vec();
+        padded.extend([0; 4]);
+        padded.extend(&f[end as usize..]);
+        padded[..4].copy_from_slice(&(end + 4).to_le_bytes());
+        let s = Sound::parse(&padded).unwrap();
+        assert_eq!(s.stream(), &f[end as usize..]);
+        assert_eq!(s.stream_offset(), Some((end + 4, end as usize)));
+        assert_eq!(s.check_stream().unwrap().issues, vec![Issue::StreamOffset { field: end + 4, end: end as usize }]);
+        assert_eq!(s.to_bytes().unwrap(), f);
+        assert_eq!(Sound::parse(&f).unwrap().stream_offset(), None);
+        // A field inside the blocks: the engine reads block bytes as audio, so does the reader.
+        let mut inside = f.clone();
+        inside[..4].copy_from_slice(&(end - 2).to_le_bytes());
+        let s = Sound::parse(&inside).unwrap();
+        assert_eq!(s.stream(), &f[end as usize - 2..]);
+        assert_eq!(s.stream_offset(), Some((end - 2, end as usize)));
     }
 
     #[test]

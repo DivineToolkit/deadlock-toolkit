@@ -44,6 +44,11 @@ pub enum Issue {
         start: i32,
         count: u32,
     },
+    /// The size field is not where the blocks end; the stream is read from the field, written at the end.
+    StreamOffset {
+        field: u32,
+        end: usize,
+    },
 }
 
 /// The stream walk and every disagreement found.
@@ -134,7 +139,11 @@ impl Sound {
         if !self.has_stream() {
             return Err(Error::NotPlayable(self.class().to_owned()));
         }
-        Ok(check(&self.info()?, self.stream()))
+        let mut c = check(&self.info()?, self.stream());
+        if let Some((field, end)) = self.stream_offset() {
+            c.issues.push(Issue::StreamOffset { field, end });
+        }
+        Ok(c)
     }
 
     /// The MP3 frame walk of the stream.

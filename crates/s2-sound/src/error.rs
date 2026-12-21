@@ -13,8 +13,6 @@ pub enum Error {
     Version(u16),
     #[error("no {0} block")]
     MissingBlock(FourCC),
-    #[error("the size field is {field} but the blocks end at {end}, so the stream cannot be kept in place")]
-    StreamOffset { field: u32, end: usize },
     #[error("{0} is missing or not a table")]
     NotTable(&'static str),
     #[error("{0} is missing or not a number")]
