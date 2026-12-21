@@ -3,14 +3,17 @@
 
 use std::collections::BTreeMap;
 
-use crate::alpha::{color_alpha, AlphaMeaning};
+use crate::alpha::{color_alpha, AlphaMeaning, Packing};
 use crate::expr::{attribute_hash, Expr};
 use crate::shader::{Lanes, ShaderInfo};
 use crate::{Kind, Material, Value};
 
-/// What the caller knows of a texture a slot names: its header format and the texture compiler's mip filters.
-/// RED2 names the filters by the texture compiler's fingerprints, which match the shader's mip commands only for
-/// the colour slots the alpha rules cover; other slots are checked for format alone.
+/// What the caller knows of a texture a slot names: its header format and how its channels and mips were made.
+///
+/// The packing evidence is [`TextureFacts::built`] when the caller made the texture's pixels (the packing it built
+/// them with), else the compiler's mip filter names in RED2 ([`TextureFacts::mips`]). RED2 names the filters by the
+/// texture compiler's fingerprints, which match the shader's mip commands only for the colour slots the alpha rules
+/// cover; other slots are checked for format alone.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct TextureFacts {
@@ -20,6 +23,8 @@ pub struct TextureFacts {
     pub mips: Vec<String>,
     /// Compiled from its own `.vtex` source: its packing is its own, not the slot's.
     pub standalone: bool,
+    /// The packing the caller built the pixels with; it replaces [`TextureFacts::mips`] as evidence.
+    pub built: Option<Packing>,
 }
 
 impl TextureFacts {
@@ -27,11 +32,19 @@ impl TextureFacts {
         let mut mips = mips;
         mips.sort();
         mips.dedup();
-        TextureFacts { format, mips, standalone }
+        TextureFacts { format, mips, standalone, built: None }
+    }
+
+    /// A texture whose pixels the caller built with `packing` (e.g. an alpha plan's
+    /// [`ColorTexturePlan::packing`](crate::alpha::ColorTexturePlan::packing), or Box mips where the encoder has no
+    /// other filter). Use this after a pixel replace: the replaced texture keeps its old RED2.
+    pub fn built(format: Option<String>, packing: Packing) -> Self {
+        TextureFacts { format, mips: Vec::new(), standalone: false, built: Some(packing) }
     }
 
     /// The mip filters and standalone flag from a compiled texture's RED2 (the bytes up to the end of its blocks
-    /// are enough); the format is left for the caller.
+    /// are enough); the format is left for the caller. RED2 describes the texture as the compiler built it: a pixel
+    /// replace keeps it, so it is no evidence for a rebuilt texture (use [`TextureFacts::built`]).
     pub fn from_red2(vtex_c: &[u8]) -> crate::Result<TextureFacts> {
         let r = s2_resource::Resource::parse(vtex_c)?;
         let Some((_, b)) = r.find(s2_resource::FourCC::RED2) else { return Ok(TextureFacts::default()) };
@@ -59,15 +72,22 @@ pub enum Finding {
     OutOfRange { name: String, value: [f32; 4], min: [f32; 4], max: [f32; 4] },
     /// A feature value outside the feature's range.
     FeatureOutOfRange { name: String, value: i32, min: u64, max: u64 },
-    /// Features the shader's rules forbid together (`ALLOW_NUM`) or a feature without the one it requires.
+    /// Features the shader's rules forbid together (`ALLOW_NUM`) or a feature without the one it requires. The
+    /// rules are the material editor's: the resource compiler does not test them (it only clamps each feature to
+    /// its range, and 391 game materials break one), so the engine loads such a set, and which combo it draws is not
+    /// known. A warning, not an error.
     Rule { rule: String, features: Vec<String>, message: String },
-    /// A slot names a texture the caller does not have (the game ships five such references).
+    /// A slot names a texture the caller does not have (the game ships five such references; they load, and what
+    /// is drawn for them was not checked).
     MissingTexture { slot: String, texture: String },
     /// The texture's format is none the shader compiles the slot to.
     TextureFormat { slot: String, texture: String, format: String, want: Vec<&'static str> },
-    /// The colour texture is packed for another alpha meaning than the material's features give it (e.g. a
-    /// metalness alpha on an alpha-tested material).
+    /// The colour texture's alpha holds another meaning than the material's features give it (e.g. metalness on
+    /// an alpha-tested material): the engine reads it as the features say.
     AlphaPacking { slot: String, texture: String, meaning: AlphaMeaning, mips: Vec<String>, want: Vec<String> },
+    /// The colour texture's alpha holds the right meaning, with other mip filters than the compiler uses for it. The
+    /// engine does not read mip filters: only how the cut-out or blend looks at a distance changes.
+    AlphaMips { slot: String, texture: String, meaning: AlphaMeaning, mips: Vec<String>, want: Vec<String> },
     /// An expression that does not decode.
     Expression { kind: Kind, name: String, error: String },
     /// `m_renderAttributesUsed` differs from what the expressions read: hashes read but not listed, names listed
@@ -75,7 +95,26 @@ pub enum Finding {
     RenderAttributes { missing: Vec<u32>, unused: Vec<String> },
 }
 
+/// How much a finding matters in game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Severity {
+    /// No visible effect, or only quality.
+    Note,
+    /// The engine loads and draws something, maybe not what was meant.
+    Warning,
+    /// The engine cannot use the data as written.
+    Error,
+}
+
 impl Finding {
+    pub fn severity(&self) -> Severity {
+        match self {
+            Finding::Undeclared { .. } | Finding::AlphaMips { .. } => Severity::Note,
+            Finding::Expression { .. } => Severity::Error,
+            _ => Severity::Warning,
+        }
+    }
+
     /// A short class name for counting.
     pub fn class(&self) -> &'static str {
         match self {
@@ -86,6 +125,7 @@ impl Finding {
             Finding::MissingTexture { .. } => "missing texture",
             Finding::TextureFormat { .. } => "texture format",
             Finding::AlphaPacking { .. } => "alpha packing",
+            Finding::AlphaMips { .. } => "alpha mips",
             Finding::Expression { .. } => "expression",
             Finding::RenderAttributes { .. } => "render attributes",
         }
@@ -176,16 +216,19 @@ pub fn check(m: &Material<'_>, shader: &ShaderInfo, textures: &dyn Fn(&str) -> O
                 out.push(Finding::TextureFormat { slot: slot.to_owned(), texture: texture.to_owned(), format: format.clone(), want: formats });
             }
         }
-        if facts.mips.is_empty() {
-            continue;
-        }
-        if let Some(c) = alpha.as_ref().filter(|c| c.slot.eq_ignore_ascii_case(slot)) {
-            if let Some(p) = c.packing {
-                let want: Vec<String> = p.mips().iter().map(|s| (*s).to_owned()).collect();
-                if want != facts.mips {
-                    out.push(Finding::AlphaPacking { slot: slot.to_owned(), texture: texture.to_owned(), meaning: c.meaning, mips: facts.mips.clone(), want });
-                }
-            }
+        let Some((c, p)) = alpha.as_ref().filter(|c| c.slot.eq_ignore_ascii_case(slot)).and_then(|c| Some((c, c.packing?))) else { continue };
+        // What alpha holds, and the mip filters: from the caller's build, else from the compiler's RED2 names.
+        let (opacity, mips) = match &facts.built {
+            Some(b) => (b.alpha_is_opacity(), b.mips().iter().map(|s| (*s).to_owned()).collect::<Vec<_>>()),
+            None if facts.mips.is_empty() => continue,
+            None => (facts.mips.iter().any(|m| m == "AlphaWeighted" || m == "PreserveCoverage"), facts.mips.clone()),
+        };
+        let want: Vec<String> = p.mips().iter().map(|s| (*s).to_owned()).collect();
+        let (slot, texture, meaning) = (slot.to_owned(), texture.to_owned(), c.meaning);
+        if opacity != p.alpha_is_opacity() {
+            out.push(Finding::AlphaPacking { slot, texture, meaning, mips, want });
+        } else if mips != want {
+            out.push(Finding::AlphaMips { slot, texture, meaning, mips, want });
         }
     }
     out.extend(expression_findings(m));
@@ -320,10 +363,53 @@ mod tests {
         let bytes = Mat { ints: vec![("F_SELF_ILLUM", 1)], ..Mat::sample() }.build();
         let f = check(&Material::parse(&bytes).unwrap(), &pbr(), &facts);
         assert!(f.iter().any(|x| matches!(x, Finding::Rule { message, .. } if message == "needs")));
-        // Opaque: alpha is metalness, packed Box; Box3 is no packing of the slot.
-        assert!(f.iter().any(|x| matches!(x, Finding::AlphaPacking { meaning: AlphaMeaning::Metalness, mips, .. } if mips == &["Box3"])));
+        // Opaque: alpha is metalness, packed Box; Box3 holds no opacity, so only the filter differs.
+        assert!(f.iter().any(|x| matches!(x, Finding::AlphaMips { meaning: AlphaMeaning::Metalness, mips, .. } if mips == &["Box3"])));
         let bytes = Mat { ints: vec![("F_SELF_ILLUM", 3)], ..Mat::sample() }.build();
         let f = check(&Material::parse(&bytes).unwrap(), &pbr(), &facts);
         assert!(f.iter().any(|x| matches!(x, Finding::FeatureOutOfRange { value: 3, .. })));
+    }
+
+    fn colour_findings(f: &[Finding]) -> Vec<&Finding> {
+        f.iter().filter(|x| matches!(x, Finding::AlphaPacking { .. } | Finding::AlphaMips { .. })).collect()
+    }
+
+    #[test]
+    fn a_rebuilt_colour_texture_is_judged_by_what_the_caller_built() {
+        use crate::alpha::{plan, AlphaMode, MipFilter, DEFAULT_METAL};
+        let bytes = Mat { ints: vec![("F_SELF_ILLUM", 1)], floats: vec![], ..Mat::sample() }.build();
+        let mut m = Material::parse(&bytes).unwrap();
+        let red2 = |t: &str| (t == "materials/test/a.vtex").then(|| TextureFacts::new(Some("BC7".into()), vec!["Box".into()], false));
+        assert!(colour_findings(&check(&m, &pbr(), &red2)).is_empty());
+        let p = plan(&m, AlphaMode::AlphaTest).unwrap();
+        p.apply(&mut m, Some(DEFAULT_METAL)).unwrap();
+        // The replaced pixels keep the old RED2, whose names describe the metalness packing.
+        let f = check(&m, &pbr(), &red2);
+        assert!(matches!(colour_findings(&f)[..], [Finding::AlphaPacking { .. }]));
+        // Built as the plan asks: nothing to report.
+        let built = |t: &str| (t == "materials/test/a.vtex").then(|| TextureFacts::built(Some("BC7".into()), p.color.packing));
+        assert!(colour_findings(&check(&m, &pbr(), &built)).is_empty());
+        // Opacity in alpha but Box mips (what s2-texture builds today): a quality note only.
+        let mut boxed = p.color.packing;
+        boxed.rgb_mip = MipFilter::Box;
+        boxed.alpha_mip = Some(MipFilter::Box);
+        let built = |t: &str| (t == "materials/test/a.vtex").then(|| TextureFacts::built(Some("BC7".into()), boxed));
+        let f = check(&m, &pbr(), &built);
+        let c = colour_findings(&f);
+        assert!(matches!(c[..], [Finding::AlphaMips { .. }]));
+        assert_eq!(c[0].severity(), Severity::Note);
+        // A translucency texture with another mode's alpha filter: content right, mips differ.
+        let red2 = |t: &str| (t == "materials/test/a.vtex").then(|| TextureFacts::new(Some("BC7".into()), vec!["AlphaWeighted".into(), "Box".into()], false));
+        assert!(matches!(colour_findings(&check(&m, &pbr(), &red2))[..], [Finding::AlphaMips { .. }]));
+    }
+
+    #[test]
+    fn severities() {
+        let rule = Finding::Rule { rule: "VFX_RULE_ALLOW_NUM".into(), features: vec![], message: String::new() };
+        assert_eq!(rule.severity(), Severity::Warning);
+        assert_eq!(Finding::Undeclared { kind: Kind::Float, name: "x".into() }.severity(), Severity::Note);
+        assert_eq!(Finding::Expression { kind: Kind::Dynamic, name: "x".into(), error: String::new() }.severity(), Severity::Error);
+        let packing = Finding::AlphaPacking { slot: String::new(), texture: String::new(), meaning: AlphaMeaning::Metalness, mips: vec![], want: vec![] };
+        assert_eq!(packing.severity(), Severity::Warning);
     }
 }
