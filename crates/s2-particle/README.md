@@ -3,24 +3,43 @@
 Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game ships them and as `particles.dll` reads them.
 
 - Default: `ParticleFile` reads the container and the DATA block (KV3 v4 or v5) and writes them back byte for byte; `format()`
-  names the particle format version from the DATA GUID (`vpcf1` to `vpcf66`; the engine asks for `vpcf66` and converts older
-  ones on load); `system()` lists the seven function lists as class-plus-fields nodes, the children and every resource reference.
+  names the particle format version from the DATA GUID (`vpcf1` to `vpcf66`; the engine asks for `vpcf66`); `system()` lists
+  the seven function lists as class-plus-fields nodes, the children and every resource reference.
+  - `upgrade()` runs the engine's format converters (`tier0.dll`, `vpcf61` to `vpcf66`, one step each) on the tree, as the
+    game does on load, and marks it `vpcf66`; a format the engine cannot convert is an error. `convert::step` runs one step.
+  - `write()` rebuilds what the compiler derives from DATA: RERL from the flagged references (added before RED2 when the
+    first reference appears, dropped with the last) and, from `vpcf63` on, RED2's particle entries (`particle_maxcount`,
+    group, sleep time, draw distance, features, and one `particle_operator` count per enabled function, as
+    `resourcecompiler.dll` writes them; `particle_data` gives them). Neither block is read by the game; the toolkit's
+    dependency gathering reads RERL. An unedited file still writes back byte for byte.
 - Feature `schema`: the engine's particle classes and enums as a generated table (`schema::schema()`): each class's base,
   list, declared fields with type and dump default, behavior-version gates; enums with values. On top of it, `typed`:
   - `Function::typed()` / `System::typed()` give an `ObjectRef` with schema-checked `field`, `get` (stored) and
     `effective` (stored, or the default the engine reads for an absent field, or `Unknown`), `object`/`objects` for
-    embedded classes, lists and input tables.
+    embedded classes, lists and input tables. The typed view reads values as the engine does only for a tree in the
+    current format, so it refuses an older file (`ValueError::NotCurrent`): upgrade it first.
   - `Value` reads every shared type as the engine does: numbers, enums (name, decimal string or number), vectors,
-    colours (3 or 4), strings, resources (flag required), float inputs (bare literal or table: literal, random,
-    control-point component, curve map, other types by name), vector inputs (bare `[x, y, z]`, the two colour names,
-    literal, colour, control point, random, components, gradient), transform inputs (a bare number is a control point
-    clamped to 0..=63), model inputs, curves and gradients; `Value::to_node` writes it back in the form already stored.
+    colours (3 or 4; three equal the same colour with alpha 255), strings, resources (flag required), float inputs (bare
+    literal or table: literal, random, control-point component, curve map, other types by name), vector inputs (bare
+    `[x, y, z]`, the two colour names, literal, colour, control point, random, components, gradient), transform inputs (a
+    bare number is a control point clamped to 0..=63 after `(int)`), model inputs, curves and gradients; `Value::to_node`
+    writes it back in the form already stored.
   - `ParticleFile::function_mut`, `definition_mut`, `insert_function`, `remove_function` edit through `ObjectMut`. Every
     write the engine would refuse or misread is an error: unknown class, class of another list or dropped by the
     behavior version, unknown field, wrong type, unknown enum value, unflagged resource, out-of-range integer, string
-    too long for `char[N]`, nesting past 64. Setting a value the field already reads as changes nothing.
+    too long for `char[N]`, nesting past 64, a file not in the current format. Setting a value the field already reads
+    as changes nothing. `ObjectMut::remove_unknown` removes a stale key the engine never reads.
   - Defaults come from the dump, from the type's own default in classes the dump instantiated, and from the engine's
-    function base constructor (`DefaultSource`); renderer base fields differ per renderer class and stay unknown.
+    constructors (`DefaultSource`): the function base, and every resource handle (six named defaults, such as the base
+    sprite texture, the rest null); renderer base fields differ per renderer class and stay unknown.
+  - `System::colors()` lists every colour a system draws with (colour fields, literal colour inputs and gradient stops
+    as 0-255; colour scales and the vectors functions write into the tint attribute as 0-1), and
+    `ParticleFile::set_color` sets one in its stored form.
+- `validate::validate` (feature `schema`) reports, for a modder, what the engine does with a file (converting an older one
+  first): errors for what fails the whole file (unknown or abstract class, unflagged resource, no format conversion,
+  nesting past 64) or drops or misreads part of it (class in the wrong list, behavior-version gates, non-GPU functions in a
+  GPU system, control points past 63, values of the wrong shape or enum names it does not know, references the caller's
+  resolver does not find), warnings for stale keys, disabled functions and negative control points.
 
 ## Keeping the schema current
 
@@ -31,10 +50,13 @@ update); it holds only names, types and numbers. After a game update:
 2. `cargo run -p s2-particle --example gen-schema -- <clone dir>` rewrites `src/schema/table.rs` (the build number comes from
    the clone's `game/citadel/steam.inf`).
 3. Check the table against the installed game: `cargo test -p s2-particle --features schema --release --test drift -- --ignored`
-   (every class, field and enum value name is a string in `particles.dll`, the DLL's `C_OP_`/`C_INIT_` names equal the
-   table's, `tier0.dll` names no format newer than `vpcf66`, `particles.dll` asks for `vpcf66`), and against the game's files:
-   `cargo test -p s2-particle --features schema --release --test corpus -- --ignored` (every class and field the game uses
-   is in the table, apart from a short list of stale keys the engine ignores).
+   (the installed build is the one the table was last checked on, every class, field and enum value name is a string in
+   `particles.dll`, the DLL's `C_OP_`/`C_INIT_` names equal the table's and its other `m_` names did not change, `tier0.dll`
+   names no format newer than `vpcf66`, `particles.dll` asks for `vpcf66`), and against the game's files:
+   `cargo test -p s2-particle --all-features --release --test corpus --test convert --test validate -- --ignored` (every
+   class and field the game uses is in the table, apart from a short list of stale keys the engine ignores; every file
+   converts, reads, writes back and validates without an error).
+4. When everything passes, move `schema::VERIFIED_GAME_BUILD` to the new build.
 
 A drift failure means the dump is older or newer than the installed game, or the engine added a format version that needs
 a converter.
