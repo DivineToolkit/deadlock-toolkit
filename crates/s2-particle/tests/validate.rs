@@ -123,3 +123,32 @@ fn the_games_own_files_have_no_error() {
     let errors: usize = by_rule.iter().filter(|(k, _)| k.starts_with("Error")).map(|(_, n)| n).sum();
     assert_eq!(errors, 0, "the game's own files have errors");
 }
+
+#[test]
+fn a_gpu_system_drops_functions_without_a_gpu_version() {
+    let system = |gpu: bool, op: &str| {
+        let mut members = vec![("m_nBehaviorVersion", int(12)), ("m_Operators", typed_objects(vec![class(op, vec![])]))];
+        if gpu {
+            members.push(("m_bIsGPUParticleSystem", Node::new(WireType::True, Val::None)));
+        }
+        rules(definition(members), Format::CURRENT)
+    };
+    assert_eq!(system(true, "C_OP_AlphaDecay"), [(Rule::NotGpu, "m_Operators[0]".into())]);
+    assert_eq!(system(true, "C_OP_Decay"), []);
+    assert_eq!(system(false, "C_OP_AlphaDecay"), []);
+}
+
+#[test]
+fn the_disabled_rule_starts_at_behavior_version_5() {
+    let at = |version: i64| {
+        let off = class("C_OP_Decay", vec![("m_bDisableOperator", Node::new(WireType::True, Val::None))]);
+        rules(definition(vec![("m_nBehaviorVersion", int(version)), ("m_Operators", typed_objects(vec![off]))]), Format::CURRENT)
+    };
+    assert_eq!(at(5), [(Rule::Disabled, "m_Operators[0]".into())]);
+    assert_eq!(at(4), []);
+}
+
+#[test]
+fn control_point_63_is_the_last_one() {
+    assert_eq!(rules(ops(vec![class("C_OP_NormalLock", vec![("m_nControlPointNumber", int(63))])]), Format::CURRENT), []);
+}

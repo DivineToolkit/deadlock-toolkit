@@ -121,3 +121,19 @@ fn red2_counts_every_enabled_function_from_the_last() {
     assert_eq!(ops, &[("C_INIT_A".to_owned(), 2), ("C_INIT_B".to_owned(), 1), ("C_OP_SnapshotSkinToBones".to_owned(), 1)]);
     assert!(features.1.iter().any(|(n, c)| n == "Snapshot" && *c == 1) && features.1.iter().any(|(n, _)| n == "Hitbox"));
 }
+
+#[test]
+fn red2_defaults_and_operator_order() {
+    // An absent count is 1000, as the engine reads it; a stored one is kept.
+    let d = s2_particle::particle_data(&definition(vec![("m_Operators", typed_objects(vec![]))]));
+    assert_eq!(d.user.iter().find(|(k, _)| k == "particle_maxcount").map(|(_, v)| v), Some(&Value::Int(1000)));
+    let d = s2_particle::particle_data(&definition(vec![("m_nMaxParticles", int(7)), ("m_Operators", typed_objects(vec![]))]));
+    assert_eq!(d.user.iter().find(|(k, _)| k == "particle_maxcount").map(|(_, v)| v), Some(&Value::Int(7)));
+    // Names enter from the last element of a list to the first.
+    let d = s2_particle::particle_data(&definition(vec![(
+        "m_Operators",
+        typed_objects(vec![class("C_OP_A", vec![]), class("C_OP_B", vec![]), class("C_OP_C", vec![])]),
+    )]));
+    let names: Vec<_> = d.subassets[0].1.iter().map(|(n, _)| n.as_str()).collect();
+    assert_eq!(names, ["C_OP_C", "C_OP_B", "C_OP_A"]);
+}
