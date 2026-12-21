@@ -57,6 +57,7 @@ impl Texture<'_> {
             return Err(Error::UnpackedTooLarge { size, max: limits.max_bytes });
         }
         power_of_two(filters, h.width, h.height)?;
+        charge_floats(u32::from(h.width), u32::from(h.height), filters, limits)?;
         let recipe = self.recipe(image, limits, filters)?;
         let top = rgba8(image, format)?;
         let (w, hh) = (usize::from(h.width), usize::from(h.height));
@@ -103,6 +104,16 @@ impl Texture<'_> {
 
     /// [`Texture::resize`] with these mip filters, named in the edit info as [`Texture::replace_filtered`] names them.
     pub fn resize_filtered(&self, image: &Image, filters: MipFilters) -> Result<Vec<u8>> {
+        self.resize_using(image, Limits::default(), filters)
+    }
+
+    /// [`Texture::resize`] with `limits`: `max_bytes` bounds the float pictures the mips are built from, for the new
+    /// image and for the original's colour space guess alike.
+    pub fn resize_with(&self, image: &Image, limits: Limits) -> Result<Vec<u8>> {
+        self.resize_using(image, limits, self.mip_filters())
+    }
+
+    fn resize_using(&self, image: &Image, limits: Limits, filters: MipFilters) -> Result<Vec<u8>> {
         let h = self.header();
         let format = h.format;
         if !encodable(format) {
@@ -115,7 +126,8 @@ impl Texture<'_> {
         }
         let (width, height) = dims(image.width, image.height)?;
         power_of_two(filters, width, height)?;
-        let recipe = self.recipe(image, Limits::default(), filters)?;
+        charge_floats(u32::from(width), u32::from(height), filters, limits)?;
+        let recipe = self.recipe(image, limits, filters)?;
         let rgba = rgba8(image, format)?;
         let mips = chain_len(h, width, height);
         let mut data = self.data().to_vec();
@@ -185,6 +197,7 @@ impl Texture<'_> {
         if ycocg {
             return Ok(recipe);
         }
+        charge_floats(u32::from(h.width), u32::from(h.height), self.mip_filters(), limits)?;
         let Ok(Pixels::Rgba8(old)) = self.decode_with(0, 0, limits).map(|i| i.pixels) else { return Ok(recipe) };
         let (w, hh) = (usize::from(h.width), usize::from(h.height));
         // The stored mean was built with the file's own filters.
@@ -229,8 +242,8 @@ pub fn ati1n_texture(image: &Image) -> Result<Vec<u8>> {
     ati1n_texture_with(image, Limits::default())
 }
 
-/// [`ati1n_texture`] with `limits`: `max_bytes` bounds the float picture the filters work on, 16 bytes a pixel of the
-/// (scaled-up) size.
+/// [`ati1n_texture`] with `limits`: `max_bytes` bounds the float pictures the filters hold at once (three
+/// of 16 bytes a pixel) of the (scaled-up) size.
 pub fn ati1n_texture_with(image: &Image, limits: Limits) -> Result<Vec<u8>> {
     let (width, height) = dims(image.width, image.height)?;
     let rgba = rgba8(image, Format::ATI1N)?;
@@ -241,10 +254,7 @@ pub fn ati1n_texture_with(image: &Image, limits: Limits) -> Result<Vec<u8>> {
         (Some(cw), Some(ch)) => (cw, ch),
         _ => return Err(Error::Dimension { width: u32::from(width) * u32::from(k), height: u32::from(height) * u32::from(k) }),
     };
-    let size = u64::from(cw) * u64::from(ch) * 16;
-    if size > limits.max_bytes as u64 {
-        return Err(Error::UnpackedTooLarge { size, max: limits.max_bytes });
-    }
+    charge_floats(u32::from(cw), u32::from(ch), MipFilters::BOX, limits)?;
     let red: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], 0, 0, 0]).collect();
     let source = Planes::from_rgba8(&red, w, h, false);
     let recipe = Recipe {
@@ -502,6 +512,23 @@ fn ycocg_block(rgba: &[u8]) -> [u8; 64] {
         o[2] = code;
     }
     out
+}
+
+/// Float pictures (16 bytes a pixel) alive at once while the mips of a `w` x `h` picture are built. Box filters hold
+/// the picture, its output copy and the next mip, with the 8-bit buffers: 3. Alpha-weighted or coverage-preserving
+/// filters add the alpha chain and the dilated copy: 5.
+fn float_bytes(w: u32, h: u32, filters: MipFilters) -> u64 {
+    let copies = if filters.color == ColorMips::AlphaWeighted || filters.alpha == AlphaMips::PreserveCoverage { 5 } else { 3 };
+    u64::from(w) * u64::from(h) * 16 * copies
+}
+
+/// Refuses a build whose float pictures would pass the limit, before any of them is allocated.
+fn charge_floats(w: u32, h: u32, filters: MipFilters, limits: Limits) -> Result<()> {
+    let size = float_bytes(w, h, filters);
+    if size > limits.max_bytes as u64 {
+        return Err(Error::UnpackedTooLarge { size, max: limits.max_bytes });
+    }
+    Ok(())
 }
 
 /// What decides how a texture's pixels are built.
@@ -1220,13 +1247,40 @@ mod tests {
     }
 
     #[test]
-    fn a_new_ati1n_texture_is_bound_by_the_limit_on_its_float_picture() {
-        // 16 bytes a pixel of the canvas: 64x64 takes 65,536; a 1x1 picture's 4x4 canvas 256.
+    fn a_new_ati1n_texture_is_bound_by_the_limit_on_its_float_pictures() {
+        // Three pictures of 16 bytes a pixel of the canvas: 64x64 takes 196,608; a 1x1 picture's 4x4 canvas 768.
         let image = solid(64, 64, [9, 0, 0, 255]);
-        let got = ati1n_texture_with(&image, Limits::new(65_535)).map(|v| v.len());
-        assert!(matches!(got, Err(Error::UnpackedTooLarge { size: 65_536, max: 65_535 })), "{got:?}");
-        assert!(ati1n_texture_with(&image, Limits::new(65_536)).is_ok());
-        assert!(matches!(ati1n_texture_with(&solid(1, 1, [9, 0, 0, 255]), Limits::new(255)), Err(Error::UnpackedTooLarge { size: 256, .. })));
+        let got = ati1n_texture_with(&image, Limits::new(196_607)).map(|v| v.len());
+        assert!(matches!(got, Err(Error::UnpackedTooLarge { size: 196_608, max: 196_607 })), "{got:?}");
+        assert!(ati1n_texture_with(&image, Limits::new(196_608)).is_ok());
+        assert!(matches!(ati1n_texture_with(&solid(1, 1, [9, 0, 0, 255]), Limits::new(767)), Err(Error::UnpackedTooLarge { size: 768, .. })));
+    }
+
+    // 2048x2048 BC7 of zeros from a few bytes: raw 4 MiB, but 16 bytes a pixel as floats.
+    fn big_bc7() -> Vec<u8> {
+        let raw = zstd(&vec![0u8; 2048 * 2048]);
+        let mut t = Tex::new(20, 2048, 2048, 1);
+        t.extra = vec![(4, mip_table(2, &[raw.len() as u32]))];
+        t.file(&raw)
+    }
+
+    #[test]
+    fn float_pictures_are_bound_by_the_limit_before_they_are_allocated() {
+        let f = big_bc7();
+        let tex = Texture::parse(&f).unwrap();
+        let small = Limits::new(64 << 20);
+        // The raw mips and the 8-bit decode fit; three float pictures of 64 MiB do not.
+        let got = tex.replace_with(0, &solid(2048, 2048, [1, 2, 3, 255]), small).map(|v| v.len());
+        assert!(matches!(got, Err(Error::UnpackedTooLarge { size, max }) if size == 3 * 16 * 2048 * 2048 && max == 64 << 20), "{got:?}");
+        // A tiny image over the huge original: the colour space guess alone is refused.
+        let got = tex.resize_with(&solid(4, 4, [1, 2, 3, 255]), small).map(|v| v.len());
+        assert!(matches!(got, Err(Error::UnpackedTooLarge { .. })), "{got:?}");
+        // The new image's own pictures count too.
+        let tiny = Tex::new(20, 4, 4, 1).file(&[0; 16]);
+        let got = Texture::parse(&tiny).unwrap().resize_with(&solid(2048, 2048, [1, 2, 3, 255]), small).map(|v| v.len());
+        assert!(matches!(got, Err(Error::UnpackedTooLarge { .. })), "{got:?}");
+        // Room for them lets the build through.
+        assert!(tex.replace_with(0, &solid(2048, 2048, [1, 2, 3, 255]), Limits::new(256 << 20)).is_ok());
     }
 
     // 4x4: in every 2x2 cell an opaque red texel at the top left and three clear blue ones.
