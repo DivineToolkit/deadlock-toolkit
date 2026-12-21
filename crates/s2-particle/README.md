@@ -43,12 +43,12 @@ Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game
 
 ## Keeping the schema current
 
-The table in `src/schema/table.rs` is generated from the schema dump of a GameTracking-Deadlock clone (one dump per game
-update); it holds only names, types and numbers. After a game update:
+The table in `src/schema/table.rs` is generated from a schema dump of the game (one dump per game
+update, a directory holding `game/citadel/steam.inf` and `DumpSource2/schemas`); it holds only names, types and numbers. After a game update:
 
-1. Update the clone (`git pull` in it).
-2. `cargo run -p s2-particle --example gen-schema -- <clone dir>` rewrites `src/schema/table.rs` (the build number comes from
-   the clone's `game/citadel/steam.inf`).
+1. Get the schema dump made from the new game build.
+2. `cargo run -p s2-particle --example gen-schema -- <schema dump dir>` rewrites `src/schema/table.rs` (the build number comes from
+   the dump's `game/citadel/steam.inf`).
 3. Check the table against the installed game: `cargo test -p s2-particle --features schema --release --test drift -- --ignored`
    (the installed build is the one the table was last checked on, every class, field and enum value name is a string in
    `particles.dll`, the DLL's `C_OP_`/`C_INIT_` names equal the table's and its other `m_` names did not change, `tier0.dll`

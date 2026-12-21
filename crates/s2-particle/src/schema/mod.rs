@@ -1,6 +1,6 @@
 //! The engine's particle classes and enums, generated from a schema dump (feature `schema`).
 //!
-//! Regenerate after a game update with `cargo run -p s2-particle --example gen-schema -- <GameTracking-Deadlock clone>`.
+//! Regenerate after a game update with `cargo run -p s2-particle --example gen-schema -- <schema dump dir>`.
 
 #[rustfmt::skip]
 mod table;

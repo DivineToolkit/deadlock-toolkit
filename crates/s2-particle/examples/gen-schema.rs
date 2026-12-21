@@ -1,6 +1,6 @@
-//! Writes `src/schema/table.rs` from a GameTracking-Deadlock clone's schema dump.
+//! Writes `src/schema/table.rs` from a schema dump of the game (a directory with `game/citadel/steam.inf` and `DumpSource2/schemas`).
 //!
-//! cargo run -p s2-particle --example gen-schema -- <gametracking dir> [output file]
+//! cargo run -p s2-particle --example gen-schema -- <schema dump dir> [output file]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
@@ -45,7 +45,7 @@ struct Class {
 
 fn main() -> Res<()> {
     let mut args = std::env::args().skip(1);
-    let root = PathBuf::from(args.next().ok_or("usage: gen-schema <gametracking dir> [output file]")?);
+    let root = PathBuf::from(args.next().ok_or("usage: gen-schema <schema dump dir> [output file]")?);
     let out = args.next().map(PathBuf::from).unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("src/schema/table.rs"));
     let build = build_of(&root.join("game/citadel/steam.inf"))?;
     let mut classes = BTreeMap::new();
