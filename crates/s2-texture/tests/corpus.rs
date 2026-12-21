@@ -467,6 +467,16 @@ fn named_mip_filters_come_closer_to_the_games_mips() {
 
 /// Every game texture of a format that keeps alpha (BC7, DXT5 but YCoCg, RGBA8888, BGRA8888) with a thumbnail: its
 /// thumbnail and mean alpha follow its picture's, 0 when the picture has none (no alpha input, encoded as at most 4).
+/// Exactly six textures break the rule, each named in [`ALPHA_EXCEPTIONS`]; any other one fails the gate.
+const ALPHA_EXCEPTIONS: [(&str, &str); 6] = [
+    ("noise_plasma_psd_78be6b60", "unexplained: every mip and the thumbnail have alpha 0 but the stored mean alpha is 1"),
+    ("chrono_darkgrey_vmat_g_tcolor_6a1457b", "an alpha input of at most 2 (mean 0.008), so the gate's cut of 4 calls it none"),
+    ("turret_color_psd_d821d46e", "an alpha input of at most 3 in the mip (7 in the thumbnail), so the cut of 4 calls it none"),
+    ("air_ship_04_lower_color_psd_2db69441", "an alpha input of at most 1 (mean 0.0004), so the cut of 4 calls it none"),
+    ("ground_ship_04_lower_color_psd_50aa0832", "the same picture alpha as air_ship_04_lower_color"),
+    ("reticlecenter_unicorn_psd", "a few opaque texels (mean 0.0007) that the thumbnail's 32x32 resample steps over"),
+];
+
 #[cfg(feature = "encode")]
 #[test]
 #[ignore = "reads the installed game"]
@@ -476,6 +486,7 @@ fn thumbnail_and_mean_alpha_follow_the_pictures() {
     let kept = [Format::BC7, Format::DXT5, Format::RGBA8888, Format::BGRA8888];
     let mut report = Report::default();
     let (mut shown, mut mean_close) = (0usize, 0usize);
+    let mut broke = Vec::new();
     corpus.for_each(&filter, |item| {
         let Ok(t) = Texture::parse(item.bytes) else { return };
         let h = t.header().clone();
@@ -493,9 +504,11 @@ fn thumbnail_and_mean_alpha_follow_the_pictures() {
         let dark = thumb.chunks(4).all(|p| p[3] == 0);
         let group = format!("{} {}", h.format, if clear { "no alpha" } else { "alpha" });
         if dark != clear {
+            broke.push(item.path.to_string());
             return report.fail(&group, item.path, if dark { "thumbnail alpha 0 over a picture with alpha" } else { "thumbnail alpha over a picture without" });
         }
         if (h.reflectivity[3] == 0.0) != clear {
+            broke.push(item.path.to_string());
             return report.fail(&group, item.path, &format!("mean alpha {}", h.reflectivity[3]));
         }
         report.pass(&group);
@@ -507,5 +520,8 @@ fn thumbnail_and_mean_alpha_follow_the_pictures() {
     });
     report.print();
     println!("{shown} with alpha: mean alpha within 0.02 of the smallest mip's in {mean_close}");
-    report.assert_rate_at_least("", 0.999);
+    let named = |path: &str| ALPHA_EXCEPTIONS.iter().any(|(name, _)| path.contains(name));
+    let unknown: Vec<_> = broke.iter().filter(|p| !named(p)).collect();
+    let missing: Vec<_> = ALPHA_EXCEPTIONS.iter().filter(|(name, _)| !broke.iter().any(|p| p.contains(name))).collect();
+    assert!(unknown.is_empty() && missing.is_empty(), "new exceptions {unknown:?}, listed ones that pass {missing:?}");
 }
