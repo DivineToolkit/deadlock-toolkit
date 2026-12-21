@@ -1217,6 +1217,17 @@ mod tests {
         assert_eq!(&Texture::parse(&boxed).unwrap().mip(1).unwrap()[..], &[64, 0, 191, 64].repeat(4)[..]);
     }
 
+    #[test]
+    fn alpha_weighted_mip_0_fills_clear_texels_up_to_two_away() {
+        // 8x8, the first column opaque red, the rest clear blue.
+        let px: Vec<u8> = (0..64).flat_map(|i| if i % 8 == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 0] }).collect();
+        let f = crate::testutil::named_file(&Tex::new(4, 8, 8, 1), &["AlphaWeighted", "Box"], &[0; 256]);
+        let out = Texture::parse(&f).unwrap().replace(0, &Image::rgba8(8, 8, px).unwrap()).unwrap();
+        let top = Texture::parse(&out).unwrap().mip(0).unwrap().into_owned();
+        let row: Vec<&[u8]> = top.chunks(4).take(4).collect();
+        assert_eq!(row, [&[255, 0, 0, 255][..], &[255, 0, 0, 0], &[255, 0, 0, 0], &[0, 0, 255, 0]]);
+    }
+
     // 8x8 RGBA8888 with a whole chain: a bright corner of alpha that box mips shrink.
     fn corner() -> (Vec<u8>, crate::filter::Planes) {
         let px: Vec<u8> = (0..64)

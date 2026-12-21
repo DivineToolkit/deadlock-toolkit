@@ -432,6 +432,27 @@ mod tests {
     }
 
     #[test]
+    fn each_texel_of_a_cell_weighs_its_own_colour_by_its_own_alpha() {
+        // Red, green, blue and grey with alpha 0.1 to 0.4 (sum 1): each tap shows in its own channel.
+        let p = Planes { w: 2, h: 2, px: vec![[1.0, 0.0, 0.0, 0.1], [0.0, 1.0, 0.0, 0.2], [0.0, 0.0, 1.0, 0.3], [0.5, 0.5, 0.5, 0.4]] };
+        let m = p.quarter_alpha_weighted().px[0];
+        for (got, want) in m.iter().zip([0.3, 0.4, 0.5, 0.25]) {
+            assert!((got - want).abs() < 1e-6, "{m:?}");
+        }
+    }
+
+    #[test]
+    fn the_coverage_search_reaches_scales_above_four() {
+        // Left half at 0.1: coverage needs a scale near 7, past 4, or every texel falls under half and is given back.
+        let top = alpha(4, 4, &[0.1, 0.1, 0.0, 0.0].repeat(4));
+        let target = top.quarter().coverage(7.0);
+        assert!(target > 0.0);
+        let m = top.quarter_preserving(target);
+        assert!(m.px[0][3] > 0.6 && m.px[2][3] > 0.6, "{:?}", m.px);
+        assert_eq!((m.px[1][3], m.px[3][3]), (0.0, 0.0));
+    }
+
+    #[test]
     fn clear_texels_take_the_colour_of_texels_with_alpha_within_two() {
         // 6x1: red opaque, green half alpha, then four clear texels.
         let mut p = Planes {
