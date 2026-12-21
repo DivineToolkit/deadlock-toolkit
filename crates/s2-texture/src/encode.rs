@@ -88,6 +88,7 @@ impl Texture<'_> {
     }
 
     /// The edit info renamed for `filters` when they differ from the ones it names.
+    // A RED2 that does not decode is kept as it is: its other entries cannot be rebuilt, and the loader never reads it.
     fn edit_info_for(&self, filters: MipFilters) -> Option<Vec<u8>> {
         (filters != self.mip_filters()).then(|| crate::mips::renamed(self.resource(), filters)).flatten()
     }
