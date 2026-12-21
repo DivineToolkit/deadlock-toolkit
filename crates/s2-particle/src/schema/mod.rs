@@ -151,7 +151,7 @@ pub struct Schema {
 
 /// The game build (`ClientVersion`) the drift tests last passed on with this table; they fail on any other build
 /// until checked again and this is moved on.
-pub const VERIFIED_GAME_BUILD: u32 = 6913;
+pub const VERIFIED_GAME_BUILD: u32 = 6916;
 
 /// The table generated into this crate.
 pub fn schema() -> &'static Schema {
