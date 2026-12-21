@@ -1,8 +1,8 @@
-# Checked against the installed game by `tests/corpus.rs`.
+# Checked against the installed game by `tests/corpus.rs`, on builds 27334807 and 27545739 (every fact the same on both).
 
 [builds]
 first = 27334807
-last = 27334807
+last = 27545739
 
 [paths.install]
 exe = "deadlock.exe"
