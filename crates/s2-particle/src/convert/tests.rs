@@ -218,6 +218,17 @@ fn spiral_sphere_gets_its_inputs() {
 }
 
 #[test]
+fn the_spiral_control_point_limit_is_63() {
+    const C: &str = "C_INIT_CreateSpiralSphere";
+    let kind = |cp: i64| {
+        let out = run(64, class(C, vec![("m_nControlPointNumber", int(cp))]));
+        out.get("m_TransformInput").unwrap().get("m_nType").cloned().unwrap()
+    };
+    assert_eq!(kind(63), Value::String("PT_TYPE_CONTROL_POINT".into()));
+    assert_eq!(kind(64), Value::String("PT_TYPE_INVALID".into()));
+}
+
+#[test]
 fn max_velocity_override_becomes_a_control_point_input() {
     const C: &str = "C_OP_MaxVelocity";
     let out = run(65, class(C, vec![("m_flMaxVelocity", dbl(100.0)), ("m_nOverrideCP", int(4)), ("m_nOverrideCPField", int(1))]));
@@ -239,6 +250,8 @@ fn values_convert_as_tier0_reads_them() {
     let x = |v| to_float(&v);
     assert_eq!([x(s(" +2.5")), x(s("1e3")), x(s("2.5x")), x(int(-4)), x(obj(vec![]))], [2.5, 1000.0, 0.0, -4.0, 0.0]);
     assert_eq!(x(dbl(0.1)), 0.1f32);
+    // One `+` is skipped, the rest must parse on its own.
+    assert_eq!([x(s("+1")), x(s("++1")), x(s("+-1")), x(s("-+1"))], [1.0, 0.0, -1.0, 0.0]);
 }
 
 #[test]

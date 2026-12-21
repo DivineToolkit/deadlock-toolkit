@@ -174,7 +174,12 @@ fn to_float(n: &Node) -> f32 {
         Value::Double(d) => d as f32,
         Value::String(s) => {
             let t = s.trim_start_matches(SPACE);
-            t.strip_prefix('+').unwrap_or(t).parse::<f64>().map_or(0.0, |d| d as f32)
+            let rest = t.strip_prefix('+').unwrap_or(t);
+            // Rust accepts a second `+`; the engine's parse of the rest does not.
+            if rest.starts_with('+') {
+                return 0.0;
+            }
+            rest.parse::<f64>().map_or(0.0, |d| d as f32)
         }
         _ => 0.0,
     }
