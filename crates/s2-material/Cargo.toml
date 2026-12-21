@@ -12,6 +12,7 @@ shader = ["dep:s2-vpk"]
 [dependencies]
 s2-kv3.workspace = true
 s2-resource = { workspace = true, features = ["kv3"] }
+s2-texture.workspace = true
 s2-vpk = { workspace = true, optional = true }
 thiserror.workspace = true
 

@@ -110,7 +110,7 @@ fn checks_over_the_game() {
     let after = check(&m, &shader, &|t| facts.get(t).cloned().flatten());
     println!("\n{haze}: before the plan {before:?}\nafter, rebuilt as planned: {after:?}");
     assert_eq!(before, after);
-    // Built with Box mips (s2-texture today): a note.
+    // Built with Box mips: a note.
     let mut boxed = p.color.packing;
     boxed.rgb_mip = s2_material::alpha::MipFilter::Box;
     boxed.alpha_mip = Some(s2_material::alpha::MipFilter::Box);

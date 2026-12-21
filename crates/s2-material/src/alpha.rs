@@ -44,8 +44,7 @@ pub enum AlphaMeaning {
 }
 
 /// A mip filter of the texture compiler, by the name its RED2 fingerprint gives (`Texture Compiler Version Mip
-/// <name>`) and the shader file's channel processor names. What each does is read from the name, not from the
-/// compiler's code.
+/// <name>`) and the shader file's channel processor names. `s2-texture` builds each as the compiler's code does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
 pub enum MipFilter {
@@ -53,7 +52,8 @@ pub enum MipFilter {
     Box,
     /// Colour averaged with alpha as the weight, so see-through texels do not bleed their colour into the mips.
     AlphaWeighted,
-    /// Alpha kept so that the share of texels at or above the alpha test reference stays as in the top mip.
+    /// Alpha kept so that the share of texels at or above 0.5 stays as in the top mip (a fixed 0.5, not the
+    /// material's reference).
     PreserveCoverage,
 }
 
@@ -71,8 +71,8 @@ impl MipFilter {
     }
 }
 
-/// The mip filters `s2-texture` builds today: its encoder box-filters every mip of every channel.
-pub const TOOLKIT_MIP_FILTERS: &[MipFilter] = &[MipFilter::Box];
+/// The mip filters `s2-texture` builds (`Texture::replace_filtered`, see [`Packing::texture_filters`]).
+pub const TOOLKIT_MIP_FILTERS: &[MipFilter] = &[MipFilter::Box, MipFilter::AlphaWeighted, MipFilter::PreserveCoverage];
 
 /// How the compiler builds a colour texture for one alpha meaning (the shader file's channel processors).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -88,6 +88,23 @@ pub struct Packing {
 }
 
 impl Packing {
+    /// The mip filters as `s2-texture` takes them (`Texture::replace_filtered`); alpha with no input is Box.
+    /// `None` for a filter on a channel it has no such filter for.
+    pub fn texture_filters(&self) -> Option<s2_texture::MipFilters> {
+        use s2_texture::{AlphaMips, ColorMips, MipFilters};
+        let color = match self.rgb_mip {
+            MipFilter::Box => ColorMips::Box,
+            MipFilter::AlphaWeighted => ColorMips::AlphaWeighted,
+            MipFilter::PreserveCoverage => return None,
+        };
+        let alpha = match self.alpha_mip {
+            None | Some(MipFilter::Box) => AlphaMips::Box,
+            Some(MipFilter::PreserveCoverage) => AlphaMips::PreserveCoverage,
+            Some(MipFilter::AlphaWeighted) => return None,
+        };
+        Some(MipFilters::new(color, alpha))
+    }
+
     /// The mip filter names as the texture compiler records them in RED2, sorted.
     pub fn mips(&self) -> Vec<&'static str> {
         let mut v = vec![self.rgb_mip.name()];
@@ -327,9 +344,8 @@ pub enum Edit {
 /// What the engine needs: alpha = opacity in the texture the slot names, in a format the slot binds ([`Self::formats`]).
 /// The mip filters ([`Self::packing`]) are what the game's compiler uses for the mode; the engine does not read them
 /// (it samples whatever mips the file has), so they are quality: box-filtered alpha thins cut-outs at a distance
-/// and colour that is not alpha-weighted fringes at the edges. [`Self::toolkit_builds_mips`] says whether
-/// `s2-texture` can build them; until it offers those filters a texture built with it has Box mips, which
-/// `checks::check` reports as a note, not as a packing error.
+/// and colour that is not alpha-weighted fringes at the edges. `s2-texture` builds them with
+/// `Texture::replace_filtered(0, image, packing.texture_filters())`, which also names them in the texture's RED2.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ColorTexturePlan {
     pub slot: &'static str,
@@ -344,7 +360,7 @@ pub struct ColorTexturePlan {
 }
 
 impl ColorTexturePlan {
-    /// Whether `s2-texture` builds every mip filter of [`Self::packing`] today ([`TOOLKIT_MIP_FILTERS`]).
+    /// Whether `s2-texture` builds every mip filter of [`Self::packing`] ([`TOOLKIT_MIP_FILTERS`]).
     pub fn toolkit_builds_mips(&self) -> bool {
         std::iter::once(self.packing.rgb_mip).chain(self.packing.alpha_mip).all(|f| TOOLKIT_MIP_FILTERS.contains(&f))
     }
@@ -378,8 +394,8 @@ pub struct MetalnessPlan {
 }
 
 impl MetalnessPlan {
-    /// `s2-texture` builds Box mips, so it can make this texture: `s2_texture::Texture::resize` of an existing ATI1N
-    /// texture (such as [`DEFAULT_METAL`]) with the old alpha in R gives one at the new size with its whole mip chain.
+    /// Whether `s2-texture` can make this texture: `s2_texture::ati1n_texture` with the old alpha in R lays one out
+    /// as the compiler does (Box mips, whole chain).
     pub fn toolkit_builds(&self) -> bool {
         TOOLKIT_MIP_FILTERS.contains(&self.mip)
     }
@@ -718,8 +734,7 @@ mod tests {
         assert_eq!((c.slot, c.texture.as_deref(), c.formats, c.reference), ("g_tColor", Some("materials/test/a.vtex"), &["BC7"][..], Some(0.5)));
         assert_eq!((c.packing.rgb_mip, c.packing.alpha_mip), (MipFilter::AlphaWeighted, Some(MipFilter::PreserveCoverage)));
         assert!(c.packing.alpha_is_opacity());
-        // s2-texture box-filters: it cannot build these mips yet.
-        assert!(!c.toolkit_builds_mips());
+        assert!(c.toolkit_builds_mips());
         let metal = p.metalness.as_ref().unwrap();
         assert_eq!(
             (metal.slot, metal.channel, metal.color_space, metal.format, metal.mip, metal.size, metal.from, metal.zero_texture),
@@ -728,7 +743,7 @@ mod tests {
         assert!(metal.toolkit_builds());
         let t = plan(&m, AlphaMode::Translucent).unwrap();
         assert_eq!((t.color.packing.alpha_mip, t.color.reference), (Some(MipFilter::Box), None));
-        assert!(!t.color.toolkit_builds_mips());
+        assert!(t.color.toolkit_builds_mips());
         // The material's own reference is the one the cut-out is tested at.
         let bytes = Mat { ints: vec![("F_SELF_ILLUM", 1)], ..Mat::sample() }.build();
         assert_eq!(plan(&Material::parse(&bytes).unwrap(), AlphaMode::AlphaTest).unwrap().color.reference, Some(0.25));
@@ -739,6 +754,21 @@ mod tests {
         let mut e = m.clone();
         p.apply(&mut e, Some(DEFAULT_METAL)).unwrap();
         assert_eq!(e.get(Kind::Texture, "g_tMetalness"), Some(Value::Texture(DEFAULT_METAL)));
+    }
+
+    #[test]
+    fn a_plans_mip_filters_are_what_s2_texture_builds() {
+        use s2_texture::MipFilters;
+        let bytes = opaque();
+        let m = Material::parse(&bytes).unwrap();
+        assert_eq!(plan(&m, AlphaMode::AlphaTest).unwrap().color.packing.texture_filters(), Some(MipFilters::ALPHA_TEST));
+        assert_eq!(plan(&m, AlphaMode::Translucent).unwrap().color.packing.texture_filters(), Some(MipFilters::TRANSLUCENT));
+        let boxed = Packing { rgb_from: "TextureColor", rgb_mip: MipFilter::Box, alpha_from: None, alpha_mip: None };
+        assert_eq!(boxed.texture_filters(), Some(MipFilters::BOX));
+        assert_eq!(Packing { alpha_mip: Some(MipFilter::Box), ..boxed }.texture_filters(), Some(MipFilters::BOX));
+        // A filter on the other channel has no s2-texture form.
+        assert_eq!(Packing { rgb_mip: MipFilter::PreserveCoverage, ..boxed }.texture_filters(), None);
+        assert_eq!(Packing { alpha_mip: Some(MipFilter::AlphaWeighted), ..boxed }.texture_filters(), None);
     }
 
     #[test]

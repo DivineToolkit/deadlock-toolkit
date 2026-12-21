@@ -36,15 +36,15 @@ impl TextureFacts {
     }
 
     /// A texture whose pixels the caller built with `packing` (e.g. an alpha plan's
-    /// [`ColorTexturePlan::packing`](crate::alpha::ColorTexturePlan::packing), or Box mips where the encoder has no
-    /// other filter). Use this after a pixel replace: the replaced texture keeps its old RED2.
+    /// [`ColorTexturePlan::packing`](crate::alpha::ColorTexturePlan::packing)). Use this after a plain pixel replace,
+    /// which keeps the old RED2; `replace_filtered` renames its mip filters, so [`TextureFacts::from_red2`] serves.
     pub fn built(format: Option<String>, packing: Packing) -> Self {
         TextureFacts { format, mips: Vec::new(), standalone: false, built: Some(packing) }
     }
 
     /// The mip filters and standalone flag from a compiled texture's RED2 (the bytes up to the end of its blocks
-    /// are enough); the format is left for the caller. RED2 describes the texture as the compiler built it: a pixel
-    /// replace keeps it, so it is no evidence for a rebuilt texture (use [`TextureFacts::built`]).
+    /// are enough); the format is left for the caller. A plain pixel replace keeps the old RED2, so it is no evidence
+    /// for that rebuilt texture (use [`TextureFacts::built`]).
     pub fn from_red2(vtex_c: &[u8]) -> crate::Result<TextureFacts> {
         let r = s2_resource::Resource::parse(vtex_c)?;
         let Some((_, b)) = r.find(s2_resource::FourCC::RED2) else { return Ok(TextureFacts::default()) };
@@ -389,7 +389,7 @@ mod tests {
         // Built as the plan asks: nothing to report.
         let built = |t: &str| (t == "materials/test/a.vtex").then(|| TextureFacts::built(Some("BC7".into()), p.color.packing));
         assert!(colour_findings(&check(&m, &pbr(), &built)).is_empty());
-        // Opacity in alpha but Box mips (what s2-texture builds today): a quality note only.
+        // Opacity in alpha but Box mips: a quality note only.
         let mut boxed = p.color.packing;
         boxed.rgb_mip = MipFilter::Box;
         boxed.alpha_mip = Some(MipFilter::Box);
@@ -401,6 +401,25 @@ mod tests {
         // A translucency texture with another mode's alpha filter: content right, mips differ.
         let red2 = |t: &str| (t == "materials/test/a.vtex").then(|| TextureFacts::new(Some("BC7".into()), vec!["AlphaWeighted".into(), "Box".into()], false));
         assert!(matches!(colour_findings(&check(&m, &pbr(), &red2))[..], [Finding::AlphaMips { .. }]));
+    }
+
+    #[test]
+    fn a_colour_texture_rebuilt_with_the_plans_filters_names_them_in_its_red2() {
+        use crate::alpha::{plan, AlphaMode, DEFAULT_METAL};
+        let bytes = Mat { ints: vec![("F_SELF_ILLUM", 1)], floats: vec![], ..Mat::sample() }.build();
+        let mut m = Material::parse(&bytes).unwrap();
+        let p = plan(&m, AlphaMode::AlphaTest).unwrap();
+        p.apply(&mut m, Some(DEFAULT_METAL)).unwrap();
+        // A Box-built texture rebuilt with the plan's filters: its RED2 now names them.
+        let image = s2_texture::Image::rgba8(8, 8, [200, 100, 50, 128].repeat(64)).unwrap();
+        let old = s2_texture::ati1n_texture(&image).unwrap();
+        let filters = p.color.packing.texture_filters().unwrap();
+        let new = s2_texture::Texture::parse(&old).unwrap().replace_filtered(0, &image, filters).unwrap();
+        let mut facts = TextureFacts::from_red2(&new).unwrap();
+        assert_eq!(facts.mips, ["AlphaWeighted", "PreserveCoverage"]);
+        facts.format = Some("BC7".into());
+        let red2 = |t: &str| (t == "materials/test/a.vtex").then(|| facts.clone());
+        assert!(colour_findings(&check(&m, &pbr(), &red2)).is_empty());
     }
 
     #[test]
