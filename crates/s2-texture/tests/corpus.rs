@@ -464,3 +464,48 @@ fn named_mip_filters_come_closer_to_the_games_mips() {
         }
     }
 }
+
+/// Every game texture of a format that keeps alpha (BC7, DXT5 but YCoCg, RGBA8888, BGRA8888) with a thumbnail: its
+/// thumbnail and mean alpha follow its picture's, 0 when the picture has none (no alpha input, encoded as at most 4).
+#[cfg(feature = "encode")]
+#[test]
+#[ignore = "reads the installed game"]
+fn thumbnail_and_mean_alpha_follow_the_pictures() {
+    let Some(corpus) = Corpus::open() else { return };
+    let filter = Filter { extensions: vec!["vtex_c".into()], every_nth: 1, max_per_extension: None };
+    let kept = [Format::BC7, Format::DXT5, Format::RGBA8888, Format::BGRA8888];
+    let mut report = Report::default();
+    let (mut shown, mut mean_close) = (0usize, 0usize);
+    corpus.for_each(&filter, |item| {
+        let Ok(t) = Texture::parse(item.bytes) else { return };
+        let h = t.header().clone();
+        if !kept.contains(&h.format) || t.is_ycocg() {
+            return;
+        }
+        let Some(thumb) = thumbnail(&t) else { return };
+        let Ok(layout) = t.layout() else { return };
+        // The thumbnail's source: the smallest mip with both sides at least 32, else mip 0.
+        let mip = layout.levels.iter().filter(|l| l.width >= 32 && l.height >= 32).map(|l| l.mip).max().unwrap_or(0);
+        let (Some(px), Some(last)) = (t.decode(mip, 0).ok().and_then(rgba), layout.levels.last().and_then(|l| t.decode(l.mip, 0).ok()).and_then(rgba)) else {
+            return;
+        };
+        let clear = px.chunks(4).all(|p| p[3] <= 4);
+        let dark = thumb.chunks(4).all(|p| p[3] == 0);
+        let group = format!("{} {}", h.format, if clear { "no alpha" } else { "alpha" });
+        if dark != clear {
+            return report.fail(&group, item.path, if dark { "thumbnail alpha 0 over a picture with alpha" } else { "thumbnail alpha over a picture without" });
+        }
+        if (h.reflectivity[3] == 0.0) != clear {
+            return report.fail(&group, item.path, &format!("mean alpha {}", h.reflectivity[3]));
+        }
+        report.pass(&group);
+        if !clear {
+            shown += 1;
+            let mean = last.chunks(4).map(|p| f64::from(p[3])).sum::<f64>() / (last.len() / 4) as f64 / 255.0;
+            mean_close += usize::from((mean - f64::from(h.reflectivity[3])).abs() <= 0.02);
+        }
+    });
+    report.print();
+    println!("{shown} with alpha: mean alpha within 0.02 of the smallest mip's in {mean_close}");
+    report.assert_rate_at_least("", 0.999);
+}

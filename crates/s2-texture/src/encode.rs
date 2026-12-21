@@ -171,10 +171,13 @@ impl Texture<'_> {
             Format::ATI2N => [false, false, true, true],
             _ => [false; 4],
         };
-        // An alpha no input filled is 0 in the thumbnail, and in the mean colour when that holds 0 too.
-        let thumb = self.extra(ExtraKind::FALLBACK_BITS).and_then(|b| b.get(b.len().checked_sub(1024)?..));
-        let dark = thumb.is_some_and(no_alpha);
-        unfilled[3] |= h.reflectivity[3] == 0.0 && thumb.is_none_or(no_alpha);
+        // Thumbnail and mean alpha follow the picture's; DXT1 and YCoCg keep no alpha, so keep the original's.
+        let mut dark = false;
+        if ycocg || h.format == Format::DXT1 {
+            let thumb = self.extra(ExtraKind::FALLBACK_BITS).and_then(|b| b.get(b.len().checked_sub(1024)?..));
+            dark = thumb.is_some_and(no_alpha);
+            unfilled[3] |= h.reflectivity[3] == 0.0 && thumb.is_none_or(no_alpha);
+        }
         let clamp = h.flags.contains(Flags::CLAMP_S) || h.flags.contains(Flags::CLAMP_T) || h.flags.contains(Flags::CLAMP_U);
         let one = crate::ycocg::names(self.resource(), "Mip None");
         let mut recipe = Recipe { format: h.format, ycocg, linear: false, one, clamp, unfilled, dark, filters };
@@ -498,7 +501,7 @@ struct Recipe {
     one: bool,
     clamp: bool,
     unfilled: [bool; 4],
-    /// The original thumbnail's alpha is 0 everywhere.
+    /// A DXT1 or YCoCg original's thumbnail alpha is 0 everywhere.
     dark: bool,
     filters: MipFilters,
 }
@@ -1009,20 +1012,42 @@ mod tests {
             let out = Texture::parse(&f).unwrap().replace(0, &image).unwrap();
             assert!(near(&thumb(&out), want, 4), "{format}");
         }
-        // A thumbnail and a mean colour the compiler left without alpha keep none.
-        let mut t = Tex::new(4, 8, 8, 1);
+        // A DXT1 thumbnail and mean colour the compiler left without alpha keep none: DXT1 holds no alpha to follow.
+        let mut t = Tex::new(1, 8, 8, 1);
         t.extra = vec![(1, vec![0; 1024])];
         t.reflectivity[3] = 0.0;
-        let out = Texture::parse(&t.file(&[0; 256])).unwrap().replace(0, &image).unwrap();
+        let out = Texture::parse(&t.file(&[0; 32])).unwrap().replace(0, &image).unwrap();
         assert!(near(&thumb(&out), [200, 100, 50, 0], 4));
+        assert_eq!(reflectivity(&out)[3], 0.0);
     }
 
     #[test]
-    fn a_thumbnail_left_without_alpha_keeps_none_whatever_the_mean_colour() {
-        let mut t = Tex::new(4, 8, 8, 1);
+    fn a_dxt1_thumbnail_left_without_alpha_keeps_none_whatever_the_mean_colour() {
+        let mut t = Tex::new(1, 8, 8, 1);
         t.extra = vec![(1, vec![0; 1024])];
-        let out = Texture::parse(&t.file(&[0; 256])).unwrap().replace(0, &solid(8, 8, [200, 100, 50, 255])).unwrap();
+        let out = Texture::parse(&t.file(&[0; 32])).unwrap().replace(0, &solid(8, 8, [200, 100, 50, 255])).unwrap();
         assert!(near(&thumb(&out), [200, 100, 50, 0], 4));
+        assert_eq!(reflectivity(&out)[3], 1.0);
+    }
+
+    #[test]
+    fn a_new_alpha_reaches_the_thumbnail_and_mean_colour_of_a_texture_that_had_none() {
+        // BC7 compiled with no alpha input: alpha 0 in the thumbnail and the mean colour.
+        let mut t = Tex::new(20, 8, 8, 2);
+        t.extra = vec![(1, vec![0; 1024])];
+        t.reflectivity[3] = 0.0;
+        let f = crate::testutil::named_file(&t, &["Box"], &[0; 80]);
+        // The left half cut out.
+        let px: Vec<u8> = (0..64).flat_map(|i| [200, 100, 50, if i % 8 < 4 { 0 } else { 255 }]).collect();
+        let out = Texture::parse(&f).unwrap().replace_filtered(0, &Image::rgba8(8, 8, px).unwrap(), MipFilters::ALPHA_TEST).unwrap();
+        let th = thumb(&out);
+        let a = |x: usize, y: usize| th[(y * 32 + x) * 4 + 3];
+        assert_eq!((a(4, 10), a(20, 10)), (0, 255));
+        let m = reflectivity(&out)[3];
+        assert!((m - 0.5).abs() < 0.1, "{m}");
+        // An opaque picture: alpha 1 in both, as for a picture whose alpha is filled.
+        let out = Texture::parse(&f).unwrap().replace(0, &solid(8, 8, [200, 100, 50, 255])).unwrap();
+        assert_eq!(thumb(&out).as_chunks::<4>().0.iter().map(|p| p[3]).min(), Some(255));
         assert_eq!(reflectivity(&out)[3], 1.0);
     }
 
