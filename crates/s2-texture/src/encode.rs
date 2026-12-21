@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::io::Cursor;
 
 use intel_tex_2::{bc1, bc3, bc4, bc5, bc7, RSurface, RgSurface, RgbaSurface};
@@ -203,7 +204,7 @@ impl Texture<'_> {
         // The stored mean was built with the file's own filters.
         let built = Recipe { filters: self.mip_filters(), ..recipe };
         let off = |linear: bool| {
-            let m = generate(&built, Planes::from_rgba8(&old, w, hh, linear), usize::from(h.mip_count), |_, _| {});
+            let m = generate(&built, Planes::from_rgba8(&old, w, hh, linear), usize::from(h.mip_count), |_, _| ());
             (0..3).filter(|c| !unfilled[*c]).map(|c| (h.reflectivity[c] - m[c]).abs()).fold(0f32, f32::max)
         };
         // Pictures whose two means are equal (only 0 and 255, or near them) tell nothing; stored values are the default.
@@ -270,7 +271,7 @@ pub fn ati1n_texture_with(image: &Image, limits: Limits) -> Result<Vec<u8>> {
     let mips = natural_mips(cw, ch, true);
     // A picture under a block is resampled onto the canvas; the mean colour still comes from the picture's mips.
     let canvas = (cw, ch) != (width, height);
-    let mean = canvas.then(|| generate(&recipe, source.clone(), 1, |_, _| {}));
+    let mean = canvas.then(|| generate(&recipe, source.clone(), 1, |_, _| ()));
     let top = if canvas { source.resize(usize::from(cw), usize::from(ch), false) } else { source };
     let chain = chain_from(&recipe, top, usize::from(mips));
     let mean = mean.unwrap_or(chain.mean);
@@ -514,11 +515,11 @@ fn ycocg_block(rgba: &[u8]) -> [u8; 64] {
     out
 }
 
-/// Float pictures (16 bytes a pixel) alive at once while the mips of a `w` x `h` picture are built. Box filters hold
-/// the picture, its output copy and the next mip, with the 8-bit buffers: 3. Alpha-weighted or coverage-preserving
-/// filters add the alpha chain and the dilated copy: 5.
+/// Float pictures (16 bytes a pixel) alive at once while the mips of a `w` x `h` picture are built, counted up with
+/// the 8-bit buffers. Box filters hold the picture, its output copy and the next mip: 3. Alpha-weighted or
+/// coverage-preserving filters hold the alpha chain, the picture and the dilated copy (about 3.8): 4.
 fn float_bytes(w: u32, h: u32, filters: MipFilters) -> u64 {
-    let copies = if filters.color == ColorMips::AlphaWeighted || filters.alpha == AlphaMips::PreserveCoverage { 5 } else { 3 };
+    let copies = if filters.color == ColorMips::AlphaWeighted || filters.alpha == AlphaMips::PreserveCoverage { 4 } else { 3 };
     u64::from(w) * u64::from(h) * 16 * copies
 }
 
@@ -573,12 +574,22 @@ fn chain(recipe: &Recipe, top: &[u8], width: usize, height: usize, mips: usize) 
 /// [`chain`] from a picture already in floats.
 fn chain_from(recipe: &Recipe, top: Planes, mips: usize) -> Chain {
     let mut levels = Vec::with_capacity(mips);
-    let mut thumb = (mips == 0).then(|| top.to_output(recipe.linear));
-    let mean = generate(recipe, top, mips, |mip, p| {
-        let out = p.to_output(recipe.linear);
-        levels.push(encode(recipe.format, recipe.ycocg, &out.to_rgba8(), out.w, out.h));
-        if mip == 0 || (out.w >= 32 && out.h >= 32) {
-            thumb = Some(out);
+    // The thumbnail's source is the smallest mip with both sides at least 32, else mip 0; only that one is kept.
+    let (mut w, mut h, mut chosen) = (top.w, top.h, 0);
+    for mip in 1..mips {
+        (w, h) = ((w / 2).max(1), (h / 2).max(1));
+        if w >= 32 && h >= 32 {
+            chosen = mip;
+        }
+    }
+    let mut thumb = (mips == 0).then(|| top.clone().into_output(recipe.linear));
+    let mean = generate(recipe, top, mips, |mip, mut p| {
+        if recipe.linear {
+            p = std::borrow::Cow::Owned(p.into_owned().into_output(true));
+        }
+        levels.push(encode(recipe.format, recipe.ycocg, &p.to_rgba8(), p.w, p.h));
+        if mip == chosen {
+            thumb = Some(p.into_owned());
         }
     });
     let thumb = thumb.unwrap_or_else(|| Planes { w: 1, h: 1, px: vec![[0.0; 4]] });
@@ -589,7 +600,7 @@ fn chain_from(recipe: &Recipe, top: Planes, mips: usize) -> Chain {
 /// colour space conversion; the mean colour of the smallest generated mip (of mip 0 for a one-mip texture with no mip
 /// filter) comes back with its unfilled channels cleared. Alpha-weighted colour keeps its own alpha for the weights
 /// and is dilated into clear texels at every mip; the alpha of the output comes from its own chain.
-fn generate(recipe: &Recipe, top: Planes, mips: usize, mut each: impl FnMut(usize, &Planes)) -> [f32; 4] {
+fn generate(recipe: &Recipe, top: Planes, mips: usize, mut each: impl FnMut(usize, Cow<'_, Planes>)) -> [f32; 4] {
     let weighted = recipe.filters.color == ColorMips::AlphaWeighted;
     let preserve = recipe.filters.alpha == AlphaMips::PreserveCoverage;
     let target = if preserve { top.coverage(1.0) } else { 0.0 };
@@ -607,17 +618,24 @@ fn generate(recipe: &Recipe, top: Planes, mips: usize, mut each: impl FnMut(usiz
                     o[3] = p[3];
                 }
             }
-            std::borrow::Cow::Owned(out)
+            Cow::Owned(out)
         } else {
-            std::borrow::Cow::Borrowed(&color)
+            Cow::Borrowed(&color)
         };
-        if mip < mips {
-            each(mip, &out);
-        }
         let smallest = color.w == 1 && color.h == 1;
-        if (recipe.one && mips <= 1) || (smallest && mip + 1 >= mips) {
+        let last = (recipe.one && mips <= 1) || (smallest && mip + 1 >= mips);
+        let mean = last.then(|| {
             let mut m = out.mean();
             recipe.clear(&mut m);
+            m
+        });
+        // The copy goes away before the next mip is built.
+        if mip < mips {
+            each(mip, out);
+        } else {
+            drop(out);
+        }
+        if let Some(m) = mean {
             return m;
         }
         color = if weighted { color.quarter_alpha_weighted() } else { color.quarter() };
@@ -1280,6 +1298,14 @@ mod tests {
         let mut t = Tex::new(20, 2048, 2048, 1);
         t.extra = vec![(4, mip_table(2, &[raw.len() as u32]))];
         t.file(&raw)
+    }
+
+    #[test]
+    fn the_default_limit_lets_a_4096_square_picture_through_every_filter() {
+        for f in [MipFilters::BOX, MipFilters::TRANSLUCENT, MipFilters::ALPHA_TEST] {
+            assert!(float_bytes(4096, 4096, f) <= Limits::default().max_bytes as u64);
+        }
+        assert_eq!(float_bytes(4096, 4096, MipFilters::BOX) * 4, float_bytes(4096, 4096, MipFilters::ALPHA_TEST) * 3);
     }
 
     #[test]

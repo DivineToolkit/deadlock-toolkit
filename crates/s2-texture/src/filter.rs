@@ -73,13 +73,14 @@ impl Planes {
         })
     }
 
-    /// Colour taken back from linear light to sRGB when `linear`.
-    pub fn to_output(&self, linear: bool) -> Planes {
-        if !linear {
-            return self.clone();
+    /// Colour taken back from linear light to sRGB when `linear`, in place.
+    pub fn into_output(mut self, linear: bool) -> Planes {
+        if linear {
+            for p in &mut self.px {
+                *p = [linear_to_srgb(p[0]), linear_to_srgb(p[1]), linear_to_srgb(p[2]), p[3]];
+            }
         }
-        let px = self.px.iter().map(|p| [linear_to_srgb(p[0]), linear_to_srgb(p[1]), linear_to_srgb(p[2]), p[3]]).collect();
-        Planes { w: self.w, h: self.h, px }
+        self
     }
 
     /// 8-bit RGBA: `(int)(clamp(v, 0, 1) * 255 + 0.5)`.
