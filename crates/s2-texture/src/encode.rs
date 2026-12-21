@@ -88,8 +88,8 @@ impl Texture<'_> {
         self.rebuild_red(self.edit_info_for(filters), data, pixels)
     }
 
-    /// The edit info renamed for `filters` when they differ from the ones it names.
-    // A RED2 that does not decode is kept as it is: its other entries cannot be rebuilt, and the loader never reads it.
+    /// The edit info renamed for `filters` when they differ from the ones it names; one that does not decode is kept
+    /// as it is, as the loader never reads it.
     fn edit_info_for(&self, filters: MipFilters) -> Option<Vec<u8>> {
         (filters != self.mip_filters()).then(|| crate::mips::renamed(self.resource(), filters)).flatten()
     }
@@ -184,8 +184,7 @@ impl Texture<'_> {
             Format::ATI2N => [false, false, true, true],
             _ => [false; 4],
         };
-        // Thumbnail and mean alpha follow the picture's alpha. DXT1 and YCoCg keep none, and an opaque picture over a
-        // texture made with no alpha input stays as that (the compiler cannot tell it from a file with no alpha).
+        // Alpha follows the picture; DXT1, YCoCg and an opaque picture over a no-alpha texture keep none.
         let mut dark = false;
         if ycocg || h.format == Format::DXT1 || opaque(image) {
             let thumb = self.extra(ExtraKind::FALLBACK_BITS).and_then(|b| b.get(b.len().checked_sub(1024)?..));
@@ -1156,8 +1155,7 @@ mod tests {
 
     #[test]
     fn the_colour_space_is_read_with_the_filters_the_file_was_built_with() {
-        // Box-built grey texel and three nearly clear black ones; the stored mean is the box mean of stored values.
-        // Weighed by alpha the mean comes out near grey, which would read as sRGB.
+        // A box-built mean over nearly clear texels; weighed by alpha it would read as sRGB.
         let mut t = Tex::new(4, 2, 2, 2);
         t.reflectivity = [128.0 / 255.0 / 4.0, 128.0 / 255.0 / 4.0, 128.0 / 255.0 / 4.0, 1.0];
         let f = t.file(&[[0; 4], [128, 128, 128, 255], [0, 0, 0, 1], [0, 0, 0, 1], [0, 0, 0, 1]].concat());
@@ -1255,8 +1253,7 @@ mod tests {
         assert_eq!((h.width, h.height, h.mip_count), (4, 4, 1));
         assert_eq!(t.extra(ExtraKind::FILL_TO_POWER_OF_TWO).map(|p| (p.len(), p[..6].to_vec())), Some((128, vec![0, 0, 1, 0, 1, 0])));
         assert!(near(&thumb(&f), [200, 0, 0, 0], 4));
-        // 3x1 is scaled up 4 times to 12x4, one mip; the mean colour is that of the picture's own smallest mip:
-        // 3x1 goes to 1x1 as the clamped mean of its first two columns.
+        // 3x1 is scaled up to 12x4; its mean is that of its own 1x1 mip, the clamped mean of two columns.
         let f = ati1n_texture(&Image::rgba8(3, 1, [0, 0, 0, 255, 0, 0, 0, 255, 255, 0, 0, 255].to_vec()).unwrap()).unwrap();
         let t = Texture::parse(&f).unwrap();
         assert_eq!((t.header().width, t.header().height, t.header().mip_count), (12, 4, 1));
