@@ -22,7 +22,7 @@ mod texture;
 mod ycocg;
 
 #[cfg(feature = "encode")]
-pub use encode::{ati1n_texture, png_texture, png_texture_from};
+pub use encode::{ati1n_texture, ati1n_texture_with, png_texture, png_texture_from};
 pub use error::{Error, Result};
 pub use format::{Flags, Format};
 pub use header::{Extra, ExtraKind, Header, HEADER_LEN};

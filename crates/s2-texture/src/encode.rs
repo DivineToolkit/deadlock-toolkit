@@ -223,6 +223,12 @@ pub fn png_texture(image: &Image, flags: Flags) -> Result<Vec<u8>> {
 /// short side is under 4 is scaled up by the whole factor that brings it to 4 (both sides, bilinear) and keeps its own
 /// size in a kind-3 entry, as the compiler does.
 pub fn ati1n_texture(image: &Image) -> Result<Vec<u8>> {
+    ati1n_texture_with(image, Limits::default())
+}
+
+/// [`ati1n_texture`] with `limits`: `max_bytes` bounds the float picture the filters work on, 16 bytes a pixel of the
+/// (scaled-up) size.
+pub fn ati1n_texture_with(image: &Image, limits: Limits) -> Result<Vec<u8>> {
     let (width, height) = dims(image.width, image.height)?;
     let rgba = rgba8(image, Format::ATI1N)?;
     let (w, h) = (usize::from(width), usize::from(height));
@@ -232,6 +238,10 @@ pub fn ati1n_texture(image: &Image) -> Result<Vec<u8>> {
         (Some(cw), Some(ch)) => (cw, ch),
         _ => return Err(Error::Dimension { width: u32::from(width) * u32::from(k), height: u32::from(height) * u32::from(k) }),
     };
+    let size = u64::from(cw) * u64::from(ch) * 16;
+    if size > limits.max_bytes as u64 {
+        return Err(Error::UnpackedTooLarge { size, max: limits.max_bytes });
+    }
     let red: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], 0, 0, 0]).collect();
     let source = Planes::from_rgba8(&red, w, h, false);
     let recipe = Recipe {
@@ -1192,6 +1202,16 @@ mod tests {
         // A short side of 3 is not scaled.
         let t = ati1n_texture(&solid(3, 8, [9, 0, 0, 255])).unwrap();
         assert_eq!((Texture::parse(&t).unwrap().header().width, Texture::parse(&t).unwrap().header().height), (3, 8));
+    }
+
+    #[test]
+    fn a_new_ati1n_texture_is_bound_by_the_limit_on_its_float_picture() {
+        // 16 bytes a pixel of the canvas: 64x64 takes 65,536; a 1x1 picture's 4x4 canvas 256.
+        let image = solid(64, 64, [9, 0, 0, 255]);
+        let got = ati1n_texture_with(&image, Limits::new(65_535)).map(|v| v.len());
+        assert!(matches!(got, Err(Error::UnpackedTooLarge { size: 65_536, max: 65_535 })), "{got:?}");
+        assert!(ati1n_texture_with(&image, Limits::new(65_536)).is_ok());
+        assert!(matches!(ati1n_texture_with(&solid(1, 1, [9, 0, 0, 255]), Limits::new(255)), Err(Error::UnpackedTooLarge { size: 256, .. })));
     }
 
     // 4x4: in every 2x2 cell an opaque red texel at the top left and three clear blue ones.
