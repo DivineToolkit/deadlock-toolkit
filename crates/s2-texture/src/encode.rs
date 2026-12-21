@@ -5,13 +5,15 @@ use intel_tex_2::{bc1, bc3, bc4, bc5, bc7, RSurface, RgSurface, RgbaSurface};
 use crate::filter::Planes;
 use crate::header::u32_at;
 use crate::image::rgba_len;
+use crate::mips::{AlphaMips, ColorMips};
 use crate::texture::raw_sizes;
-use crate::{Error, ExtraKind, Flags, Format, Header, Image, Limits, Pixels, Result, Texture};
+use crate::{Error, ExtraKind, Flags, Format, Header, Image, Limits, MipFilters, Pixels, Result, Texture};
 
 impl Texture<'_> {
     /// Every mip of one layer rebuilt from `image`, which has the stored size of mip 0, as the game's compiler builds them:
-    /// each mip is the one above it box-filtered, in linear light when the texture's stored mean colour shows it was
-    /// compiled as sRGB, and encoded in the texture's own format. A YCoCg DXT5 texture is written as scaled YCoCg and
+    /// each mip is the one above it filtered by the mip filters the edit info names ([`Texture::mip_filters`]; box
+    /// when it names none), in linear light when the texture's stored mean colour shows it was compiled as sRGB, and
+    /// encoded in the texture's own format. A YCoCg DXT5 texture is written as scaled YCoCg and
     /// takes only an opaque image ([`Error::YcocgAlpha`]). For the first layer the streaming thumbnail and, on a texture
     /// with one layer, the mean colour in the header are rebuilt too. Other layers, the rest of the DATA block and the
     /// other blocks are kept; compressed mips are written raw and the mip table lists their raw sizes. A DXT1 texture
@@ -22,6 +24,17 @@ impl Texture<'_> {
 
     /// [`Texture::replace`] with `limits`: `max_bytes` bounds the raw size of all mips together.
     pub fn replace_with(&self, layer: u32, image: &Image, limits: Limits) -> Result<Vec<u8>> {
+        self.replace_using(layer, image, limits, self.mip_filters())
+    }
+
+    /// [`Texture::replace`] with these mip filters, which the edit info then names in place of its own (when it has a
+    /// RED2 block that reads). Alpha-weighted and coverage-preserving mips need power-of-two sides
+    /// ([`Error::MipFilterSize`]).
+    pub fn replace_filtered(&self, layer: u32, image: &Image, filters: MipFilters) -> Result<Vec<u8>> {
+        self.replace_using(layer, image, Limits::default(), filters)
+    }
+
+    fn replace_using(&self, layer: u32, image: &Image, limits: Limits, filters: MipFilters) -> Result<Vec<u8>> {
         let h = self.header();
         let format = h.format;
         if !encodable(format) {
@@ -43,7 +56,8 @@ impl Texture<'_> {
         if size > limits.max_bytes as u64 {
             return Err(Error::UnpackedTooLarge { size, max: limits.max_bytes });
         }
-        let recipe = self.recipe(image, limits)?;
+        power_of_two(filters, h.width, h.height)?;
+        let recipe = self.recipe(image, limits, filters)?;
         let top = rgba8(image, format)?;
         let (w, hh) = (usize::from(h.width), usize::from(h.height));
         let chain = chain(&recipe, top, w, hh, layout.levels.len());
@@ -70,7 +84,12 @@ impl Texture<'_> {
         for m in mips.iter().rev() {
             pixels.extend_from_slice(m);
         }
-        self.rebuild(data, pixels)
+        self.rebuild_red(self.edit_info_for(filters), data, pixels)
+    }
+
+    /// The edit info renamed for `filters` when they differ from the ones it names.
+    fn edit_info_for(&self, filters: MipFilters) -> Option<Vec<u8>> {
+        (filters != self.mip_filters()).then(|| crate::mips::renamed(self.resource(), filters)).flatten()
     }
 
     /// The 2D texture rebuilt at `image`'s size in its own format, its mips built as [`Texture::replace`] builds them. The
@@ -78,6 +97,11 @@ impl Texture<'_> {
     /// 1x1, and a chain cut short keeps its smallest size. The header's size and mip count, the fill-to-power-of-two
     /// entry, the thumbnail and the mean colour are set to match.
     pub fn resize(&self, image: &Image) -> Result<Vec<u8>> {
+        self.resize_filtered(image, self.mip_filters())
+    }
+
+    /// [`Texture::resize`] with these mip filters, named in the edit info as [`Texture::replace_filtered`] names them.
+    pub fn resize_filtered(&self, image: &Image, filters: MipFilters) -> Result<Vec<u8>> {
         let h = self.header();
         let format = h.format;
         if !encodable(format) {
@@ -89,7 +113,8 @@ impl Texture<'_> {
             return Err(Error::NotFlat);
         }
         let (width, height) = dims(image.width, image.height)?;
-        let recipe = self.recipe(image, Limits::default())?;
+        power_of_two(filters, width, height)?;
+        let recipe = self.recipe(image, Limits::default(), filters)?;
         let rgba = rgba8(image, format)?;
         let mips = chain_len(h, width, height);
         let mut data = self.data().to_vec();
@@ -119,7 +144,7 @@ impl Texture<'_> {
             }
         }
         let pixels = levels.iter().rev().flatten().copied().collect();
-        self.rebuild(data, pixels)
+        self.rebuild_red(self.edit_info_for(filters), data, pixels)
     }
 
     /// Rebuilds the 32x32 DXT5 thumbnail (extra kind 1) as the compiler does: the smallest mip with both sides at
@@ -129,19 +154,13 @@ impl Texture<'_> {
         let Some(e) = self.header().find(ExtraKind::FALLBACK_BITS) else { return };
         let Some(at) = (e.offset + e.size).checked_sub(1024).filter(|at| *at >= e.offset) else { return };
         let Some(slot) = data.get_mut(at..at + 1024) else { return };
-        let mut small = source.resize32(recipe.clamp);
-        for p in &mut small.px {
-            recipe.clear(p);
-        }
-        let px = small.to_rgba8();
-        let thumb = if recipe.ycocg { encode_ycocg(&px, 32, 32) } else { strips(&px, 32, 32, 16, bc3::compress_blocks_into) };
-        slot.copy_from_slice(&thumb);
+        slot.copy_from_slice(&thumbnail(recipe, source));
     }
 
     /// How the compiler made this texture, read back from the file: its colour space (whether the stored mean colour
     /// is the mean in linear light), its mip filter, its edge mode and the channels no input filled. A YCoCg or DXT1
     /// texture refuses an image that is not opaque.
-    fn recipe(&self, image: &Image, limits: Limits) -> Result<Recipe> {
+    fn recipe(&self, image: &Image, limits: Limits, filters: MipFilters) -> Result<Recipe> {
         let h = self.header();
         let ycocg = h.format == Format::DXT5 && self.is_ycocg();
         if (ycocg || h.format == Format::DXT1) && !opaque(image) {
@@ -152,19 +171,20 @@ impl Texture<'_> {
             Format::ATI2N => [false, false, true, true],
             _ => [false; 4],
         };
-        // An alpha no input filled is 0 in the mean colour and in the thumbnail.
+        // An alpha no input filled is 0 in the thumbnail, and in the mean colour when that holds 0 too.
         let thumb = self.extra(ExtraKind::FALLBACK_BITS).and_then(|b| b.get(b.len().checked_sub(1024)?..));
+        let dark = thumb.is_some_and(no_alpha);
         unfilled[3] |= h.reflectivity[3] == 0.0 && thumb.is_none_or(no_alpha);
         let clamp = h.flags.contains(Flags::CLAMP_S) || h.flags.contains(Flags::CLAMP_T) || h.flags.contains(Flags::CLAMP_U);
         let one = crate::ycocg::names(self.resource(), "Mip None");
-        let mut recipe = Recipe { format: h.format, ycocg, linear: false, one, clamp, unfilled };
+        let mut recipe = Recipe { format: h.format, ycocg, linear: false, one, clamp, unfilled, dark, filters };
         if ycocg {
             return Ok(recipe);
         }
         let Ok(Pixels::Rgba8(old)) = self.decode_with(0, 0, limits).map(|i| i.pixels) else { return Ok(recipe) };
         let (w, hh) = (usize::from(h.width), usize::from(h.height));
         let off = |linear: bool| {
-            let m = recipe.mean(Planes::from_rgba8(&old, w, hh, linear), usize::from(h.mip_count));
+            let m = generate(&recipe, Planes::from_rgba8(&old, w, hh, linear), usize::from(h.mip_count), |_, _| {});
             (0..3).filter(|c| !unfilled[*c]).map(|c| (h.reflectivity[c] - m[c]).abs()).fold(0f32, f32::max)
         };
         // Pictures whose two means are equal (only 0 and 255, or near them) tell nothing; stored values are the default.
@@ -382,6 +402,9 @@ struct Recipe {
     one: bool,
     clamp: bool,
     unfilled: [bool; 4],
+    /// The original thumbnail's alpha is 0 everywhere.
+    dark: bool,
+    filters: MipFilters,
 }
 
 impl Recipe {
@@ -392,19 +415,6 @@ impl Recipe {
                 *v = 0.0;
             }
         }
-    }
-
-    /// The mean colour the compiler stores: the mean of the smallest mip it generated, before the colour space
-    /// conversion. It generates mips down to 1x1, except for a one-mip texture with no mip filter.
-    fn mean(&self, mut p: Planes, mips: usize) -> [f32; 4] {
-        if !(self.one && mips <= 1) {
-            while p.w > 1 || p.h > 1 {
-                p = p.quarter();
-            }
-        }
-        let mut m = p.mean();
-        self.clear(&mut m);
-        m
     }
 }
 
@@ -418,37 +428,107 @@ struct Chain {
 
 /// `mips` mips from `top`, each the one above it filtered as the compiler filters, then down to 1x1 for the mean colour.
 fn chain(recipe: &Recipe, top: &[u8], width: usize, height: usize, mips: usize) -> Chain {
-    let mut current = Planes::from_rgba8(top, width, height, recipe.linear);
+    chain_from(recipe, Planes::from_rgba8(top, width, height, recipe.linear), mips)
+}
+
+/// [`chain`] from a picture already in floats.
+fn chain_from(recipe: &Recipe, top: Planes, mips: usize) -> Chain {
     let mut levels = Vec::with_capacity(mips);
-    let mut thumb = None;
-    for mip in 0..mips {
-        if mip > 0 {
-            current = current.quarter();
-        }
-        let out = current.to_output(recipe.linear);
-        let encoded = encode(recipe.format, recipe.ycocg, &out.to_rgba8(), out.w, out.h);
+    let mut thumb = (mips == 0).then(|| top.to_output(recipe.linear));
+    let mean = generate(recipe, top, mips, |mip, p| {
+        let out = p.to_output(recipe.linear);
+        levels.push(encode(recipe.format, recipe.ycocg, &out.to_rgba8(), out.w, out.h));
         if mip == 0 || (out.w >= 32 && out.h >= 32) {
             thumb = Some(out);
         }
-        levels.push(encoded);
+    });
+    let thumb = thumb.unwrap_or_else(|| Planes { w: 1, h: 1, px: vec![[0.0; 4]] });
+    Chain { levels, thumb, mean }
+}
+
+/// The compiler's mip filters run from `top` down to 1x1. Each of the first `mips` mips goes to `each` before the
+/// colour space conversion; the mean colour of the smallest generated mip (of mip 0 for a one-mip texture with no mip
+/// filter) comes back with its unfilled channels cleared. Alpha-weighted colour keeps its own alpha for the weights
+/// and is dilated into clear texels at every mip; the alpha of the output comes from its own chain.
+fn generate(recipe: &Recipe, top: Planes, mips: usize, mut each: impl FnMut(usize, &Planes)) -> [f32; 4] {
+    let weighted = recipe.filters.color == ColorMips::AlphaWeighted;
+    let preserve = recipe.filters.alpha == AlphaMips::PreserveCoverage;
+    let target = if preserve { top.coverage(1.0) } else { 0.0 };
+    let mut alpha = (weighted || preserve).then(|| top.clone());
+    let mut color = top;
+    let mut mip = 0;
+    loop {
+        let out = if weighted || alpha.is_some() {
+            let mut out = color.clone();
+            if weighted {
+                out.dilate(2);
+            }
+            if let Some(a) = &alpha {
+                for (o, p) in out.px.iter_mut().zip(&a.px) {
+                    o[3] = p[3];
+                }
+            }
+            std::borrow::Cow::Owned(out)
+        } else {
+            std::borrow::Cow::Borrowed(&color)
+        };
+        if mip < mips {
+            each(mip, &out);
+        }
+        let smallest = color.w == 1 && color.h == 1;
+        if (recipe.one && mips <= 1) || (smallest && mip + 1 >= mips) {
+            let mut m = out.mean();
+            recipe.clear(&mut m);
+            return m;
+        }
+        color = if weighted { color.quarter_alpha_weighted() } else { color.quarter() };
+        alpha = alpha.map(|a| if preserve { a.quarter_preserving(target) } else { a.quarter() });
+        mip += 1;
     }
-    let thumb = thumb.unwrap_or_else(|| current.to_output(recipe.linear));
-    Chain { levels, thumb, mean: recipe.mean(current, mips) }
+}
+
+/// Alpha-weighted and coverage-preserving mips need power-of-two sides.
+fn power_of_two(filters: MipFilters, width: u16, height: u16) -> Result<()> {
+    if filters.is_box() || (width.is_power_of_two() && height.is_power_of_two()) {
+        Ok(())
+    } else {
+        Err(Error::MipFilterSize { width, height })
+    }
+}
+
+/// The 32x32 DXT5 thumbnail of `source`, its unfilled channels at 0.
+fn thumbnail(recipe: &Recipe, source: &Planes) -> Vec<u8> {
+    let mut small = source.resize32(recipe.clamp);
+    for p in &mut small.px {
+        recipe.clear(p);
+        if recipe.dark {
+            p[3] = 0.0;
+        }
+    }
+    let px = small.to_rgba8();
+    if recipe.ycocg {
+        encode_ycocg(&px, 32, 32)
+    } else {
+        strips(&px, 32, 32, 16, bc3::compress_blocks_into)
+    }
+}
+
+/// Mips of a block-format chain down to the last whose short side is at least 4.
+fn natural_mips(w: u16, h: u16, block: bool) -> u8 {
+    let mut n = 1;
+    let (mut short, mut long) = (w.min(h), w.max(h));
+    while if block { short / 2 >= 4 } else { long > 1 } {
+        (short, long) = (short / 2, long / 2);
+        n += 1;
+    }
+    n
 }
 
 /// Mips for a resize to `width` x `height`, the chain ending as the original's ends.
 fn chain_len(h: &Header, width: u16, height: u16) -> u8 {
     let block = h.format.block_bytes().is_some();
     // Block formats stop before the short side drops under 4, others at 1x1.
-    let natural = |w: u16, hh: u16| -> u8 {
-        let mut n = 1;
-        let (mut short, mut long) = (w.min(hh), w.max(hh));
-        while if block { short / 2 >= 4 } else { long > 1 } {
-            (short, long) = (short / 2, long / 2);
-            n += 1;
-        }
-        n
-    };
+    let natural = |w: u16, hh: u16| natural_mips(w, hh, block);
     let full = natural(width, height);
     // An original whose one mip is all its size allows, a 4x4 block texture, had a whole chain.
     if h.mip_count >= natural(h.width, h.height) {
@@ -842,6 +922,15 @@ mod tests {
     }
 
     #[test]
+    fn a_thumbnail_left_without_alpha_keeps_none_whatever_the_mean_colour() {
+        let mut t = Tex::new(4, 8, 8, 1);
+        t.extra = vec![(1, vec![0; 1024])];
+        let out = Texture::parse(&t.file(&[0; 256])).unwrap().replace(0, &solid(8, 8, [200, 100, 50, 255])).unwrap();
+        assert!(near(&thumb(&out), [200, 100, 50, 0], 4));
+        assert_eq!(reflectivity(&out)[3], 1.0);
+    }
+
+    #[test]
     fn a_ycocg_thumbnail_is_ycocg() {
         let mut t = Tex::new(2, 8, 8, 1);
         t.extra = vec![(1, opaque_thumb())];
@@ -947,6 +1036,83 @@ mod tests {
         };
         assert!(first(0) > 40, "{}", first(0));
         assert!(first((Flags::CLAMP_S.0) | Flags::CLAMP_T.0) < 8, "{}", first(3));
+    }
+
+    // 4x4: in every 2x2 cell an opaque red texel at the top left and three clear blue ones.
+    fn cells() -> Vec<u8> {
+        (0..16).flat_map(|i| if i % 2 == 0 && i / 4 % 2 == 0 { [255, 0, 0, 255] } else { [0, 0, 255, 0] }).collect()
+    }
+
+    fn rgba_named(mips: &[&str]) -> Vec<u8> {
+        crate::testutil::named_file(&Tex::new(4, 4, 4, 3), mips, &[0; 84])
+    }
+
+    #[test]
+    fn replace_builds_the_mips_the_edit_info_names() {
+        let image = Image::rgba8(4, 4, cells()).unwrap();
+        let out = Texture::parse(&rgba_named(&["AlphaWeighted", "Box"])).unwrap().replace(0, &image).unwrap();
+        let t = Texture::parse(&out).unwrap();
+        // Colour weighted by alpha: red with a quarter of the alpha; clear texels take their neighbours' red.
+        assert_eq!(&t.mip(1).unwrap()[..], &[255, 0, 0, 64].repeat(4)[..]);
+        assert_eq!(&t.mip(0).unwrap()[..], &cells().as_chunks::<4>().0.iter().flat_map(|p| [255, 0, 0, p[3]]).collect::<Vec<_>>()[..]);
+        // The mean colour is the alpha-weighted 1x1.
+        assert_eq!(reflectivity(&out), [1.0, 0.0, 0.0, 0.25]);
+        let boxed = Texture::parse(&rgba_named(&["Box"])).unwrap().replace(0, &image).unwrap();
+        assert_eq!(&Texture::parse(&boxed).unwrap().mip(1).unwrap()[..], &[64, 0, 191, 64].repeat(4)[..]);
+    }
+
+    // 8x8 RGBA8888 with a whole chain: a bright corner of alpha that box mips shrink.
+    fn corner() -> (Vec<u8>, crate::filter::Planes) {
+        let px: Vec<u8> = (0..64)
+            .flat_map(|i| {
+                let (x, y) = (i % 8, i / 8);
+                [
+                    200,
+                    100,
+                    50,
+                    if x < 3 && y < 3 {
+                        255
+                    } else if x < 5 && y < 5 {
+                        77
+                    } else {
+                        0
+                    },
+                ]
+            })
+            .collect();
+        let planes = crate::filter::Planes::from_rgba8(&px, 8, 8, false);
+        (px, planes)
+    }
+
+    #[test]
+    fn replace_filtered_builds_and_names_other_filters() {
+        let (px, planes) = corner();
+        let f = crate::testutil::named_file(&Tex::new(4, 8, 8, 4), &["Box"], &[0; 340]);
+        let out = Texture::parse(&f).unwrap().replace_filtered(0, &Image::rgba8(8, 8, px.clone()).unwrap(), MipFilters::ALPHA_TEST).unwrap();
+        let t = Texture::parse(&out).unwrap();
+        assert_eq!(t.mip_filters(), MipFilters::ALPHA_TEST);
+        let kept = planes.quarter_preserving(planes.coverage(1.0));
+        let alpha: Vec<u8> = t.mip(1).unwrap().as_chunks::<4>().0.iter().map(|p| p[3]).collect();
+        assert_eq!(alpha, kept.to_rgba8().as_chunks::<4>().0.iter().map(|p| p[3]).collect::<Vec<_>>());
+        assert_ne!(alpha, planes.quarter().to_rgba8().as_chunks::<4>().0.iter().map(|p| p[3]).collect::<Vec<_>>());
+        // The same filters as the file's leave its edit info alone; resize names them too.
+        let same = Texture::parse(&f).unwrap().replace_filtered(0, &Image::rgba8(8, 8, px.clone()).unwrap(), MipFilters::BOX).unwrap();
+        assert_eq!(
+            Texture::parse(&same).unwrap().resource().find(s2_resource::FourCC::RED2),
+            Texture::parse(&f).unwrap().resource().find(s2_resource::FourCC::RED2)
+        );
+        let resized = Texture::parse(&f).unwrap().resize_filtered(&Image::rgba8(8, 8, px).unwrap(), MipFilters::TRANSLUCENT).unwrap();
+        assert_eq!(Texture::parse(&resized).unwrap().mip_filters(), MipFilters::TRANSLUCENT);
+    }
+
+    #[test]
+    fn alpha_weighted_and_coverage_mips_need_power_of_two_sides() {
+        let f = crate::testutil::named_file(&Tex::new(4, 6, 4, 1), &["AlphaWeighted", "Box"], &[0; 96]);
+        let t = Texture::parse(&f).unwrap();
+        let image = solid(6, 4, [9, 9, 9, 255]);
+        assert!(matches!(t.replace(0, &image), Err(Error::MipFilterSize { width: 6, height: 4 })));
+        assert!(matches!(t.replace_filtered(0, &image, MipFilters::ALPHA_TEST), Err(Error::MipFilterSize { .. })));
+        assert!(t.replace_filtered(0, &image, MipFilters::BOX).is_ok());
     }
 
     #[test]

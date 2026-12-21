@@ -263,4 +263,103 @@ fn replaced_textures_stay_close_to_the_game() {
         );
     }
     report.assert_all_pass();
+    // Plain 8-bit mips are the compiler's to the byte but where the source held colour the file does not keep.
+    if let Some(c) = classes.get("BGRA8888 mips").filter(|c| c.mips_same.1 > 0) {
+        assert!(c.mips_same.0 as f64 >= 0.99 * c.mips_same.1 as f64, "BGRA8888 mips same {} of {}", c.mips_same.0, c.mips_same.1);
+    }
+}
+
+/// Distance of rebuilt mips from the game's, summed over mips 1 and on.
+#[cfg(feature = "encode")]
+#[derive(Default)]
+struct MipDistance {
+    n: usize,
+    /// RGB over every texel, RGB over texels the game's mip shows (alpha above 0), alpha; each (sum of |d|, count).
+    rgb: (f64, f64),
+    shown: (f64, f64),
+    alpha: (f64, f64),
+}
+
+#[cfg(feature = "encode")]
+impl MipDistance {
+    fn add(&mut self, game: &[u8], ours: &[u8]) {
+        for (g, o) in game.as_chunks::<4>().0.iter().zip(ours.as_chunks::<4>().0) {
+            let d: f64 = (0..3).map(|c| f64::from(g[c].abs_diff(o[c]))).sum();
+            self.rgb.0 += d;
+            self.rgb.1 += 3.0;
+            if g[3] > 0 {
+                self.shown.0 += d;
+                self.shown.1 += 3.0;
+            }
+            self.alpha.0 += f64::from(g[3].abs_diff(o[3]));
+            self.alpha.1 += 1.0;
+        }
+    }
+
+    fn mean(v: (f64, f64)) -> f64 {
+        v.0 / v.1.max(1.0)
+    }
+}
+
+/// Every game texture whose edit info names alpha-weighted colour mips (most with coverage-preserving alpha):
+/// rebuilt by `replace` from its own mip 0 with the filters it names and again with box filters, and every mip
+/// from 1 on compared with the game's. The named filters must come closer to the game's mips.
+#[cfg(feature = "encode")]
+#[test]
+#[ignore = "reads the installed game"]
+fn named_mip_filters_come_closer_to_the_games_mips() {
+    use s2_texture::{AlphaMips, MipFilters};
+    let Some(corpus) = Corpus::open() else { return };
+    let nth = std::env::var("NTH").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+    let filter = Filter { extensions: vec!["vtex_c".into()], every_nth: nth, max_per_extension: None };
+    let writable = [Format::RGBA8888, Format::BGRA8888, Format::DXT1, Format::DXT5, Format::BC7];
+    let mut report = Report::default();
+    let mut classes: BTreeMap<String, (MipDistance, MipDistance)> = BTreeMap::new();
+    let start = Instant::now();
+    corpus.for_each(&filter, |item| {
+        let Ok(t) = Texture::parse(item.bytes) else { return };
+        let h = t.header().clone();
+        let filters = t.mip_filters();
+        if filters.is_box() || h.mip_count < 2 || !writable.contains(&h.format) {
+            return;
+        }
+        let class = format!("{} {}", h.format, if filters.alpha == AlphaMips::PreserveCoverage { "alpha test" } else { "translucent" });
+        if !(h.width.is_power_of_two() && h.height.is_power_of_two()) {
+            return report.fail(&class, item.path, "named filters on a size that is not a power of two");
+        }
+        let Some(top) = t.decode(0, 0).ok().and_then(rgba) else { return report.fail(&class, item.path, "decode") };
+        let image = s2_texture::Image::rgba8(u32::from(h.width), u32::from(h.height), top).unwrap();
+        let (Ok(named), Ok(boxed)) = (t.replace(0, &image), t.replace_filtered(0, &image, MipFilters::BOX)) else {
+            return report.fail(&class, item.path, "replace");
+        };
+        let (Ok(named), Ok(boxed)) = (Texture::parse(&named), Texture::parse(&boxed)) else { return report.fail(&class, item.path, "parse") };
+        let c = classes.entry(class.clone()).or_default();
+        for m in 1..h.mip_count {
+            let (Some(g), Some(a), Some(b)) =
+                (t.decode(m, 0).ok().and_then(rgba), named.decode(m, 0).ok().and_then(rgba), boxed.decode(m, 0).ok().and_then(rgba))
+            else {
+                return report.fail(&class, item.path, "decode a mip");
+            };
+            c.0.add(&g, &a);
+            c.1.add(&g, &b);
+        }
+        c.0.n += 1;
+        c.1.n += 1;
+        report.pass(&class);
+    });
+    println!("{} textures in {:.1} s\n", report.passed() + report.failed(), start.elapsed().as_secs_f64());
+    report.print();
+    println!("{:<24} {:>5} {:>17} {:>17} {:>17}", "class (named / box)", "n", "RGB |d|", "RGB |d| shown", "alpha |d|");
+    for (k, (named, boxed)) in &classes {
+        let pair = |a: (f64, f64), b: (f64, f64)| format!("{:.3} / {:.3}", MipDistance::mean(a), MipDistance::mean(b));
+        println!("{k:<24} {:>5} {:>17} {:>17} {:>17}", named.n, pair(named.rgb, boxed.rgb), pair(named.shown, boxed.shown), pair(named.alpha, boxed.alpha));
+    }
+    report.assert_all_pass();
+    // DXT1 keeps no alpha, so the weights are gone and the named filters give the box mips back.
+    for (k, (named, boxed)) in classes.iter().filter(|(k, (n, _))| n.n >= 10 && !k.starts_with("DXT1")) {
+        assert!(MipDistance::mean(named.shown) < MipDistance::mean(boxed.shown), "{k}: shown colour not closer");
+        if k.ends_with("alpha test") {
+            assert!(MipDistance::mean(named.alpha) < MipDistance::mean(boxed.alpha), "{k}: alpha not closer");
+        }
+    }
 }

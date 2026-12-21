@@ -59,6 +59,8 @@ pub enum Error {
     YcocgAlpha,
     #[error("DXT1 is written opaque only, so the image must be opaque")]
     Dxt1Alpha,
+    #[error("alpha-weighted and coverage-preserving mips need power-of-two sides, the texture is {width}x{height}")]
+    MipFilterSize { width: u16, height: u16 },
 }
 
 // `layers` is 0 when the mip itself is missing.

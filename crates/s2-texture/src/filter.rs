@@ -87,24 +87,29 @@ impl Planes {
         self.px.iter().flat_map(|p| p.map(to_byte)).collect()
     }
 
-    /// The picture resampled to 32x32: each pixel sampled bilinearly at its centre (in steps of the old size over
-    /// 32); the edges clamped when `clamp`, else wrapped round.
+    /// The picture resampled to 32x32, as for the thumbnail.
     pub fn resize32(&self, clamp: bool) -> Planes {
-        if (self.w, self.h) == (32, 32) {
+        self.resize(32, 32, clamp)
+    }
+
+    /// The picture resampled to `w` x `h`: each pixel sampled bilinearly at its centre (in steps of the old size over
+    /// the new); the edges clamped when `clamp`, else wrapped round.
+    pub fn resize(&self, w: usize, h: usize, clamp: bool) -> Planes {
+        if (self.w, self.h) == (w, h) {
             return self.clone();
         }
-        let (sx, sy) = (self.w as f32 / 32.0, self.h as f32 / 32.0);
-        let mut px = Vec::with_capacity(1024);
+        let (sx, sy) = (self.w as f32 / w as f32, self.h as f32 / h as f32);
+        let mut px = Vec::with_capacity(w * h);
         let mut v = sy * 0.5;
-        for _ in 0..32 {
+        for _ in 0..h {
             let mut u = sx * 0.5;
-            for _ in 0..32 {
+            for _ in 0..w {
                 px.push(std::array::from_fn(|c| self.sample(c, u, v, clamp)));
                 u += sx;
             }
             v += sy;
         }
-        Planes { w: 32, h: 32, px }
+        Planes { w, h, px }
     }
 
     fn sample(&self, c: usize, u: f32, v: f32, clamp: bool) -> f32 {
@@ -131,7 +136,195 @@ impl Planes {
         let high = (p(x1, y0) - p(x0, y0)) * fx + p(x0, y0);
         (low - high) * fy + high
     }
+
+    /// The next `AlphaWeighted` mip of a power-of-two picture: each 2x2 cell (edges clamped) gives its colour weighted
+    /// by alpha, or the plain mean when the cell has no alpha, and a quarter of its alpha sum.
+    pub fn quarter_alpha_weighted(&self) -> Planes {
+        let (w, h) = ((self.w / 2).max(1), (self.h / 2).max(1));
+        let mut px = Vec::with_capacity(w * h);
+        for y in 0..h {
+            for x in 0..w {
+                let (p00, p10, p01, p11) = (self.at(2 * x, 2 * y), self.at(2 * x + 1, 2 * y), self.at(2 * x, 2 * y + 1), self.at(2 * x + 1, 2 * y + 1));
+                let sum = ((p00[3] + p10[3]) + p01[3]) + p11[3];
+                px.push(if sum > 0.0 {
+                    let inv = 1.0 / sum;
+                    let c = |i: usize| (((p00[i] * p00[3] + p10[i] * p10[3]) + p01[i] * p01[3]) + p11[i] * p11[3]) * inv;
+                    [c(0), c(1), c(2), sum * 0.25]
+                } else {
+                    let c = |i: usize| (((p00[i] + p10[i]) + p01[i]) + p11[i]) * 0.25;
+                    [c(0), c(1), c(2), 0.0]
+                });
+            }
+        }
+        Planes { w, h, px }
+    }
+
+    /// Gives every texel with alpha 0 or less the alpha-weighted colour of the texels with alpha within `r` of it
+    /// (a square, edges not wrapped), all read from the picture as it was; texels with none around keep theirs.
+    pub fn dilate(&mut self, r: usize) {
+        let mut fills = Vec::new();
+        for y in 0..self.h {
+            for x in 0..self.w {
+                if self.px[y * self.w + x][3] > 0.0 {
+                    continue;
+                }
+                let (mut sum, mut c) = (0.0f32, [0.0f32; 3]);
+                for ny in y.saturating_sub(r)..(y + r + 1).min(self.h) {
+                    for nx in x.saturating_sub(r)..(x + r + 1).min(self.w) {
+                        let p = self.px[ny * self.w + nx];
+                        if p[3] > 0.0 {
+                            sum += p[3];
+                            for (v, i) in c.iter_mut().zip(0..3) {
+                                *v += p[3] * p[i];
+                            }
+                        }
+                    }
+                }
+                if sum > 0.0 {
+                    let inv = 1.0 / sum;
+                    fills.push((y * self.w + x, c.map(|v| v * inv)));
+                }
+            }
+        }
+        for (i, c) in fills {
+            self.px[i][..3].copy_from_slice(&c);
+        }
+    }
+
+    /// The share of alpha-tested samples, as the compiler's coverage filter counts it: every texel's alpha times
+    /// `scale`, clamped to 0..1, then 16 bilinear samples inside each cell of 2x2 neighbours, counted when at least
+    /// 0.5. A picture with a side of 1 has no cell and gives 0 / 0.
+    pub fn coverage(&self, scale: f32) -> f32 {
+        let a = |x: usize, y: usize| (scale * self.px[y * self.w + x][3]).clamp(0.0, 1.0);
+        let mut count = 0u64;
+        for y in 0..self.h.saturating_sub(1) {
+            for x in 0..self.w - 1 {
+                let (p10, p11, p00, p01) = (a(x + 1, y), a(x + 1, y + 1), a(x, y), a(x, y + 1));
+                for t in COVERAGE_TAPS.as_chunks::<4>().0 {
+                    let t = t.map(f32::from_bits);
+                    let v = ((p11 * t[1] + p10 * t[0]) + p00 * t[2]) + p01 * t[3];
+                    count += u64::from(v >= 0.5);
+                }
+            }
+        }
+        let cells = 16 * (self.w as u64 - 1) * (self.h as u64).saturating_sub(1);
+        count as f32 / cells as f32
+    }
+
+    /// The next `PreserveCoverage` mip of a power-of-two picture's alpha: the box mip, its alpha then scaled (by a
+    /// bisection between 0 and 8, to a step of 0.01) until its coverage reaches `target`, the coverage of the top
+    /// mip, and clamped to 0..1; a texel whose 3x3 neighbourhood (read as it is rewritten) lies all on one side of
+    /// 0.5 takes back its box alpha. Colour stays the box mean; no target above 0, or a 1x1 mip, stays the box mip.
+    pub fn quarter_preserving(&self, target: f32) -> Planes {
+        let boxed = self.quarter();
+        if target <= 0.0 || (boxed.w == 1 && boxed.h == 1) {
+            return boxed;
+        }
+        let (mut lo, mut hi) = (0.0f32, 8.0f32);
+        loop {
+            let mid = (hi + lo) * 0.5;
+            if target > boxed.coverage(mid) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+            if hi - lo <= 0.01 {
+                break;
+            }
+        }
+        let scale = (hi + lo) * 0.5;
+        let mut out = boxed.clone();
+        for p in &mut out.px {
+            p[3] = (p[3] * scale).clamp(0.0, 1.0);
+        }
+        let (w, h) = (out.w, out.h);
+        for y in 0..h {
+            for x in 0..w {
+                let (mut high, mut low) = (true, true);
+                for ny in y.saturating_sub(1)..(y + 2).min(h) {
+                    for nx in x.saturating_sub(1)..(x + 2).min(w) {
+                        let v = out.px[ny * w + nx][3];
+                        high &= v >= 0.5;
+                        low &= v < 0.5;
+                    }
+                }
+                if high || low {
+                    out.px[y * w + x][3] = boxed.px[y * w + x][3];
+                }
+            }
+        }
+        out
+    }
 }
+
+/// The coverage filter's 16 sample points in a cell, as the bits of their bilinear weights of the texels at
+/// (x+1, y), (x+1, y+1), (x, y) and (x, y+1).
+const COVERAGE_TAPS: [u32; 64] = [
+    0x3d80_0000,
+    0x3e40_0000,
+    0x3e40_0000,
+    0x3f10_0000,
+    0x3f10_0000,
+    0x3e40_0000,
+    0x3e40_0000,
+    0x3d80_0000,
+    0x3c80_0000,
+    0x3de0_0000,
+    0x3de0_0000,
+    0x3f44_0000,
+    0x3ec8_0000,
+    0x3e70_0000,
+    0x3e70_0000,
+    0x3e10_0000,
+    0x3e10_0000,
+    0x3e70_0000,
+    0x3e70_0000,
+    0x3ec8_0000,
+    0x3f44_0000,
+    0x3de0_0000,
+    0x3de0_0000,
+    0x3c80_0000,
+    0x3b80_0000,
+    0x3d70_000d,
+    0x3d70_000d,
+    0x3f60_fffc,
+    0x3ea1_fff8,
+    0x3e7c_0011,
+    0x3e7c_0011,
+    0x3e43_ffef,
+    0x3dc8_0007,
+    0x3e5c_0011,
+    0x3e5c_0011,
+    0x3ef1_fff8,
+    0x3f28_fffc,
+    0x3e1c_0011,
+    0x3e1c_0011,
+    0x3d10_000d,
+    0x3d10_000d,
+    0x3e1c_0011,
+    0x3e1c_0011,
+    0x3f28_fffc,
+    0x3ef1_fff8,
+    0x3e5c_0011,
+    0x3e5c_0011,
+    0x3dc8_0007,
+    0x3e43_ffef,
+    0x3e7c_0011,
+    0x3e7c_0011,
+    0x3ea1_fff8,
+    0x3f60_fffc,
+    0x3d70_000d,
+    0x3d70_000d,
+    0x3b80_0000,
+    0x3a80_0004,
+    0x3cf7_ffec,
+    0x3cf7_ffec,
+    0x3f70_4007,
+    0x3e90_800f,
+    0x3e7e_ffe3,
+    0x3e7e_ffe3,
+    0x3e61_001d,
+];
 
 /// `(int)(clamp(v, 0, 1) * 255 + 0.5)`, as the compiler writes 8-bit pixels.
 pub(crate) fn to_byte(v: f32) -> u8 {
@@ -216,5 +409,87 @@ mod tests {
         assert_eq!(p.resize32(true).to_rgba8()[0], 0);
         assert_eq!(p.resize32(false).to_rgba8()[0], 64);
         assert_eq!(p.resize32(true).px.len(), 1024);
+    }
+
+    fn alpha(w: usize, h: usize, a: &[f32]) -> Planes {
+        Planes { w, h, px: a.iter().map(|&v| [0.0, 0.0, 0.0, v]).collect() }
+    }
+
+    #[test]
+    fn alpha_weighted_mips_weigh_the_colour_by_alpha() {
+        // One opaque red texel and three clear blue ones: the colour is red, the alpha the mean.
+        let p = Planes { w: 2, h: 2, px: vec![[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 1.0, 0.0]] };
+        assert_eq!(p.quarter_alpha_weighted().px, vec![[1.0, 0.0, 0.0, 0.25]]);
+        // Alpha 0.5 and 0.25 weigh 2 to 1.
+        let p = Planes { w: 2, h: 1, px: vec![[0.9, 0.0, 0.0, 0.5], [0.3, 0.0, 0.0, 0.25]] };
+        let m = p.quarter_alpha_weighted();
+        assert_eq!((m.w, m.h), (1, 1));
+        assert_eq!(m.px[0][0], (((0.9f32 * 0.5 + 0.3 * 0.25) + 0.9 * 0.5) + 0.3 * 0.25) * (1.0 / 1.5));
+        assert_eq!(m.px[0][3], 1.5 * 0.25);
+        // No alpha at all: the plain mean and alpha 0.
+        let p = Planes { w: 2, h: 2, px: vec![[0.1, 0.0, 0.0, 0.0], [0.2, 0.0, 0.0, 0.0], [0.4, 0.0, 0.0, 0.0], [0.8, 0.0, 0.0, 0.0]] };
+        assert_eq!(p.quarter_alpha_weighted().px, vec![[((0.1f32 + 0.2) + 0.4 + 0.8) * 0.25, 0.0, 0.0, 0.0]]);
+    }
+
+    #[test]
+    fn clear_texels_take_the_colour_of_texels_with_alpha_within_two() {
+        // 6x1: red opaque, green half alpha, then four clear texels.
+        let mut p = Planes {
+            w: 6,
+            h: 1,
+            px: vec![[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 0.5], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 1.0, 0.0]],
+        };
+        p.dilate(2);
+        let third = 1.0 / 1.5f32;
+        assert_eq!(p.px[2], [1.0 * third, 0.5 * third, 0.0, 0.0]);
+        assert_eq!(p.px[3], [0.0, 0.5 * (1.0 / 0.5), 0.0, 0.0]);
+        // Three away from any alpha, and texels with alpha, stay as they were.
+        assert_eq!(p.px[4], [0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(p.px[..2], [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 0.5]]);
+    }
+
+    #[test]
+    fn coverage_counts_sixteen_bilinear_samples_a_cell_at_half() {
+        assert_eq!(alpha(2, 2, &[1.0; 4]).coverage(1.0), 1.0);
+        assert_eq!(alpha(2, 2, &[0.0; 4]).coverage(1.0), 0.0);
+        // The left column alone: 8 of the compiler's 16 samples reach 0.5.
+        assert_eq!(alpha(2, 2, &[1.0, 0.0, 1.0, 0.0]).coverage(1.0), 0.5);
+        // The top left texel alone reaches 0.5 nowhere, and scaled values are clamped to 1 first.
+        assert_eq!(alpha(2, 2, &[1.0, 0.0, 0.0, 0.0]).coverage(8.0), 0.0);
+        assert_eq!(alpha(2, 2, &[0.2, 0.0, 0.2, 0.0]).coverage(5.0), 0.5);
+        // A side of 1 has no cell: 0 / 0.
+        assert!(alpha(2, 1, &[1.0, 1.0]).coverage(1.0).is_nan());
+    }
+
+    #[test]
+    fn preserved_coverage_rescales_alpha_where_its_neighbourhood_crosses_half() {
+        // Box gives 0.5 everywhere; no scale below 1 reaches half, so the search ends at 0.99609375. The first texel,
+        // its neighbourhood all under half, takes back 0.5, which then puts every other neighbourhood across half.
+        let cols = alpha(4, 4, &[1.0, 0.0, 1.0, 0.0].repeat(4));
+        let m = cols.quarter_preserving(cols.coverage(1.0));
+        let s = 0.5 * 0.996_093_75f32;
+        assert_eq!(m.px.iter().map(|p| p[3]).collect::<Vec<_>>(), [0.5, s, s, s]);
+        // A bright corner: box loses coverage, the scaled mip keeps the share of the top mip within the search's step.
+        let mut a = vec![0.0f32; 64];
+        for (i, v) in a.iter_mut().enumerate() {
+            let (x, y) = (i % 8, i / 8);
+            *v = if x < 3 && y < 3 {
+                1.0
+            } else if x < 5 && y < 5 {
+                0.3
+            } else {
+                0.0
+            };
+        }
+        let top = alpha(8, 8, &a);
+        let target = top.coverage(1.0);
+        let boxed = top.quarter();
+        let kept = top.quarter_preserving(target);
+        assert!((kept.coverage(1.0) - target).abs() < (boxed.coverage(1.0) - target).abs(), "{} {} {}", kept.coverage(1.0), boxed.coverage(1.0), target);
+        // Texels far from the edge keep their box value; colour is untouched.
+        assert_eq!(kept.px[15], boxed.px[15]);
+        assert!(kept.px.iter().zip(&boxed.px).all(|(k, b)| k[..3] == b[..3]));
+        // No coverage to keep, or a 1x1 mip: plain box.
+        assert_eq!(alpha(2, 2, &[0.2; 4]).quarter_preserving(0.0).px, alpha(2, 2, &[0.2; 4]).quarter().px);
     }
 }

@@ -99,3 +99,27 @@ pub fn zstd(src: &[u8]) -> Vec<u8> {
     zstd_safe::compress(&mut dst, src, 3).unwrap();
     dst
 }
+
+/// An edit info listing these special dependencies, each with a fingerprint and user data, in the game's form.
+pub fn edit_info(deps: &[(&str, u64, u64)]) -> Vec<u8> {
+    use s2_kv3::{Compression, Document, Guid, Header, Node, Val, Version, WireType};
+    let root = Node::new(
+        WireType::Object,
+        Val::Object(vec![
+            ("m_InputDependencies".into(), Node::new(WireType::Array, Val::Array(Vec::new()))),
+            ("m_SpecialDependencies".into(), crate::mips::specials(deps)),
+        ]),
+    );
+    let header = Header { version: Version::V4, format: Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+    Document::new(header, root).encode().unwrap()
+}
+
+/// A file whose edit info names these mip filters (`Texture Compiler Version Mip <name>`) between the compiler's
+/// version and encode quality.
+pub fn named_file(t: &Tex, mips: &[&str], pixels: &[u8]) -> Vec<u8> {
+    let names: Vec<String> = mips.iter().map(|m| format!("Texture Compiler Version Mip {m}")).collect();
+    let mut deps = vec![("Texture Compiler Version", 11, 0)];
+    deps.extend(names.iter().map(|n| (n.as_str(), 1, 0)));
+    deps.push(("Texture Encode Quality", 1, 3));
+    file_with(&[(FourCC::RED2, edit_info(&deps))], &t.data(), pixels)
+}

@@ -14,6 +14,7 @@ mod header;
 mod hostile_tests;
 mod image;
 mod layout;
+mod mips;
 mod sheet;
 #[cfg(test)]
 mod testutil;
@@ -27,5 +28,6 @@ pub use format::{Flags, Format};
 pub use header::{Extra, ExtraKind, Header, HEADER_LEN};
 pub use image::{Image, Pixels};
 pub use layout::{Compression, Layout, Level, MipTable, MAX_MIPS};
+pub use mips::{AlphaMips, ColorMips, MipFilters};
 pub use sheet::{Sequence, Sheet, SheetFrame, SheetImage};
 pub use texture::{Limits, Texture, MAX_BYTES};

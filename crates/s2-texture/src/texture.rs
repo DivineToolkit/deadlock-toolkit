@@ -172,7 +172,15 @@ impl<'a> Texture<'a> {
 
     /// The file with `data` as its DATA block and `pixels` after it; every other block and the header stay as read.
     pub fn rebuild(&self, data: Vec<u8>, pixels: Vec<u8>) -> Result<Vec<u8>> {
+        self.rebuild_red(None, data, pixels)
+    }
+
+    /// [`Texture::rebuild`] with the RED2 block replaced too when `red` is given.
+    pub(crate) fn rebuild_red(&self, red: Option<Vec<u8>>, data: Vec<u8>, pixels: Vec<u8>) -> Result<Vec<u8>> {
         let mut buf = self.resource.to_buf();
+        if let Some(red) = red {
+            buf.replace_kind(FourCC::RED2, red)?;
+        }
         buf.replace_kind(FourCC::DATA, data)?;
         buf.set_tail(pixels);
         Ok(buf.encode())
