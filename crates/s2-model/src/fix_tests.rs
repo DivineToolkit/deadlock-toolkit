@@ -128,3 +128,42 @@ fn meshes_sharing_one_old_layout_block_cost_one_read() {
     assert!(matches!(t.buffers(), Err(Error::TooLarge { limit: 100_000, .. })));
     assert!(t.decode_buffer(BufferAt::Vbib { mesh: 7, index: true, buffer: 0 }).is_ok());
 }
+
+// An old-layout model whose MBUF lists vertex buffer 0 and three more that read its bytes again.
+#[cfg(feature = "mesh")]
+fn overlapping(version: Version) -> Vec<u8> {
+    use crate::vbib::{Vbib, VbibBuffer, FLAG_RAW};
+    let vb = |data: Vec<u8>| VbibBuffer { count: (data.len() / 4) as u32, size_field: 4 | FLAG_RAW, attributes: vec![], data };
+    let index = VbibBuffer { count: 3, size_field: 2 | FLAG_RAW, attributes: vec![], data: indices(&[0, 1, 2]) };
+    let mut mbuf = Vbib { vertex: vec![vb(vec![1; 1000]), vb(vec![]), vb(vec![]), vb(vec![])], index: vec![index] }.to_bytes();
+    let at = |mbuf: &[u8], h: usize| h + 16 + u32::from_le_bytes(mbuf[h + 16..h + 20].try_into().unwrap()) as usize;
+    let first = at(&mbuf, 16);
+    for k in 1..4 {
+        let h = 16 + 24 * k;
+        mbuf[h + 16..h + 20].copy_from_slice(&((first - (h + 16)) as u32).to_le_bytes());
+        mbuf[h + 20..h + 24].copy_from_slice(&1000u32.to_le_bytes());
+    }
+    let mut f = Resource::parse(&crate::testutil::old_form(version)).unwrap().to_buf();
+    f.replace(1, mbuf).unwrap();
+    f.encode()
+}
+
+#[cfg(feature = "mesh")]
+#[test]
+fn a_buffer_edit_that_fails_to_store_leaves_the_model_unchanged() {
+    use crate::BufferAt;
+    let mut f = overlapping(Version::V5);
+    // The draw call draws the whole first vertex buffer.
+    let mut m = Model::parse(&f).unwrap();
+    let path = Path::root().key("m_sceneObjects").index(0).key("m_drawCalls").index(0).key("m_nVertexCount");
+    let at = m.meshes[0].mdat;
+    m.mdats[at].doc_mut().set_number(&path, s2_kv3::Number::Int(250)).unwrap();
+    f = m.to_bytes().unwrap();
+    let mut m = Model::parse(&f).unwrap();
+    let vb = BufferAt::Vbib { mesh: 0, index: false, buffer: 0 };
+    let before = m.clone().to_bytes().unwrap();
+    let r = m.set_buffer(vb, &[9; 1200]);
+    assert!(matches!(r, Err(Error::Vbib { .. })), "{r:?}");
+    assert!(m.to_bytes().unwrap() == before, "the model changed");
+    assert_eq!(draw(&m, 0).vertex_count, 250);
+}

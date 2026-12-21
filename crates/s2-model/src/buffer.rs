@@ -344,7 +344,7 @@ impl Model<'_> {
     /// to the decoded buffer change nothing, so the stored bytes stay Valve's. A new element count is written to the
     /// buffer's description and to every draw call that binds the buffer, which must draw all of it (base vertex
     /// or start index 0, count equal to the old count); otherwise the edit is refused. Draw calls the edit touches
-    /// are checked as [`Model::check_draw_calls`] checks them. Bounds are not changed.
+    /// are checked as [`Model::check_draw_calls`] checks them. Bounds are not changed. On an error the model is unchanged.
     pub fn set_buffer(&mut self, at: BufferAt, data: &[u8]) -> Result<()> {
         let info = self.buffer_info(at)?;
         if info.stride == 0 && data.is_empty() && info.count == 0 {
@@ -392,12 +392,23 @@ impl Model<'_> {
             }
         }
         let stored = encode_stored(data, info.stride, info.codec).map_err(|source| Error::Buffer { at, source })?;
+        // Everything below may fail halfway; the model is put back as it was then.
+        let saved = self.clone();
+        let done = self.store_buffer(at, &info, count, stored, &counts);
+        if done.is_err() {
+            *self = saved;
+        }
+        done
+    }
+
+    fn store_buffer(&mut self, at: BufferAt, info: &BufferInfo, count: u32, stored: Vec<u8>, counts: &[s2_kv3::Path]) -> Result<()> {
+        let mesh = mesh_of(at);
         if !counts.is_empty() {
             let mdat = self.meshes.get(mesh).map(|s| s.mdat).ok_or(Error::NoBuffer(at))?;
             let b = self.mdats.get_mut(mdat).ok_or(Error::NoBuffer(at))?;
             let index = b.index;
             let doc = b.doc_mut();
-            for path in &counts {
+            for path in counts {
                 doc.set_number(path, s2_kv3::Number::Int(i64::from(count))).map_err(|source| Error::Edit { index, source })?;
             }
         }
