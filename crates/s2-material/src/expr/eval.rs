@@ -990,19 +990,32 @@ mod tests {
         }
     }
 
+    // Runs the chain on a thread so a lost shared budget fails instead of hanging.
+    fn bounded(chain: Chain) -> (Result<Evaluated, EvalError>, std::time::Duration) {
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant},
+        };
+        let (tx, rx) = mpsc::channel();
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            let out = evaluate(&chain.codes[0], &chain, Want::Value);
+            let _ = tx.send((out, start.elapsed()));
+        });
+        rx.recv_timeout(Duration::from_secs(5)).expect("evaluation did not stop: the step budget is not shared")
+    }
+
     #[test]
     fn one_step_budget_covers_every_nested_param() {
-        use std::time::{Duration, Instant};
+        use std::time::Duration;
         // Within the depth limit: 4 levels of 2,000 turns would be 1.6e13 ops with a budget per run.
-        let chain = Chain::new(4, 2000.0);
-        let start = Instant::now();
-        assert_eq!(evaluate(&chain.codes[0], &chain, Want::Value), Err(EvalError::Steps));
-        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+        let (out, took) = bounded(Chain::new(4, 2000.0));
+        assert_eq!(out, Err(EvalError::Steps));
+        assert!(took < Duration::from_secs(2), "{took:?}");
         // The review's shape: nine levels deep stops on the depth limit.
-        let chain = Chain::new(9, 2000.0);
-        let start = Instant::now();
-        assert!(matches!(evaluate(&chain.codes[0], &chain, Want::Value), Err(EvalError::Steps | EvalError::Depth)));
-        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+        let (out, took) = bounded(Chain::new(9, 2000.0));
+        assert!(matches!(out, Err(EvalError::Steps | EvalError::Depth)));
+        assert!(took < Duration::from_secs(2), "{took:?}");
         // A small chain still runs to its value.
         let chain = Chain::new(3, 3.0);
         assert_eq!(evaluate(&chain.codes[0], &chain, Want::Value).unwrap().value, Slot::Value([1.0; 4]));
