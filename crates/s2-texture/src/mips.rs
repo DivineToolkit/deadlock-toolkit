@@ -146,7 +146,7 @@ pub(crate) fn number(v: u64) -> Node {
 }
 
 /// The special dependencies as the game's edit info holds them: a typed array of objects.
-#[cfg(test)]
+#[cfg(any(test, feature = "encode"))]
 pub(crate) fn specials(deps: &[(&str, u64, u64)]) -> Node {
     let items = deps.iter().map(|(s, f, u)| entry(s, *f, *u)).collect();
     Node::new(WireType::ArrayTypedByteLength, Val::Typed(s2_kv3::Typed { elem: WireType::Object, flag: None, items }))

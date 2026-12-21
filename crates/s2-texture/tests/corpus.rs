@@ -269,6 +269,107 @@ fn replaced_textures_stay_close_to_the_game() {
     }
 }
 
+/// The special dependencies of a texture's edit info, each entry with the wire types of its values.
+#[cfg(feature = "encode")]
+fn specials(t: &Texture<'_>) -> Option<Vec<String>> {
+    let doc = s2_kv3::decode(t.resource().find(s2_resource::FourCC::RED2)?.1).ok()?;
+    let s2_kv3::Val::Object(members) = doc.root.value else { return None };
+    let (_, deps) = members.into_iter().find(|(k, _)| k == "m_SpecialDependencies")?;
+    match deps.value {
+        s2_kv3::Val::Typed(t) => Some(t.items.iter().map(|v| format!("{v:?}")).collect()),
+        s2_kv3::Val::Array(list) => Some(list.iter().map(|n| format!("{:?}", n.value)).collect()),
+        _ => None,
+    }
+}
+
+/// Every game 2D ATI1N texture whose edit info names the box mip filter, rebuilt by `ati1n_texture` from its own
+/// mip 0 (cut to its kind-3 size when that is smaller): the header, extra data, chain and edit info entries must
+/// be the game's whenever the game's chain is whole; the mean colour, thumbnail and mips are measured.
+#[cfg(feature = "encode")]
+#[test]
+#[ignore = "reads the installed game"]
+fn new_ati1n_textures_are_laid_out_as_the_games() {
+    let Some(corpus) = Corpus::open() else { return };
+    let filter = Filter { extensions: vec!["vtex_c".into()], every_nth: 1, max_per_extension: None };
+    let mut report = Report::default();
+    let (mut n, mut refl, mut refl_exact, mut thumb_same, mut top_abs, mut mips_abs, mut specials_same) =
+        (0usize, 0f64, 0usize, 0usize, 0f64, (0f64, 0f64), 0usize);
+    let (mut thumb_px_same, mut thumb_psnr) = (0usize, 0f64);
+    corpus.for_each(&filter, |item| {
+        let Ok(t) = Texture::parse(item.bytes) else { return };
+        let h = t.header().clone();
+        if h.format != Format::ATI1N || h.depth != 1 || h.mip_count == 0 {
+            return;
+        }
+        let named = specials(&t).is_some_and(|l| l.iter().any(|d| d.contains("\"Texture Compiler Version Mip Box\"")));
+        if !named {
+            return;
+        }
+        let fill = t.extra(s2_texture::ExtraKind::FILL_TO_POWER_OF_TWO).map(|p| (u16::from_le_bytes([p[2], p[3]]), u16::from_le_bytes([p[4], p[5]])));
+        let (w, hh) = match fill {
+            Some((fw, fh)) if fw > h.width || fh > h.height => return report.pass("skipped: made from a larger source"),
+            Some((fw, fh)) if fw > 0 && fh > 0 => (fw, fh),
+            _ => (h.width, h.height),
+        };
+        let Some(full) = t.decode(0, 0).ok().and_then(rgba) else { return report.fail("decode", item.path, "decode") };
+        let cut: Vec<u8> = (0..usize::from(hh)).flat_map(|y| full[y * usize::from(h.width) * 4..][..usize::from(w) * 4].to_vec()).collect();
+        let Ok(img) = s2_texture::Image::rgba8(u32::from(w), u32::from(hh), cut) else { return report.fail("image", item.path, "image") };
+        let Ok(out) = s2_texture::ati1n_texture(&img) else { return report.fail("build", item.path, "build") };
+        let Ok(back) = Texture::parse(&out) else { return report.fail("build", item.path, "parse") };
+        let b = back.header();
+        let kinds = |h: &s2_texture::Header| h.extra.iter().map(|e| (e.kind, e.size)).collect::<Vec<_>>();
+        let same = (b.version, b.width, b.height, b.depth, b.flags, b.mip_count, b.picmip0)
+            == (h.version, h.width, h.height, h.depth, h.flags, h.mip_count, h.picmip0)
+            && kinds(b) == kinds(&h)
+            && back.extra(s2_texture::ExtraKind::FILL_TO_POWER_OF_TWO) == t.extra(s2_texture::ExtraKind::FILL_TO_POWER_OF_TWO)
+            && b.reflectivity[1..] == h.reflectivity[1..]
+            && back.pixels().len() == t.pixels().len()
+            && back.layout().is_ok_and(|l| l.slack == 0);
+        if same {
+            report.pass("layout as the game's");
+        } else if b.mip_count > h.mip_count {
+            return report.pass("chain cut short by the game (a setting the file does not keep)");
+        } else {
+            return report.fail(
+                "layout",
+                item.path,
+                &format!("{:?} vs {:?}", (b.width, b.height, b.mip_count, kinds(b)), (h.width, h.height, h.mip_count, kinds(&h))),
+            );
+        }
+        n += 1;
+        refl += f64::from((b.reflectivity[0] - h.reflectivity[0]).abs());
+        refl_exact += usize::from(b.reflectivity[0].to_bits() == h.reflectivity[0].to_bits());
+        specials_same += usize::from(specials(&back) == specials(&t));
+        if let (Some(x), Some(y)) = (t.extra(s2_texture::ExtraKind::FALLBACK_BITS), back.extra(s2_texture::ExtraKind::FALLBACK_BITS)) {
+            thumb_same += x.chunks(16).zip(y.chunks(16)).filter(|(p, q)| p == q).count();
+        }
+        if let (Some(x), Some(y)) = (thumbnail(&t), thumbnail(&back)) {
+            thumb_px_same += usize::from(x == y);
+            thumb_psnr += psnr(&x, &y, 0..4);
+        }
+        if let Some(a) = back.decode(0, 0).ok().and_then(rgba) {
+            top_abs += a.iter().zip(&full).step_by(4).map(|(p, q)| f64::from(p.abs_diff(*q))).sum::<f64>() / (a.len() / 4) as f64;
+        }
+        for m in 1..h.mip_count {
+            if let (Some(a), Some(g)) = (back.decode(m, 0).ok().and_then(rgba), t.decode(m, 0).ok().and_then(rgba)) {
+                mips_abs.0 += a.iter().zip(&g).step_by(4).map(|(p, q)| f64::from(p.abs_diff(*q))).sum::<f64>();
+                mips_abs.1 += (a.len() / 4) as f64;
+            }
+        }
+    });
+    report.print();
+    let k = n.max(1) as f64;
+    println!(
+        "{n} with the game's layout: edit info entries identical {specials_same}; red mean colour exact {refl_exact}, mean |d| {:.6}; thumbnail blocks identical {:.1}%, decoded identical {thumb_px_same}, PSNR {:.1}; mip 0 mean |d| {:.3}; mips 1+ mean |d| {:.3}",
+        refl / k,
+        100.0 * thumb_same as f64 / (64 * n.max(1)) as f64,
+        thumb_psnr / k,
+        top_abs / k,
+        mips_abs.0 / mips_abs.1.max(1.0)
+    );
+    report.assert_all_pass();
+}
+
 /// Distance of rebuilt mips from the game's, summed over mips 1 and on.
 #[cfg(feature = "encode")]
 #[derive(Default)]

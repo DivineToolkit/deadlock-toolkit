@@ -214,6 +214,102 @@ pub fn png_texture(image: &Image, flags: Flags) -> Result<Vec<u8>> {
     inline_file(width, height, flags, Format::PNG_RGBA8888, &png(image)?, Size::FileLength)
 }
 
+/// A new one-channel ATI1N texture (as a material's metalness or mask) from the red channel of `image`, laid out as
+/// the game's compiler lays one out: an edit info naming the box mip filter, flags 0, a whole block chain (down to the
+/// last mip whose short side is at least 4), the mean colour in red alone and the 32x32 thumbnail. A picture whose
+/// short side is under 4 is scaled up by the whole factor that brings it to 4 (both sides, bilinear) and keeps its own
+/// size in a kind-3 entry, as the compiler does.
+pub fn ati1n_texture(image: &Image) -> Result<Vec<u8>> {
+    let (width, height) = dims(image.width, image.height)?;
+    let rgba = rgba8(image, Format::ATI1N)?;
+    let (w, h) = (usize::from(width), usize::from(height));
+    // The compiler's minimum size for block formats: both sides times 4 / short side when the short side is under 4.
+    let k = 4 / width.min(height).min(4);
+    let (cw, ch) = match (width.checked_mul(k), height.checked_mul(k)) {
+        (Some(cw), Some(ch)) => (cw, ch),
+        _ => return Err(Error::Dimension { width: u32::from(width) * u32::from(k), height: u32::from(height) * u32::from(k) }),
+    };
+    let red: Vec<u8> = rgba.as_chunks::<4>().0.iter().flat_map(|p| [p[0], 0, 0, 0]).collect();
+    let source = Planes::from_rgba8(&red, w, h, false);
+    let recipe = Recipe {
+        format: Format::ATI1N,
+        ycocg: false,
+        linear: false,
+        one: false,
+        clamp: false,
+        unfilled: [false, true, true, true],
+        dark: false,
+        filters: MipFilters::BOX,
+    };
+    let mips = natural_mips(cw, ch, true);
+    // A picture under a block is resampled onto the canvas; the mean colour still comes from the picture's mips.
+    let canvas = (cw, ch) != (width, height);
+    let mean = canvas.then(|| generate(&recipe, source.clone(), 1, |_, _| {}));
+    let top = if canvas { source.resize(usize::from(cw), usize::from(ch), false) } else { source };
+    let chain = chain_from(&recipe, top, usize::from(mips));
+    let mean = mean.unwrap_or(chain.mean);
+    let mut extra = vec![(1u32, thumbnail(&recipe, &chain.thumb))];
+    if canvas {
+        let mut fill = vec![0u8; 128];
+        fill[2..4].copy_from_slice(&width.to_le_bytes());
+        fill[4..6].copy_from_slice(&height.to_le_bytes());
+        extra.push((3, fill));
+    }
+    let mut data = Vec::new();
+    data.extend_from_slice(&1u16.to_le_bytes());
+    data.extend_from_slice(&0u16.to_le_bytes());
+    for v in mean {
+        data.extend_from_slice(&v.to_le_bytes());
+    }
+    for v in [cw, ch, 1] {
+        data.extend_from_slice(&v.to_le_bytes());
+    }
+    data.extend_from_slice(&[Format::ATI1N.0, mips, 0, 0, 0, 0]);
+    data.extend_from_slice(&8u32.to_le_bytes());
+    data.extend_from_slice(&(extra.len() as u32).to_le_bytes());
+    let mut at = 40 + 12 * extra.len();
+    for (i, (kind, payload)) in extra.iter().enumerate() {
+        data.extend_from_slice(&kind.to_le_bytes());
+        data.extend_from_slice(&((at - (40 + 12 * i + 4)) as u32).to_le_bytes());
+        data.extend_from_slice(&(payload.len() as u32).to_le_bytes());
+        at += payload.len();
+    }
+    for (_, payload) in &extra {
+        data.extend_from_slice(payload);
+    }
+    let mut buf = s2_resource::ResourceBuf::new(1);
+    buf.push(s2_resource::FourCC::RED2, edit_info()?).map_err(|e| Error::Inline(e.to_string()))?;
+    buf.push(s2_resource::FourCC::DATA, data).map_err(|e| Error::Inline(e.to_string()))?;
+    buf.set_tail(chain.levels.iter().rev().flatten().copied().collect::<Vec<u8>>());
+    Ok(buf.encode())
+}
+
+/// The edit info of a texture the compiler made for a material, as the game's files hold one: no files, the compiler
+/// version, the box mip filter and the encode quality, as a child resource; KV3 with LZ4 as theirs.
+fn edit_info() -> Result<Vec<u8>> {
+    use s2_kv3::{Compression, Document, Guid, Header, Node, Val, Version, WireType};
+    let empty = || Node::new(WireType::Array, Val::Array(Vec::new()));
+    let specials = crate::mips::specials(&[("Texture Compiler Version", 11, 0), ("Texture Compiler Version Mip Box", 1, 0), ("Texture Encode Quality", 1, 3)]);
+    let child = Node::new(WireType::Object, Val::Object(vec![("IsChildResource".into(), crate::mips::number(1))]));
+    let root = Node::new(
+        WireType::Object,
+        Val::Object(vec![
+            ("m_InputDependencies".into(), empty()),
+            ("m_AdditionalInputDependencies".into(), empty()),
+            ("m_ArgumentDependencies".into(), empty()),
+            ("m_SpecialDependencies".into(), specials),
+            ("m_AdditionalRelatedFiles".into(), empty()),
+            ("m_ChildResourceList".into(), empty()),
+            ("m_WeakReferenceList".into(), empty()),
+            ("m_SearchableUserData".into(), child),
+            ("m_SubassetReferences".into(), Node::new(WireType::Null, Val::None)),
+            ("m_SubassetDefinitions".into(), Node::new(WireType::Null, Val::None)),
+        ]),
+    );
+    let header = Header { version: Version::V4, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+    Document::new(header, root).encode().map_err(|e| Error::Inline(e.to_string()))
+}
+
 /// A new texture holding these PNG bytes as they are, laid out as [`png_texture`]; the size is read from the PNG's header.
 pub fn png_texture_from(png: &[u8], flags: Flags) -> Result<Vec<u8>> {
     if !png.starts_with(b"\x89PNG\r\n\x1a\n") || png.get(12..16) != Some(b"IHDR") {
@@ -1036,6 +1132,41 @@ mod tests {
         };
         assert!(first(0) > 40, "{}", first(0));
         assert!(first((Flags::CLAMP_S.0) | Flags::CLAMP_T.0) < 8, "{}", first(3));
+    }
+
+    #[test]
+    fn a_new_ati1n_texture_is_laid_out_as_the_compiler_lays_one_out() {
+        // 64x16 grey ramp: a whole block chain down to 16x4, kind 1 only, mean colour in red alone.
+        let px: Vec<u8> = (0..64 * 16u32).flat_map(|i| [(i % 64 * 4) as u8, 9, 9, 255]).collect();
+        let f = ati1n_texture(&Image::rgba8(64, 16, px).unwrap()).unwrap();
+        let t = Texture::parse(&f).unwrap();
+        let h = t.header();
+        assert_eq!((h.format, h.flags.0, h.width, h.height, h.depth, h.mip_count), (Format::ATI1N, 0, 64, 16, 1, 3));
+        assert_eq!(h.extra.iter().map(|e| (e.kind.0, e.size)).collect::<Vec<_>>(), [(1, 1024)]);
+        assert_eq!(h.reflectivity[1..], [0.0; 3]);
+        assert!((h.reflectivity[0] - 0.494).abs() < 0.01, "{:?}", h.reflectivity);
+        assert_eq!(t.layout().unwrap().slack, 0);
+        assert!(t.resource().find(s2_resource::FourCC::RED2).is_some());
+        assert!(crate::ycocg::names(t.resource(), "Mip Box"));
+        let Pixels::Rgba8(back) = t.decode(0, 0).unwrap().pixels else { unreachable!() };
+        assert!(back.as_chunks::<4>().0.iter().enumerate().all(|(i, p)| p[0].abs_diff((i % 64 * 4) as u8) <= 8));
+        // A 1x1 picture is scaled up 4 times to a 4x4 block and records its own size in kind 3.
+        let f = ati1n_texture(&solid(1, 1, [200, 0, 0, 255])).unwrap();
+        let t = Texture::parse(&f).unwrap();
+        let h = t.header();
+        assert_eq!((h.width, h.height, h.mip_count), (4, 4, 1));
+        assert_eq!(t.extra(ExtraKind::FILL_TO_POWER_OF_TWO).map(|p| (p.len(), p[..6].to_vec())), Some((128, vec![0, 0, 1, 0, 1, 0])));
+        assert!(near(&thumb(&f), [200, 0, 0, 0], 4));
+        // 3x1 is scaled up 4 times to 12x4, one mip; the mean colour is that of the picture's own smallest mip:
+        // 3x1 goes to 1x1 as the clamped mean of its first two columns.
+        let f = ati1n_texture(&Image::rgba8(3, 1, [0, 0, 0, 255, 0, 0, 0, 255, 255, 0, 0, 255].to_vec()).unwrap()).unwrap();
+        let t = Texture::parse(&f).unwrap();
+        assert_eq!((t.header().width, t.header().height, t.header().mip_count), (12, 4, 1));
+        assert_eq!(t.extra(ExtraKind::FILL_TO_POWER_OF_TWO).map(|p| p[..6].to_vec()), Some(vec![0, 0, 3, 0, 1, 0]));
+        assert_eq!(reflectivity(&f), [0.0; 4]);
+        // A short side of 3 is not scaled.
+        let t = ati1n_texture(&solid(3, 8, [9, 0, 0, 255])).unwrap();
+        assert_eq!((Texture::parse(&t).unwrap().header().width, Texture::parse(&t).unwrap().header().height), (3, 8));
     }
 
     // 4x4: in every 2x2 cell an opaque red texel at the top left and three clear blue ones.
