@@ -360,9 +360,11 @@ pub struct ColorTexturePlan {
 }
 
 impl ColorTexturePlan {
-    /// Whether `s2-texture` builds every mip filter of [`Self::packing`] ([`TOOLKIT_MIP_FILTERS`]).
-    pub fn toolkit_builds_mips(&self) -> bool {
-        std::iter::once(self.packing.rgb_mip).chain(self.packing.alpha_mip).all(|f| TOOLKIT_MIP_FILTERS.contains(&f))
+    /// Whether `s2-texture` builds every mip filter of [`Self::packing`] ([`TOOLKIT_MIP_FILTERS`]) for a texture of
+    /// `width` x `height`: filters other than box need power-of-two sides there.
+    pub fn toolkit_builds_mips(&self, width: u32, height: u32) -> bool {
+        let known = std::iter::once(self.packing.rgb_mip).chain(self.packing.alpha_mip).all(|f| TOOLKIT_MIP_FILTERS.contains(&f));
+        known && self.packing.texture_filters().is_some_and(|f| f.is_box() || (width.is_power_of_two() && height.is_power_of_two()))
     }
 }
 
@@ -734,7 +736,9 @@ mod tests {
         assert_eq!((c.slot, c.texture.as_deref(), c.formats, c.reference), ("g_tColor", Some("materials/test/a.vtex"), &["BC7"][..], Some(0.5)));
         assert_eq!((c.packing.rgb_mip, c.packing.alpha_mip), (MipFilter::AlphaWeighted, Some(MipFilter::PreserveCoverage)));
         assert!(c.packing.alpha_is_opacity());
-        assert!(c.toolkit_builds_mips());
+        assert!(c.toolkit_builds_mips(256, 64));
+        // Alpha-weighted and coverage-preserving mips need power-of-two sides.
+        assert!(!c.toolkit_builds_mips(300, 64) && !c.toolkit_builds_mips(64, 0));
         let metal = p.metalness.as_ref().unwrap();
         assert_eq!(
             (metal.slot, metal.channel, metal.color_space, metal.format, metal.mip, metal.size, metal.from, metal.zero_texture),
@@ -743,7 +747,9 @@ mod tests {
         assert!(metal.toolkit_builds());
         let t = plan(&m, AlphaMode::Translucent).unwrap();
         assert_eq!((t.color.packing.alpha_mip, t.color.reference), (Some(MipFilter::Box), None));
-        assert!(t.color.toolkit_builds_mips());
+        assert!(t.color.toolkit_builds_mips(256, 256) && !t.color.toolkit_builds_mips(255, 256));
+        let boxed = ColorTexturePlan { packing: Packing { rgb_mip: MipFilter::Box, alpha_mip: None, ..t.color.packing }, ..t.color.clone() };
+        assert!(boxed.toolkit_builds_mips(300, 100));
         // The material's own reference is the one the cut-out is tested at.
         let bytes = Mat { ints: vec![("F_SELF_ILLUM", 1)], ..Mat::sample() }.build();
         assert_eq!(plan(&Material::parse(&bytes).unwrap(), AlphaMode::AlphaTest).unwrap().color.reference, Some(0.25));
