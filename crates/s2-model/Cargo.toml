@@ -15,7 +15,7 @@ thiserror.workspace = true
 zstd-safe = { workspace = true, optional = true }
 
 [dev-dependencies]
-meshopt = "0.7"
+meshopt.workspace = true
 s2-testkit.workspace = true
 
 [lints]
