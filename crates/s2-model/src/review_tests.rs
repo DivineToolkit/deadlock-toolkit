@@ -47,7 +47,9 @@ fn camera_attachments_follow_the_engine_and_the_models_own_data() {
         CitadelModelSceneData_t = { m_scenes = { hero_reveal = { m_settings = { hero_root = { m_strAttachmentName = \"portrait_camera_attach\" } } } } }\n\
         AttachmentCameraData = [ { camera_name = \"\" attachment_name = \"ROSTER_camera\" }, { attachment_name = \"gone\" }, { attachment_name = \"\" } ]\n}";
     m.set_key_value_text(text).unwrap();
-    let cams = m.camera_attachments().unwrap();
+    let found = m.camera_attachments().unwrap();
+    assert!(found.text_problem.is_none());
+    let cams = found.attachments;
     let names: Vec<&str> = cams.iter().map(|c| c.name.as_str()).collect();
     // near_03 is past the gap at near_02, so the engine never reads it.
     assert_eq!(names, ["standing_pivot", "near_00", "near_01", "portrait_camera", "portrait_camera_attach", "ROSTER_camera", "gone"]);
@@ -331,7 +333,7 @@ fn buffers_decode_and_rewrite_in_both_forms() {
         let g = m.to_bytes().unwrap();
         let m2 = Model::parse(&g).unwrap();
         assert_eq!((m2.decode_buffer(vb).unwrap(), m2.decode_buffer(ib).unwrap()), (more.clone(), tris.clone()));
-        assert!(m2.block(0).unwrap().len() < more.len() && m2.block(0).unwrap()[0] == 0xA0);
+        assert!(m2.block(0).unwrap().len() < more.len() && m2.block(0).unwrap()[0] == 0xA1);
         assert_eq!(m2.mesh(0).unwrap().entry().vertex_buffers[0].element_count, 10);
         assert!(matches!(m2.decode_buffer(BufferAt::List { mesh: 0, list: BufferList::Tools, buffer: 0 }), Err(Error::NoBuffer(_))));
     }

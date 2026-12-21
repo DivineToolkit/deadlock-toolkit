@@ -1,8 +1,11 @@
 //! The two buffer codecs the game uses: meshopt's vertex codec (versions 0 and 1) and index codec (versions 0 and 1).
 //!
 //! The decoders follow `meshsystem.dll` (`sub_180131CB0` and its block decoder `sub_180130ED0` for vertices,
-//! `sub_18012E8A0` for indices) and refuse what would make them read past the stream. The encoders write vertex
-//! version 0 and index version 1; their bytes differ from Valve's encoder, the decoded result does not.
+//! `sub_18012E8A0` for indices) and refuse what would make them read past the stream. In version 1, a byte group of
+//! 1-bit values keeps its first value in the low bit of each byte (`sub_180130000` reverses the bits).
+//!
+//! The encoders make Valve's bytes: vertices at the compiler's version and level ([`COMPILER_VERSION`],
+//! [`COMPILER_LEVEL`]) or at a stream's own version, indices as version 1.
 
 use crate::error::{CodecError, Result};
 
@@ -17,6 +20,10 @@ const TAIL_MIN_V0: usize = 32;
 const TAIL_MIN_V1: usize = 24;
 const BITS_V0: [u32; 4] = [0, 2, 4, 8];
 const BITS_V1: [u32; 5] = [0, 1, 2, 4, 8];
+/// The vertex stream version the compiler writes (`gameinfo` `EncodeVertexBufferVersion`).
+pub const COMPILER_VERSION: u8 = 1;
+/// The vertex encoder level the compiler uses (`gameinfo` `EncodeVertexBufferLevel`).
+pub const COMPILER_LEVEL: u8 = 3;
 
 fn bad(what: &'static str) -> crate::Error {
     crate::Error::Codec(CodecError::Stream(what))
@@ -100,6 +107,11 @@ pub fn decode_vertices(stream: &[u8], count: usize, stride: usize) -> Result<Vec
     if rest.len() < pad {
         return Err(bad("vertex stream shorter than its tail"));
     }
+    let per = block_size(stride);
+    // Every block takes at least one byte, so a short stream cannot ask for a large buffer.
+    if count > per.saturating_mul(rest.len()) {
+        return Err(bad("vertex stream too short for its count"));
+    }
     let tail = &rest[rest.len() - tail_size..];
     let mut last = [0u8; 256];
     last[..stride].copy_from_slice(&tail[..stride]);
@@ -107,7 +119,6 @@ pub fn decode_vertices(stream: &[u8], count: usize, stride: usize) -> Result<Vec
     let mut out = alloc(total)?;
     out.resize(total, 0);
     let mut r = Reader { data: rest, at: 0 };
-    let per = block_size(stride);
     let mut done = 0;
     while done < count {
         let n = per.min(count - done);
@@ -208,7 +219,8 @@ fn group(r: &mut Reader<'_>, out: &mut [u8], bits: u32) -> Result<()> {
             let sentinel = (1u8 << bits) - 1;
             let per = 8 / bits as usize;
             for (i, slot) in out.iter_mut().enumerate() {
-                let shift = 8 - bits as usize * (i % per + 1);
+                // 1-bit groups run from the low bit up, the others from the high bits down.
+                let shift = if bits == 1 { i % per } else { 8 - bits as usize * (i % per + 1) };
                 let enc = (packed[i / per] >> shift) & sentinel;
                 *slot = if enc == sentinel { r.byte()? } else { enc };
             }
@@ -217,44 +229,195 @@ fn group(r: &mut Reader<'_>, out: &mut [u8], bits: u32) -> Result<()> {
     Ok(())
 }
 
-/// Encodes vertices of `stride` bytes as a version 0 stream.
+/// Encodes vertices of `stride` bytes as the compiler does: version [`COMPILER_VERSION`] at level [`COMPILER_LEVEL`].
 pub fn encode_vertices(data: &[u8], stride: usize) -> Result<Vec<u8>> {
+    encode_vertices_with(data, stride, COMPILER_VERSION, COMPILER_LEVEL)
+}
+
+/// Encodes vertices of `stride` bytes as a stream of `version` (0 or 1). `level` (0 to 3; higher acts as 3)
+/// decides how hard version 1 looks for channels: 2 tries 16-bit deltas, 3 also rotated 32-bit xor.
+pub fn encode_vertices_with(data: &[u8], stride: usize, version: u8, level: u8) -> Result<Vec<u8>> {
     check_stride(stride)?;
+    if version > 1 {
+        return Err(crate::Error::Codec(CodecError::Version(VERTEX_HEADER | version)));
+    }
     if !data.len().is_multiple_of(stride) {
         return Err(bad("vertex data is not a whole number of vertices"));
     }
+    let v1 = version == 1;
     let count = data.len() / stride;
-    let mut out = vec![VERTEX_HEADER];
+    let mut out = vec![VERTEX_HEADER | version];
     let mut first = [0u8; 256];
     if let Some(f) = data.get(..stride) {
         first[..stride].copy_from_slice(f);
     }
     let mut last = first;
     let per = block_size(stride);
-    let mut buffer = vec![0u8; per];
+    let mut channels = [0u8; 64];
+    if v1 && level > 1 && count > 1 {
+        for k in (0..stride).step_by(4) {
+            let rot = if level >= 3 { estimate_rotate(data, count, stride, k) } else { 0 };
+            channels[k / 4] = estimate_channel(data, count, stride, k, per, if level >= 3 { 3 } else { 2 }, rot);
+        }
+    }
     let mut start = 0;
     while start < count {
         let n = per.min(count - start);
-        let aligned = (n + GROUP - 1) & !(GROUP - 1);
-        for k in 0..stride {
-            buffer[..aligned].fill(0);
-            let mut p = last[k];
-            for i in 0..n {
-                let v = data[(start + i) * stride + k];
-                buffer[i] = zigzag8(v.wrapping_sub(p));
-                p = v;
-            }
-            encode_plane(&mut out, &buffer[..aligned]);
-        }
-        last[..stride].copy_from_slice(&data[(start + n - 1) * stride..(start + n) * stride]);
+        let block = &data[start * stride..(start + n) * stride];
+        encode_vertex_block(&mut out, block, n, stride, &mut last, v1.then_some(&channels), level);
         start += n;
     }
-    out.resize(out.len() + stride.max(TAIL_MIN_V0) - stride, 0);
+    let tail = stride + if v1 { stride / 4 } else { 0 };
+    out.resize(out.len() + tail.max(if v1 { TAIL_MIN_V1 } else { TAIL_MIN_V0 }) - tail, 0);
     out.extend_from_slice(&first[..stride]);
+    if v1 {
+        out.extend_from_slice(&channels[..stride / 4]);
+    }
     Ok(out)
 }
 
-fn group_cost(g: &[u8], bits: u32) -> usize {
+fn zigzag16(v: u16) -> u16 {
+    (v << 1) ^ ((v as i16) >> 15) as u16
+}
+
+fn word(b: &[u8], at: usize) -> u32 {
+    u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
+}
+
+// Byte `k` of each vertex's delta under `channel`: 8-bit, 16-bit or rotated 32-bit xor.
+fn encode_deltas(out: &mut [u8], data: &[u8], n: usize, stride: usize, last: &[u8], k: usize, channel: u8) {
+    match channel & 3 {
+        0 => {
+            let mut p = last[k];
+            for i in 0..n {
+                let v = data[i * stride + k];
+                out[i] = zigzag8(v.wrapping_sub(p));
+                p = v;
+            }
+        }
+        1 => {
+            let (k0, ks) = (k & !1, (k & 1) * 8);
+            let mut p = u16::from_le_bytes([last[k0], last[k0 + 1]]);
+            for i in 0..n {
+                let v = u16::from_le_bytes([data[i * stride + k0], data[i * stride + k0 + 1]]);
+                out[i] = (zigzag16(v.wrapping_sub(p)) >> ks) as u8;
+                p = v;
+            }
+        }
+        _ => {
+            let (k0, ks, rot) = (k & !3, (k & 3) * 8, u32::from(channel >> 4));
+            let mut p = word(last, k0);
+            for (i, o) in out[..n].iter_mut().enumerate() {
+                let v = word(data, i * stride + k0);
+                *o = ((v ^ p).rotate_left(rot) >> ks) as u8;
+                p = v;
+            }
+        }
+    }
+}
+
+fn estimate_bits(v: u8) -> usize {
+    match v {
+        0 => 0,
+        1..=3 => 2,
+        4..=15 => 4,
+        _ => 8,
+    }
+}
+
+// The xor rotation that leaves the fewest changing bits per 16 vertices.
+fn estimate_rotate(data: &[u8], count: usize, stride: usize, k: usize) -> u8 {
+    let mut sizes = [0usize; 8];
+    let mut last = word(data, k);
+    for g in (0..count).step_by(GROUP) {
+        let mut bitg = 0u32;
+        for i in g..(g + GROUP).min(count) {
+            let v = word(data, i * stride + k);
+            bitg |= v ^ last;
+            last = v;
+        }
+        for (r, s) in sizes.iter_mut().enumerate() {
+            *s += bitg.rotate_left(r as u32).to_le_bytes().iter().map(|&b| estimate_bits(b)).sum::<usize>();
+        }
+    }
+    (1..8).fold(0, |best, r| if sizes[r] < sizes[best] { r } else { best }) as u8
+}
+
+// The channel for 4 bytes, measured on every third block.
+fn estimate_channel(data: &[u8], count: usize, stride: usize, k: usize, per: usize, max_channel: usize, rot: u8) -> u8 {
+    let mut block = [0u8; BLOCK_MAX];
+    let mut sizes = [0usize; 3];
+    for i in (0..count).step_by(per * 3) {
+        let n = per.min(count - i);
+        let aligned = (n + GROUP - 1) & !(GROUP - 1);
+        let from = if i == 0 { 0 } else { i - 1 } * stride;
+        let last = &data[from..from + stride];
+        block[n..aligned].fill(0);
+        for (channel, size) in sizes.iter_mut().enumerate().take(max_channel) {
+            for j in 0..4 {
+                encode_deltas(&mut block, &data[i * stride..], n, stride, last, k + j, channel as u8 | (rot << 4));
+                for g in (0..n).step_by(GROUP) {
+                    let chunk = &block[g..g + GROUP];
+                    *size += [1, 2, 4, 8].iter().map(|&b| measure(chunk, b)).min().unwrap_or(GROUP);
+                }
+            }
+        }
+    }
+    let best = (1..max_channel).fold(0, |best, c| if sizes[c] < sizes[best] { c } else { best });
+    if best == 2 {
+        2 | (rot << 4)
+    } else {
+        best as u8
+    }
+}
+
+// The control of one byte plane: 0 or 1 picks the widths, 2 is all zero, 3 is literal.
+fn estimate_control(plane: &[u8], n: usize, level: u8) -> u8 {
+    if plane.iter().all(|&b| b == 0) {
+        return 2;
+    }
+    if level == 0 {
+        return 1;
+    }
+    let header = (plane.len() / GROUP).div_ceil(4);
+    let (mut est0, mut est1) = (header, header);
+    for chunk in plane.as_chunks::<GROUP>().0 {
+        let s124 = [1, 2, 4].iter().map(|&b| measure(chunk, b)).min().unwrap_or(GROUP);
+        est0 += s124.min(measure(chunk, 0));
+        est1 += s124.min(measure(chunk, 8));
+    }
+    if est0 < n || est1 < n {
+        u8::from(est0 >= est1)
+    } else {
+        3
+    }
+}
+
+fn encode_vertex_block(out: &mut Vec<u8>, data: &[u8], n: usize, stride: usize, last: &mut [u8; 256], channels: Option<&[u8; 64]>, level: u8) {
+    let aligned = (n + GROUP - 1) & !(GROUP - 1);
+    let mut plane = [0u8; BLOCK_MAX];
+    let control_at = out.len();
+    if channels.is_some() {
+        out.resize(control_at + stride / 4, 0);
+    }
+    for k in 0..stride {
+        encode_deltas(&mut plane, data, n, stride, &last[..], k, channels.map_or(0, |c| c[k / 4]));
+        let mut ctrl = 0;
+        if channels.is_some() {
+            ctrl = estimate_control(&plane[..aligned], n, level);
+            out[control_at + k / 4] |= ctrl << ((k % 4) * 2);
+        }
+        match (ctrl, channels.is_some()) {
+            (3, _) => out.extend_from_slice(&plane[..n]),
+            (2, _) => {}
+            (_, true) => encode_plane(out, &plane[..aligned], &BITS_V1[usize::from(ctrl)..usize::from(ctrl) + 4]),
+            (_, false) => encode_plane(out, &plane[..aligned], &BITS_V0),
+        }
+    }
+    last[..stride].copy_from_slice(&data[(n - 1) * stride..n * stride]);
+}
+
+fn measure(g: &[u8], bits: u32) -> usize {
     match bits {
         0 if g.iter().all(|&b| b == 0) => 0,
         0 => usize::MAX,
@@ -266,26 +429,32 @@ fn group_cost(g: &[u8], bits: u32) -> usize {
     }
 }
 
-fn encode_plane(out: &mut Vec<u8>, plane: &[u8]) {
+// One plane under the four widths `bits` gives: the smallest wins; a tie goes to the previous group's width
+// unless the current pick is 8 bits.
+fn encode_plane(out: &mut Vec<u8>, plane: &[u8], bits: &[u32]) {
     let header_at = out.len();
     out.resize(header_at + (plane.len() / GROUP).div_ceil(4), 0);
+    let mut last_bits = None;
     for (g, chunk) in plane.as_chunks::<GROUP>().0.iter().enumerate() {
-        // As meshopt measures: start from 8 bits, take a narrower width only when strictly smaller.
         let mut code = 3;
-        for (c, &b) in BITS_V0.iter().enumerate().take(3) {
-            if group_cost(chunk, b) < group_cost(chunk, BITS_V0[code]) {
-                code = c;
+        let mut best = measure(chunk, bits[3]);
+        for (c, &b) in bits.iter().enumerate().take(3) {
+            let size = measure(chunk, b);
+            if size < best || (size == best && last_bits == Some(b) && bits[code] != 8) {
+                (code, best) = (c, size);
             }
         }
-        let bits = BITS_V0[code];
+        let b = bits[code];
+        last_bits = Some(b);
         out[header_at + g / 4] |= (code as u8) << ((g % 4) * 2);
-        match bits {
+        match b {
             0 => {}
             8 => out.extend_from_slice(chunk),
             _ => {
-                let sentinel = (1u8 << bits) - 1;
-                for part in chunk.chunks_exact(8 / bits as usize) {
-                    out.push(part.iter().fold(0u8, |byte, &v| (byte << bits) | v.min(sentinel)));
+                let sentinel = (1u8 << b) - 1;
+                for part in chunk.chunks_exact(8 / b as usize) {
+                    let byte = part.iter().fold(0u8, |byte, &v| (byte << b) | v.min(sentinel));
+                    out.push(if b == 1 { byte.reverse_bits() } else { byte });
                 }
                 out.extend(chunk.iter().filter(|&&v| v >= sentinel));
             }
@@ -298,11 +467,13 @@ struct Fifo {
     edge_at: usize,
     verts: [u32; 16],
     vert_at: usize,
+    // Encoder only: slots it treats as cleared after a reset, which the decoder still holds.
+    stale: [bool; 16],
 }
 
 impl Fifo {
     fn new() -> Self {
-        Fifo { edges: [[u32::MAX; 2]; 16], edge_at: 0, verts: [u32::MAX; 16], vert_at: 0 }
+        Fifo { edges: [[u32::MAX; 2]; 16], edge_at: 0, verts: [u32::MAX; 16], vert_at: 0, stale: [false; 16] }
     }
 
     fn push_edge(&mut self, a: u32, b: u32) {
@@ -312,6 +483,7 @@ impl Fifo {
 
     fn push_vert(&mut self, v: u32, cond: bool) {
         self.verts[self.vert_at] = v;
+        self.stale[self.vert_at] = false;
         self.vert_at = (self.vert_at + usize::from(cond)) & 15;
     }
 
@@ -491,7 +663,7 @@ pub fn encode_indices(data: &[u8], size: usize) -> Result<Vec<u8>> {
     let mut body = Vec::new();
     let mut f = Fifo::new();
     let (mut next, mut last) = (0u32, 0u32);
-    let find_vert = |f: &Fifo, v: u32| (0..16).find(|&i| f.vert(1 + i) == v);
+    let find_vert = |f: &Fifo, v: u32| (0..16).find(|&i| f.vert(1 + i) == v && !f.stale[f.vert_at.wrapping_sub(1 + i) & 15]);
     for t in idx.as_chunks::<3>().0 {
         // Triangles are never rotated, so the decoded indices equal the input in order.
         let edge = (0..15).find(|&i| f.edge(i) == [t[0], t[1]]);
@@ -529,8 +701,9 @@ pub fn encode_indices(data: &[u8], size: usize) -> Result<Vec<u8>> {
             None => {
                 let reset = a == 0 && b == 1 && c == 2 && next > 0;
                 if reset {
+                    // Valve's encoder forgets its vertices here; the decoder keeps them.
                     next = 0;
-                    f.verts = [u32::MAX; 16];
+                    f.stale = [true; 16];
                 }
                 let (fb, fc) = (find_vert(&f, b), find_vert(&f, c));
                 let mut fresh = |v: u32| {
@@ -583,6 +756,38 @@ pub fn encode_indices(data: &[u8], size: usize) -> Result<Vec<u8>> {
     Ok(out)
 }
 
+/// The reference codec, for tests only.
+#[cfg(test)]
+pub(crate) mod reference {
+    use meshopt::ffi;
+
+    pub(crate) fn decode_vertices(s: &[u8], count: usize, stride: usize) -> Option<Vec<u8>> {
+        let mut out = vec![0u8; count * stride];
+        // SAFETY: `out` holds `count * stride` bytes and `s` is a valid slice.
+        let r = unsafe { ffi::meshopt_decodeVertexBuffer(out.as_mut_ptr().cast(), count, stride, s.as_ptr(), s.len()) };
+        (r == 0).then_some(out)
+    }
+
+    pub(crate) fn decode_indices(s: &[u8], count: usize, size: usize) -> Option<Vec<u8>> {
+        let mut out = vec![0u8; count * size];
+        // SAFETY: `out` holds `count * size` bytes and `s` is a valid slice.
+        let r = unsafe { ffi::meshopt_decodeIndexBuffer(out.as_mut_ptr().cast(), count, size, s.as_ptr(), s.len()) };
+        (r == 0).then_some(out)
+    }
+
+    pub(crate) fn encode_vertices(data: &[u8], stride: usize, version: u8, level: u8) -> Vec<u8> {
+        let count = data.len() / stride;
+        // SAFETY: plain size computation.
+        let bound = unsafe { ffi::meshopt_encodeVertexBufferBound(count, stride) };
+        let mut out = vec![0u8; bound];
+        // SAFETY: `out` holds `bound` bytes and `data` holds `count * stride` bytes.
+        let n =
+            unsafe { ffi::meshopt_encodeVertexBufferLevel(out.as_mut_ptr(), bound, data.as_ptr().cast(), count, stride, i32::from(level), i32::from(version)) };
+        out.truncate(n);
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -599,7 +804,7 @@ mod tests {
             for count in [0, 1, 15, 16, 17, 255, 300, 1000] {
                 let data: Vec<u8> = (0..count * stride).map(|i| if i % 7 == 0 { lcg(&mut s) as u8 } else { (i / stride) as u8 }).collect();
                 let enc = encode_vertices(&data, stride).unwrap();
-                assert_eq!(enc[0], 0xA0);
+                assert_eq!(enc[0], 0xA1);
                 assert_eq!(decode_vertices(&enc, count, stride).unwrap(), data, "stride {stride} count {count}");
             }
         }
@@ -635,6 +840,79 @@ mod tests {
         // The two literal bytes of the next vertex in the xor channel.
         let x1 = x ^ u32::from_le_bytes([4, 4, 4, 4]).rotate_left(24);
         assert_eq!(&out[24..28], &x1.to_le_bytes());
+    }
+
+    #[test]
+    fn one_bit_groups_keep_their_first_value_in_the_low_bit() {
+        // 16 vertices of 4 bytes, version 1: plane 0 under control 0 with one 1-bit group, planes 1-3 zero.
+        let mut s = vec![0xA1, 0xA8, 0b01, 0x01, 0x00, 0x06];
+        s.extend_from_slice(&[0; 19]);
+        s.extend_from_slice(&[10, 20, 30, 40, 0]);
+        let out = decode_vertices(&s, 16, 4).unwrap();
+        // Only the first value is a literal (zigzag 6 = +3); the rest are zero deltas.
+        let want: Vec<u8> = (0..16).flat_map(|_| [13, 20, 30, 40]).collect();
+        assert_eq!(out, want);
+        assert_eq!(reference::decode_vertices(&s, 16, 4).as_deref(), Some(&want[..]));
+        // The encoder puts the second value (+3) in bit 1, under control 1 where code 0 is the 1-bit width.
+        let mut start = want.clone();
+        start[..4].copy_from_slice(&[10, 20, 30, 40]);
+        let mut expect = vec![0xA1, 0xA9, 0b00, 0x02, 0x00, 0x06];
+        expect.extend_from_slice(&[0; 19]);
+        expect.extend_from_slice(&[10, 20, 30, 40, 0]);
+        assert_eq!(encode_vertices_with(&start, 4, 1, 1).unwrap(), expect);
+        assert_eq!(decode_vertices(&expect, 16, 4).unwrap(), start);
+    }
+
+    #[test]
+    fn vertex_encoder_writes_the_reference_bytes() {
+        let mut s = 11;
+        for stride in [4, 8, 12, 16, 20, 24, 28, 32, 36, 48, 60, 64, 256] {
+            for count in [0, 1, 2, 15, 16, 17, 100, 255, 256, 300, 777, 2000] {
+                for shape in 0..4 {
+                    let data: Vec<u8> = (0..count * stride)
+                        .map(|i| {
+                            let (v, b) = ((i / stride) as u32, i % stride);
+                            match shape {
+                                0 => lcg(&mut s) as u8,
+                                1 => ((v * (b as u32 + 1)) >> (b % 3)) as u8,
+                                2 => (((v / 7) as f32 * 0.37).sin().to_bits() >> (8 * (b % 4))) as u8,
+                                _ => [0, 1, (v % 3) as u8, (lcg(&mut s) % 4) as u8][b % 4],
+                            }
+                        })
+                        .collect();
+                    for (version, level) in [(0, 0), (1, 0), (1, 1), (1, 2), (1, 3)] {
+                        let ours = encode_vertices_with(&data, stride, version, level).unwrap();
+                        let theirs = reference::encode_vertices(&data, stride, version, level);
+                        assert_eq!(ours, theirs, "stride {stride} count {count} shape {shape} v{version} level {level}");
+                        assert_eq!(decode_vertices(&ours, count, stride).unwrap(), data);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn vertex_decoder_refuses_a_count_the_stream_cannot_hold() {
+        let enc = encode_vertices(&[1u8; 64], 4).unwrap();
+        assert!(decode_vertices(&enc, 1 << 30, 4).is_err());
+        assert!(decode_vertices(&enc, usize::MAX / 4, 4).is_err());
+    }
+
+    #[test]
+    fn index_encoder_handles_the_largest_index() {
+        const M: u32 = u32::MAX;
+        let mut sets = vec![vec![0, M, M, 0, 1, 2, 6, 5, M]];
+        let mut s = 5;
+        for _ in 0..4000 {
+            let n = 3 * (1 + lcg(&mut s) as usize % 12);
+            sets.push((0..n).map(|_| [0, 1, 2, 3, 5, 6, M][lcg(&mut s) as usize % 7]).collect());
+        }
+        for ix in &sets {
+            let data = as_bytes(ix, 4);
+            let enc = encode_indices(&data, 4).unwrap();
+            assert_eq!(decode_indices(&enc, ix.len(), 4).unwrap(), data, "{ix:?}");
+            assert_eq!(reference::decode_indices(&enc, ix.len(), 4).as_deref(), Some(&data[..]));
+        }
     }
 
     #[test]

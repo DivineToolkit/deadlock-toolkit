@@ -148,7 +148,11 @@ fn views(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
             g.count(format!("multi-mesh files with the same attachments everywhere {}", m.attachments_agree().map_err(e)?), 1);
         }
         // Camera names: the engine's set, then the model's own scene and tool cameras.
-        let cams = m.camera_attachments().map_err(e)?;
+        let found = m.camera_attachments().map_err(e)?;
+        if let Some(p) = &found.text_problem {
+            return Err(format!("key-value text: {p}"));
+        }
+        let cams = found.attachments;
         let have: Vec<String> = m.attachments().map_err(e)?.into_iter().map(|a| a.key.to_ascii_lowercase()).collect();
         for c in &cams {
             for u in &c.uses {

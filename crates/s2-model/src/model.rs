@@ -27,7 +27,11 @@ pub struct Limits {
     pub max_heap_bytes: Option<u64>,
     /// Most heap bytes all decoded documents of the model may take together; `None` is [`Limits::model_heap_for`] of the file.
     pub max_model_heap_bytes: Option<u64>,
-    /// Read KV3 blocks with empty typed arrays, which the engine refuses, and mend them on write.
+    /// Read KV3 blocks with empty typed arrays and mend them on write. This is a repair the engine never makes:
+    /// it refuses such a block and the model does not load. Only DATA, CTRL and the meshes' MDAT blocks are
+    /// mended: each empty typed array becomes the plain empty array the saver writes, and the block is written in
+    /// its own version and compression (v5 when it holds what v4 cannot), strings in first-use order. Other KV3
+    /// blocks (PHYS, AGRP, ASEQ) are not read here and stay as they are.
     pub lenient: bool,
     /// Largest decoded buffer; `None` is [`MAX_BUFFER_BYTES`].
     pub max_buffer_bytes: Option<u64>,
@@ -238,6 +242,8 @@ pub struct Model<'a> {
     pub(crate) refs: Option<Vec<ExtRef>>,
     mended: Vec<usize>,
     pub(crate) limits: Limits,
+    // What is left of the model-wide heap budget after parsing.
+    pub(crate) heap_left: u64,
 }
 
 impl<'a> Model<'a> {
@@ -279,6 +285,7 @@ impl<'a> Model<'a> {
             refs: None,
             mended: Vec::new(),
             limits,
+            heap_left: 0,
         };
         if let Some((_, c)) = &ctrl {
             let mut at: HashMap<usize, usize> = HashMap::new();
@@ -289,6 +296,7 @@ impl<'a> Model<'a> {
             model.embedded(c)?;
         }
         model.ctrl = ctrl;
+        model.heap_left = dec.limit.saturating_sub(dec.used);
         if limits.lenient {
             model.mend();
         }
@@ -510,7 +518,9 @@ impl<'a> Model<'a> {
             // Strings interned in first-use order, as the game's saver writes the edited tree.
             let mut doc = b.doc.clone();
             doc.strings = s2_kv3::Strings::new();
-            let bytes = doc.encode().map_err(|source| Error::Encode { index: b.index, source })?;
+            // A mended block may hold what only v5 writes, as the saver would then write it.
+            let bytes = if self.mended.contains(&b.index) { doc.encode_kept(None) } else { doc.encode() };
+            let bytes = bytes.map_err(|source| Error::Encode { index: b.index, source })?;
             if let Some(s) = out.get_mut(b.index) {
                 s.bytes = Some(Cow::Owned(bytes));
             }
@@ -565,6 +575,9 @@ impl<'a> Model<'a> {
         for b in blocks.filter(|b| b.index >= at) {
             b.index = if up { b.index + 1 } else { b.index.saturating_sub(1) };
         }
+        for i in self.mended.iter_mut().filter(|i| **i >= at) {
+            *i = if up { *i + 1 } else { i.saturating_sub(1) };
+        }
     }
 
     // Whether every block from `at` on is found by kind or by nothing, and has bytes, so it may move.
@@ -615,7 +628,9 @@ impl<'a> Model<'a> {
         };
         let q = if self.movable_from(want) { want } else { self.slots.len() };
         self.insert_block(q, FourCC::PHYS, block);
-        let member = Node::from_value(&Value::Object(vec![("phys_data_block".into(), Value::Int(q as i64))]), self.data.doc.header.version)
+        // Built in the version of the document it goes into.
+        let version = self.ctrl.as_ref().map_or(self.data.doc.header.version, |(b, _)| b.doc.header.version);
+        let member = Node::from_value(&Value::Object(vec![("phys_data_block".into(), Value::Int(q as i64))]), version)
             .map_err(|source| Error::Encode { index: q, source })?;
         match &mut self.ctrl {
             Some((b, _)) => {

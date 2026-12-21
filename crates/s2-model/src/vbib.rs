@@ -88,24 +88,27 @@ impl VbibBuffer {
 
     /// The typed layout; `None` without attributes (index buffers).
     pub fn vertex_layout(&self) -> Option<VertexLayout> {
-        if self.attributes.is_empty() {
-            return None;
-        }
-        let elements = self
-            .attributes
-            .iter()
-            .map(|a| VertexElement {
-                semantic: a.name(),
-                semantic_index: a.semantic_index(),
-                format: a.format(),
-                offset: a.offset(),
-                slot: a.slot(),
-                per_instance: a.slot_type() == 1,
-                shader_semantic: None,
-            })
-            .collect();
-        Some(VertexLayout { stride: self.element_size(), elements })
+        layout(self.size_field, &self.attributes)
     }
+}
+
+pub(crate) fn layout(size_field: u32, attributes: &[VbibAttribute]) -> Option<VertexLayout> {
+    if attributes.is_empty() {
+        return None;
+    }
+    let elements = attributes
+        .iter()
+        .map(|a| VertexElement {
+            semantic: a.name(),
+            semantic_index: a.semantic_index(),
+            format: a.format(),
+            offset: a.offset(),
+            slot: a.slot(),
+            per_instance: a.slot_type() == 1,
+            shader_semantic: None,
+        })
+        .collect();
+    Some(VertexLayout { stride: size_field & SIZE_MASK, elements })
 }
 
 /// An `MBUF` or `TBUF` block.
@@ -125,39 +128,75 @@ fn target(b: &[u8], field: usize) -> Option<Option<usize>> {
     Some(if v == 0 { None } else { Some(field.checked_add(v)?) })
 }
 
-impl Vbib {
-    /// Reads the block; `Err` names what lies outside it.
-    pub fn parse(b: &[u8]) -> Result<Self, &'static str> {
-        let mut lists = [Vec::new(), Vec::new()];
-        for (l, list) in lists.iter_mut().enumerate() {
-            let count = u32_at(b, 8 * l + 4).ok_or("header outside the block")? as usize;
-            if count == 0 {
-                continue;
-            }
-            let base = target(b, 8 * l).ok_or("header outside the block")?.ok_or("buffer headers missing")?;
-            if count > b.len() / BUFFER {
-                return Err("more buffers than the block holds");
-            }
-            for k in 0..count {
-                let h = base.checked_add(k * BUFFER).ok_or("buffer header outside the block")?;
-                let field = |o: usize| u32_at(b, h + o).ok_or("buffer header outside the block");
-                let (count, size_field, nattr, dsize) = (field(0)?, field(4)?, field(12)? as usize, field(20)? as usize);
-                let mut attributes = Vec::new();
-                if nattr > 0 {
-                    let at = target(b, h + 8).ok_or("buffer header outside the block")?.ok_or("attributes missing")?;
-                    let end = nattr.checked_mul(ATTRIBUTE).and_then(|n| n.checked_add(at)).ok_or("attributes outside the block")?;
-                    let raw = b.get(at..end).ok_or("attributes outside the block")?;
-                    attributes = raw.as_chunks::<ATTRIBUTE>().0.iter().map(|c| VbibAttribute { raw: *c }).collect();
-                }
-                let data = match target(b, h + 16).ok_or("buffer header outside the block")? {
-                    Some(at) => b.get(at..at.checked_add(dsize).ok_or("data outside the block")?).ok_or("data outside the block")?.to_vec(),
-                    None if dsize == 0 => Vec::new(),
-                    None => return Err("data missing"),
-                };
-                list.push(VbibBuffer { count, size_field, attributes, data });
-            }
+/// One buffer of the old layout as it lies in its block: the header fields and where its sections are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct VbibEntry {
+    pub(crate) count: u32,
+    pub(crate) size_field: u32,
+    pub(crate) attributes: std::ops::Range<usize>,
+    pub(crate) data: std::ops::Range<usize>,
+}
+
+impl VbibEntry {
+    pub(crate) fn buffer<'b>(&self, b: &'b [u8]) -> (&'b [u8], &'b [u8]) {
+        (b.get(self.attributes.clone()).unwrap_or_default(), b.get(self.data.clone()).unwrap_or_default())
+    }
+}
+
+/// The vertex and index buffer headers of a block, checked as [`Vbib::parse`] checks them, without copying any section.
+pub(crate) fn scan(b: &[u8]) -> Result<[Vec<VbibEntry>; 2], &'static str> {
+    let mut lists = [Vec::new(), Vec::new()];
+    for (l, list) in lists.iter_mut().enumerate() {
+        let count = u32_at(b, 8 * l + 4).ok_or("header outside the block")? as usize;
+        if count == 0 {
+            continue;
         }
-        let [vertex, index] = lists;
+        let base = target(b, 8 * l).ok_or("header outside the block")?.ok_or("buffer headers missing")?;
+        if count > b.len() / BUFFER {
+            return Err("more buffers than the block holds");
+        }
+        for k in 0..count {
+            let h = base.checked_add(k * BUFFER).ok_or("buffer header outside the block")?;
+            let field = |o: usize| u32_at(b, h + o).ok_or("buffer header outside the block");
+            let (count, size_field, nattr, dsize) = (field(0)?, field(4)?, field(12)? as usize, field(20)? as usize);
+            let mut attributes = 0..0;
+            if nattr > 0 {
+                let at = target(b, h + 8).ok_or("buffer header outside the block")?.ok_or("attributes missing")?;
+                let end = nattr.checked_mul(ATTRIBUTE).and_then(|n| n.checked_add(at)).filter(|&e| e <= b.len()).ok_or("attributes outside the block")?;
+                attributes = at..end;
+            }
+            let data = match target(b, h + 16).ok_or("buffer header outside the block")? {
+                Some(at) => at..at.checked_add(dsize).filter(|&e| e <= b.len()).ok_or("data outside the block")?,
+                None if dsize == 0 => 0..0,
+                None => return Err("data missing"),
+            };
+            list.push(VbibEntry { count, size_field, attributes, data });
+        }
+    }
+    Ok(lists)
+}
+
+pub(crate) fn attributes(raw: &[u8]) -> Vec<VbibAttribute> {
+    raw.as_chunks::<ATTRIBUTE>().0.iter().map(|c| VbibAttribute { raw: *c }).collect()
+}
+
+impl Vbib {
+    /// Reads the block; `Err` names what lies outside it. Sections that overlap so far that copying them would
+    /// take more than the block's own size are refused (the compiler never writes overlapping sections).
+    pub fn parse(b: &[u8]) -> Result<Self, &'static str> {
+        let lists = scan(b)?;
+        let copied: usize = lists.iter().flatten().map(|e| e.attributes.len() + e.data.len()).fold(0, usize::saturating_add);
+        if copied > b.len() {
+            return Err("sections overlap");
+        }
+        let [vertex, index] = lists.map(|list| {
+            list.into_iter()
+                .map(|e| {
+                    let (attrs, data) = e.buffer(b);
+                    VbibBuffer { count: e.count, size_field: e.size_field, attributes: attributes(attrs), data: data.to_vec() }
+                })
+                .collect()
+        });
         Ok(Vbib { vertex, index })
     }
 
@@ -212,6 +251,43 @@ mod tests {
         raw[36..40].copy_from_slice(&format.to_le_bytes());
         raw[40..44].copy_from_slice(&offset.to_le_bytes());
         VbibAttribute { raw }
+    }
+
+    #[test]
+    fn size_flags_mean_what_the_engine_reads() {
+        let b = |flags: u32| VbibBuffer { count: 1, size_field: 20 | flags, attributes: vec![], data: vec![] };
+        // 0x04000000 turns meshopt off; 0x08000000 is a ZSTD frame.
+        assert!(b(0).meshopt() && !b(0).zstd());
+        assert!(!b(0x0400_0000).meshopt() && !b(0x0400_0000).zstd());
+        assert!(b(0x0800_0000).meshopt() && b(0x0800_0000).zstd());
+        assert_eq!(b(0x8C00_0000).element_size(), 20);
+    }
+
+    #[test]
+    fn overlapping_sections_are_scanned_but_not_copied() {
+        let v = VbibBuffer { count: 2, size_field: 4, attributes: vec![], data: vec![9; 8] };
+        let mut bytes = Vbib { vertex: vec![v.clone(), v], index: vec![] }.to_bytes();
+        // Point the second buffer's data at the first's.
+        let first = u32_at(&bytes, 16 + 16).unwrap() as usize + 32;
+        let second_field = 16 + 24 + 16;
+        bytes[second_field..second_field + 4].copy_from_slice(&((first - second_field) as u32).to_le_bytes());
+        assert_eq!(scan(&bytes).unwrap()[0][1].data, first..first + 8);
+        assert!(Vbib::parse(&bytes).is_ok());
+        // Four buffers sharing one 64-byte section copy more than the block holds.
+        let n = 4;
+        let data_at = 16 + 24 * n;
+        let mut hostile = vec![0u8; data_at + 64];
+        hostile[0..4].copy_from_slice(&16u32.to_le_bytes());
+        hostile[4..8].copy_from_slice(&(n as u32).to_le_bytes());
+        for k in 0..n {
+            let h = 16 + 24 * k;
+            hostile[h..h + 4].copy_from_slice(&16u32.to_le_bytes());
+            hostile[h + 4..h + 8].copy_from_slice(&4u32.to_le_bytes());
+            hostile[h + 16..h + 20].copy_from_slice(&((data_at - (h + 16)) as u32).to_le_bytes());
+            hostile[h + 20..h + 24].copy_from_slice(&64u32.to_le_bytes());
+        }
+        assert_eq!(scan(&hostile).unwrap()[0].len(), 4);
+        assert_eq!(Vbib::parse(&hostile), Err("sections overlap"));
     }
 
     #[test]

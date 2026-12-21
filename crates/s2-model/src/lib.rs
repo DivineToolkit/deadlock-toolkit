@@ -8,6 +8,8 @@ mod diff;
 mod edit;
 mod error;
 #[cfg(test)]
+mod fix_tests;
+#[cfg(test)]
 mod hostile_tests;
 mod kv;
 mod kvtext;
@@ -33,6 +35,6 @@ pub use error::{CodecError, Error, RefKind, Result};
 pub use layout::{Format, VertexElement, VertexLayout};
 pub use model::{BufferAt, BufferList, Limits, Model, Oddity, Role, MAX_BUFFER_BYTES, MAX_MODEL_HEAP};
 pub use view::{
-    bone_flags, is_camera_attachment, AnimGraphRef, Attachment, BodyGroups, Bone, CameraAttachment, CameraUse, DrawCall, Influence, Lods, MaterialGroup, Mesh,
-    MeshBone, MeshSkeleton, ModelInfo, SceneObject, FLAG_MODEL_DOC,
+    bone_flags, is_camera_attachment, AnimGraphRef, Attachment, BodyGroups, Bone, CameraAttachment, CameraAttachments, CameraUse, DrawCall, Influence, Lods,
+    MaterialGroup, Mesh, MeshBone, MeshSkeleton, ModelInfo, SceneObject, FLAG_MODEL_DOC,
 };

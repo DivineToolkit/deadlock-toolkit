@@ -71,6 +71,8 @@ pub enum Error {
     NoMaterial(String),
     #[error("draw call {mesh}/{object}/{draw} does not exist")]
     NoDrawCall { mesh: usize, object: usize, draw: usize },
+    #[error("draw call {mesh}/{object}/{draw}: {reason}")]
+    DrawCall { mesh: usize, object: usize, draw: usize, reason: &'static str },
     #[error("decoded documents need {need} heap bytes, the model's limit is {limit}")]
     TooLarge { need: u64, limit: u64 },
     #[error("material name {name:?}: {reason}")]

@@ -153,6 +153,15 @@ pub fn is_camera_attachment(name: &str) -> bool {
     matches!(n.as_str(), "standing_pivot" | "crouching_pivot" | "portrait_camera") || ["near_", "far_", "gunaim_"].iter().any(|p| set(p))
 }
 
+/// What [`Model::camera_attachments`] finds.
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct CameraAttachments {
+    pub attachments: Vec<CameraAttachment>,
+    /// Why the key-value text was skipped; its scene and tool camera names are then missing.
+    pub text_problem: Option<Error>,
+}
+
 /// Who reads a camera attachment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -333,7 +342,8 @@ impl Model<'_> {
 
     /// Every attachment a camera reads: the names `client.dll` holds (those the model has, pose sets up to the
     /// first gap) and the names the model's key-value text gives its scene and tool cameras.
-    pub fn camera_attachments(&self) -> Result<Vec<CameraAttachment>> {
+    /// A key-value text that does not read leaves out only the names it would give, and says why.
+    pub fn camera_attachments(&self) -> Result<CameraAttachments> {
         let have: Vec<String> = self.attachments()?.into_iter().map(|a| a.key).collect();
         let has = |n: &str| have.iter().any(|h| h.eq_ignore_ascii_case(n));
         let mut out: Vec<CameraAttachment> = Vec::new();
@@ -358,8 +368,10 @@ impl Model<'_> {
         if has("portrait_camera") {
             add("portrait_camera", CameraUse::Portrait);
         }
-        let text = self.info()?.key_value_text;
-        let doc = crate::kvtext::parse(&text).map_err(Error::KeyValueText)?;
+        let doc = match self.info().and_then(|i| crate::kvtext::parse(&i.key_value_text).map_err(Error::KeyValueText)) {
+            Ok(d) => d,
+            Err(e) => return Ok(CameraAttachments { attachments: out, text_problem: Some(e) }),
+        };
         if let Some(scenes) = doc.get("CitadelModelSceneData_t").and_then(|d| d.get("m_scenes")) {
             for (scene, v) in scenes.members() {
                 for (_, entity) in v.get("m_settings").map_or(&[][..], |s| s.members()) {
@@ -374,7 +386,7 @@ impl Model<'_> {
                 add(n, CameraUse::Tool);
             }
         }
-        Ok(out)
+        Ok(CameraAttachments { attachments: out, text_problem: None })
     }
 
     /// Whether every mesh carries the same attachments.

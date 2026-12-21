@@ -6,12 +6,15 @@
 //! else a plain copy. A buffer stored at full size is used as it is, whatever its flags say.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
+use std::rc::Rc;
 
 use crate::error::{CodecError, Error, Result};
-use crate::layout::VertexLayout;
+use crate::layout::{VertexElement, VertexLayout};
 use crate::meshopt;
 use crate::model::{BufferAt, BufferList, Model};
-use crate::vbib::Vbib;
+use crate::vbib::{self, Vbib, VbibEntry};
+use crate::view::DrawCall;
 
 /// How a buffer is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,8 +58,14 @@ pub fn decode_stored(stored: &[u8], count: u32, stride: u32, codec: Codec, limit
     let unzipped;
     let mut data = stored;
     if codec.zstd {
+        // A frame that states its size needs no more room than that.
+        let room = match zstd_safe::get_frame_content_size(stored) {
+            Ok(Some(n)) => usize::try_from(n).map_or(want, |n| n.min(want)),
+            Ok(None) => want,
+            Err(_) => return Err(CodecError::Zstd),
+        };
         let mut out: Vec<u8> = Vec::new();
-        out.try_reserve_exact(want).map_err(|_| CodecError::TooLarge(want as u64))?;
+        out.try_reserve_exact(room).map_err(|_| CodecError::TooLarge(want as u64))?;
         zstd_safe::decompress(&mut out, stored).map_err(|_| CodecError::Zstd)?;
         unzipped = out;
         data = &unzipped;
@@ -109,88 +118,233 @@ pub fn encode_stored(raw: &[u8], stride: u32, codec: Codec) -> std::result::Resu
     if s.len() >= raw.len() {
         return Ok(raw.to_vec());
     }
+    // Nothing is stored that the engine would decode to other bytes.
+    let count = u32::try_from(raw.len() / stride as usize).map_err(|_| CodecError::TooLarge(raw.len() as u64))?;
+    if decode_stored(&s, count, stride, codec, raw.len() as u64).as_deref() != Ok(raw) {
+        return Err(CodecError::Stream("the coded buffer would decode to other bytes"));
+    }
     Ok(s.into_owned())
 }
 
+/// Old-layout blocks scanned once per call, and the call's work charged against what is left of the model's
+/// heap budget.
+struct Work {
+    blocks: HashMap<usize, Rc<[Vec<VbibEntry>; 2]>>,
+    left: u64,
+    limit: u64,
+}
+
+impl Work {
+    fn charge(&mut self, bytes: usize) -> Result<()> {
+        let b = bytes as u64;
+        if b > self.left {
+            return Err(Error::TooLarge { need: (self.limit - self.left).saturating_add(b), limit: self.limit });
+        }
+        self.left -= b;
+        Ok(())
+    }
+}
+
+// Heap one buffer description takes with `fields` layout fields.
+fn info_cost(fields: usize) -> usize {
+    size_of::<BufferInfo>().saturating_add(fields.saturating_mul(size_of::<VertexElement>() + 32))
+}
+
+fn mesh_of(at: BufferAt) -> usize {
+    match at {
+        BufferAt::List { mesh, .. } | BufferAt::Vbib { mesh, .. } | BufferAt::ToolsVbib { mesh, .. } => mesh,
+    }
+}
+
+// A draw call's index buffer, or its vertex buffer `h`.
+fn bound(old_form: bool, mesh: usize, index: bool, h: u64) -> Option<BufferAt> {
+    let buffer = usize::try_from(h).ok()?;
+    Some(match (old_form, index) {
+        (true, index) => BufferAt::Vbib { mesh, index, buffer },
+        (false, true) => BufferAt::List { mesh, list: BufferList::Index, buffer },
+        (false, false) => BufferAt::List { mesh, list: BufferList::Vertex, buffer },
+    })
+}
+
+/// A replacement buffer: where, its element count and its bytes.
+type Edit<'d> = (BufferAt, u32, &'d [u8]);
+
 impl Model<'_> {
-    fn vbib(&self, index: usize) -> Result<Vbib> {
-        let b = self.block(index).ok_or(Error::Vbib { index, reason: "null block" })?;
-        Vbib::parse(b).map_err(|reason| Error::Vbib { index, reason })
+    fn work(&self) -> Work {
+        Work { blocks: HashMap::new(), left: self.heap_left, limit: self.heap_left }
     }
 
-    /// Every buffer of every mesh, in `CTRL` order (buffer lists, then the old layout's vertex, index and tools buffers).
-    pub fn buffers(&self) -> Result<Vec<BufferInfo>> {
-        let mut out = Vec::new();
-        for (m, slot) in self.meshes.iter().enumerate() {
-            let e = &slot.entry;
-            for (list, bufs) in [(BufferList::Vertex, &e.vertex_buffers), (BufferList::Index, &e.index_buffers), (BufferList::Tools, &e.tools_buffers)] {
-                for (b, d) in bufs.iter().enumerate() {
-                    let Some(block) = usize::try_from(d.block).ok().filter(|&i| self.block(i).is_some()) else { continue };
-                    let layout = d.vertex_layout();
-                    let other = d.index_sequence || d.meshlet_version.is_some_and(|v| v & 0xFF != 0xFF);
+    fn scanned(&self, block: usize, w: &mut Work) -> Result<Rc<[Vec<VbibEntry>; 2]>> {
+        if let Some(s) = w.blocks.get(&block) {
+            return Ok(Rc::clone(s));
+        }
+        let b = self.block(block).ok_or(Error::Vbib { index: block, reason: "null block" })?;
+        let s = Rc::new(vbib::scan(b).map_err(|reason| Error::Vbib { index: block, reason })?);
+        w.charge(s.iter().map(Vec::len).sum::<usize>().saturating_mul(size_of::<VbibEntry>()))?;
+        w.blocks.insert(block, Rc::clone(&s));
+        Ok(s)
+    }
+
+    fn mesh_buffers(&self, m: usize, w: &mut Work, out: &mut Vec<BufferInfo>) -> Result<()> {
+        let Some(slot) = self.meshes.get(m) else { return Ok(()) };
+        let e = &slot.entry;
+        for (list, bufs) in [(BufferList::Vertex, &e.vertex_buffers), (BufferList::Index, &e.index_buffers), (BufferList::Tools, &e.tools_buffers)] {
+            for (b, d) in bufs.iter().enumerate() {
+                let Some(block) = usize::try_from(d.block).ok().filter(|&i| self.block(i).is_some()) else { continue };
+                w.charge(info_cost(d.layout.len()))?;
+                let layout = d.vertex_layout();
+                let other = d.index_sequence || d.meshlet_version.is_some_and(|v| v & 0xFF != 0xFF);
+                out.push(BufferInfo {
+                    at: BufferAt::List { mesh: m, list, buffer: b },
+                    block,
+                    count: d.element_count,
+                    stride: d.element_size,
+                    codec: Codec { meshopt: d.meshopt, zstd: d.zstd, vertex: layout.is_some(), other },
+                    layout,
+                    stored: self.block(block).map_or(0, <[u8]>::len),
+                });
+            }
+        }
+        for (block, tools) in [(e.vbib_block, false), (e.tools_vbib_block, true)] {
+            let Ok(block) = usize::try_from(block) else { continue };
+            let lists = self.scanned(block, w)?;
+            let bytes = self.block(block).unwrap_or_default();
+            for (index, list) in [(false, &lists[0]), (true, &lists[1])] {
+                for (b, x) in list.iter().enumerate() {
+                    let at = match (tools, index) {
+                        (false, _) => BufferAt::Vbib { mesh: m, index, buffer: b },
+                        (true, false) => BufferAt::ToolsVbib { mesh: m, buffer: b },
+                        (true, true) => continue,
+                    };
+                    let (attrs, data) = x.buffer(bytes);
+                    w.charge(info_cost(attrs.len() / 56))?;
+                    let layout = vbib::layout(x.size_field, &vbib::attributes(attrs));
                     out.push(BufferInfo {
-                        at: BufferAt::List { mesh: m, list, buffer: b },
+                        at,
                         block,
-                        count: d.element_count,
-                        stride: d.element_size,
-                        codec: Codec { meshopt: d.meshopt, zstd: d.zstd, vertex: layout.is_some(), other },
+                        count: x.count,
+                        stride: x.size_field & vbib::SIZE_MASK,
+                        codec: Codec {
+                            meshopt: x.size_field & vbib::FLAG_RAW == 0,
+                            zstd: x.size_field & vbib::FLAG_ZSTD != 0,
+                            vertex: layout.is_some(),
+                            other: false,
+                        },
                         layout,
-                        stored: self.block(block).map_or(0, <[u8]>::len),
+                        stored: data.len(),
                     });
                 }
             }
-            for (block, tools) in [(e.vbib_block, false), (e.tools_vbib_block, true)] {
-                let Ok(block) = usize::try_from(block) else { continue };
-                let v = self.vbib(block)?;
-                for (index, list) in [(false, &v.vertex), (true, &v.index)] {
-                    for (b, x) in list.iter().enumerate() {
-                        let at = match (tools, index) {
-                            (false, _) => BufferAt::Vbib { mesh: m, index, buffer: b },
-                            (true, false) => BufferAt::ToolsVbib { mesh: m, buffer: b },
-                            (true, true) => continue,
-                        };
-                        let layout = x.vertex_layout();
-                        out.push(BufferInfo {
-                            at,
-                            block,
-                            count: x.count,
-                            stride: x.element_size(),
-                            codec: Codec { meshopt: x.meshopt(), zstd: x.zstd(), vertex: layout.is_some(), other: false },
-                            layout,
-                            stored: x.data.len(),
-                        });
-                    }
-                }
-            }
+        }
+        Ok(())
+    }
+
+    /// Every buffer of every mesh, in `CTRL` order (buffer lists, then the old layout's vertex, index and tools
+    /// buffers). Each old-layout block is read once; the work counts against the model's heap budget.
+    pub fn buffers(&self) -> Result<Vec<BufferInfo>> {
+        let mut w = self.work();
+        let mut out = Vec::new();
+        for m in 0..self.meshes.len() {
+            self.mesh_buffers(m, &mut w, &mut out)?;
         }
         Ok(out)
     }
 
-    fn buffer_info(&self, at: BufferAt) -> Result<BufferInfo> {
-        self.buffers()?.into_iter().find(|b| b.at == at).ok_or(Error::NoBuffer(at))
+    fn mesh_infos(&self, mesh: usize) -> Result<Vec<BufferInfo>> {
+        let mut out = Vec::new();
+        self.mesh_buffers(mesh, &mut self.work(), &mut out)?;
+        Ok(out)
     }
 
-    fn stored(&self, info: &BufferInfo) -> Result<Vec<u8>> {
-        match info.at {
-            BufferAt::List { .. } => Ok(self.block(info.block).map(<[u8]>::to_vec).unwrap_or_default()),
-            BufferAt::Vbib { index, buffer, .. } => {
-                let v = self.vbib(info.block)?;
-                let list = if index { v.index } else { v.vertex };
-                list.into_iter().nth(buffer).map(|b| b.data).ok_or(Error::NoBuffer(info.at))
-            }
-            BufferAt::ToolsVbib { buffer, .. } => self.vbib(info.block)?.vertex.into_iter().nth(buffer).map(|b| b.data).ok_or(Error::NoBuffer(info.at)),
-        }
+    fn buffer_info(&self, at: BufferAt) -> Result<BufferInfo> {
+        self.mesh_infos(mesh_of(at))?.into_iter().find(|b| b.at == at).ok_or(Error::NoBuffer(at))
+    }
+
+    fn stored(&self, info: &BufferInfo) -> Result<&[u8]> {
+        let bytes = self.block(info.block).unwrap_or_default();
+        let (list, buffer) = match info.at {
+            BufferAt::List { .. } => return Ok(bytes),
+            BufferAt::Vbib { index, buffer, .. } => (usize::from(index), buffer),
+            BufferAt::ToolsVbib { buffer, .. } => (0, buffer),
+        };
+        let lists = vbib::scan(bytes).map_err(|reason| Error::Vbib { index: info.block, reason })?;
+        let e = lists[list].get(buffer).ok_or(Error::NoBuffer(info.at))?;
+        Ok(e.buffer(bytes).1)
     }
 
     /// A buffer's bytes as the engine has them after loading: exactly `count * stride`.
     pub fn decode_buffer(&self, at: BufferAt) -> Result<Vec<u8>> {
         let info = self.buffer_info(at)?;
-        let stored = self.stored(&info)?;
-        decode_stored(&stored, info.count, info.stride, info.codec, self.limits.buffer_limit()).map_err(|source| Error::Buffer { at, source })
+        decode_stored(self.stored(&info)?, info.count, info.stride, info.codec, self.limits.buffer_limit()).map_err(|source| Error::Buffer { at, source })
+    }
+
+    // Every draw call of a mesh, with its object and draw position.
+    fn draw_calls(&self, mesh: usize) -> Result<Vec<(usize, usize, DrawCall)>> {
+        let Some(m) = self.mesh(mesh) else { return Ok(Vec::new()) };
+        Ok(m.scene_objects()?.into_iter().enumerate().flat_map(|(o, so)| so.draw_calls.into_iter().enumerate().map(move |(d, dc)| (o, d, dc))).collect())
+    }
+
+    /// Checks every draw call of a mesh against its buffers: the index range lies in the index buffer, and every
+    /// index it draws, plus the base vertex, lies in each vertex buffer it binds.
+    pub fn check_draw_calls(&self, mesh: usize) -> Result<()> {
+        let infos = self.mesh_infos(mesh)?;
+        let mut indices = HashMap::new();
+        for (o, d, dc) in self.draw_calls(mesh)? {
+            self.check_draw(mesh, &dc, &infos, None, &mut indices).map_err(|reason| Error::DrawCall { mesh, object: o, draw: d, reason })?;
+        }
+        Ok(())
+    }
+
+    fn check_draw(
+        &self,
+        mesh: usize,
+        dc: &DrawCall,
+        infos: &[BufferInfo],
+        edit: Option<Edit<'_>>,
+        indices: &mut HashMap<BufferAt, Vec<u8>>,
+    ) -> Result<(), &'static str> {
+        let old = self.meshes.get(mesh).is_some_and(|s| s.entry.vbib_block >= 0);
+        let info = |at: BufferAt| infos.iter().find(|b| b.at == at);
+        let mut vertices = u64::MAX;
+        for &h in &dc.vertex_buffers {
+            let at = bound(old, mesh, false, h).ok_or("binds a vertex buffer that does not exist")?;
+            let count = match edit {
+                Some((e, count, _)) if e == at => count,
+                _ => info(at).ok_or("binds a vertex buffer that does not exist")?.count,
+            };
+            vertices = vertices.min(u64::from(count));
+        }
+        let at = bound(old, mesh, true, dc.index_buffer).ok_or("binds an index buffer that does not exist")?;
+        let stride = info(at).ok_or("binds an index buffer that does not exist")?.stride as usize;
+        let data: &[u8] = match edit {
+            Some((e, _, data)) if e == at => data,
+            _ => {
+                if let std::collections::hash_map::Entry::Vacant(v) = indices.entry(at) {
+                    v.insert(self.decode_buffer(at).map_err(|_| "its index buffer does not decode")?);
+                }
+                indices.get(&at).map_or(&[][..], Vec::as_slice)
+            }
+        };
+        let (start, count, base) = (usize::try_from(dc.start_index), usize::try_from(dc.index_count), u64::try_from(dc.base_vertex));
+        let (Ok(start), Ok(count), Ok(base)) = (start, count, base) else { return Err("a negative start, count or base vertex") };
+        let range = start.checked_add(count).and_then(|e| Some(start.checked_mul(stride)?..e.checked_mul(stride)?));
+        let drawn = range.and_then(|r| data.get(r)).ok_or("its index range runs past its index buffer")?;
+        let largest = match stride {
+            2 => drawn.as_chunks::<2>().0.iter().map(|c| u64::from(u16::from_le_bytes(*c))).max(),
+            4 => drawn.as_chunks::<4>().0.iter().map(|c| u64::from(u32::from_le_bytes(*c))).max(),
+            _ => return Err("its index buffer has an element size other than 2 or 4"),
+        };
+        if largest.is_some_and(|l| l.saturating_add(base) >= vertices) {
+            return Err("it draws an index past its vertex buffer");
+        }
+        Ok(())
     }
 
     /// Replaces a buffer's bytes (a whole number of elements; the count follows) under its own flags. Bytes equal
-    /// to the decoded buffer change nothing, so the stored bytes stay Valve's.
+    /// to the decoded buffer change nothing, so the stored bytes stay Valve's. A new element count is written to the
+    /// buffer's description and to every draw call that binds the buffer, which must draw all of it (base vertex
+    /// or start index 0, count equal to the old count); otherwise the edit is refused. Draw calls the edit touches
+    /// are checked as [`Model::check_draw_calls`] checks them. Bounds are not changed.
     pub fn set_buffer(&mut self, at: BufferAt, data: &[u8]) -> Result<()> {
         let info = self.buffer_info(at)?;
         if info.stride == 0 && data.is_empty() && info.count == 0 {
@@ -206,7 +360,47 @@ impl Model<'_> {
         if self.roles().get(info.block).is_some_and(|r| r.len() > 1) {
             return Err(Error::Layout { index: info.block, reason: "the buffer's block has another role" });
         }
+        let mesh = mesh_of(at);
+        let old = self.meshes.get(mesh).is_some_and(|s| s.entry.vbib_block >= 0);
+        let index = matches!(at, BufferAt::List { list: BufferList::Index, .. } | BufferAt::Vbib { index: true, .. });
+        let mut counts = Vec::new();
+        if !matches!(at, BufferAt::ToolsVbib { .. } | BufferAt::List { list: BufferList::Tools, .. }) {
+            let infos = self.mesh_infos(mesh)?;
+            let mut indices = HashMap::new();
+            for (o, d, mut dc) in self.draw_calls(mesh)? {
+                let binds = if index {
+                    bound(old, mesh, true, dc.index_buffer) == Some(at)
+                } else {
+                    dc.vertex_buffers.iter().any(|&h| bound(old, mesh, false, h) == Some(at))
+                };
+                if !binds {
+                    continue;
+                }
+                let refuse = |reason| Error::DrawCall { mesh, object: o, draw: d, reason };
+                if count != info.count {
+                    let (first, drawn, key) =
+                        if index { (dc.start_index, &mut dc.index_count, "m_nIndexCount") } else { (dc.base_vertex, &mut dc.vertex_count, "m_nVertexCount") };
+                    if first != 0 || *drawn != i64::from(info.count) {
+                        return Err(refuse("it draws part of the buffer, so a new element count is ambiguous"));
+                    }
+                    *drawn = i64::from(count);
+                    counts.push(s2_kv3::Path::root().key("m_sceneObjects").index(o).key("m_drawCalls").index(d).key(key));
+                }
+                if index || count < info.count {
+                    self.check_draw(mesh, &dc, &infos, Some((at, count, data)), &mut indices).map_err(refuse)?;
+                }
+            }
+        }
         let stored = encode_stored(data, info.stride, info.codec).map_err(|source| Error::Buffer { at, source })?;
+        if !counts.is_empty() {
+            let mdat = self.meshes.get(mesh).map(|s| s.mdat).ok_or(Error::NoBuffer(at))?;
+            let b = self.mdats.get_mut(mdat).ok_or(Error::NoBuffer(at))?;
+            let index = b.index;
+            let doc = b.doc_mut();
+            for path in &counts {
+                doc.set_number(path, s2_kv3::Number::Int(i64::from(count))).map_err(|source| Error::Edit { index, source })?;
+            }
+        }
         match at {
             BufferAt::List { mesh, list, buffer } => {
                 if count != info.count {
@@ -229,7 +423,10 @@ impl Model<'_> {
                     BufferAt::ToolsVbib { buffer, .. } => (false, buffer),
                     BufferAt::List { .. } => return Err(Error::NoBuffer(at)),
                 };
-                let mut v = self.vbib(info.block)?;
+                let mut v = self
+                    .block(info.block)
+                    .ok_or(Error::NoBuffer(at))
+                    .and_then(|b| Vbib::parse(b).map_err(|reason| Error::Vbib { index: info.block, reason }))?;
                 let list = if index { &mut v.index } else { &mut v.vertex };
                 let b = list.get_mut(buffer).ok_or(Error::NoBuffer(at))?;
                 (b.count, b.data) = (count, stored);

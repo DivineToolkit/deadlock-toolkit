@@ -1,0 +1,130 @@
+//! Second-review fixes: camera text problems, CTRL's own version for physics, buffer edits that keep draw calls
+//! in step, and the cost of a model whose meshes share one old-layout block.
+
+use s2_kv3::{Path, Value, Version};
+use s2_resource::{FourCC, Resource};
+
+use crate::testutil::{ctrl, data, doc, entry, file, mdat, refs, two_meshes, MAT};
+use crate::{Error, Model};
+
+#[test]
+fn camera_names_survive_an_unreadable_key_value_text() {
+    let f = two_meshes(Version::V5);
+    let mut m = Model::parse(&f).unwrap();
+    m.data.doc_mut().set_str(&Path::root().key("m_modelInfo").key("m_keyValueText"), "{ a = ").unwrap();
+    let found = m.camera_attachments().unwrap();
+    assert!(matches!(found.text_problem, Some(Error::KeyValueText(_))));
+    let names: Vec<&str> = found.attachments.iter().map(|c| c.name.as_str()).collect();
+    assert_eq!(names, ["standing_pivot", "near_00"]);
+}
+
+#[test]
+fn physics_is_added_in_ctrls_own_version() {
+    // CTRL in v4 while the rest is v5: the new member must be what v4 writes.
+    let v5 = Version::V5;
+    let physics = doc(v5, &Value::Object(vec![("m_parts".into(), Value::Array(Vec::new()))])).encode().unwrap();
+    let blocks = |with: bool| {
+        let extra = if with { vec![crate::testutil::phys(6)] } else { vec![] };
+        let mut b = vec![
+            (FourCC::MVTX, vec![0; 36]),
+            (FourCC::MIDX, vec![0, 0, 1, 0, 2, 0]),
+            (FourCC::MDAT, mdat(v5, MAT, &[])),
+            (FourCC::MVTX, vec![1; 36]),
+            (FourCC::MIDX, vec![0, 0, 1, 0, 2, 0]),
+            (FourCC::MDAT, mdat(v5, MAT, &[])),
+        ];
+        if with {
+            b.push((FourCC::PHYS, physics.clone()));
+        }
+        b.extend([(FourCC::CTRL, ctrl(Version::V4, vec![entry(0, 0, 1, 2), entry(1, 3, 4, 5)], extra)), (FourCC::RERL, refs()), (FourCC::DATA, data(v5, 2))]);
+        file(b)
+    };
+    let (without, with) = (blocks(false), blocks(true));
+    let mut m = Model::parse(&without).unwrap();
+    assert_eq!(m.set_physics(physics.clone()).unwrap(), 6);
+    let out = m.to_bytes().unwrap();
+    let ctrl_of = |f: &[u8]| s2_kv3::decode(Resource::parse(f).unwrap().block(7).unwrap()).unwrap();
+    assert_eq!(ctrl_of(&out).root, ctrl_of(&with).root);
+    assert_eq!(out, with);
+}
+
+#[cfg(feature = "mesh")]
+fn indices(ix: &[u16]) -> Vec<u8> {
+    ix.iter().flat_map(|i| i.to_le_bytes()).collect()
+}
+
+#[cfg(feature = "mesh")]
+fn draw(m: &Model<'_>, mesh: usize) -> crate::DrawCall {
+    m.mesh(mesh).unwrap().scene_objects().unwrap().remove(0).draw_calls.remove(0)
+}
+
+#[cfg(feature = "mesh")]
+#[test]
+fn a_new_element_count_reaches_the_draw_calls_or_is_refused() {
+    use crate::{BufferAt, BufferList};
+    let f = two_meshes(Version::V5);
+    let vb = BufferAt::List { mesh: 0, list: BufferList::Vertex, buffer: 0 };
+    let ib = BufferAt::List { mesh: 0, list: BufferList::Index, buffer: 0 };
+    let mut m = Model::parse(&f).unwrap();
+    // Six vertices and six indices: both draw-call counts follow, as do the descriptions.
+    m.set_buffer(vb, &[7; 72]).unwrap();
+    m.set_buffer(ib, &indices(&[0, 1, 2, 3, 4, 5])).unwrap();
+    let g = m.to_bytes().unwrap();
+    let m2 = Model::parse(&g).unwrap();
+    let dc = draw(&m2, 0);
+    assert_eq!((dc.vertex_count, dc.index_count), (6, 6));
+    assert_eq!((m2.decode_buffer(vb).unwrap().len(), m2.decode_buffer(ib).unwrap().len()), (72, 12));
+    m2.check_draw_calls(0).unwrap();
+    // The other mesh is untouched.
+    assert_eq!((draw(&m2, 1).vertex_count, draw(&m2, 1).index_count), (3, 3));
+    // An index past the vertex buffer is refused, and so is a vertex buffer too small for the indices.
+    let mut e = Model::parse(&g).unwrap();
+    assert!(matches!(e.set_buffer(ib, &indices(&[0, 1, 6])), Err(Error::DrawCall { mesh: 0, .. })));
+    assert!(matches!(e.set_buffer(vb, &[7; 60]), Err(Error::DrawCall { mesh: 0, .. })));
+    assert_eq!(e.to_bytes().unwrap(), g);
+    // A draw call that draws part of the buffer makes a new count ambiguous.
+    let at = e.meshes[0].mdat;
+    let path = Path::root().key("m_sceneObjects").index(0).key("m_drawCalls").index(0).key("m_nIndexCount");
+    e.mdats[at].doc_mut().set_number(&path, s2_kv3::Number::Int(3)).unwrap();
+    assert!(matches!(e.set_buffer(ib, &indices(&[0, 1, 2])), Err(Error::DrawCall { .. })));
+    // The same count with new indices is checked and kept.
+    e.set_buffer(ib, &indices(&[5, 4, 3, 0, 1, 2])).unwrap();
+    assert_eq!(draw(&e, 0).index_count, 3);
+}
+
+#[cfg(feature = "mesh")]
+#[test]
+fn meshes_sharing_one_old_layout_block_cost_one_read() {
+    use std::time::{Duration, Instant};
+
+    use crate::vbib::{Vbib, VbibBuffer, FLAG_RAW};
+    use crate::BufferAt;
+    let v = Version::V5;
+    // The reviewer's shape: one large MBUF, listed by 2,001 meshes.
+    let vertex = VbibBuffer { count: 1 << 18, size_field: 4 | FLAG_RAW, attributes: vec![], data: vec![3; 1 << 20] };
+    let index = VbibBuffer { count: 3, size_field: 2 | FLAG_RAW, attributes: vec![], data: indices(&[0, 1, 2]) };
+    let mbuf = Vbib { vertex: vec![vertex], index: vec![index] }.to_bytes();
+    let n = 2001;
+    let e = |m: usize| {
+        Value::Object(vec![
+            ("name".into(), Value::String(format!("m{m}"))),
+            ("mesh_index".into(), Value::Int(m as i64)),
+            ("data_block".into(), Value::Int(0)),
+            ("vbib_block".into(), Value::Int(1)),
+            ("morph_block".into(), Value::Int(-1)),
+            ("tools_vb_block".into(), Value::Int(-1)),
+        ])
+    };
+    let c = doc(v, &Value::Object(vec![("embedded_meshes".into(), Value::Array((0..n).map(e).collect()))])).encode().unwrap();
+    let f = file(vec![(FourCC::MDAT, mdat(v, MAT, &[])), (FourCC::MBUF, mbuf), (FourCC::CTRL, c), (FourCC::DATA, data(v, 1))]);
+    let m = Model::parse(&f).unwrap();
+    let start = Instant::now();
+    assert_eq!(m.buffers().unwrap().len(), 2 * n);
+    assert_eq!(m.decode_buffer(BufferAt::Vbib { mesh: 1500, index: false, buffer: 0 }).unwrap().len(), 1 << 20);
+    assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+    // A tight budget stops the listing instead of running on.
+    let mut t = m.clone();
+    t.heap_left = 100_000;
+    assert!(matches!(t.buffers(), Err(Error::TooLarge { limit: 100_000, .. })));
+    assert!(t.decode_buffer(BufferAt::Vbib { mesh: 7, index: true, buffer: 0 }).is_ok());
+}
