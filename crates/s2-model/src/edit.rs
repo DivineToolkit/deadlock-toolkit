@@ -165,8 +165,7 @@ impl Model<'_> {
             return Err(Error::NoMeshes);
         }
         if let Some(b) = &e.bone {
-            // An empty name is a slot without a bone, as unused slots and some game attachments have.
-            // A model without any bone is not checked: three game props name "root" with no skeleton at all.
+            // An empty name is a slot without a bone; a model without bones is not checked (three props name "root").
             let bones = self.bone_names()?;
             if !b.is_empty() && !bones.is_empty() && !bones.iter().any(|n| n == b) {
                 return Err(Error::NoBone(b.clone()));

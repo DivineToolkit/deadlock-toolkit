@@ -6,19 +6,19 @@ mod buffer;
 mod ctrl;
 mod diff;
 mod edit;
-mod error;
 #[cfg(test)]
-mod fix_tests;
+mod edit_tests;
+mod error;
 #[cfg(test)]
 mod hostile_tests;
 mod kv;
 mod kvtext;
 mod layout;
-#[cfg(feature = "mesh")]
-pub mod meshopt;
 mod model;
 #[cfg(test)]
 mod review_tests;
+#[cfg(feature = "mesh")]
+pub mod stream;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

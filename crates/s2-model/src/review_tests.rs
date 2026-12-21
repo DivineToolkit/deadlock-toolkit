@@ -293,7 +293,7 @@ fn buffers_decode_and_rewrite_in_both_forms() {
     use crate::vbib::{Vbib, VbibAttribute, VbibBuffer, FLAG_RAW};
     use crate::{BufferAt, BufferList};
     for v in VERSIONS {
-        // New form: entry buffers flagged meshopt; stored raw at full size, which the engine copies.
+        // New form: entry buffers flagged coded; stored raw at full size, which the engine copies.
         let mut e0 = entry(0, 0, 1, 2);
         if let Value::Object(m) = &mut e0 {
             for k in ["m_vertexBuffers", "m_indexBuffers"] {
@@ -324,7 +324,7 @@ fn buffers_decode_and_rewrite_in_both_forms() {
         assert_eq!(raw, (0..36).collect::<Vec<u8>>());
         m.set_buffer(vb, &raw).unwrap();
         assert_eq!(m.to_bytes().unwrap(), f);
-        // A longer buffer: the count in CTRL follows and the new bytes are meshopt-coded.
+        // A longer buffer: the count in CTRL follows and the new bytes are stream-coded.
         let more: Vec<u8> = (0..120).map(|i| (i / 12) as u8).collect();
         m.set_buffer(vb, &more).unwrap();
         let tris: Vec<u8> = [0u16, 1, 2, 2, 1, 3, 3, 1, 4].iter().flat_map(|i| i.to_le_bytes()).collect();
@@ -337,7 +337,7 @@ fn buffers_decode_and_rewrite_in_both_forms() {
         assert_eq!(m2.mesh(0).unwrap().entry().vertex_buffers[0].element_count, 10);
         assert!(matches!(m2.decode_buffer(BufferAt::List { mesh: 0, list: BufferList::Tools, buffer: 0 }), Err(Error::NoBuffer(_))));
     }
-    // Old form: an MBUF with a meshopt vertex buffer and a raw index buffer.
+    // Old form: an MBUF with a coded vertex buffer and a raw index buffer.
     let mut raw = [0u8; 56];
     raw[..8].copy_from_slice(b"POSITION");
     raw[36..40].copy_from_slice(&6u32.to_le_bytes());
@@ -347,7 +347,7 @@ fn buffers_decode_and_rewrite_in_both_forms() {
             count: 40,
             size_field: 12,
             attributes: vec![VbibAttribute { raw }],
-            data: crate::meshopt::encode_vertices(&verts[..], 12).unwrap_or_default(),
+            data: crate::stream::encode_vertices(&verts[..], 12).unwrap_or_default(),
         }],
         index: vec![VbibBuffer { count: 3, size_field: 2 | FLAG_RAW, attributes: vec![], data: vec![0, 0, 1, 0, 2, 0] }],
     };

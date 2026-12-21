@@ -2,7 +2,7 @@
 //! lists, `sub_180046A70` for the old layout), and written back so the engine decodes them to the given bytes.
 //!
 //! The engine decodes a buffer only when its stored bytes are fewer than `count * size`: ZSTD first when
-//! flagged, then meshopt when flagged (the vertex codec for a buffer with layout fields, else the index codec),
+//! flagged, then the stream codec when flagged (the vertex stream for a buffer with layout fields, else the index stream),
 //! else a plain copy. A buffer stored at full size is used as it is, whatever its flags say.
 
 use std::borrow::Cow;
@@ -11,17 +11,18 @@ use std::rc::Rc;
 
 use crate::error::{CodecError, Error, Result};
 use crate::layout::{VertexElement, VertexLayout};
-use crate::meshopt;
 use crate::model::{BufferAt, BufferList, Model};
+use crate::stream;
 use crate::vbib::{self, Vbib, VbibEntry};
 use crate::view::DrawCall;
 
 /// How a buffer is stored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Codec {
-    pub meshopt: bool,
+    /// The stream codec is on.
+    pub coded: bool,
     pub zstd: bool,
-    /// Meshopt runs the vertex codec (the buffer has layout fields), else the index codec.
+    /// The vertex stream codec runs (the buffer has layout fields), else the index stream codec.
     pub vertex: bool,
     /// Index-sequence or meshlet coding, which no game file uses and the crate does not decode.
     pub other: bool,
@@ -74,14 +75,14 @@ pub fn decode_stored(stored: &[u8], count: u32, stride: u32, codec: Codec, limit
         Error::Codec(c) => c,
         other => CodecError::Stream(if matches!(other, Error::TooLarge { .. }) { "too large" } else { "does not decode" }),
     };
-    let out = if codec.meshopt {
+    let out = if codec.coded {
         if codec.other {
             return Err(CodecError::Stream("index-sequence and meshlet coding are not decoded"));
         }
         if codec.vertex {
-            meshopt::decode_vertices(data, count as usize, stride as usize).map_err(codec_err)?
+            stream::decode_vertices(data, count as usize, stride as usize).map_err(codec_err)?
         } else {
-            meshopt::decode_indices(data, count as usize, stride as usize).map_err(codec_err)?
+            stream::decode_indices(data, count as usize, stride as usize).map_err(codec_err)?
         }
     } else {
         data.to_vec()
@@ -102,10 +103,10 @@ pub fn encode_stored(raw: &[u8], stride: u32, codec: Codec) -> std::result::Resu
         return Err(CodecError::Length { got: raw.len(), stride: stride as usize });
     }
     let mut s: Cow<'_, [u8]> = Cow::Borrowed(raw);
-    if codec.meshopt && !codec.other && !raw.is_empty() {
-        let coded = if codec.vertex { meshopt::encode_vertices(raw, stride as usize) } else { meshopt::encode_indices(raw, stride as usize) };
+    if codec.coded && !codec.other && !raw.is_empty() {
+        let coded = if codec.vertex { stream::encode_vertices(raw, stride as usize) } else { stream::encode_indices(raw, stride as usize) };
         match coded {
-            // ZSTD must unpack within `count * size`, so a meshopt stream must be smaller than the raw bytes.
+            // ZSTD must unpack within `count * size`, so a coded stream must be smaller than the raw bytes.
             Ok(c) if c.len() < raw.len() => s = Cow::Owned(c),
             _ => return Ok(raw.to_vec()),
         }
@@ -126,8 +127,7 @@ pub fn encode_stored(raw: &[u8], stride: u32, codec: Codec) -> std::result::Resu
     Ok(s.into_owned())
 }
 
-/// Old-layout blocks scanned once per call, and the call's work charged against what is left of the model's
-/// heap budget.
+/// Old-layout blocks scanned once per call, charged against the model's heap budget.
 struct Work {
     blocks: HashMap<usize, Rc<[Vec<VbibEntry>; 2]>>,
     left: u64,
@@ -199,7 +199,7 @@ impl Model<'_> {
                     block,
                     count: d.element_count,
                     stride: d.element_size,
-                    codec: Codec { meshopt: d.meshopt, zstd: d.zstd, vertex: layout.is_some(), other },
+                    codec: Codec { coded: d.coded, zstd: d.zstd, vertex: layout.is_some(), other },
                     layout,
                     stored: self.block(block).map_or(0, <[u8]>::len),
                 });
@@ -225,7 +225,7 @@ impl Model<'_> {
                         count: x.count,
                         stride: x.size_field & vbib::SIZE_MASK,
                         codec: Codec {
-                            meshopt: x.size_field & vbib::FLAG_RAW == 0,
+                            coded: x.size_field & vbib::FLAG_RAW == 0,
                             zstd: x.size_field & vbib::FLAG_ZSTD != 0,
                             vertex: layout.is_some(),
                             other: false,
@@ -457,7 +457,7 @@ impl Model<'_> {
 mod tests {
     use super::*;
 
-    const VERTEX: Codec = Codec { meshopt: true, zstd: false, vertex: true, other: false };
+    const VERTEX: Codec = Codec { coded: true, zstd: false, vertex: true, other: false };
 
     #[test]
     fn stored_bytes_follow_the_engines_rules() {
@@ -470,7 +470,7 @@ mod tests {
         let tools = Codec { zstd: true, ..VERTEX };
         let z = encode_stored(&raw, 20, tools).unwrap();
         assert_eq!(decode_stored(&z, 20, 20, tools, 1 << 20).unwrap(), raw);
-        let zonly = Codec { meshopt: false, ..tools };
+        let zonly = Codec { coded: false, ..tools };
         assert_eq!(decode_stored(&encode_stored(&raw, 20, zonly).unwrap(), 20, 20, zonly, 1 << 20).unwrap(), raw);
         // Noise does not compress: stored raw.
         let mut x = 0x1234_5678u32;
@@ -484,7 +484,7 @@ mod tests {
             .collect();
         assert_eq!(encode_stored(&noise, 16, tools).unwrap(), noise);
         assert!(matches!(decode_stored(&enc, 20, 20, VERTEX, 100), Err(CodecError::TooLarge(400))));
-        assert!(matches!(decode_stored(&enc[..10], 20, 20, Codec { meshopt: false, ..VERTEX }, 1 << 20), Err(CodecError::Size { .. })));
+        assert!(matches!(decode_stored(&enc[..10], 20, 20, Codec { coded: false, ..VERTEX }, 1 << 20), Err(CodecError::Size { .. })));
         assert!(matches!(encode_stored(&raw[..7], 20, VERTEX), Err(CodecError::Length { .. })));
     }
 }

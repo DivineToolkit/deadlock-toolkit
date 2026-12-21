@@ -1,4 +1,4 @@
-//! The two buffer codecs the game uses: meshopt's vertex codec (versions 0 and 1) and index codec (versions 0 and 1).
+//! The two stream codecs the game's buffers use: the vertex stream (versions 0 and 1) and the index stream (versions 0 and 1).
 //!
 //! The decoders follow `meshsystem.dll` (`sub_180131CB0` and its block decoder `sub_180130ED0` for vertices,
 //! `sub_18012E8A0` for indices) and refuse what would make them read past the stream. In version 1, a byte group of
@@ -132,8 +132,7 @@ pub fn decode_vertices(stream: &[u8], count: usize, stride: usize) -> Result<Vec
     Ok(out)
 }
 
-// The fewest stream bytes `count` vertices take: a v1 block has `stride / 4` control bytes (all-zero planes
-// cost nothing more), a v0 block one header byte per 4 groups of each of its `stride` planes.
+// The fewest stream bytes `count` vertices take: control bytes per v1 block, plane headers per v0 block.
 fn min_input(count: usize, per: usize, stride: usize, v1: bool) -> usize {
     let block = |n: usize| if v1 { stride / 4 } else { stride * n.div_ceil(GROUP).div_ceil(4) };
     let (full, rest) = (count / per, count % per);
@@ -438,8 +437,7 @@ fn measure(g: &[u8], bits: u32) -> usize {
     }
 }
 
-// One plane under the four widths `bits` gives: the smallest wins; a tie goes to the previous group's width
-// unless the current pick is 8 bits.
+// One plane at the smallest of four widths; a tie keeps the previous group's width.
 fn encode_plane(out: &mut Vec<u8>, plane: &[u8], bits: &[u32]) {
     let header_at = out.len();
     out.resize(header_at + (plane.len() / GROUP).div_ceil(4), 0);
@@ -658,7 +656,7 @@ fn put_index(out: &mut Vec<u8>, v: u32, last: u32) {
 }
 
 /// Encodes indices of `size` bytes (2 or 4) as a version 1 stream that decodes to them in order
-/// (meshopt's own encoder may rotate triangles).
+/// (the reference encoder may rotate triangles).
 pub fn encode_indices(data: &[u8], size: usize) -> Result<Vec<u8>> {
     let idx: Vec<u32> = match size {
         2 => data.as_chunks::<2>().0.iter().map(|c| u32::from(u16::from_le_bytes(*c))).collect(),

@@ -35,7 +35,8 @@ pub struct BufferDesc {
     pub element_count: u32,
     /// As stored; the engine reads all 32 bits.
     pub element_size: u32,
-    pub meshopt: bool,
+    /// `m_bMeshoptCompressed`: the stream codec is on.
+    pub coded: bool,
     pub index_sequence: bool,
     /// Absent in older descriptions.
     pub meshlet_version: Option<i64>,
@@ -194,7 +195,7 @@ fn buffer(b: NodeRef<'_>, path: &str) -> Result<BufferDesc> {
         block: index_at(b, "m_nBlockIndex", path)?.unwrap_or(-1),
         element_count: count("m_nElementCount")?,
         element_size: count("m_nElementSizeInBytes")?,
-        meshopt: flag("m_bMeshoptCompressed"),
+        coded: flag("m_bMeshoptCompressed"),
         index_sequence: flag("m_bMeshoptIndexSequence"),
         meshlet_version: member(b, "m_nMeshoptMeshletEncodeVersion").and_then(int),
         zstd: flag("m_bCompressedZSTD"),

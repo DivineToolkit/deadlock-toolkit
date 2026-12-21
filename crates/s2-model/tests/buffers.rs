@@ -10,7 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use s2_model::vbib::Vbib;
-use s2_model::{decode_stored, encode_stored, meshopt, BufferAt, BufferInfo, BufferList, Model, MAX_BUFFER_BYTES};
+use s2_model::{decode_stored, encode_stored, stream, BufferAt, BufferInfo, BufferList, Model, MAX_BUFFER_BYTES};
 use s2_resource::FourCC;
 use s2_testkit::{Corpus, Filter, Item, Report};
 
@@ -94,7 +94,7 @@ fn codec(g: &mut Gate, item: &Item<'_>, m: &Model<'_>, b: &BufferInfo, decoded: 
     let (count, stride) = (b.count as usize, b.stride as usize);
     let z = if b.codec.zstd { " zstd" } else { "" };
     if b.codec.vertex {
-        let ver = meshopt::vertex_version(&stream);
+        let ver = stream::vertex_version(&stream);
         let label = format!("{k}{z} vertex v{}", ver.unwrap_or(9));
         if reference::decode_vertices(&stream, count, stride).as_deref() == Some(decoded) {
             g.reference.pass(&label);
@@ -102,26 +102,26 @@ fn codec(g: &mut Gate, item: &Item<'_>, m: &Model<'_>, b: &BufferInfo, decoded: 
             g.reference.fail(&label, item.path, "the reference decodes other bytes");
         }
         // At the stream's own version, at the compiler's level.
-        let ours = meshopt::encode_vertices_with(decoded, stride, ver.unwrap_or(1), meshopt::COMPILER_LEVEL).unwrap();
+        let ours = stream::encode_vertices_with(decoded, stride, ver.unwrap_or(1), stream::COMPILER_LEVEL).unwrap();
         if ours == stream {
             g.valve.pass(&label);
         } else {
             g.valve.fail(&label, item.path, &format!("{} bytes, Valve's {}", ours.len(), stream.len()));
         }
-        let compiler = meshopt::encode_vertices(decoded, stride).unwrap();
+        let compiler = stream::encode_vertices(decoded, stride).unwrap();
         if reference::decode_vertices(&compiler, count, stride).as_deref() == Some(decoded) {
             g.reference.pass("crate v1 level 3 encode, reference decode");
         } else {
             g.reference.fail("crate v1 level 3 encode, reference decode", item.path, "differs");
         }
     } else {
-        let label = format!("{k}{z} index v{}", meshopt::index_version(&stream).unwrap_or(9));
+        let label = format!("{k}{z} index v{}", stream::index_version(&stream).unwrap_or(9));
         if reference::decode_indices(&stream, count, stride).as_deref() == Some(decoded) {
             g.reference.pass(&label);
         } else {
             g.reference.fail(&label, item.path, "the reference decodes other bytes");
         }
-        let ours = meshopt::encode_indices(decoded, stride).unwrap();
+        let ours = stream::encode_indices(decoded, stride).unwrap();
         if ours == stream {
             g.valve.pass(&label);
         } else {
@@ -185,8 +185,8 @@ fn model(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
             Err(e) => return g.decode.fail(k, item.path, &e.to_string()),
         };
         g.decode.pass(k);
-        g.count(format!("{k} buffers coded {coded} meshopt {} zstd {}", b.codec.meshopt, b.codec.zstd));
-        if coded && b.codec.meshopt && !b.codec.other {
+        g.count(format!("{k} buffers coded {coded} stream codec {} zstd {}", b.codec.coded, b.codec.zstd));
+        if coded && b.codec.coded && !b.codec.other {
             codec(g, item, m, b, &decoded);
         }
         bounds(g, item, m, b, &decoded);

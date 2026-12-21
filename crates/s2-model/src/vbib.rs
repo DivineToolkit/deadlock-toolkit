@@ -11,7 +11,7 @@ const BUFFER: usize = 24;
 const ATTRIBUTE: usize = 56;
 /// Element size bits; the rest are flags.
 pub const SIZE_MASK: u32 = 0x03FF_FFFF;
-/// Flag: the buffer is stored as is (the engine runs meshopt only without it).
+/// Flag: the buffer is stored as is (the engine runs the stream codec only without it).
 pub const FLAG_RAW: u32 = 0x0400_0000;
 /// Flag: the stored bytes are a ZSTD frame.
 pub const FLAG_ZSTD: u32 = 0x0800_0000;
@@ -77,8 +77,8 @@ impl VbibBuffer {
         self.size_field & SIZE_MASK
     }
 
-    /// Whether the engine runs meshopt on it when the stored bytes are fewer than `count * size`.
-    pub fn meshopt(&self) -> bool {
+    /// Whether the engine runs the stream codec on it when the stored bytes are fewer than `count * size`.
+    pub fn coded(&self) -> bool {
         self.size_field & FLAG_RAW == 0
     }
 
@@ -256,10 +256,10 @@ mod tests {
     #[test]
     fn size_flags_mean_what_the_engine_reads() {
         let b = |flags: u32| VbibBuffer { count: 1, size_field: 20 | flags, attributes: vec![], data: vec![] };
-        // 0x04000000 turns meshopt off; 0x08000000 is a ZSTD frame.
-        assert!(b(0).meshopt() && !b(0).zstd());
-        assert!(!b(0x0400_0000).meshopt() && !b(0x0400_0000).zstd());
-        assert!(b(0x0800_0000).meshopt() && b(0x0800_0000).zstd());
+        // 0x04000000 turns the stream codec off; 0x08000000 is a ZSTD frame.
+        assert!(b(0).coded() && !b(0).zstd());
+        assert!(!b(0x0400_0000).coded() && !b(0x0400_0000).zstd());
+        assert!(b(0x0800_0000).coded() && b(0x0800_0000).zstd());
         assert_eq!(b(0x8C00_0000).element_size(), 20);
     }
 
@@ -305,7 +305,7 @@ mod tests {
         let l = back.vertex[0].vertex_layout().unwrap();
         assert_eq!((l.stride, l.elements[1].semantic.as_str(), l.elements[1].format.size()), (16, "TEXCOORD", Some(4)));
         assert!(back.index[0].vertex_layout().is_none());
-        assert!(!back.index[0].meshopt() && back.vertex[0].meshopt());
+        assert!(!back.index[0].coded() && back.vertex[0].coded());
         for n in 0..bytes.len() {
             let _ = Vbib::parse(&bytes[..n]);
         }

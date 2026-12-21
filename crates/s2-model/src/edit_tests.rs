@@ -1,5 +1,5 @@
-//! Second-review fixes: camera text problems, CTRL's own version for physics, buffer edits that keep draw calls
-//! in step, and the cost of a model whose meshes share one old-layout block.
+//! Camera text problems, physics in CTRL's own version, buffer edits that keep draw calls in step and all or nothing,
+//! and the cost of a model whose meshes share one old-layout block.
 
 use s2_kv3::{Path, Value, Version};
 use s2_resource::{FourCC, Resource};
