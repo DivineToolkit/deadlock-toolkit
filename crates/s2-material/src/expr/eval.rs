@@ -1,7 +1,5 @@
 //! The interpreter (`materialsystem2` `sub_18009CB50`), lane for lane in f32, with bounds the engine leaves out.
 
-use std::cmp::Ordering::{Equal, Less};
-
 use super::{attribute_hash, Op, FUNCTIONS};
 use crate::{Kind, Material, Value};
 
@@ -11,7 +9,7 @@ pub const STACK: usize = 32;
 pub const REGISTERS: usize = 16;
 /// Nested calls (op `03`) the engine has room for.
 pub const CALLS: usize = 32;
-/// Ops run before evaluation stops; the engine has no limit and would hang.
+/// Ops run in one evaluation, nested param expressions included; the engine has no limit and would hang.
 pub const MAX_STEPS: usize = 1 << 16;
 /// Expressions reading params that have expressions, nested; the engine recurses without limit.
 pub const MAX_DEPTH: usize = 8;
@@ -114,6 +112,8 @@ pub enum EvalError {
     Overflow { at: usize },
     #[error("offset {at}: register {reg} (the engine has {REGISTERS})")]
     Register { at: usize, reg: u8 },
+    #[error("offset {at}: register {reg} is read before any store (the engine would read a stale value)")]
+    UnsetRegister { at: usize, reg: u8 },
     #[error("offset {at}: calls nested deeper than {CALLS}")]
     CallDepth { at: usize },
     #[error("offset {at}: return without a call")]
@@ -122,7 +122,7 @@ pub enum EvalError {
     Function { at: usize, n: u16 },
     #[error("offset {at}: the operands run past the end")]
     Truncated { at: usize },
-    #[error("more than {MAX_STEPS} ops run: the expression does not end")]
+    #[error("more than {MAX_STEPS} ops run in one evaluation: the expression does not end")]
     Steps,
     #[error("params read each other deeper than {MAX_DEPTH}")]
     Depth,
@@ -162,10 +162,16 @@ pub struct Evaluated {
     pub constant: bool,
 }
 
-/// Runs the bytecode as the engine does: from offset 0 until op `00` or the end, then exactly one value of the
-/// wanted kind must be left.
+/// Runs the bytecode as the engine does for a param: from offset 0 until op `00` or the end, then one value of the
+/// wanted kind must be left. This is the engine's path for a value (`sub_18009CAB0`: one value wanted, the count
+/// tested) and for a texture (`sub_18009E470`), and the one nested `1D`/`20` reads take. Two other callers differ:
+/// `sub_18009CB20` skips the count test and takes the bottom slot, and `sub_18009CAF0` wants four values (a
+/// matrix); `sub_18009E470` passes its caller's choice of the count test. Those paths are not mirrored.
+///
+/// All nested param expressions share one budget of [`MAX_STEPS`] ops and nest at most [`MAX_DEPTH`] deep.
 pub fn evaluate(code: &[u8], ctx: &dyn Context, want: Want) -> Result<Evaluated, EvalError> {
-    run(code, ctx, want, 0)
+    let mut steps = 0usize;
+    run(code, ctx, want, 0, &mut steps)
 }
 
 fn kind_name(s: &Slot) -> &'static str {
@@ -177,22 +183,22 @@ fn kind_name(s: &Slot) -> &'static str {
 
 struct Vm<'c> {
     stack: Vec<Slot>,
-    regs: [[f32; 4]; REGISTERS],
+    // `None` until stored: the engine does not clear its registers.
+    regs: [Option<[f32; 4]>; REGISTERS],
     calls: Vec<usize>,
     constant: bool,
     ctx: &'c dyn Context,
 }
 
-fn run(code: &[u8], ctx: &dyn Context, want: Want, depth: usize) -> Result<Evaluated, EvalError> {
+fn run(code: &[u8], ctx: &dyn Context, want: Want, depth: usize, steps: &mut usize) -> Result<Evaluated, EvalError> {
     if depth > MAX_DEPTH {
         return Err(EvalError::Depth);
     }
-    let mut vm = Vm { stack: Vec::with_capacity(STACK), regs: [[0.0; 4]; REGISTERS], calls: Vec::new(), constant: true, ctx };
+    let mut vm = Vm { stack: Vec::with_capacity(STACK), regs: [None; REGISTERS], calls: Vec::new(), constant: true, ctx };
     let mut ip = 0usize;
-    let mut steps = 0usize;
     while ip < code.len() {
-        steps += 1;
-        if steps > MAX_STEPS {
+        *steps += 1;
+        if *steps > MAX_STEPS {
             return Err(EvalError::Steps);
         }
         let op = match Op::read(code, ip) {
@@ -223,10 +229,10 @@ fn run(code: &[u8], ctx: &dyn Context, want: Want, depth: usize) -> Result<Evalu
             Op::Float4(v) => vm.push(at, Slot::Value(v))?,
             Op::Store(r) => {
                 let v = vm.pop(at)?.lanes();
-                *vm.regs.get_mut(usize::from(r)).ok_or(EvalError::Register { at, reg: r })? = v;
+                *vm.regs.get_mut(usize::from(r)).ok_or(EvalError::Register { at, reg: r })? = Some(v);
             }
             Op::Load(r) => {
-                let v = *vm.regs.get(usize::from(r)).ok_or(EvalError::Register { at, reg: r })?;
+                let v = vm.regs.get(usize::from(r)).ok_or(EvalError::Register { at, reg: r })?.ok_or(EvalError::UnsetRegister { at, reg: r })?;
                 vm.push(at, Slot::Value(v))?;
             }
             Op::Not | Op::Neg | Op::Swizzle(_) => {
@@ -284,7 +290,7 @@ fn run(code: &[u8], ctx: &dyn Context, want: Want, depth: usize) -> Result<Evalu
                     Some(code) => {
                         vm.constant = false;
                         let want = if matches!(p.constant, Slot::Texture(_)) { Want::Texture } else { Want::Value };
-                        match run(code, ctx, want, depth + 1) {
+                        match run(code, ctx, want, depth + 1, steps) {
                             Ok(e) => e.value,
                             Err(e) if e.engine_fails() => p.constant,
                             Err(e) => return Err(e),
@@ -308,15 +314,40 @@ fn run(code: &[u8], ctx: &dyn Context, want: Want, depth: usize) -> Result<Evalu
     }
 }
 
-// fminf(fmaxf(x, 0), 1): NaN gives 0, unlike `clamp`.
-#[expect(clippy::manual_clamp, reason = "NaN must become 0 as in the engine")]
+// `minss a, b` / `maxss a, b`: the second operand when either is NaN or both are zero.
+fn minss(a: f32, b: f32) -> f32 {
+    if a < b {
+        a
+    } else {
+        b
+    }
+}
+
+fn maxss(a: f32, b: f32) -> f32 {
+    if a > b {
+        a
+    } else {
+        b
+    }
+}
+
+// `maxss x, 0` then `minss x, 1`: NaN and -0 give +0.
 fn clamp01(x: f32) -> f32 {
-    x.max(0.0).min(1.0)
+    minss(maxss(x, 0.0), 1.0)
+}
+
+// The sRGB pair's clamp: `0 > x ? 0 : minss(1, x)`, so NaN stays NaN.
+fn srgb_clamp(x: f32) -> f32 {
+    if 0.0 > x {
+        0.0
+    } else {
+        minss(1.0, x)
+    }
 }
 
 fn gamma(x: f32) -> f32 {
-    let v = x.clamp(0.0, 1.0);
-    if v <= 0.003_130_8 {
+    let v = srgb_clamp(x);
+    if 0.003_130_8 >= v {
         v * 12.92
     } else {
         v.powf(0.416_666_66) * 1.055 - 0.055
@@ -324,8 +355,8 @@ fn gamma(x: f32) -> f32 {
 }
 
 fn linear(x: f32) -> f32 {
-    let v = x.clamp(0.0, 1.0);
-    if v <= 0.040_45 {
+    let v = srgb_clamp(x);
+    if 0.040_45 >= v {
         v / 12.92
     } else {
         ((v + 0.055) / 1.055).powf(2.4)
@@ -340,10 +371,11 @@ fn normalize(v: &mut [f32; 4]) -> f32 {
         if len == 0.0 {
             v[..3].fill(0.0);
         } else {
-            // The engine's careful path; the same direction in double precision.
-            let l = (f64::from(v[0]).powi(2) + f64::from(v[1]).powi(2) + f64::from(v[2]).powi(2)).sqrt();
-            for x in &mut v[..3] {
-                *x = (f64::from(*x) / l) as f32;
+            // The engine's double path (`sub_180083530`): the reciprocal of the length times each lane.
+            let [x, y, z] = [v[0], v[1], v[2]].map(f64::from);
+            let inv = 1.0 / ((y * y + x * x) + z * z).sqrt();
+            for c in &mut v[..3] {
+                *c = (f64::from(*c) * inv) as f32;
             }
         }
     } else {
@@ -399,11 +431,11 @@ impl Vm<'_> {
                 Op::And => t(!(x == 0.0 || y == 0.0)),
                 Op::Eq => t(x == y),
                 Op::Ne => t(x != y),
-                // The engine's tests, so NaN gives 1.0 for every ordering.
-                Op::Gt => t(!matches!(x.partial_cmp(&y), Some(Less | Equal))),
-                Op::Ge => t(!matches!(x.partial_cmp(&y), Some(Less))),
-                Op::Lt => t(!matches!(y.partial_cmp(&x), Some(Less | Equal))),
-                Op::Le => t(!matches!(y.partial_cmp(&x), Some(Less))),
+                // `comiss` with `jbe`/`jb` to the 0.0 branch: NaN gives 0.0 for every ordering.
+                Op::Gt => t(x > y),
+                Op::Ge => t(x >= y),
+                Op::Lt => t(x < y),
+                Op::Le => t(x <= y),
                 Op::Add => x + y,
                 Op::Sub => x - y,
                 Op::Mul => x * y,
@@ -442,10 +474,10 @@ impl Vm<'_> {
             6 => vec![lane(&clamp01)],
             7 => vec![[0, 1, 2, 3].map(|i| {
                 let (x, lo, hi) = (a(0)[i], a(1)[i], a(2)[i]);
-                if lo <= x {
-                    hi.min(x)
-                } else {
+                if lo > x {
                     lo
+                } else {
+                    minss(hi, x)
                 }
             })],
             8 => vec![[0, 1, 2, 3].map(|i| a(2)[i] * a(1)[i] + (1.0 - a(2)[i]) * a(0)[i])],
@@ -471,15 +503,15 @@ impl Vm<'_> {
             19 => vec![lane(&|x| {
                 if x == 0.0 {
                     0.0
-                } else if x >= 0.0 {
-                    1.0
-                } else {
+                } else if 0.0 > x {
                     -1.0
+                } else {
+                    1.0
                 }
             })],
             20 => vec![lane(&f32::abs)],
             21 => vec![pair(&f32::powf)],
-            22 => vec![pair(&|x, y| if x < y { 0.0 } else { 1.0 })],
+            22 => vec![pair(&|x, y| if x >= y { 1.0 } else { 0.0 })],
             23 => vec![[0, 1, 2, 3].map(|i| {
                 let (lo, hi, x) = (a(0)[i], a(1)[i], a(2)[i]);
                 let t = clamp01((x - lo) / (hi - lo));
@@ -489,8 +521,8 @@ impl Vm<'_> {
             25 => vec![[a(0)[0], a(1)[0], a(2)[0], 0.0]],
             26 => vec![[a(0)[0], a(1)[0], 0.0, 0.0]],
             27 => vec![[self.ctx.time(); 4]],
-            28 => vec![pair(&f32::min)],
-            29 => vec![pair(&f32::max)],
+            28 => vec![pair(&minss)],
+            29 => vec![pair(&maxss)],
             30 | 31 => {
                 let f = if n == 30 { gamma } else { linear };
                 let v = a(0);
@@ -552,10 +584,10 @@ impl Vm<'_> {
             56 | 57 => vec![[0, 1, 2, 3].map(|i| {
                 let (v, a0, b0, c, d) = (a(0)[i], a(1)[i], a(2)[i], a(3)[i], a(4)[i]);
                 if a0 == b0 {
-                    if v - b0 < 0.0 {
-                        c
-                    } else {
+                    if v - b0 >= 0.0 {
                         d
+                    } else {
+                        c
                     }
                 } else if n == 56 {
                     (v - a0) * (d - c) / (b0 - a0) + c
@@ -676,12 +708,25 @@ mod tests {
         assert_eq!(value(&[Float4([1.0, 2.0, 3.0, 4.0]), Float(2.0), Le]), [1.0, 1.0, 0.0, 0.0]);
         assert_eq!(value(&[Float4([1.0, 2.0, 3.0, 4.0]), Float(2.0), Lt]), [1.0, 0.0, 0.0, 0.0]);
         assert_eq!(value(&[Float4([1.0, 2.0, 3.0, 4.0]), Float(2.0), Ge]), [0.0, 1.0, 1.0, 1.0]);
-        // NaN: every ordering is 1.0, equality 0.0.
+        // NaN: `comiss` + `jbe`/`jb` take the 0.0 branch on unordered, so every ordering is 0.0.
         let nan = f32::NAN;
-        assert_eq!(value(&[Float(nan), Float(1.0), Gt]), [1.0; 4]);
-        assert_eq!(value(&[Float(nan), Float(1.0), Lt]), [1.0; 4]);
+        for op in [Gt, Ge, Lt, Le] {
+            assert_eq!(value(&[Float(nan), Float(1.0), op]), [0.0; 4], "{op:?}");
+            assert_eq!(value(&[Float(1.0), Float(nan), op]), [0.0; 4], "{op:?}");
+        }
         assert_eq!(value(&[Float(nan), Float(nan), Eq]), [0.0; 4]);
         assert_eq!(value(&[Float(nan), Float(nan), Ne]), [1.0; 4]);
+        // or/and/not test `== 0` with `ucomiss` + `jp`: NaN is not zero.
+        assert_eq!(value(&[Float(nan), Float(0.0), Or]), [1.0; 4]);
+        assert_eq!(value(&[Float(nan), Float(1.0), And]), [1.0; 4]);
+        assert_eq!(value(&[Float(nan), Not]), [0.0; 4]);
+        // Signed zeros compare equal; infinities order.
+        assert_eq!(value(&[Float(-0.0), Float(0.0), Eq]), [1.0; 4]);
+        assert_eq!(value(&[Float(f32::INFINITY), Float(f32::MAX), Gt]), [1.0; 4]);
+        assert_eq!(value(&[Float(-1.0), Float(0.0), Div]), [f32::NEG_INFINITY; 4]);
+        assert_eq!(value(&[Float(1.0), Float(-0.0), Div]), [f32::NEG_INFINITY; 4]);
+        assert!(value(&[Float(1.0), Float(0.0), Mod])[0].is_nan());
+        assert_eq!(value(&[Float(0.0), Neg])[0].to_bits(), 0x8000_0000);
         assert_eq!(value(&[Float4([0.0, 1.0, 0.0, 2.0]), Float4([0.0, 0.0, 3.0, 4.0]), Or]), [0.0, 1.0, 1.0, 1.0]);
         assert_eq!(value(&[Float4([0.0, 1.0, 0.0, 2.0]), Float4([0.0, 0.0, 3.0, 4.0]), And]), [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(value(&[Float4([0.0, 1.0, 0.0, 2.0]), Not]), [1.0, 0.0, 1.0, 0.0]);
@@ -694,7 +739,6 @@ mod tests {
         assert_eq!(value(&[Float(2.0), Float(10.0), func("time"), Mul, func("sin"), Mul, Float(3.0), Add, End]), [3.0; 4]);
         assert_eq!(value(&[Float(5.0), Float(0.0), Float(1.0), func("clamp")]), [1.0; 4]);
         assert_eq!(value(&[Float(-5.0), Float(0.0), Float(1.0), func("clamp")]), [0.0; 4]);
-        assert_eq!(value(&[Float(f32::NAN), Float(0.0), Float(1.0), func("clamp")]), [0.0; 4]);
         assert_eq!(value(&[Float(2.0), Float(4.0), Float(0.25), func("lerp")]), [2.5; 4]);
         assert_eq!(value(&[Float(0.0), Float(2.0), Float(1.0), func("smoothstep")]), [0.5; 4]);
         assert_eq!(value(&[Float(1.0), Float(2.0), func("float2")]), [1.0, 2.0, 0.0, 0.0]);
@@ -703,7 +747,6 @@ mod tests {
         assert_eq!(value(&[Float(2.0), Float(3.0), func("step")]), [0.0; 4]);
         assert_eq!(value(&[Float(3.0), Float(3.0), func("step")]), [1.0; 4]);
         assert!(value(&[Float(-4.0), func("sqrt")])[0].is_nan());
-        assert_eq!(value(&[Float(f32::NAN), func("sign")]), [-1.0; 4]);
         assert_eq!(value(&[Float(0.0), func("sign")]), [0.0; 4]);
         assert_eq!(value(&[Float(-1.5), func("frac")]), [0.5; 4]);
         // RemapVal(v, inLo, inHi, outLo, outHi).
@@ -721,6 +764,103 @@ mod tests {
         assert_eq!(value(&[Float4([1.0, 2.0, 3.0, 4.0]), Float4([5.0, 6.0, 7.0, 8.0]), func("dot2")]), [17.0; 4]);
         assert!(matches!(run_ops(&[Float(1.0), func("MatrixScale")]), Err(EvalError::Unsupported("MatrixScale"))));
         assert_eq!(run_ops(&[func("MatrixIdentity")]), Err(EvalError::Count(4)));
+    }
+
+    // Lane 0 of a one-function call on the given arguments.
+    fn call(name: &str, args: &[f32]) -> f32 {
+        let mut ops: Vec<Op> = args.iter().map(|&x| Op::Float(x)).collect();
+        ops.push(func(name));
+        value(&ops)[0]
+    }
+
+    fn same(a: f32, b: f32) -> bool {
+        a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan())
+    }
+
+    #[test]
+    fn nan_infinity_and_signed_zero_follow_the_instructions() {
+        let (nan, inf) = (f32::NAN, f32::INFINITY);
+        let cases: &[(&str, &[f32], f32)] = &[
+            // `comiss lo, x; ja → lo`, else `minss hi, x` (the second operand on NaN).
+            ("clamp", &[nan, 0.0, 1.0], nan),
+            ("clamp", &[0.5, nan, 1.0], 0.5),
+            ("clamp", &[2.0, nan, 1.0], 1.0),
+            ("clamp", &[0.5, 0.0, nan], 0.5),
+            ("clamp", &[-0.0, 0.0, 1.0], -0.0),
+            ("clamp", &[inf, 0.0, 1.0], 1.0),
+            // `comiss a0, a1; jb → 0`.
+            ("step", &[nan, 1.0], 0.0),
+            ("step", &[1.0, nan], 0.0),
+            ("step", &[-0.0, 0.0], 1.0),
+            // `x == 0 → +0`, `comiss 0, x; jbe → 1`, else -1.
+            ("sign", &[nan], 1.0),
+            ("sign", &[-0.0], 0.0),
+            ("sign", &[-inf], -1.0),
+            // `minss a0, a1` / `maxss a0, a1`: the second argument on NaN or equal zeros.
+            ("min", &[1.0, nan], nan),
+            ("min", &[nan, 1.0], 1.0),
+            ("min", &[-0.0, 0.0], 0.0),
+            ("min", &[0.0, -0.0], -0.0),
+            ("max", &[1.0, nan], nan),
+            ("max", &[nan, 1.0], 1.0),
+            ("max", &[-0.0, 0.0], 0.0),
+            // `maxss x, 0` then `minss x, 1`: NaN and -0 give +0.
+            ("saturate", &[nan], 0.0),
+            ("saturate", &[-0.0], 0.0),
+            ("saturate", &[inf], 1.0),
+            ("smoothstep", &[0.0, 1.0, nan], 0.0),
+            ("smoothstep", &[1.0, 1.0, 1.0], 0.0),
+            // RemapVal with equal input bounds: `comiss v - b, 0; jae → d`, else c.
+            ("RemapVal", &[nan, 5.0, 5.0, 7.0, 9.0], 7.0),
+            ("RemapVal", &[5.0, 5.0, 5.0, 7.0, 9.0], 9.0),
+            ("RemapValClamped", &[nan, 5.0, 5.0, 7.0, 9.0], 7.0),
+            ("RemapValClamped", &[nan, 0.0, 1.0, 7.0, 9.0], 7.0),
+            ("RemapVal", &[nan, 0.0, 1.0, 7.0, 9.0], nan),
+            // sqrt: `sqrtss` for x >= 0 and NaN; -0 stays -0.
+            ("sqrt", &[-0.0], -0.0),
+            ("sqrt", &[inf], inf),
+            ("rsqrt", &[0.0], inf),
+            ("rsqrt", &[-0.0], -inf),
+            ("abs", &[-0.0], 0.0),
+            ("frac", &[inf], nan),
+            ("frac", &[-0.0], 0.0),
+            ("sqr", &[nan], nan),
+            ("lerp", &[1.0, inf, 0.0], nan),
+            // The sRGB pair: `comiss 0, x; ja → 0`, else `minss 1, x`; NaN goes through the power.
+            ("SrgbGammaToLinear", &[nan], nan),
+            ("SrgbGammaToLinear", &[-0.0], -0.0),
+            ("SrgbGammaToLinear", &[inf], 1.0),
+            ("SrgbLinearToGamma", &[nan], nan),
+            ("SrgbLinearToGamma", &[-inf], 0.0),
+            ("radians", &[inf], inf),
+        ];
+        for (name, args, want) in cases {
+            let got = call(name, args);
+            assert!(same(got, *want), "{name}{args:?}: {got} ({:#x}), want {want}", got.to_bits());
+        }
+        // Remap01ScaleOffset: equal bounds give (0, 1); NaN takes the division.
+        assert_eq!(value(&[Op::Float4([3.0, 3.0, 0.0, 0.0]), func("Remap01ScaleOffset")]), [0.0, 1.0, 0.0, 0.0]);
+        assert!(value(&[Op::Float4([nan, 3.0, 0.0, 0.0]), func("Remap01ScaleOffset")])[0].is_nan());
+        // normalize: NaN length scales by NaN; infinite or huge lengths take the double path (reciprocal times x).
+        assert!(value(&[Op::Float4([nan, 0.0, 0.0, 2.0]), func("normalize")])[..3].iter().all(|x| x.is_nan()));
+        assert!(same(value(&[Op::Float4([inf, 0.0, 1.0, 2.0]), func("normalize")])[0], nan));
+        assert_eq!(value(&[Op::Float4([inf, 0.0, 1.0, 2.0]), func("normalize")])[1..], [0.0, 0.0, 2.0]);
+        // 3e30 and 4e30 are not exact in f32, so x is a little under 0.6.
+        assert_eq!(value(&[Op::Float4([3e30, 0.0, 4e30, 2.0]), func("normalize")]), [0.599_999_96, 0.0, 0.8, 2.0]);
+        // A length that underflows to 0 in f32 zeroes xyz; normalize_safe then gives (0, 0, 1).
+        assert_eq!(value(&[Op::Float4([1e-30, 0.0, 0.0, 2.0]), func("normalize")]), [0.0, 0.0, 0.0, 2.0]);
+        assert_eq!(value(&[Op::Float4([1e-30, 0.0, 0.0, 2.0]), func("normalize_safe")]), [0.0, 0.0, 1.0, 2.0]);
+        assert!(value(&[Op::Float4([nan, 0.0, 0.0, 2.0]), func("normalize_safe")])[0].is_nan());
+        assert_eq!(value(&[Op::Float4([inf, 0.0, 0.0, 2.0]), func("length")]), [inf, inf, inf, 2.0]);
+    }
+
+    #[test]
+    fn a_register_read_before_any_store_is_refused() {
+        use Op::*;
+        // The engine clears no register: the value would be whatever its stack held.
+        assert_eq!(run_ops(&[Load(3)]), Err(EvalError::UnsetRegister { at: 0, reg: 3 }));
+        assert_eq!(value(&[Float(2.0), Store(3), Load(3)]), [2.0; 4]);
+        assert!(!EvalError::UnsetRegister { at: 0, reg: 3 }.engine_fails());
     }
 
     #[test]
@@ -807,5 +947,64 @@ mod tests {
         }
         // A failing param expression gives way to its constant.
         assert_eq!(evaluate(&[0x1D, 0, 0, 0, 0, 0], &Fails, Want::Value).unwrap(), Evaluated { value: Slot::Value([9.0; 4]), constant: false });
+    }
+
+    // Param `k` loops `n` times reading param `k + 1` (by hash `k + 1`); the last is a constant.
+    struct Chain {
+        codes: Vec<Vec<u8>>,
+    }
+
+    impl Chain {
+        fn new(levels: u32, n: f32) -> Self {
+            use Op::*;
+            let codes = (0..levels)
+                .map(|k| {
+                    // r0 = n; loop: r1 = param(k + 1); r0 -= 1; if r0 goto loop; r1.
+                    let ops = [
+                        Float(n),
+                        Store(0),
+                        Variable(k + 1),
+                        Store(1),
+                        Load(0),
+                        Float(1.0),
+                        Sub,
+                        Store(0),
+                        Load(0),
+                        Branch { then: 7, other: 31 },
+                        Load(1),
+                        End,
+                    ];
+                    let e = Expr::from_ops(ops);
+                    assert_eq!((e.ops()[2].0, e.ops()[10].0), (7, 31));
+                    e.encode()
+                })
+                .collect();
+            Chain { codes }
+        }
+    }
+
+    impl Context for Chain {
+        fn param(&self, hash: u32) -> Option<ParamValue<'_>> {
+            let code = usize::try_from(hash).ok().and_then(|i| self.codes.get(i)).map(Vec::as_slice);
+            Some(ParamValue { constant: Slot::Value([1.0; 4]), expression: code })
+        }
+    }
+
+    #[test]
+    fn one_step_budget_covers_every_nested_param() {
+        use std::time::{Duration, Instant};
+        // Within the depth limit: 4 levels of 2,000 turns would be 1.6e13 ops with a budget per run.
+        let chain = Chain::new(4, 2000.0);
+        let start = Instant::now();
+        assert_eq!(evaluate(&chain.codes[0], &chain, Want::Value), Err(EvalError::Steps));
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+        // The review's shape: nine levels deep stops on the depth limit.
+        let chain = Chain::new(9, 2000.0);
+        let start = Instant::now();
+        assert!(matches!(evaluate(&chain.codes[0], &chain, Want::Value), Err(EvalError::Steps | EvalError::Depth)));
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+        // A small chain still runs to its value.
+        let chain = Chain::new(3, 3.0);
+        assert_eq!(evaluate(&chain.codes[0], &chain, Want::Value).unwrap().value, Slot::Value([1.0; 4]));
     }
 }
