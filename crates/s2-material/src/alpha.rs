@@ -16,9 +16,14 @@ use crate::{Error, Kind, Material, Result, TextureOrigin, Value};
 /// How a material uses its colour alpha as transparency.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum AlphaMode {
-    /// `F_ALPHA_TEST`: cut out below the reference.
+    /// `F_ALPHA_TEST`: cut out below the reference. Back faces stay culled (about a fifth of hero alpha-test
+    /// materials set `F_RENDER_BACKFACES`; the plan does not), so a hole in a closed body shows the background, not
+    /// the inside.
     AlphaTest,
-    /// `F_TRANSLUCENT`: blended.
+    /// `F_TRANSLUCENT`: blended. The plan sets only the mode; the look features hero translucent materials often
+    /// add (`F_WRITE_DEPTH_BEFORE_ALPHA_BLENDING` about half, `F_ADDITIVE_BLEND` over half, `F_RENDER_BACKFACES`
+    /// about a sixth) keep their defaults. Without the depth pre-pass ([`PlanOptions::depth_prepass`]) a closed
+    /// mesh draws its own far faces in triangle order.
     Translucent,
 }
 
