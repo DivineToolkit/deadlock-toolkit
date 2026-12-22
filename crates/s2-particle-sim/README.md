@@ -94,7 +94,10 @@ what the instructions give on one maker's processors, bit for bit, on every mach
    numbers are evaluated, for the particles the function was called for. An initializer that passes the engine a first
    particle of 0 instead of its own uses `v.reader_from_zero(cx)`. One with its own code in slot 35 also states that form,
    in `run_groups`; compare the draws, the readers and the rounding, as they often differ from slot 34 (`run`). One that
-   answers yes in slot 23 returns true from `stays_whole`. An emitter also states what a start (slot 35) and a stop
+   answers yes in slot 23 returns true from `stays_whole`. An operator whose loop counts blocks of four (the system's +0x78)
+   goes over `cx.particles.lanes()`, one that counts particles (+0x74) over `len()`: what is left in the places after the
+   last particle is where a new one starts. `Access` states the class's masks: slot 30 is `writes`, 31 `reads`, 32 `initial`
+   and 33 `live`. An emitter also states what a start (slot 35) and a stop
    (slot 36) do to its state, and when it is finished; both are called whatever its endcap state is.
 2. Test it alone: `S2_SIM_CLASS=<absolute path> cargo test -p s2-particle-sim --features one-class --test one_class`.
    A class that needs the parent's particles or points finds them in `cx.parent()`, which is `None` in a system that plays
@@ -111,5 +114,11 @@ what the instructions give on one maker's processors, bit for bit, on every mach
   input of every effect evaluated at four ages, every effect built and run for two seconds
   twice, without and with a seed, every effect stopped after 60 frames and played to its end, and every effect with
   children played whole. `S2_PARTICLES_DLL` names another copy of the library.
+- For comparison tools: `cargo run -p s2-particle-sim --release --example dump -- <file.vpcf_c> <particles.dll> [seed]
+  [--explicit] [--approximate] [--lanes]` plays one system by the commands it reads from stdin, one per line
+  (`point <index> <x y z> [<forward> <left> <up>]`, `step <seconds>`, `stop`), and prints one line of JSON after each step:
+  `count`, `clocks` (the times, the counters of ids and draws, the seed and the salt), and for each stored attribute by its
+  engine name the values now (`attributes`) and at creation (`initial`). Every number reads back to the same bits. Compare
+  with exact reciprocals; `--lanes` adds the places after the last particle.
 - `cargo run -p s2-particle-sim --release --example coverage`: how many files and whole effects are covered, and what is
   missing most. With part of a name, what one file lacks.
