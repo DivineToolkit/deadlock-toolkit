@@ -112,6 +112,11 @@ pub fn truncate(v: f32) -> i32 {
     }
 }
 
+/// A float to the nearest int, halves to the even one; out of range is the smallest int.
+pub fn round(v: f32) -> i32 {
+    truncate(v.round_ties_even())
+}
+
 /// How `1/x` is computed where the engine uses the processor's approximate reciprocal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Reciprocal {
@@ -152,7 +157,6 @@ fn approximate(x: f32) -> f32 {
 mod tests {
     use super::*;
 
-    // Values the instruction gave on such a processor.
     #[test]
     fn saturating() {
         assert_eq!([-1.0, 0.25, 7.0, f32::NAN].map(saturate), [0.0, 0.25, 1.0, 0.0]);
@@ -166,6 +170,7 @@ mod tests {
         assert_eq!([unit([1e-20, 0.0, 0.0]), unit([0.0, -1e18, 0.0])], [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0]]);
     }
 
+    // Values the instruction gave on such a processor.
     #[test]
     fn approximate_reciprocal_gives_the_instruction_s_bits() {
         let r = |x| Reciprocal::Approximate.of(x);
@@ -221,5 +226,6 @@ mod tests {
     #[test]
     fn truncation_follows_the_instruction() {
         assert_eq!([1.9, -1.9, 3e9, f32::NAN, -2_147_483_648.0].map(truncate), [1, -1, i32::MIN, i32::MIN, i32::MIN]);
+        assert_eq!([1.9, -1.9, 2.5, 3.5, -0.5, f32::NAN].map(round), [2, -2, 2, 4, 0, i32::MIN]);
     }
 }
