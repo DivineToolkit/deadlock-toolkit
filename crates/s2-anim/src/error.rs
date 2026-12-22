@@ -15,7 +15,7 @@ pub enum Error {
     Field { path: String, want: &'static str },
     #[error("{what}: {len}, but {other} has {expected}")]
     Count { what: &'static str, len: usize, other: &'static str, expected: usize },
-    #[error("bone {bone} names parent {parent}, outside the skeleton")]
+    #[error("bone {bone} names parent {parent}, not -1 or a bone before it")]
     Parent { bone: usize, parent: i64 },
     #[error("{what}: {len}, at most {max} allowed")]
     TooLarge { what: &'static str, len: u64, max: u64 },

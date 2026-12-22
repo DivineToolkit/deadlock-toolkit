@@ -78,7 +78,8 @@ impl Skeleton {
             let p = parent.int()?;
             let parent = match p {
                 -1 => None,
-                p if (0..n as i64).contains(&p) => Some(p as usize),
+                // A parent before its bone, as in all 107 game skeletons: chaining in bone order cannot loop.
+                p if (0..i as i64).contains(&p) => Some(p as usize),
                 p => return Err(Error::Parent { bone: i, parent: p }),
             };
             bones.push(Bone { name: name.str()?.to_string(), parent, parent_space: l.transform()?, model_space: m.transform()? });
@@ -232,6 +233,14 @@ mod tests {
         assert_eq!(e, "m_parentSpaceReferencePose[1] is missing or not an array of 8 numbers");
         let v = with(&skeleton_value(), "m_boneIDs", arr(vec![s("a"), Value::Int(3)]));
         assert_eq!(Skeleton::parse(&file(&v)).unwrap_err().to_string(), "m_boneIDs[1] is missing or not a string");
+    }
+
+    #[test]
+    fn a_parent_must_come_before_its_bone() {
+        for parents in [vec![1, 0], vec![-1, 1], vec![1, -1]] {
+            let v = with(&skeleton_value(), "m_parentIndices", arr(parents.into_iter().map(Value::Int).collect()));
+            assert!(matches!(Skeleton::parse(&file(&v)), Err(Error::Parent { .. })));
+        }
     }
 
     #[test]
