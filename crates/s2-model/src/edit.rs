@@ -25,6 +25,8 @@ pub struct AttachmentEdit {
 }
 
 const IDENTITY: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
+// Influence slots of `CAttachment`.
+const SLOTS: usize = 3;
 
 fn attachments_path() -> Path {
     Path::root().key("m_attachments")
@@ -111,22 +113,27 @@ pub(crate) fn new_attachment(like: Node, version: Version, name: &str, bone: &st
 fn shaped(like: Node, version: Version, a: &Attachment) -> Result<Node, EditError> {
     let header = s2_kv3::Header { version, format: s2_kv3::Guid::GENERIC, compression: s2_kv3::Compression::None, dict_id: 0 };
     let mut d = Document::new(header, like);
-    let v = Path::root().key("value");
-    d.set_str(&Path::root().key("key"), &a.key)?;
+    fill(&mut d, &Path::root(), a)?;
+    Ok(d.root)
+}
+
+// Writes every field of `a` into the attachment entry at `at`.
+fn fill(d: &mut Document, at: &Path, a: &Attachment) -> Result<(), EditError> {
+    let v = at.clone().key("value");
+    d.set_str(&at.clone().key("key"), &a.key)?;
     d.set_str(&v.clone().key("m_name"), &a.name)?;
     let slots = d.get(&v.clone().key("m_influenceNames")).map_or(0, |n| n.len());
     for k in 0..slots {
         match a.influences.get(k) {
             Some(i) => {
-                set_slot(&mut d, &v, k, &i.bone, i.offset, i.rotation, i.weight)?;
+                set_slot(d, &v, k, &i.bone, i.offset, i.rotation, i.weight)?;
                 d.set_bool(&v.clone().key("m_bInfluenceRootTransform").index(k), i.root_transform)?;
             }
-            None => set_slot(&mut d, &v, k, "", [0.0; 3], IDENTITY, 0.0)?,
+            None => set_slot(d, &v, k, "", [0.0; 3], IDENTITY, 0.0)?,
         }
     }
     d.set_number(&v.clone().key("m_nInfluences"), Number::UInt(a.influences.len().max(1) as u64))?;
-    d.set_bool(&v.key("m_bIgnoreRotation"), a.ignore_rotation)?;
-    Ok(d.root)
+    d.set_bool(&v.key("m_bIgnoreRotation"), a.ignore_rotation)
 }
 
 /// Checks a new material name as the engine will load it: a `.vmat` path, without the compiled `_c` suffix.
@@ -231,6 +238,63 @@ impl Model<'_> {
                 (Some(s), Some(a)) if *s != a => return Err(Error::AttachmentsDisagree(name.to_owned())),
                 (None, Some(a)) => seen = Some(a),
                 _ => {}
+            }
+        }
+        self.mdats = mdats;
+        Ok(())
+    }
+
+    /// Writes the whole attachment `a` into every mesh: in place where a mesh has its key (any case), keeping its
+    /// position and wire shape, else appended as `set_attachment` adds one. Meshes that disagreed all end with
+    /// `a`, as every game model's meshes carry one set. Slots past its influences are written empty; it needs 1 to 3
+    /// influences (`CAttachment` holds 3) whose bones a skeleton of the model or
+    /// its stored copy of this attachment names.
+    pub fn put_attachment(&mut self, a: &Attachment) -> Result<()> {
+        if self.mdats.is_empty() {
+            return Err(Error::NoMeshes);
+        }
+        if a.influences.is_empty() || a.influences.len() > SLOTS {
+            return Err(Error::Influence { name: a.key.clone(), influence: a.influences.len(), count: SLOTS });
+        }
+        // Bones of the skeletons, and those the meshes' own copies of this attachment already name (six game models
+        // name bones no skeleton has).
+        let mut bones = self.bone_names()?;
+        for m in self.meshes() {
+            bones.extend(m.skeleton()?.bones.into_iter().map(|b| b.name));
+            let same = m.attachments()?.into_iter().filter(|x| x.key.eq_ignore_ascii_case(&a.key));
+            bones.extend(same.flat_map(|x| x.influences.into_iter().map(|i| i.bone)));
+        }
+        if let Some(i) = a.influences.iter().find(|i| !i.bone.is_empty() && !bones.is_empty() && !bones.contains(&i.bone)) {
+            return Err(Error::NoBone(i.bone.clone()));
+        }
+        let mut mdats = self.mdats.clone();
+        let like = mdats.iter().find_map(|b| {
+            Some((b.doc.header.version, b.doc.get(&attachments_path())?.items().next().map(|x| Node { ty: x.ty, flag: x.flag, value: x.value.clone() })?))
+        });
+        for b in &mut mdats {
+            let index = b.index;
+            match find_attachment(&b.doc, &a.key) {
+                Some(i) => {
+                    let at = attachments_path().index(i);
+                    // Only a real change touches the document, so an unchanged block keeps its bytes.
+                    let mut doc = b.doc.clone();
+                    fill(&mut doc, &at, a).map_err(edit(index))?;
+                    if doc != b.doc {
+                        *b.doc_mut() = doc;
+                    }
+                }
+                None => {
+                    let version = b.doc.header.version;
+                    let node = shaped(shape_for(like.as_ref(), version), version, a).map_err(edit(index))?;
+                    append(b, node)?;
+                }
+            }
+        }
+        for b in &mdats {
+            let i = find_attachment(&b.doc, &a.key).ok_or_else(|| Error::NoAttachment(a.key.clone()))?;
+            let got = b.doc.get(&attachments_path().index(i)).and_then(attachment);
+            if got.as_ref().is_none_or(|g| g.key != a.key || g.name != a.name || g.influences != a.influences || g.ignore_rotation != a.ignore_rotation) {
+                return Err(Error::Field { index: b.index, path: format!("m_attachments[{i}]"), want: "the attachment as given" });
             }
         }
         self.mdats = mdats;

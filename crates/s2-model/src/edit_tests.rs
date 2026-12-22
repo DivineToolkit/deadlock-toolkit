@@ -221,3 +221,74 @@ fn growing_one_of_several_bound_vertex_buffers_is_refused() {
     m.set_buffer(a, &[9; 12]).unwrap();
     assert_eq!(draw(&m, 0).vertex_count, 3);
 }
+
+fn pivot(offset: [f32; 3]) -> crate::Attachment {
+    crate::Attachment {
+        key: "standing_pivot".into(),
+        name: "standing_pivot".into(),
+        influences: vec![crate::Influence { bone: "head".into(), offset, rotation: [0.0, 0.0, 0.0, 1.0], weight: 1.0, root_transform: false }],
+        slots: 3,
+        ignore_rotation: false,
+    }
+}
+
+#[test]
+fn put_attachment_writes_one_value_into_meshes_that_disagree() {
+    for v in [Version::V4, Version::V5] {
+        let f = two_meshes(v);
+        let mut m = Model::parse(&f).unwrap();
+        // Mesh 1 alone moved: set_attachment refuses, put_attachment makes both carry the given value.
+        m.mdats[1].doc_mut().set_number(&"m_attachments[0].value.m_vInfluenceOffsets[0][2]".parse().unwrap(), s2_kv3::Number::Double(99.0)).unwrap();
+        assert!(matches!(m.set_attachment("standing_pivot", &crate::AttachmentEdit::default()), Err(Error::AttachmentsDisagree(_))));
+        let a = pivot([1.0, 2.0, 3.0]);
+        m.put_attachment(&a).unwrap();
+        for mesh in m.meshes() {
+            let got = mesh.attachments().unwrap();
+            assert_eq!(got[0], a);
+            assert_eq!(got[1].key, "near_00");
+        }
+        assert!(m.attachments_agree().unwrap());
+        // Putting back what the game file has gives the file again.
+        let orig = Model::parse(&f).unwrap().attachments().unwrap();
+        for a in &orig {
+            m.put_attachment(a).unwrap();
+        }
+        assert_eq!(m.to_bytes().unwrap(), f);
+    }
+}
+
+#[test]
+fn put_attachment_adds_where_missing_and_checks_its_input() {
+    let f = two_meshes(Version::V5);
+    let mut m = Model::parse(&f).unwrap();
+    let mut a = pivot([0.0; 3]);
+    a.key = "portrait_camera".into();
+    a.name = "portrait_camera".into();
+    a.influences.push(crate::Influence { bone: "root".into(), offset: [1.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], weight: 0.5, root_transform: true });
+    a.influences[0].weight = 0.5;
+    a.ignore_rotation = true;
+    m.put_attachment(&a).unwrap();
+    let out = m.to_bytes().unwrap();
+    let back = Model::parse(&out).unwrap();
+    for mesh in back.meshes() {
+        let got = mesh.attachments().unwrap();
+        assert_eq!(got.len(), 3);
+        assert_eq!(got[2], a);
+    }
+    let before = Model::parse(&f).unwrap();
+    assert_eq!(
+        back.meshes().map(|x| x.attachments().unwrap()[..2].to_vec()).collect::<Vec<_>>(),
+        before.meshes().map(|x| x.attachments().unwrap()).collect::<Vec<_>>()
+    );
+    // Bad input changes nothing.
+    let mut m = Model::parse(&f).unwrap();
+    let mut b = pivot([0.0; 3]);
+    b.influences[0].bone = "nope".into();
+    assert!(matches!(m.put_attachment(&b), Err(Error::NoBone(_))));
+    let mut c = pivot([0.0; 3]);
+    c.influences = vec![c.influences[0].clone(); 4];
+    assert!(matches!(m.put_attachment(&c), Err(Error::Influence { .. })));
+    c.influences.clear();
+    assert!(matches!(m.put_attachment(&c), Err(Error::Influence { .. })));
+    assert_eq!(m.to_bytes().unwrap(), f);
+}
