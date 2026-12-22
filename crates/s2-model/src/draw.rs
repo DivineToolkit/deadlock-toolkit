@@ -140,13 +140,16 @@ impl Draw {
         u64::from(self.index_count) * 4
     }
 
-    // Whether it draws whole triangles.
+    // Whether it draws whole triangles from 2- or 4-byte indices; a caller may have edited it.
     pub(crate) fn check_list(&self) -> Result<()> {
         if self.primitive != "RENDER_PRIM_TRIANGLES" {
             return Err(self.bad("is not a triangle list"));
         }
         if !self.index_count.is_multiple_of(3) {
             return Err(self.bad("its index count is not a whole number of triangles"));
+        }
+        if self.index_size != 2 && self.index_size != 4 {
+            return Err(self.bad("its index size is not 2 or 4"));
         }
         Ok(())
     }
@@ -225,6 +228,11 @@ mod tests {
         let mut odd = d[0].clone();
         odd.primitive = "RENDER_PRIM_LINES".into();
         assert!(m.triangles(&odd).is_err());
+        for size in [0, 1, 3, 8] {
+            let mut edited = d[0].clone();
+            (edited.index_size, edited.base_vertex) = (size, 0);
+            assert!(matches!(m.triangles(&edited), Err(Error::DrawCall { reason: "its index size is not 2 or 4", .. })), "{size}");
+        }
         let small = crate::Limits::new(None).with_max_buffer_bytes(11);
         let m = Model::parse_with(&f, small).unwrap();
         assert!(matches!(m.triangles(&d[0]), Err(Error::TooLarge { need: 12, limit: 11 })));
