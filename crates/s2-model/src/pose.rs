@@ -6,13 +6,16 @@ use crate::model::Model;
 /// A bone's transform in model space: rotate and scale, then move.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BonePose {
+    /// Translation.
     pub position: [f32; 3],
     /// Quaternion x, y, z, w.
     pub rotation: [f32; 4],
+    /// Uniform scale.
     pub scale: f32,
 }
 
 impl BonePose {
+    /// No move, no rotation, scale 1.
     pub const IDENTITY: BonePose = BonePose { position: [0.0; 3], rotation: [0.0, 0.0, 0.0, 1.0], scale: 1.0 };
 
     /// `self` applied after `local`: the world pose of a child whose parent-relative pose is `local`.
