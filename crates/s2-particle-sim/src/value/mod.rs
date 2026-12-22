@@ -6,6 +6,7 @@
 mod bias;
 mod curve;
 mod float;
+mod gradient;
 mod kinds;
 mod map;
 mod noise;

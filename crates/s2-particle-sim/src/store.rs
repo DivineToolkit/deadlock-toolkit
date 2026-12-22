@@ -232,6 +232,10 @@ impl Particles {
         self.initial(a, i).float()
     }
 
+    pub fn initial_vector(&self, a: Attribute, i: usize) -> [f32; 3] {
+        self.initial(a, i).vector()
+    }
+
     /// Adds up to `n` particles with values left over from earlier ones; returns the new indices.
     pub(crate) fn create(&mut self, n: usize) -> Range<usize> {
         let first = self.count;
