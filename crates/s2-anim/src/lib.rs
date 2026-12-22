@@ -9,6 +9,7 @@ mod skeleton;
 #[cfg(test)]
 mod testutil;
 mod transform;
+mod write;
 
 pub use clip::{Clip, Event, EventKind, ParticleEvent, Range, RootMotion, SyncEvent, SyncTrack, Track};
 pub use decode::{blend, decode_rotation, decode_value, FrameTime};

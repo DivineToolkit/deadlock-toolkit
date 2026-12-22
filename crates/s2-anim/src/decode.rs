@@ -152,7 +152,7 @@ impl Clip {
 
     /// Every track's local transform at a percentage through the clip, blended between the two frames around it.
     pub fn sample(&self, percent: f32) -> Result<Vec<Transform>> {
-        if self.sampling_chain != 0 {
+        if self.unread_counts()[2] != 0 {
             return Err(Error::Unsupported("sampling with a model-space sampling chain"));
         }
         let ft = self.frame_time(percent);

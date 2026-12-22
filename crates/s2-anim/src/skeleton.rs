@@ -1,8 +1,8 @@
 //! Compiled skeletons (`vnmskel_c`, `CNmSkeleton`).
 
-use s2_kv3::Document;
+use s2_kv3::{Document, Node};
 
-use crate::doc::{At, Data, Limits};
+use crate::doc::{root, At, Data, Limits, NodeLen};
 use crate::transform::Transform;
 use crate::{Error, Result};
 
@@ -14,7 +14,7 @@ pub const MAX_BONES: usize = i16::MAX as usize;
 pub struct Bone {
     /// `m_boneIDs`.
     pub name: String,
-    /// `None` for a root.
+    /// `m_parentIndices`: `None` for the root; always a bone before this one.
     pub parent: Option<usize>,
     /// `m_parentSpaceReferencePose`.
     pub parent_space: Transform,
@@ -42,20 +42,22 @@ pub struct BoneMask {
     pub secondary: Vec<WeightList>,
 }
 
-/// A compiled skeleton: bones in track order, reference poses and masks, written back byte for byte.
+/// A compiled skeleton: bones in track order, reference poses and masks. Writing rebuilds `DATA` from these values.
 #[derive(Debug, Clone)]
 pub struct Skeleton {
-    data: Data,
+    pub(crate) data: Data,
     id: String,
     bones: Vec<Bone>,
     low_lod_bones: i64,
     prop: bool,
     masks: Vec<BoneMask>,
-    secondary_skeletons: usize,
-    float_channel_sets: usize,
+    // m_secondarySkeletons and m_floatChannelSets as stored.
+    pub(crate) unread: [Node; 2],
     gameplay_bones: Vec<i64>,
     hash: i64,
 }
+
+pub(crate) const UNREAD: [&str; 2] = ["m_secondarySkeletons", "m_floatChannelSets"];
 
 impl Skeleton {
     /// Reads a `vnmskel_c` with the default limits.
@@ -63,10 +65,12 @@ impl Skeleton {
         Self::parse_with(bytes, Limits::default())
     }
 
-    /// Reads a `vnmskel_c`; every parent comes before its bone.
+    /// Reads a `vnmskel_c`. Every parent comes before its bone, as in all 107 game skeletons, so chaining poses
+    /// in bone order never meets a bone whose parent is not done; the low-detail count and gameplay bones lie
+    /// within the bones.
     pub fn parse_with(bytes: &[u8], limits: Limits) -> Result<Skeleton> {
-        let data = Data::parse(bytes, limits)?;
-        let root = At::root(data.root());
+        let (data, doc) = Data::parse(bytes, limits)?;
+        let root = At::root(root(&doc));
         let id = root.get("m_ID")?.str()?.to_string();
         let names = root.get("m_boneIDs")?;
         let parents = root.get("m_parentIndices")?;
@@ -86,7 +90,6 @@ impl Skeleton {
             let p = parent.int()?;
             let parent = match p {
                 -1 => None,
-                // A parent before its bone, as in all 107 game skeletons: chaining in bone order cannot loop.
                 p if (0..i as i64).contains(&p) => Some(p as usize),
                 p => return Err(Error::Parent { bone: i, parent: p }),
             };
@@ -100,14 +103,16 @@ impl Skeleton {
             let secondary = sec.items()?.map(|w| weight_list(&w)).collect::<Result<Vec<_>>>()?;
             masks.push(BoneMask { id: m.get("m_ID")?.str()?.to_string(), primary, secondary });
         }
-        let secondary_skeletons = root.get("m_secondarySkeletons")?.items()?.count();
-        let float_channel_sets = root.get("m_floatChannelSets")?.items()?.count();
+        let raw = |key: &'static str| -> Result<Node> {
+            let at = root.get(key)?;
+            let _ = at.items()?.count();
+            Ok(at.owned())
+        };
         let gameplay = root.get("m_gameplayRelevantBoneIndices")?;
         let gameplay_bones = gameplay.items()?.map(|b| b.int()).collect::<Result<Vec<_>>>()?;
         if gameplay_bones.iter().any(|&b| !(0..n as i64).contains(&b)) {
             return gameplay.bad("bone indices within the skeleton");
         }
-        // The sampler loops this many bones at low detail.
         let low = root.get("m_numBonesToSampleAtLowLOD")?;
         let low_lod_bones = low.int()?;
         if !(0..=n as i64).contains(&low_lod_bones) {
@@ -119,8 +124,7 @@ impl Skeleton {
             low_lod_bones,
             prop: root.get("m_bIsPropSkeleton")?.bool()?,
             masks,
-            secondary_skeletons,
-            float_channel_sets,
+            unread: [raw(UNREAD[0])?, raw(UNREAD[1])?],
             gameplay_bones,
             hash: root.get("m_nSpecialDependencyHash")?.int()?,
             data,
@@ -164,12 +168,12 @@ impl Skeleton {
 
     /// How many entries `m_secondarySkeletons` has (empty in every game file; their layout is not read).
     pub fn secondary_skeleton_count(&self) -> usize {
-        self.secondary_skeletons
+        self.unread[0].value_len()
     }
 
     /// How many entries `m_floatChannelSets` has (empty in every game file; their layout is not read).
     pub fn float_channel_set_count(&self) -> usize {
-        self.float_channel_sets
+        self.unread[1].value_len()
     }
 
     /// `m_gameplayRelevantBoneIndices`.
@@ -182,14 +186,20 @@ impl Skeleton {
         self.hash
     }
 
-    /// The `DATA` document.
-    pub fn document(&self) -> &Document {
-        &self.data.doc
+    /// The `DATA` document as the crate writes it from the typed values.
+    pub fn document(&self) -> Result<Document> {
+        crate::write::skeleton_document(self)
     }
 
-    /// The file: the original bytes while the document is unchanged.
+    /// The file: `DATA` rebuilt from the typed values, the other blocks as read.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        self.data.to_bytes()
+        self.data.write(&self.document()?)
+    }
+
+    /// Bone indices in track order of the bones named in `names`, compared without case as the engine names bones;
+    /// `None` for a name this skeleton lacks.
+    pub fn track_order<'a>(&self, names: impl IntoIterator<Item = &'a str>) -> Vec<Option<usize>> {
+        names.into_iter().map(|n| self.bones.iter().position(|b| b.name.eq_ignore_ascii_case(n))).collect()
     }
 }
 
@@ -208,7 +218,7 @@ fn weight_list(at: &At<'_>) -> Result<WeightList> {
 mod tests {
     use super::*;
     use crate::testutil::{arr, file, floats, s, skeleton_value, with, IDENTITY};
-    use s2_kv3::{Number, Path, Value};
+    use s2_kv3::Value;
 
     #[test]
     fn reads_bones_poses_and_masks_and_writes_the_same_bytes() {
@@ -231,13 +241,26 @@ mod tests {
     }
 
     #[test]
-    fn an_edited_document_is_written() {
+    fn the_typed_values_write_the_file_again() {
         let f = file(&skeleton_value());
-        let mut sk = Skeleton::parse(&f).unwrap();
-        sk.data.doc.set_number(&Path::root().key("m_numBonesToSampleAtLowLOD"), Number::Int(1)).unwrap();
-        let out = sk.to_bytes().unwrap();
-        assert_ne!(out, f);
-        assert_eq!(Skeleton::parse(&out).unwrap().low_lod_bones(), 1);
+        let sk = Skeleton::parse(&f).unwrap();
+        assert_eq!(sk.document().unwrap().encode().unwrap(), s2_resource::Resource::parse(&f).unwrap().find(s2_resource::FourCC::DATA).unwrap().1);
+        assert_eq!(sk.track_order(["SPINE", "nope"]), vec![Some(1), None]);
+    }
+
+    #[test]
+    fn parents_come_first_and_counts_stay_inside() {
+        // A cycle or a parent after its bone could make a caller chaining poses loop or index past the end.
+        for parents in [vec![1, 0], vec![-1, 1], vec![1, -1]] {
+            let v = with(&skeleton_value(), "m_parentIndices", arr(parents.into_iter().map(Value::Int).collect()));
+            assert!(matches!(Skeleton::parse(&file(&v)), Err(Error::Parent { .. })));
+        }
+        let v = with(&skeleton_value(), "m_numBonesToSampleAtLowLOD", Value::Int(3));
+        assert!(matches!(Skeleton::parse(&file(&v)), Err(Error::Field { .. })));
+        let v = with(&skeleton_value(), "m_gameplayRelevantBoneIndices", arr(vec![Value::Int(2)]));
+        assert!(matches!(Skeleton::parse(&file(&v)), Err(Error::Field { .. })));
+        let v = with(&skeleton_value(), "m_gameplayRelevantBoneIndices", arr(vec![Value::Int(1)]));
+        assert_eq!(Skeleton::parse(&file(&v)).unwrap().gameplay_bones(), &[1]);
     }
 
     #[test]
@@ -251,24 +274,6 @@ mod tests {
         assert_eq!(e, "m_parentSpaceReferencePose[1] is missing or not an array of 8 numbers");
         let v = with(&skeleton_value(), "m_boneIDs", arr(vec![s("a"), Value::Int(3)]));
         assert_eq!(Skeleton::parse(&file(&v)).unwrap_err().to_string(), "m_boneIDs[1] is missing or not a string");
-    }
-
-    #[test]
-    fn a_parent_must_come_before_its_bone() {
-        for parents in [vec![1, 0], vec![-1, 1], vec![1, -1]] {
-            let v = with(&skeleton_value(), "m_parentIndices", arr(parents.into_iter().map(Value::Int).collect()));
-            assert!(matches!(Skeleton::parse(&file(&v)), Err(Error::Parent { .. })));
-        }
-    }
-
-    #[test]
-    fn counts_of_bones_stay_inside_the_skeleton() {
-        let v = with(&skeleton_value(), "m_numBonesToSampleAtLowLOD", Value::Int(3));
-        assert!(matches!(Skeleton::parse(&file(&v)), Err(Error::Field { .. })));
-        let v = with(&skeleton_value(), "m_gameplayRelevantBoneIndices", arr(vec![Value::Int(2)]));
-        assert!(matches!(Skeleton::parse(&file(&v)), Err(Error::Field { .. })));
-        let v = with(&skeleton_value(), "m_gameplayRelevantBoneIndices", arr(vec![Value::Int(1)]));
-        assert_eq!(Skeleton::parse(&file(&v)).unwrap().gameplay_bones(), &[1]);
     }
 
     #[test]

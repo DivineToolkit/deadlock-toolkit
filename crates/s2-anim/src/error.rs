@@ -43,6 +43,9 @@ pub enum Error {
     /// A percentage that lands past the clip.
     #[error("percentage {0} gives a frame past the clip's end")]
     Percent(f32),
+    /// A pose or a track setting the encoder refuses.
+    #[error("frame {frame}, track {track}: {reason}")]
+    Pose { frame: usize, track: usize, reason: &'static str },
     /// Something this version does not read or write.
     #[error("{0} is not read by this version")]
     Unsupported(&'static str),

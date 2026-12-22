@@ -1,11 +1,33 @@
 //! Hand-made skeletons and clips shaped like the game's.
 
-use s2_kv3::{Compression, Document, Guid, Header, Node, Value, Version};
+use s2_kv3::{Compression, Document, Flag, Guid, Header, Node, Val, Value, Version};
+
+// Resource names carry the flags the game's saver writes.
+fn flags(v: &mut Val) {
+    match v {
+        Val::Object(m) => {
+            for (k, n) in m.iter_mut() {
+                match k.as_str() {
+                    "m_skeleton" | "m_hParticleSystem" => n.flag = Some(Flag::Resource),
+                    "m_skeletonName" => n.flag = Some(Flag::ResourceName),
+                    _ => {}
+                }
+                flags(&mut n.value);
+            }
+        }
+        Val::Array(a) => a.iter_mut().for_each(|n| flags(&mut n.value)),
+        Val::Typed(t) => t.items.iter_mut().for_each(flags),
+        _ => {}
+    }
+}
 use s2_resource::{FourCC, ResourceBuf};
 
 pub(crate) fn kv3(v: &Value) -> Vec<u8> {
     let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
-    Document::new(header, Node::from_value(v, Version::V5).unwrap()).encode().unwrap()
+    let mut root = Node::from_value(v, Version::V5).unwrap();
+    flags(&mut root.value);
+    let doc = Document::new(header, root);
+    doc.encode().unwrap()
 }
 
 pub(crate) fn obj(members: Vec<(&str, Value)>) -> Value {
@@ -16,8 +38,9 @@ pub(crate) fn s(v: &str) -> Value {
     Value::String(v.into())
 }
 
+/// A float field as the saver stores it: an `f32` widened to a double.
 pub(crate) fn d(v: f64) -> Value {
-    Value::Double(v)
+    Value::Double(f64::from(v as f32))
 }
 
 pub(crate) fn arr(v: Vec<Value>) -> Value {

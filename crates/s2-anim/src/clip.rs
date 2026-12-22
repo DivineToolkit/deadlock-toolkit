@@ -1,8 +1,8 @@
 //! Compiled clips (`vnmclip_c`, `CNmClip`): header, track settings, events, sync track and root motion.
 
-use s2_kv3::Document;
+use s2_kv3::{Document, Node};
 
-use crate::doc::{At, Data, Limits};
+use crate::doc::{root, At, Data, Limits, NodeLen};
 use crate::transform::Transform;
 use crate::{Error, Result};
 
@@ -69,24 +69,25 @@ pub struct Event {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum EventKind {
-    /// `CNmTaggedSoundEvent`.
+    /// `CNmTaggedSoundEvent`: `m_name`, `m_relevance`, `m_position`, `m_attachmentName`,
+    /// `m_bContinuePlayingSoundAtDurationEnd`, `m_flDurationInterruptionThreshold`.
     Sound { name: String, relevance: String, position: String, attachment: String, continue_at_end: bool, interruption_threshold: f32 },
-    /// `CNmFootEvent`.
+    /// `CNmFootEvent`: `m_phase`.
     Foot { phase: String },
-    /// `CNmIDEvent`.
+    /// `CNmIDEvent`: `m_ID`, `m_secondaryID`.
     Id { id: String, secondary_id: String },
-    /// `CNmLegacyEvent`; its `m_KV` table stays in the document.
-    Legacy { class_name: String },
-    /// `CNmTransitionEvent`.
+    /// `CNmLegacyEvent`: `m_animEventClassName`, and `m_KV` as stored (a free-form table per event class).
+    Legacy { class_name: String, kv: Node },
+    /// `CNmTransitionEvent`: `m_rule`, `m_ID`.
     Transition { rule: String, id: String },
     /// `CNmParticleEvent`.
     Particle(Box<ParticleEvent>),
-    /// `CNmBodyGroupEvent`.
+    /// `CNmBodyGroupEvent`: `m_target`, `m_groupName`, `m_choiceName`.
     BodyGroup { target: String, group: String, choice: String },
     /// `CNmOrientationWarpEvent`.
     OrientationWarp,
-    /// A class no game clip uses; its fields stay in the document.
-    Other,
+    /// A class no game clip uses: the members after `m_syncID`, as stored.
+    Other(Vec<(String, Node)>),
 }
 
 /// The fields of a `CNmParticleEvent`.
@@ -151,25 +152,25 @@ pub struct RootMotion {
     pub total_delta: Transform,
 }
 
-/// A compiled clip: header, tracks and compressed poses, written back byte for byte.
+/// A compiled clip: header, tracks and compressed poses. Writing rebuilds `DATA` from these values.
 #[derive(Debug, Clone)]
 pub struct Clip {
-    data: Data,
-    skeleton: String,
+    pub(crate) data: Data,
+    pub(crate) skeleton: String,
     pub(crate) frame_count: u32,
-    duration: f32,
-    additive: bool,
+    pub(crate) duration: f32,
+    pub(crate) additive: bool,
     pub(crate) tracks: Vec<Track>,
     pub(crate) pose_data: Vec<u8>,
     pub(crate) offsets: Vec<u32>,
-    events: Vec<Event>,
-    sync: SyncTrack,
-    root_motion: RootMotion,
-    secondary_animations: usize,
-    float_channels: usize,
-    pub(crate) sampling_chain: usize,
-    sampling_indices: usize,
+    pub(crate) events: Vec<Event>,
+    pub(crate) sync: SyncTrack,
+    pub(crate) root_motion: RootMotion,
+    // m_secondaryAnimations, m_floatChannelData, m_modelSpaceSamplingChain, m_modelSpaceBoneSamplingIndices as stored.
+    pub(crate) unread: [Node; 4],
 }
+
+pub(crate) const UNREAD: [&str; 4] = ["m_secondaryAnimations", "m_floatChannelData", "m_modelSpaceSamplingChain", "m_modelSpaceBoneSamplingIndices"];
 
 impl Clip {
     /// Reads a `vnmclip_c` with the default limits.
@@ -179,8 +180,8 @@ impl Clip {
 
     /// Reads a `vnmclip_c`; a missing or mistyped field is an error naming it.
     pub fn parse_with(bytes: &[u8], limits: Limits) -> Result<Clip> {
-        let data = Data::parse(bytes, limits)?;
-        let root = At::root(data.root());
+        let (data, doc) = Data::parse(bytes, limits)?;
+        let root = At::root(root(&doc));
         let tracks_at = root.get("m_trackCompressionSettings")?;
         let tracks = tracks_at.items()?.map(|t| track(&t)).collect::<Result<Vec<_>>>()?;
         if tracks.len() > crate::skeleton::MAX_BONES {
@@ -210,17 +211,18 @@ impl Clip {
             average_angular_velocity: rm.get("m_flAverageAngularVelocityRadians")?.f32()?,
             total_delta: rm.get("m_totalDelta")?.transform()?,
         };
-        let count = |key: &'static str| -> Result<usize> { Ok(root.get(key)?.items()?.count()) };
+        let raw = |key: &'static str| -> Result<Node> {
+            let at = root.get(key)?;
+            let _ = at.items()?.count();
+            Ok(at.owned())
+        };
         Ok(Clip {
             skeleton: root.get("m_skeleton")?.str()?.to_string(),
             frame_count: root.get("m_nNumFrames")?.u32()?,
             duration: root.get("m_flDuration")?.f32()?,
             additive: root.get("m_bIsAdditive")?.bool()?,
             pose_data: root.get("m_compressedPoseData")?.blob()?.to_vec(),
-            secondary_animations: count("m_secondaryAnimations")?,
-            float_channels: count("m_floatChannelData")?,
-            sampling_chain: count("m_modelSpaceSamplingChain")?,
-            sampling_indices: count("m_modelSpaceBoneSamplingIndices")?,
+            unread: [raw(UNREAD[0])?, raw(UNREAD[1])?, raw(UNREAD[2])?, raw(UNREAD[3])?],
             tracks,
             offsets,
             events,
@@ -288,17 +290,17 @@ impl Clip {
     /// Entries of `m_secondaryAnimations`, `m_floatChannelData`, `m_modelSpaceSamplingChain` and
     /// `m_modelSpaceBoneSamplingIndices`; all empty in every game clip, so their layouts are not read.
     pub fn unread_counts(&self) -> [usize; 4] {
-        [self.secondary_animations, self.float_channels, self.sampling_chain, self.sampling_indices]
+        [0, 1, 2, 3].map(|i| self.unread[i].value_len())
     }
 
-    /// The `DATA` document.
-    pub fn document(&self) -> &Document {
-        &self.data.doc
+    /// The `DATA` document as the crate writes it from the typed values.
+    pub fn document(&self) -> Result<Document> {
+        crate::write::clip_document(self)
     }
 
-    /// The file: the original bytes while the document is unchanged.
+    /// The file: `DATA` rebuilt from the typed values, the other blocks as read.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        self.data.to_bytes()
+        self.data.write(&self.document()?)
     }
 }
 
@@ -332,7 +334,7 @@ fn event(e: &At<'_>) -> Result<Event> {
         },
         "CNmFootEvent" => EventKind::Foot { phase: text("m_phase")? },
         "CNmIDEvent" => EventKind::Id { id: text("m_ID")?, secondary_id: text("m_secondaryID")? },
-        "CNmLegacyEvent" => EventKind::Legacy { class_name: text("m_animEventClassName")? },
+        "CNmLegacyEvent" => EventKind::Legacy { class_name: text("m_animEventClassName")?, kv: e.get("m_KV")?.owned() },
         "CNmTransitionEvent" => EventKind::Transition { rule: text("m_rule")?, id: text("m_ID")? },
         "CNmParticleEvent" => EventKind::Particle(Box::new(ParticleEvent {
             relevance: text("m_relevance")?,
@@ -349,7 +351,7 @@ fn event(e: &At<'_>) -> Result<Event> {
         })),
         "CNmBodyGroupEvent" => EventKind::BodyGroup { target: text("m_target")?, group: text("m_groupName")?, choice: text("m_choiceName")? },
         "CNmOrientationWarpEvent" => EventKind::OrientationWarp,
-        _ => EventKind::Other,
+        _ => EventKind::Other(e.node.members().skip_while(|(k, _)| *k != "m_syncID").skip(1).map(|(k, n)| (k.to_string(), crate::doc::own(n))).collect()),
     };
     Ok(Event { start: e.get("m_flStartTime")?.percent()?, duration: e.get("m_flDuration")?.percent()?, sync_id: text("m_syncID")?, class, kind })
 }

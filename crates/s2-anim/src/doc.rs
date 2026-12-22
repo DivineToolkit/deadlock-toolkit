@@ -1,6 +1,6 @@
 //! The resource around a `DATA` document, and typed reads of its leaves.
 
-use s2_kv3::{DecodeOptions, Document, NodeRef, Path, Val, WireType};
+use s2_kv3::{DecodeOptions, Document, Header, Node, NodeRef, Path, Val, WireType};
 use s2_resource::{FourCC, Resource, ResourceBuf};
 
 use crate::transform::Transform;
@@ -27,39 +27,66 @@ impl Default for Limits {
     }
 }
 
-/// The container with its `DATA` document; unchanged blocks keep their bytes.
+/// The container around the `DATA` block: other blocks keep their bytes, `DATA` is written from typed values.
 #[derive(Debug, Clone)]
 pub(crate) struct Data {
     buf: ResourceBuf,
     index: usize,
-    pub(crate) doc: Document,
-    parsed: Document,
+    /// The `DATA` block's KV3 header (version, format, compression).
+    pub(crate) header: Header,
+    /// The saver that wrote the file stored unsigned 0 and 1 as signed constants (`RED2` user data `Int64Zero`).
+    pub(crate) old_saver: bool,
 }
 
 impl Data {
-    pub(crate) fn parse(bytes: &[u8], limits: Limits) -> Result<Data> {
+    /// The container and its decoded `DATA` document; the document is the caller's to read and drop.
+    pub(crate) fn parse(bytes: &[u8], limits: Limits) -> Result<(Data, Document)> {
         let res = Resource::parse(bytes)?;
         let (index, block) = res.find(FourCC::DATA).ok_or(Error::MissingBlock(FourCC::DATA))?;
         let options = DecodeOptions { max_heap_bytes: Some(limits.max_kv3_heap), ..Default::default() };
         let doc = s2_kv3::decode_with(block, options)?;
-        Ok(Data { buf: res.to_buf(), index, parsed: doc.clone(), doc })
+        let old_saver = res
+            .find(FourCC::RED2)
+            .and_then(|(_, b)| s2_kv3::decode_with(b, options).ok())
+            .and_then(|r| r.get(&OLD_SAVER_MARK.parse().ok()?).map(|n| n.ty == WireType::Int64Zero))
+            .unwrap_or(false);
+        Ok((Data { buf: res.to_buf(), index, header: doc.header, old_saver }, doc))
     }
 
     pub(crate) fn version(&self) -> u16 {
         self.buf.version()
     }
 
-    pub(crate) fn root(&self) -> NodeRef<'_> {
-        self.doc.get(&Path::root()).unwrap_or(NodeRef { ty: self.doc.root.ty, flag: self.doc.root.flag, value: &self.doc.root.value })
-    }
-
-    pub(crate) fn to_bytes(&self) -> Result<Vec<u8>> {
+    /// The file with `doc` as its `DATA` block.
+    pub(crate) fn write(&self, doc: &Document) -> Result<Vec<u8>> {
         let mut buf = self.buf.clone();
-        if self.doc != self.parsed {
-            buf.replace(self.index, self.doc.encode()?)?;
-        }
+        buf.replace(self.index, doc.encode()?)?;
         Ok(buf.encode())
     }
+}
+
+// A leaf whose wire type tells the saver generation.
+const OLD_SAVER_MARK: &str = "m_SpecialDependencies[0].m_nUserData";
+
+/// Items or members of a stored node.
+pub(crate) trait NodeLen {
+    fn value_len(&self) -> usize;
+}
+
+impl NodeLen for Node {
+    fn value_len(&self) -> usize {
+        NodeRef { ty: self.ty, flag: self.flag, value: &self.value }.len()
+    }
+}
+
+/// An owned copy of a node.
+pub(crate) fn own(n: NodeRef<'_>) -> Node {
+    Node { ty: n.ty, flag: n.flag, value: n.value.clone() }
+}
+
+/// The root of a decoded document.
+pub(crate) fn root(doc: &Document) -> NodeRef<'_> {
+    doc.get(&Path::root()).unwrap_or(NodeRef { ty: doc.root.ty, flag: doc.root.flag, value: &doc.root.value })
 }
 
 /// A node with the path that reached it, for errors.
@@ -135,6 +162,11 @@ impl<'a> At<'a> {
 
     pub(crate) fn len(&self) -> usize {
         self.node.len()
+    }
+
+    /// The node as stored.
+    pub(crate) fn owned(&self) -> Node {
+        own(self.node)
     }
 
     pub(crate) fn str(&self) -> Result<&'a str> {

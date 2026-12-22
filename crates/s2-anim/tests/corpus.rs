@@ -81,15 +81,15 @@ fn skeletons_read_and_rebuild_byte_for_byte() {
             Err(e) => return same.fail("parse", item.path, &e.to_string()),
         };
         match s.to_bytes() {
-            Ok(b) if b == item.bytes => same.pass("vnmskel_c"),
-            Ok(_) => same.fail("vnmskel_c", item.path, "bytes differ"),
-            Err(e) => same.fail("vnmskel_c", item.path, &e.to_string()),
+            Ok(b) if b == item.bytes => same.pass("vnmskel_c rebuilt from typed values"),
+            Ok(_) => same.fail("vnmskel_c rebuilt from typed values", item.path, "bytes differ"),
+            Err(e) => same.fail("vnmskel_c rebuilt from typed values", item.path, &e.to_string()),
         }
         let data = Resource::parse(item.bytes).unwrap().find(FourCC::DATA).unwrap().1;
-        match s.document().encode() {
-            Ok(b) if b == data => same.pass("vnmskel_c/DATA re-encoded"),
-            Ok(_) => same.fail("vnmskel_c/DATA re-encoded", item.path, "bytes differ"),
-            Err(e) => same.fail("vnmskel_c/DATA re-encoded", item.path, &e.to_string()),
+        match s.document().and_then(|d| Ok(d.encode()?)) {
+            Ok(b) if b == data => same.pass("vnmskel_c/DATA from typed values"),
+            Ok(_) => same.fail("vnmskel_c/DATA from typed values", item.path, "bytes differ"),
+            Err(e) => same.fail("vnmskel_c/DATA from typed values", item.path, &e.to_string()),
         }
         if s.id() != item.path.trim_end_matches("_c") {
             c.add("m_ID differs from the file name");
@@ -396,15 +396,15 @@ fn clips_read_decode_and_rebuild() {
             Err(e) => return same.fail("parse", item.path, &e.to_string()),
         };
         match clip.to_bytes() {
-            Ok(b) if b == item.bytes => same.pass("vnmclip_c"),
-            Ok(_) => same.fail("vnmclip_c", item.path, "bytes differ"),
-            Err(e) => same.fail("vnmclip_c", item.path, &e.to_string()),
+            Ok(b) if b == item.bytes => same.pass("vnmclip_c rebuilt from typed values"),
+            Ok(_) => same.fail("vnmclip_c rebuilt from typed values", item.path, "bytes differ"),
+            Err(e) => same.fail("vnmclip_c rebuilt from typed values", item.path, &e.to_string()),
         }
         let data = Resource::parse(item.bytes).unwrap().find(FourCC::DATA).unwrap().1;
-        match clip.document().encode() {
-            Ok(b) if b == data => same.pass("vnmclip_c/DATA re-encoded"),
-            Ok(_) => same.fail("vnmclip_c/DATA re-encoded", item.path, "bytes differ"),
-            Err(e) => same.fail("vnmclip_c/DATA re-encoded", item.path, &e.to_string()),
+        match clip.document().and_then(|d| Ok(d.encode()?)) {
+            Ok(b) if b == data => same.pass("vnmclip_c/DATA from typed values"),
+            Ok(_) => same.fail("vnmclip_c/DATA from typed values", item.path, "bytes differ"),
+            Err(e) => same.fail("vnmclip_c/DATA from typed values", item.path, &e.to_string()),
         }
         match skels.get(clip.skeleton()) {
             None => layout.fail("skeleton", item.path, "skeleton not in the game"),
