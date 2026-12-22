@@ -100,6 +100,60 @@ pub fn from_scaled_axes(x: Vec3, y: Vec3, z: Vec3) -> (Quat, f32) {
     }
 }
 
+/// Radians to degrees and back, as the engine rounds them.
+const TO_DEGREES: f32 = f32::from_bits(0x4265_2EE0);
+const TO_RADIANS: f32 = f32::from_bits(0x3C8E_FA35);
+
+/// Pitch, yaw and roll in degrees of a matrix's rows (`366980`).
+pub fn angles_of_rows(rows: &[Vec3; 3]) -> Vec3 {
+    let [[m00, m01, _], [m10, m11, _], [m20, m21, m22]] = *rows;
+    let flat = (m10 * m10 + m00 * m00).sqrt();
+    if flat > 0.001 {
+        [(-m20).atan2(flat) * TO_DEGREES, m10.atan2(m00) * TO_DEGREES, m21.atan2(m22) * TO_DEGREES]
+    } else {
+        [(-m20).atan2(flat) * TO_DEGREES, (-m01).atan2(m11) * TO_DEGREES, 0.0]
+    }
+}
+
+/// Pitch, yaw and roll in degrees of a forward and an up axis (`365C90`).
+pub fn angles_of_axes(forward: Vec3, up: Vec3, reciprocal: Reciprocal) -> Vec3 {
+    let f = forward;
+    let side = cross(up, f);
+    let square = ((side[0] * side[0] + f32::EPSILON) + side[1] * side[1]) + side[2] * side[2];
+    let r = reciprocal.root(square);
+    let per_length = (3.0 - (r * square) * r) * (r * 0.5);
+    let left = scale(side, per_length);
+    let flat = (f[1] * f[1] + f[0] * f[0]).sqrt();
+    let pitch = (-f[2]).atan2(flat) * TO_DEGREES;
+    if flat > 0.001 {
+        [pitch, f[1].atan2(f[0]) * TO_DEGREES, left[2].atan2(left[1] * f[0] - left[0] * f[1]) * TO_DEGREES]
+    } else {
+        [pitch, (-left[0]).atan2(left[1]) * TO_DEGREES, 0.0]
+    }
+}
+
+/// What the classes that copy a transform's orientation write (`202690`): the normal, or pitch, yaw and roll in
+/// radians. `offset` is in degrees; with a quaternion it turns first and its parts are taken as y, z, x.
+pub fn remapped_orientation(q: Quat, offset: Vec3, use_quat: bool, normal: bool, reciprocal: Reciprocal) -> Vec3 {
+    let [forward, left, up] = to_axes(q);
+    let angles = if use_quat {
+        let (from_axes, _) = from_scaled_axes(forward, left, up);
+        let turned = product(from_axes, from_angles([offset[1], offset[2], offset[0]]));
+        if normal {
+            return rotate(turned, [1.0, 0.0, 0.0]);
+        }
+        angles_of_rows(&to_rows(turned))
+    } else {
+        let angles = add(angles_of_axes(forward, up, reciprocal), offset);
+        if normal {
+            let [(sp, cp), (sy, cy)] = [angles[0], angles[1]].map(|a| (a * TO_RADIANS).sin_cos());
+            return [cy * cp, sy * cp, -sp];
+        }
+        angles
+    };
+    scale(angles, TO_RADIANS)
+}
+
 /// Between 0 and 1; what is no number is 0.
 pub fn saturate(v: f32) -> f32 {
     if v > 0.0 {
@@ -428,6 +482,36 @@ fn approximate_root(x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // 366980, 365C90: pitch looks down, yaw turns left, roll comes last.
+    #[test]
+    fn angles_come_back_from_axes_and_rows() {
+        let want = [20.0, 30.0, 40.0];
+        let q = from_angles(want);
+        let [forward, _, up] = to_axes(q);
+        for got in [angles_of_rows(&to_rows(q)), angles_of_axes(forward, up, Reciprocal::Exact)] {
+            assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-3), "{got:?}");
+        }
+        // Straight down there is no roll to tell from the yaw.
+        let down = from_angles([90.0, 50.0, 0.0]);
+        let [forward, _, up] = to_axes(down);
+        for got in [angles_of_rows(&to_rows(down)), angles_of_axes(forward, up, Reciprocal::Exact)] {
+            assert!((got[0] - 90.0).abs() < 0.1 && (got[1] - 50.0).abs() < 0.1 && got[2] == 0.0, "{got:?}");
+        }
+    }
+
+    // 2026AB to 202A4D
+    #[test]
+    fn an_orientation_is_copied_four_ways() {
+        let q = from_angles([0.0, 90.0, 0.0]);
+        let of = |offset, quat, normal| remapped_orientation(q, offset, quat, normal, Reciprocal::Exact);
+        let quarter = std::f32::consts::FRAC_PI_2;
+        close(&of([10.0, 0.0, 0.0], false, false), &[10.0 * TO_RADIANS, quarter, 0.0]);
+        // With a quaternion the first number is the roll.
+        close(&of([10.0, 0.0, 0.0], true, false), &[0.0, quarter, 10.0 * TO_RADIANS]);
+        close(&of([90.0, 0.0, 0.0], false, true), &[0.0, 0.0, -1.0]);
+        close(&of([0.0, 90.0, 0.0], true, true), &[0.0, 0.0, -1.0]);
+    }
 
     #[test]
     fn saturating() {
