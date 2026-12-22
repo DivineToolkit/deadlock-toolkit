@@ -201,10 +201,12 @@ impl Operator for PositionLock {
             let mut holds = [0.0; 4];
             if let Some(times) = &self.fade {
                 for (w, i) in holds.iter_mut().zip(group.clone()) {
-                    let key = cx.particles.int(Attribute::ID, i).wrapping_add(cx.random.seed()).wrapping_add(cx.random.salt());
+                    // A stand-in: it changes each step, as the game's does, and repeats from run to run.
+                    let step = (time.current.to_bits().wrapping_mul(0x9E37_79B1) >> 20) as i32;
+                    let key = cx.particles.int(Attribute::ID, i).wrapping_add(cx.random.seed()).wrapping_add(cx.random.salt()).wrapping_add(step);
                     let [start, end] = std::array::from_fn(|k| {
                         let t = times[k];
-                        quarter_power(cx.random.at(key.wrapping_add(k as i32)), t.quarters, cx.reciprocal) * (t.max - t.min) + t.min
+                        quarter_power(cx.random.at(key.wrapping_add(k as i32 * 2048)), t.quarters, cx.reciprocal) * (t.max - t.min) + t.min
                     });
                     // A jump carries every particle along whole.
                     *w = if jumped { 1.0 } else { hold(cx.age(i), cx.particles.float(Attribute::LIFETIME, i), start, end, cx.reciprocal) };
