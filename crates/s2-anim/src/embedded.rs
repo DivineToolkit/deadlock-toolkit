@@ -88,6 +88,8 @@ pub struct EmbeddedAnimation {
     pub fps: f32,
     /// `m_pData.m_nFrames`.
     pub frame_count: u32,
+    /// `m_pData.m_nFramesPerBlock`: 0 when one block holds every frame.
+    pub frames_per_block: u32,
     /// `m_flags.m_bLooping`.
     pub looping: bool,
     /// `m_flags.m_bDelta`.
@@ -98,6 +100,21 @@ pub struct EmbeddedAnimation {
     pub blocks: Vec<FrameBlock>,
     /// `m_movementArray`.
     pub movement: Vec<Movement>,
+}
+
+impl EmbeddedAnimation {
+    // The block the engine reads a frame from and the frame's place in it (`sub_18047DCF0`, `sub_18047E230`): a frame
+    // two blocks hold comes from the later one, and with several blocks the last frame has one of its own.
+    fn place(&self, frame: u32) -> (usize, usize) {
+        let (per, n) = (self.frames_per_block, self.frame_count);
+        if per == 0 {
+            (0, frame as usize)
+        } else if n > per && frame == n - 1 {
+            ((n / per) as usize + 1, 0)
+        } else {
+            ((frame / per) as usize, (frame % per) as usize)
+        }
+    }
 }
 
 /// One bone's samples at a frame; `None` where no segment of the frame has data for it.
@@ -413,6 +430,7 @@ impl EmbeddedAnimations {
                 name: x.get("m_name")?.str()?.to_string(),
                 fps: x.get("fps")?.f32()?,
                 frame_count: count(&data.get("m_nFrames")?, "a frame count")?,
+                frames_per_block: count(&data.get("m_nFramesPerBlock")?, "a frame count")?,
                 looping: flags.get("m_bLooping")?.bool()?,
                 delta: flags.get("m_bDelta")?.bool()?,
                 hidden: flags.get("m_bHidden")?.bool()?,
@@ -449,15 +467,20 @@ impl EmbeddedAnimations {
         self.animations.iter().position(|a| a.name == name)
     }
 
-    /// Every decode-key bone's samples at `frame` of animation `anim`: the block holding the frame, each of its
+    /// Every decode-key bone's samples at `frame` of animation `anim`: the block the engine reads the frame from, each of its
     /// segments decoded at the frame's place in the block, elements put on bones by name.
     pub fn frame(&self, anim: usize, frame: u32) -> Result<Vec<BoneSample>> {
         let a = self.animations.get(anim).ok_or(Error::Track { track: anim, tracks: self.animations.len() })?;
         if frame >= a.frame_count {
             return Err(Error::Frame { frame, frames: a.frame_count });
         }
-        let block = a.blocks.iter().find(|b| b.start <= frame && frame <= b.end).ok_or(Error::NoOffset { frame, offsets: a.blocks.len() })?;
-        let local = (frame - block.start) as usize;
+        let (k, local) = a.place(frame);
+        let block = a.blocks.get(k).filter(|b| local <= (b.end - b.start) as usize).ok_or(Error::NoOffset { frame, offsets: a.blocks.len() })?;
+        self.samples(block, local, frame)
+    }
+
+    // The samples a block holds at its frame `local`.
+    fn samples(&self, block: &FrameBlock, local: usize, frame: u32) -> Result<Vec<BoneSample>> {
         let frames = (block.end - block.start) as usize + 1;
         let mut out = vec![BoneSample::default(); self.bones.len()];
         // A segment listed again only writes the same values again: its last place counts.
@@ -580,6 +603,7 @@ mod tests {
                 "m_pData",
                 obj(vec![
                     ("m_nFrames", V::Int(2)),
+                    ("m_nFramesPerBlock", V::Int(0)),
                     (
                         "m_frameblockArray",
                         arr(vec![obj(vec![
@@ -659,7 +683,7 @@ mod tests {
             ("m_name", s("a")),
             ("m_flags", obj(vec![("m_bLooping", V::Bool(false)), ("m_bDelta", V::Bool(false)), ("m_bHidden", V::Bool(false))])),
             ("fps", d(30.0)),
-            ("m_pData", obj(vec![("m_nFrames", V::Int(1)), ("m_frameblockArray", arr(vec![block]))])),
+            ("m_pData", obj(vec![("m_nFrames", V::Int(1)), ("m_nFramesPerBlock", V::Int(0)), ("m_frameblockArray", arr(vec![block]))])),
             ("m_movementArray", arr(vec![])),
         ]);
         let anims = obj(vec![
@@ -736,6 +760,118 @@ mod tests {
         assert!(blocks < 2_000_000, "{blocks}");
         assert!(matches!(EmbeddedAnimations::parse_with(&f, Limits::new(4_000_000)), Err(Error::TooLarge { .. })));
         assert!(EmbeddedAnimations::parse_with(&f, Limits::new(30_000_000)).is_ok());
+    }
+
+    // One bone in blocks of one position segment each: x is 100 times the block plus the frame in it.
+    fn blocks_model(per: i64, frames: i64, blocks: &[(i64, i64)]) -> EmbeddedAnimations {
+        let bone = obj(vec![
+            ("m_name", s("root")),
+            ("m_parent", V::Int(-1)),
+            ("m_pos", arr(vec![d(0.0), d(0.0), d(0.0)])),
+            ("m_quat", arr(vec![d(0.0), d(0.0), d(0.0), d(1.0)])),
+            ("m_scale", d(1.0)),
+        ]);
+        let channel = obj(vec![
+            ("m_szChannelClass", s("BoneChannel")),
+            ("m_szVariableName", s("Position")),
+            ("m_szElementNameArray", arr(vec![s("root")])),
+            ("m_nElementIndexArray", arr(vec![V::Int(0)])),
+        ]);
+        let group = obj(vec![("m_decodeKey", obj(vec![("m_boneArray", arr(vec![bone])), ("m_dataChannelArray", arr(vec![channel]))]))]);
+        let segment = |k: usize, (start, end): (i64, i64)| {
+            let mut blob = vec![0u8, 0, 0, 0, 1, 0, 0, 0, 0, 0];
+            for f in 0..=end - start {
+                blob.extend(f32s(&[(100 * k as i64 + f) as f32, 0.0, 0.0]));
+            }
+            obj(vec![("m_nLocalChannel", V::Int(0)), ("m_container", V::Blob(blob))])
+        };
+        let block = |k: usize, (start, end): (i64, i64)| {
+            obj(vec![("m_nStartFrame", V::Int(start)), ("m_nEndFrame", V::Int(end)), ("m_segmentIndexArray", arr(vec![V::Int(k as i64)]))])
+        };
+        let data = obj(vec![
+            ("m_nFrames", V::Int(frames)),
+            ("m_nFramesPerBlock", V::Int(per)),
+            ("m_frameblockArray", arr(blocks.iter().enumerate().map(|(k, &b)| block(k, b)).collect())),
+        ]);
+        let anim = obj(vec![
+            ("m_name", s("a")),
+            ("m_flags", obj(vec![("m_bLooping", V::Bool(false)), ("m_bDelta", V::Bool(false)), ("m_bHidden", V::Bool(false))])),
+            ("fps", d(30.0)),
+            ("m_pData", data),
+            ("m_movementArray", arr(vec![])),
+        ]);
+        let anims = obj(vec![
+            ("m_animArray", arr(vec![anim])),
+            ("m_decoderArray", arr(vec![obj(vec![("m_szName", s("CCompressedFullVector3"))])])),
+            ("m_segmentArray", arr(blocks.iter().enumerate().map(|(k, &b)| segment(k, b)).collect())),
+        ]);
+        let mut buf = s2_resource::ResourceBuf::new(0);
+        buf.push(FourCC::ANIM, kv3(&anims)).unwrap();
+        buf.push(FourCC::AGRP, kv3(&group)).unwrap();
+        EmbeddedAnimations::parse(&buf.encode()).unwrap().unwrap()
+    }
+
+    #[test]
+    fn a_frame_two_blocks_hold_comes_from_the_one_the_engine_reads() {
+        let x = |e: &EmbeddedAnimations, f| e.frame(0, f).map(|s| s[0].position.unwrap()[0]);
+        // Laid out as the game's: a boundary frame opens its own block, the last frame has the last block.
+        let e = blocks_model(2, 5, &[(0, 2), (2, 4), (4, 4), (4, 4)]);
+        assert_eq!((0..5).map(|f| x(&e, f).unwrap()).collect::<Vec<_>>(), [0.0, 1.0, 100.0, 101.0, 300.0]);
+        let e = blocks_model(3, 3, &[(0, 2), (2, 2), (2, 2)]);
+        assert_eq!((0..3).map(|f| x(&e, f).unwrap()).collect::<Vec<_>>(), [0.0, 1.0, 2.0]);
+        // A block that is not there, or too short for the frame, is an error.
+        let e = blocks_model(2, 5, &[(0, 2), (2, 2)]);
+        assert_eq!(x(&e, 2).unwrap(), 100.0);
+        assert!(x(&e, 3).is_err() && x(&e, 4).is_err());
+    }
+
+    #[test]
+    #[ignore = "reads the installed game"]
+    fn game_blocks_are_laid_out_as_the_engine_looks_them_up() {
+        let Some(corpus) = s2_testkit::Corpus::open() else { return };
+        let (mut one, mut several, mut shared, mut differ) = (0u64, 0u64, 0u64, 0u64);
+        let (mut turn, mut shift, mut scale) = (0f32, 0f32, 0f32);
+        corpus.for_each(&s2_testkit::Filter { extensions: vec!["vmdl_c".into()], every_nth: 1, max_per_extension: None }, |item| {
+            let Some(e) = EmbeddedAnimations::parse(item.bytes).unwrap() else { return };
+            for (i, a) in e.animations.iter().enumerate() {
+                let (per, last) = (a.frames_per_block, a.frame_count - 1);
+                if per == 0 {
+                    one += 1;
+                    assert_eq!((a.blocks.len(), a.blocks[0].start, a.blocks[0].end), (1, 0, last), "{} {}", item.path, a.name);
+                    continue;
+                }
+                several += 1;
+                let want: Vec<(u32, u32)> = (0..a.frame_count / per + 2).map(|k| ((k * per).min(last), ((k + 1) * per).min(last))).collect();
+                assert_eq!(a.blocks.iter().map(|b| (b.start, b.end)).collect::<Vec<_>>(), want, "{} {}", item.path, a.name);
+                // A frame two blocks hold: how far the first of them is from the one the engine reads.
+                for f in 0..a.frame_count {
+                    let first = a.blocks.iter().position(|b| b.start <= f && f <= b.end).unwrap();
+                    let (x, y) = (e.samples(&a.blocks[first], (f - a.blocks[first].start) as usize, f).unwrap(), e.frame(i, f).unwrap());
+                    let (used, local) = a.place(f);
+                    assert_eq!(a.blocks[used].start + local as u32, f);
+                    shared += u64::from(used != first);
+                    differ += u64::from(x != y);
+                    for (x, y) in x.iter().zip(&y) {
+                        assert_eq!(
+                            (x.position.is_some(), x.rotation.is_some(), x.scale.is_some()),
+                            (y.position.is_some(), y.rotation.is_some(), y.scale.is_some())
+                        );
+                        if let (Some(p), Some(q)) = (x.position, y.position) {
+                            shift = (0..3).map(|i| (p[i] - q[i]).abs()).fold(shift, f32::max);
+                        }
+                        if let (Some(p), Some(q)) = (x.rotation, y.rotation) {
+                            turn = turn.max(crate::rotation_difference(p, q));
+                        }
+                        if let (Some(p), Some(q)) = (x.scale, y.scale) {
+                            scale = scale.max((p - q).abs());
+                        }
+                    }
+                }
+            }
+        });
+        println!("{one} animations in one block, {several} in several; {shared} frames held by an earlier block too, {differ} not bit-equal there");
+        println!("largest difference: rotation {turn} degrees, position {shift}, scale {scale}");
+        assert!(several > 0);
     }
 
     fn seg(kind: Decoder, n: usize, data: Vec<u8>) -> Segment {
