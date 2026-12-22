@@ -109,8 +109,8 @@ pub fn check_frames(frames: &[Vec<Transform>], tracks: usize) -> Result<()> {
             if !x.to_floats().iter().all(|v| v.is_finite()) {
                 return Err(bad("a number is not finite"));
             }
-            let q = x.rotation;
-            let len = (q.iter().map(|c| c * c).sum::<f32>()).sqrt();
+            let [x2, y2, z2, w2] = x.rotation.map(|c| c * c);
+            let len = ((x2 + y2) + (z2 + w2)).sqrt();
             if (len - 1.0).abs() >= UNIT_TOLERANCE {
                 return Err(bad("the rotation is not unit length"));
             }
@@ -406,6 +406,14 @@ mod tests {
         t[1].read_offset = 3;
         assert!(check_tracks(&frames, &t).is_err());
         assert!(check_tracks(&frames, &compress(&frames).unwrap()[..1]).is_err());
+    }
+
+    #[test]
+    fn unit_length_is_judged_in_the_compilers_sum_order() {
+        // An ulp from the limit: summed left to right, both would be judged the other way.
+        let check = |bits: [u32; 4]| check_frames(&[vec![Transform { rotation: bits.map(f32::from_bits), ..Transform::IDENTITY }]], 1);
+        check([0x3f2f_f8ba, 0x3f07_592a, 0xbefe_f54f, 0xba55_d691]).unwrap();
+        assert!(check([0x3f43_e3dc, 0xbece_159a, 0xbe80_fa85, 0x3ede_9735]).is_err());
     }
 
     #[test]
