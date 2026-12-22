@@ -8,13 +8,23 @@ struct Burst {
     count: FloatValue,
     start: FloatValue,
     per_frame: i32,
+    /// How many times that for each particle of the parent; -1 to leave the parent out.
+    per_parent: FloatValue,
+    /// How many times that for each event of the parent's particles, when it answers `events`.
+    per_event: f32,
+    events: Events,
 }
 
 #[derive(Clone)]
 struct Left {
     counted: bool,
+    /// What the count was for an event, and with the factor.
+    count: i32,
+    per_event: f32,
     remaining: i32,
     start: f32,
+    /// The time of the last restart, added to the start.
+    offset: f32,
     stopped: bool,
     /// Whether it still emits once after a stop before the first step.
     last: bool,
@@ -22,34 +32,50 @@ struct Left {
 
 impl Default for Left {
     fn default() -> Left {
-        Left { counted: false, remaining: 0, start: -1.0, stopped: false, last: false }
+        Left { counted: false, count: 0, per_event: 0.0, remaining: 0, start: -1.0, offset: 0.0, stopped: false, last: false }
     }
 }
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let count = b.float_input("m_nParticlesToEmit")?;
     let start = b.float_input("m_flStartTime")?;
-    // Only matters in a child system, which has a parent to count.
-    b.float_input_or("m_flParentParticleScale", -1.0)?;
-    let from_killed = b.float("m_flInitFromKilledParentParticles")?;
-    b.expect("m_flInitFromKilledParentParticles", from_killed == 0.0);
+    let per_parent = b.float_input_or("m_flParentParticleScale", -1.0)?;
+    let per_event = b.float("m_flInitFromKilledParentParticles")?;
+    let events = Events::from_bits(b.choice("m_nEventType")?);
     let snapshot = b.int("m_nSnapshotControlPoint")?;
     b.expect("m_nSnapshotControlPoint", snapshot < 0);
-    // These qualify the two above.
-    b.ignore(&["m_nEventType", "m_strSnapshotSubset", "m_bResetSnapshotIndexOnChanges"]);
+    // These qualify the one above.
+    b.ignore(&["m_strSnapshotSubset", "m_bResetSnapshotIndexOnChanges"]);
     let per_frame = match b.int("m_nMaxEmittedPerFrame")? {
         n if n < 0 => b.definition().max_particles as i32,
         n => n,
     };
-    Ok(Built::emitter(Burst { count, start, per_frame }))
+    Ok(Built::emitter(Burst { count, start, per_frame, per_parent, per_event, events: if per_event > 0.0 { events } else { Events::NONE } }))
 }
 
 impl Burst {
     // `1043A0`
     fn count(&self, left: &mut Left, cx: &mut StepCx) {
-        left.start = self.start.collection(cx);
+        if self.per_event > 0.0 {
+            if !left.counted {
+                left.counted = self.count.settles().is_some_and(|[end, _]| cx.time.current > end);
+                left.count = truncate(self.count.collection(cx));
+            }
+            left.per_event = left.count as f32 * self.per_event;
+            left.remaining = truncate(cx.event().len() as f32 * left.per_event);
+            left.start = cx.time.current;
+            return;
+        }
+        left.start = left.offset + self.start.collection(cx);
         if left.start <= cx.time.current && !left.counted {
-            (left.counted, left.remaining) = (true, truncate(self.count.collection(cx)).max(0));
+            let mut times = 1.0;
+            if let Some(parent) = cx.parent().map(|p| p.particles().len()) {
+                let scale = self.per_parent.collection(cx);
+                if scale != -1.0 {
+                    times = parent as f32 * scale;
+                }
+            }
+            (left.counted, left.remaining) = (true, truncate(times * self.count.collection(cx)).max(0));
         }
     }
 }
@@ -68,6 +94,7 @@ impl Emitter for Burst {
         }
         self.count(left, cx);
         left.last = false;
+        cx.set_per_event(left.per_event);
         if left.start > cx.time.current || left.remaining == 0 {
             return none;
         }
@@ -82,6 +109,14 @@ impl Emitter for Burst {
             return false;
         }
         left.stopped || left.remaining == 0 || faded || time.in_endcap && time.current > left.start + 2.0
+    }
+
+    fn restart(&self, left: &mut Left, cx: &mut StepCx) {
+        *left = Left { offset: if cx.is_endcap_only() { 0.0 } else { cx.time.current }, ..Left::default() };
+    }
+
+    fn events(&self) -> Events {
+        self.events
     }
 
     fn stop(&self, left: &mut Left, cx: &mut StepCx, stop: &Stop) {

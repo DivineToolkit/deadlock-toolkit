@@ -17,7 +17,10 @@ struct Stream {
     settled: Option<f32>,
     /// Whether the rate may stay above 0 for ever.
     endless: bool,
-    factor: f32,
+    /// By how much each particle of the parent raises the rate, if at all; without a parent a plain factor.
+    per_parent: Option<f32>,
+    /// Emits one for each event of the parent's particles, and only then.
+    events: Events,
     per_update: i32,
     force_first: bool,
     force_last: bool,
@@ -31,6 +34,8 @@ struct Flow {
     taken: i32,
     /// `NOT_YET` before the first run.
     start: f32,
+    /// The time of the last restart, added to the start.
+    offset: f32,
     duration: f32,
     stopped: bool,
     /// Whether it still emits once after the stop.
@@ -41,7 +46,7 @@ const NOT_YET: f32 = -1.0;
 
 impl Default for Flow {
     fn default() -> Flow {
-        Flow { due: 0.0, taken: 0, start: NOT_YET, duration: 0.0, stopped: false, last: false }
+        Flow { due: 0.0, taken: 0, start: NOT_YET, offset: 0.0, duration: 0.0, stopped: false, last: false }
     }
 }
 
@@ -54,13 +59,12 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let old = b.definition().behavior_version < 2;
     b.expect("m_flEmissionScale", !old || scale <= 0.0);
     let per_parent = b.float("m_flScalePerParentParticle")?;
-    // A child counts its parent's particles; without a parent it is a plain factor.
-    b.expect("m_flScalePerParentParticle", per_parent <= 0.0);
-    b.expect_false("m_bInitFromKilledParentParticles")?;
+    let answers = b.bool("m_bInitFromKilledParentParticles")?;
+    let events = Events::from_bits(b.choice("m_nEventType")?);
     let snapshot = b.int("m_nSnapshotControlPoint")?;
     b.expect("m_nSnapshotControlPoint", snapshot < 0);
-    // They qualify those above.
-    b.ignore(&["m_nEventType", "m_strSnapshotSubset"]);
+    // It qualifies the one above.
+    b.ignore(&["m_strSnapshotSubset"]);
     let settled = rate.settles();
     Ok(Built::emitter(Stream {
         settled: settled.map(|[end, _]| end),
@@ -68,7 +72,8 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         rate,
         duration,
         start,
-        factor: if per_parent > 0.0 { per_parent } else { 1.0 },
+        per_parent: Some(per_parent).filter(|n| *n > 0.0),
+        events: if answers { events } else { Events::NONE },
         per_update: b.int("m_nLimitPerUpdate")?,
         force_first: b.bool("m_bForceEmitOnFirstUpdate")?,
         force_last: b.bool("m_bForceEmitOnLastUpdate")?,
@@ -90,15 +95,27 @@ impl Emitter for Stream {
 
     fn emit(&self, flow: &mut Flow, cx: &mut StepCx, strength: f32) -> Range<usize> {
         let none = cx.particles.len()..cx.particles.len();
-        let start = self.start.collection(cx);
+        let start = flow.offset + self.start.collection(cx);
         flow.duration = self.duration.collection(cx);
         flow.start = start;
         if start > cx.time.current {
             return none;
         }
-        let rate = strength * self.rate.collection(cx) * self.factor;
-        // The gate has seen to the fade out.
-        if rate <= 0.0 || self.finished(flow, &cx.time, false) {
+        let mut rate = strength * self.rate.collection(cx);
+        if rate <= 0.0 {
+            return none;
+        }
+        if let Some(n) = self.per_parent {
+            rate *= cx.parent().map_or(1.0, |p| p.particles().len() as f32) * n;
+        }
+        let answers = !self.events.is_empty();
+        if answers {
+            cx.set_per_event(1.0);
+            if cx.event().is_empty() {
+                return none;
+            }
+        } else if rate <= 0.0 || self.finished(flow, &cx.time, false) {
+            // The gate has seen to the fade out.
             return none;
         }
 
@@ -113,8 +130,17 @@ impl Emitter for Stream {
             from = from.max(start.into());
             to = to.min((start + lasting).into());
         }
-        let elapsed = (to - from).min(cx.time.dt.into());
-        flow.due += (f64::from(rate) * elapsed).max(0.0);
+        let mut elapsed = (to - from).min(cx.time.dt.into());
+        if answers {
+            // The rate only says whether, and all are born at once.
+            if flow.duration != 0.0 || !self.endless {
+                to = to.max(start.into());
+            }
+            (from, elapsed) = (to, 0.0);
+            flow.due += cx.event().len() as f64;
+        } else {
+            flow.due += (f64::from(rate) * elapsed).max(0.0);
+        }
 
         let mut n = ((flow.due + f64::from(0.001_f32)).floor() as i64 as i32).wrapping_sub(flow.taken).max(0);
         if self.force_first && cx.time.current - cx.time.dt == 0.0 {
@@ -150,15 +176,19 @@ impl Emitter for Stream {
             return time.in_endcap && time.current > 2.0;
         }
         let over = flow.duration != 0.0 && time.current - time.dt > flow.duration + flow.start;
-        over || faded || !self.endless && self.settled.is_some_and(|end| time.current > end + flow.start)
+        !self.events.is_empty() || over || faded || !self.endless && self.settled.is_some_and(|end| time.current > end + flow.start)
     }
 
     fn restart(&self, flow: &mut Flow, cx: &mut StepCx) {
         // An endless one goes on where it was, its fraction too.
         if !self.never_ends(flow) {
             let start = cx.time.current + self.start.collection(cx);
-            *flow = Flow { start, duration: self.duration.collection(cx), stopped: flow.stopped, last: flow.last, ..Flow::default() };
+            *flow = Flow { start, offset: cx.time.current, duration: self.duration.collection(cx), stopped: flow.stopped, last: flow.last, ..Flow::default() };
         }
+    }
+
+    fn events(&self) -> Events {
+        self.events
     }
 
     // A last emission that finds the rate at 0 or the gate shut is still to come, and keeps the system from finishing.
