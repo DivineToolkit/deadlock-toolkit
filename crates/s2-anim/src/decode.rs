@@ -44,7 +44,9 @@ pub fn decode_value(word: u16, range: Range) -> f32 {
 /// The frame a percentage falls on and how far towards the next frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameTime {
+    /// The frame at or before the time.
     pub frame: u32,
+    /// How far towards the next frame, 0 to below 1.
     pub fraction: f32,
 }
 

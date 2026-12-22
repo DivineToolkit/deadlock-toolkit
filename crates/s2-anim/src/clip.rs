@@ -9,21 +9,28 @@ use crate::{Error, Result};
 /// A quantisation window: a stored `u16` maps linearly onto `start ..= start + length`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Range {
+    /// `m_flRangeStart`: the value of word 0, and the value of a static channel.
     pub start: f32,
+    /// `m_flRangeLength`: word 65535 is `start + length`.
     pub length: f32,
 }
 
 /// One bone's `m_trackCompressionSettings`: per channel either a constant or a range for the stored words.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Track {
+    /// `m_translationRangeX`, `Y`, `Z`.
     pub translation: [Range; 3],
+    /// `m_scaleRange`.
     pub scale: Range,
     /// `m_nTrackReadOffset`: where this track's words start in a frame, in words.
     pub read_offset: i32,
     /// Quaternion x, y, z, w; the rotation when it is static.
     pub constant_rotation: [f32; 4],
+    /// `m_bIsRotationStatic`: no rotation words; the rotation is `constant_rotation`.
     pub rotation_static: bool,
+    /// `m_bIsTranslationStatic`: no translation words; the translation is the range starts.
     pub translation_static: bool,
+    /// `m_bIsScaleStatic`: no scale word; the scale is the scale range start.
     pub scale_static: bool,
 }
 
@@ -48,9 +55,13 @@ impl Track {
 pub struct Event {
     /// `_class`, such as `CNmFootEvent`.
     pub class: String,
+    /// `m_flStartTime`, a fraction of the clip.
     pub start: f32,
+    /// `m_flDuration`, a fraction of the clip.
     pub duration: f32,
+    /// `m_syncID`.
     pub sync_id: String,
+    /// The class's own fields.
     pub kind: EventKind,
 }
 
@@ -81,32 +92,47 @@ pub enum EventKind {
 /// The fields of a `CNmParticleEvent`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParticleEvent {
+    /// `m_relevance`.
     pub relevance: String,
     /// `m_type`: `Create`, `Create_CFG` and so on.
     pub kind: String,
+    /// `m_target`.
     pub target: String,
+    /// `m_hParticleSystem`, a resource name.
     pub system: String,
+    /// `m_tags`.
     pub tags: String,
+    /// `m_bStopImmediately`.
     pub stop_immediately: bool,
+    /// `m_bDetachFromOwner`.
     pub detach_from_owner: bool,
+    /// `m_bPlayEndCap`.
     pub play_end_cap: bool,
+    /// `m_attachmentPoint0`/`m_attachmentType0` and `m_attachmentPoint1`/`m_attachmentType1`.
     pub attachments: [(String, String); 2],
+    /// `m_config`.
     pub config: String,
+    /// `m_effectForConfig`.
     pub effect_for_config: String,
 }
 
 /// One sync event: a named stretch of the clip, as fractions.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SyncEvent {
+    /// `m_ID`.
     pub id: String,
+    /// `m_startTime`.
     pub start: f32,
+    /// `m_duration`.
     pub duration: f32,
 }
 
 /// `m_syncTrack`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SyncTrack {
+    /// `m_syncEvents`.
     pub events: Vec<SyncEvent>,
+    /// `m_nStartEventOffset`.
     pub start_event_offset: i64,
 }
 
@@ -115,9 +141,13 @@ pub struct SyncTrack {
 pub struct RootMotion {
     /// One per frame, or a single one.
     pub transforms: Vec<Transform>,
+    /// `m_nNumFrames`.
     pub frame_count: i64,
+    /// `m_flAverageLinearVelocity`, units a second.
     pub average_linear_velocity: f32,
+    /// `m_flAverageAngularVelocityRadians`, radians a second.
     pub average_angular_velocity: f32,
+    /// `m_totalDelta`: the root's move from the first to the last frame.
     pub total_delta: Transform,
 }
 
@@ -142,10 +172,12 @@ pub struct Clip {
 }
 
 impl Clip {
+    /// Reads a `vnmclip_c` with the default limits.
     pub fn parse(bytes: &[u8]) -> Result<Clip> {
         Self::parse_with(bytes, Limits::default())
     }
 
+    /// Reads a `vnmclip_c`; a missing or mistyped field is an error naming it.
     pub fn parse_with(bytes: &[u8], limits: Limits) -> Result<Clip> {
         let data = Data::parse(bytes, limits)?;
         let root = At::root(data.root());
@@ -238,14 +270,17 @@ impl Clip {
         &self.offsets
     }
 
+    /// `m_events`.
     pub fn events(&self) -> &[Event] {
         &self.events
     }
 
+    /// `m_syncTrack`.
     pub fn sync_track(&self) -> &SyncTrack {
         &self.sync
     }
 
+    /// `m_rootMotion`.
     pub fn root_motion(&self) -> &RootMotion {
         &self.root_motion
     }
@@ -256,6 +291,7 @@ impl Clip {
         [self.secondary_animations, self.float_channels, self.sampling_chain, self.sampling_indices]
     }
 
+    /// The `DATA` document.
     pub fn document(&self) -> &Document {
         &self.data.doc
     }

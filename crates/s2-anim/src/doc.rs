@@ -15,6 +15,7 @@ pub struct Limits {
 }
 
 impl Limits {
+    /// Limits with this KV3 heap budget.
     pub const fn new(max_kv3_heap: u64) -> Self {
         Limits { max_kv3_heap }
     }

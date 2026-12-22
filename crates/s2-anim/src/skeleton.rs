@@ -12,6 +12,7 @@ pub const MAX_BONES: usize = i16::MAX as usize;
 /// One bone: its name, parent and reference pose.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bone {
+    /// `m_boneIDs`.
     pub name: String,
     /// `None` for a root.
     pub parent: Option<usize>,
@@ -24,15 +25,20 @@ pub struct Bone {
 /// Bone names with weights, for one skeleton.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WeightList {
+    /// `m_skeletonName`.
     pub skeleton: String,
+    /// `m_boneIDs` with their `m_weights`.
     pub bones: Vec<(String, f32)>,
 }
 
 /// A named bone mask (`m_maskDefinitions`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct BoneMask {
+    /// `m_ID`.
     pub id: String,
+    /// `m_primaryWeightList`.
     pub primary: WeightList,
+    /// `m_secondaryWeightLists`.
     pub secondary: Vec<WeightList>,
 }
 
@@ -52,10 +58,12 @@ pub struct Skeleton {
 }
 
 impl Skeleton {
+    /// Reads a `vnmskel_c` with the default limits.
     pub fn parse(bytes: &[u8]) -> Result<Skeleton> {
         Self::parse_with(bytes, Limits::default())
     }
 
+    /// Reads a `vnmskel_c`; every parent comes before its bone.
     pub fn parse_with(bytes: &[u8], limits: Limits) -> Result<Skeleton> {
         let data = Data::parse(bytes, limits)?;
         let root = At::root(data.root());
@@ -174,6 +182,7 @@ impl Skeleton {
         self.hash
     }
 
+    /// The `DATA` document.
     pub fn document(&self) -> &Document {
         &self.data.doc
     }

@@ -3,13 +3,16 @@
 /// A bone transform as the engine holds it: translation and scale in one vector, then the rotation quaternion.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Transform {
+    /// Translation x, y, z.
     pub translation: [f32; 3],
+    /// Uniform scale.
     pub scale: f32,
     /// Quaternion x, y, z, w.
     pub rotation: [f32; 4],
 }
 
 impl Transform {
+    /// No move, no rotation, scale 1.
     pub const IDENTITY: Transform = Transform { translation: [0.0; 3], scale: 1.0, rotation: [0.0, 0.0, 0.0, 1.0] };
 
     /// From the stored order: translation x, y, z, scale, rotation x, y, z, w.
