@@ -91,6 +91,8 @@ pub enum Error {
     Vbib { index: usize, reason: &'static str },
     #[error(transparent)]
     Codec(#[from] CodecError),
+    #[error("cloth model {field}: {reason}")]
+    FeModel { field: String, reason: &'static str },
 }
 
 /// Why a buffer does not decode or encode.

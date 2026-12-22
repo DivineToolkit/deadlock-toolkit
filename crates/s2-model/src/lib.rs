@@ -9,6 +9,7 @@ mod edit;
 #[cfg(test)]
 mod edit_tests;
 mod error;
+mod fe;
 #[cfg(test)]
 mod hostile_tests;
 mod kv;
@@ -32,6 +33,10 @@ pub use ctrl::{BufferDesc, Ctrl, EmbeddedAnimation, LayoutField, MeshEntry, Mesh
 pub use diff::changed_leaves;
 pub use edit::AttachmentEdit;
 pub use error::{CodecError, Error, RefKind, Result};
+pub use fe::{
+    FeAnimStrayRadius, FeCtrlOffset, FeModel, FeNodeBase, FeNodeIntegrator, FeNodeReverseOffset, FeNodeWindBase, FeRod, FeSphereRigid, FeTaperedCapsuleRigid,
+    FeTransform,
+};
 pub use layout::{Format, VertexElement, VertexLayout};
 pub use model::{BufferAt, BufferList, Limits, Model, Oddity, Role, MAX_BUFFER_BYTES, MAX_MODEL_HEAP};
 pub use view::{
