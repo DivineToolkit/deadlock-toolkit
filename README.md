@@ -12,6 +12,7 @@ Rust crates for Deadlock and Source 2 files. Licensed under Apache-2.0 (see `LIC
 - `s2-sound`: read and write compiled sounds (`vsnd_c`) and sound events (`vsndevts_c`) byte for byte; replace a sound's MP3 or PCM stream with the header and envelope the compiler writes; event edits and the engine's event name hash; MP3 decoding behind the `decode` feature.
 - `s2-model`: read and write compiled models (`vmdl_c`) byte for byte: the block map with the engine's load checks, typed views of the model and its meshes, attachment, material and flag edits that change only their leaves.
 - `s2-particle`: read and write compiled particle systems (`vpcf_c`) byte for byte, with their format version, function lists and references; the engine's particle class table, a schema-checked typed view and defaults (feature `schema`).
+- `s2-particle-sim`: play a particle system by the engine's own rules on the CPU: ids, random draws, time steps, particle classes, and the sprites to draw each frame; names every class and value kind it cannot run.
 - `s2-material`: read and write compiled materials (`vmat_c`) byte for byte; edit values, params and texture references as the material compiler writes them; with the `shader` feature, read what a shader declares from its `.vcs` files.
 - `dl-game`: find the Deadlock install, its build and its addon slots; the search paths `gameinfo.gi` mounts, in the engine's order.
 - `dl-data`: facts about the shipped game that change with patches (paths, templates, donors, key names), one entry per range of builds.
