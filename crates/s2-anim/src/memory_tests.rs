@@ -76,3 +76,34 @@ fn embedded_animations_stay_within_their_limit() {
     ]);
     assert_bounded("elements", &model(&anims, &with(&key, "m_dataChannelArray", arr(vec![channel; 2]))), read);
 }
+
+// The smallest limit a clip reads under.
+fn needed(f: &[u8]) -> u64 {
+    let (mut low, mut high) = (0, 1u64 << 30);
+    while low < high {
+        let mid = low.midpoint(high);
+        match Clip::parse_with(f, Limits::new(mid)) {
+            Ok(_) => high = mid,
+            Err(_) => low = mid + 1,
+        }
+    }
+    low
+}
+
+#[test]
+fn copies_of_text_and_pose_data_count() {
+    const N: usize = 1 << 20;
+    // One name stored once and copied for each use, so the values read out take more than decoding the block.
+    let clip = |uses: usize, poses: usize| {
+        let time = |v: f64| obj(vec![("m_flValue", Value::Double(v))]);
+        let event = obj(vec![("m_ID", s(&"a".repeat(N))), ("m_startTime", time(0.0)), ("m_duration", time(1.0))]);
+        let sync = obj(vec![("m_syncEvents", arr(vec![event; uses])), ("m_nStartEventOffset", Value::Int(0))]);
+        let v = with(&clip_value(&[0; 14], 2), "m_syncTrack", sync);
+        needed(&file(&with(&v, "m_compressedPoseData", Value::Blob(vec![0; poses]))))
+    };
+    let base = clip(4, N);
+    // The document holds one copy, the clip another.
+    let (text, poses) = (clip(5, N) - base, clip(4, 2 * N) - base);
+    assert!((2 * N as u64..2 * N as u64 + 1024).contains(&text), "{text}");
+    assert_eq!(poses, 2 * N as u64);
+}
