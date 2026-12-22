@@ -136,7 +136,8 @@ pub(crate) fn data(version: Version, meshes: usize) -> Vec<u8> {
                 ("m_boneScaleParent", d(&[1.0, 1.0])),
             ]),
         ),
-        ("m_remappingTable", Value::Array(vec![Value::Int(0), Value::Int(1)])),
+        // Not the identity, so a joint left mesh-local shows.
+        ("m_remappingTable", Value::Array(vec![Value::Int(1), Value::Int(0)])),
         ("m_remappingTableStarts", Value::Array(vec![Value::UInt(0); meshes])),
         ("m_animGraph2Refs", Value::Array(vec![obj(vec![("m_sIdentifier", s("")), ("m_hGraph", s("animgraphs/t.vnmgraph"))])])),
         ("m_vecNmSkeletonRefs", Value::Array(vec![s("models/t/t.vnmskel")])),

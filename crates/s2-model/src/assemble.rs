@@ -25,7 +25,7 @@ pub struct Part {
     pub tangents: Vec<[f32; 4]>,
     /// `TEXCOORD` 0 as stored.
     pub uv0: Vec<[f32; 2]>,
-    /// Influences per vertex (0 for unskinned parts); slots past a vertex's own have bone 0 and weight 0.
+    /// Influences per vertex (0 for unskinned parts); slots past a vertex's own have weight 0 and any bone.
     pub influences: usize,
     /// Model skeleton bones, `influences` per vertex.
     pub joints: Vec<u16>,
@@ -223,7 +223,8 @@ mod tests {
         assert_eq!(p.tangents[0][3], 1.0);
         assert_eq!(p.uv0, [[1.0, 0.5]; 2]);
         assert_eq!(p.influences, 4);
-        assert_eq!(p.joints, [1, 0, 0, 0, 0, 1, 0, 0]);
+        // Stored as mesh-local 1, 0, 0, 0 and 0, 1, 0, 0; the remapping run is [1, 0].
+        assert_eq!(p.joints, [0, 1, 1, 1, 1, 0, 1, 1]);
         assert_eq!(p.weights[..2], [1.0, 0.0]);
     }
 

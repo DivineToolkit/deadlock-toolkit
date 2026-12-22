@@ -210,9 +210,9 @@ mod tests {
         assert_eq!(v.influences, 4);
         assert_eq!(v.joints, [1, 0, 0, 0, 0, 1, 0, 0]);
         assert_eq!(v.weights[4..6], [0.2, 0.8]);
-        // The fixture's remapping run is bones 0 and 1.
-        assert_eq!(v.bones, [Some(0), Some(1)]);
-        assert_eq!(v.influence(1, 1), Some((Some(1), 0.8)));
+        // The fixture's remapping run is bones 1 and 0.
+        assert_eq!(v.bones, [Some(1), Some(0)]);
+        assert_eq!(v.influence(1, 1), Some((Some(0), 0.8)));
         assert_eq!(v.influence(1, 4), None);
     }
 

@@ -173,7 +173,7 @@ fn typed_views_read_the_model() {
         assert_eq!(m.lods().unwrap().switch_distances, [0.0, 30.0]);
         assert_eq!(m.anim_graphs().unwrap()[0].graph, "animgraphs/t.vnmgraph");
         assert_eq!(m.nm_skeletons().unwrap(), ["models/t/t.vnmskel"]);
-        assert_eq!(m.remapping().unwrap(), (vec![0, 1], vec![0, 0]));
+        assert_eq!(m.remapping().unwrap(), (vec![1, 0], vec![0, 0]));
         let mesh = m.mesh(0).unwrap();
         let so = mesh.scene_objects().unwrap();
         assert_eq!((so[0].min, so[0].max), ([-1.0, -1.0, 0.0], [1.0, 1.0, 2.0]));
