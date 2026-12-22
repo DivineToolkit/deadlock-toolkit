@@ -1,0 +1,33 @@
+//! Fades, spins, colours and locks in a running system.
+
+mod common;
+
+use common::*;
+use s2_kv3::{Node, Val, WireType};
+use s2_particle_sim::{Attribute, Sim};
+
+fn no() -> Node {
+    Node::new(WireType::False, Val::None)
+}
+
+fn system(life: f64, count: f64, operators: Vec<Node>) -> Sim {
+    let mut s = sim(&effect(vec![("m_flConstantLifespan", num(life)), ("m_Emitters", arr(vec![burst(count)])), ("m_Operators", arr(operators))]), 5);
+    s.step(FRAME);
+    s
+}
+
+// 268B70
+#[test]
+fn each_particle_draws_its_own_fade_out_time() {
+    let fade = class("C_OP_FadeOut", vec![("m_flFadeOutTimeMin", num(0.5)), ("m_flFadeOutTimeMax", num(1.5)), ("m_bEaseInAndOut", no())]);
+    let s = system(1.0, 3.0, vec![fade]);
+    let alpha = s.floats(Attribute::ALPHA);
+    for (i, a) in alpha.iter().enumerate() {
+        // The index is the id, the seed and the salt of the first operator, which is 0.
+        let time = s.random().at(s.particles().int(Attribute::ID, i) + s.random().seed()) + 0.5;
+        let start = 1.0 - time;
+        let want = if start < FRAME { 1.0 - ((FRAME - start) / (1.0 - start)).clamp(0.0, 1.0) } else { 1.0 };
+        assert!((a - want).abs() < 1e-5, "{i}: {a} {want}");
+    }
+    assert!(alpha.iter().any(|a| *a != alpha[0]));
+}
