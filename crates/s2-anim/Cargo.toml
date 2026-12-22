@@ -1,6 +1,6 @@
 [package]
 name = "s2-anim"
-description = "Reader for Source 2 compiled animation skeletons (vnmskel_c) and clips (vnmclip_c), decoding poses as the engine samples them"
+description = "Reader and writer for Source 2 compiled animation skeletons (vnmskel_c) and clips (vnmclip_c), and reader of animations embedded in models"
 edition.workspace = true
 version.workspace = true
 license.workspace = true

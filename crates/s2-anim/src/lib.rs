@@ -1,4 +1,5 @@
-//! Source 2 compiled animation skeletons (`vnmskel_c`) and clips (`vnmclip_c`), read as the game ships them.
+//! Source 2 compiled animation skeletons (`vnmskel_c`) and clips (`vnmclip_c`), read and written as the game ships them,
+//! and the older animations embedded in models.
 //! Clip poses decode and interpolate with the arithmetic of `animationsystem.dll`.
 
 mod clip;

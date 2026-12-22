@@ -9,13 +9,15 @@ Compiled Source 2 animation skeletons (`vnmskel_c`) and clips (`vnmclip_c`), rea
 - Writing poses as `resourcecompiler.dll` compiles them: `encode_rotation` (drop the largest component, `roundf((c + 1/sqrt(2)) * 23169.768)`), `encode_value` (`(int)((x - start) / length * 65535 + 0.5)`), `compress` (rotation static within 0.01 degrees of frame 0, translation and scale static under 1e-4, ranges from the smallest value with length largest minus smallest, 0.1 for flat axes), `encode_frames`. `Clip::set_poses` / `set_poses_with` replace the poses (a rotation equal to the stored one keeps its words), `set_duration`, `set_additive`, `events_mut`, `set_sync_track`, `set_root_motion`; `Clip::check` tests what the engine reads without bounds before every write. `Clip::from_poses` builds a new clip for a skeleton with a template clip's `RERL`/`RED2`. Poses must be finite with unit rotations (the compiler's tolerance, 1e-6).
 - Additive clips: the engine composes `base * delta` for rotation and `base + delta` for translation and scale (`CNmAdditiveBlendTask`, `sub_18043A540`), so an unscaled additive bone stores scale 0; `additive_delta` makes such a pose.
 - Skeletons are checked so callers can chain poses: every parent comes before its bone, the low-detail count and gameplay bones lie within the bones. `Skeleton::track_order` maps bone names (without case) to tracks.
+- `EmbeddedAnimations::parse(vmdl_c)` reads the older animations a model embeds (`ANIM`, `AGRP`): the decode key's bones with their reference pose, the data channels (`Position`, `Angle`, `Scale`, others kept by name), every animation's name, fps, frame count, looping/delta/hidden flags, frame blocks and movement keys. `frame` decodes one frame to per-bone samples as `animationsystem.dll` decodes segments (`decode_quaternion48`, `half_to_f32`; static, full, delta and half-float vectors, 48-bit and full quaternions, floats); `pose` fills what a frame lacks from the decode key. Element ids map to bones through the channel's `m_nElementIndexArray`. Read only: the app does not write these blocks.
 - `Limits`: the heap budget of the KV3 decoder. Missing or mistyped fields are errors naming the field; the engine would fill a schema default instead, which is not guessed here. Decoding a frame whose words the data does not hold is an error, not a read past the end.
 
-Not in this version: clips with a model-space sampling chain, secondary animations or float channels (none in the game), root motion derived from poses (the caller gives it), and the older animations embedded in models (`ANIM`, `AGRP`, `ASEQ`).
+Not in this version: clips with a model-space sampling chain, secondary animations or float channels (none in the game), root motion derived from poses (the caller gives it), writing embedded animations, `ASEQ` sequence data, and morph or user channels of embedded animations (kept by name, not decoded).
 
 Corpus tests (read the installed game):
 
 ```
 cargo test -p s2-anim --release --test corpus -- --ignored --nocapture --test-threads 1
 cargo test -p s2-anim --release --test write -- --ignored --nocapture --test-threads 1
+cargo test -p s2-anim --release --test embedded -- --ignored --nocapture --test-threads 1
 ```
