@@ -1,7 +1,6 @@
 // Carries particles along with a transform as it moves and turns, less as they age.
 use s2_particle_sim::op::prelude::*;
 
-use super::fade_out::quarter_power;
 use crate::point::Transform;
 
 pub static CLASS: ClassDef = ClassDef {
@@ -201,7 +200,7 @@ impl Operator for PositionLock {
                     let key = cx.particles.int(Attribute::ID, i).wrapping_add(cx.random.seed()).wrapping_add(cx.random.salt()).wrapping_add(step);
                     let [start, end] = std::array::from_fn(|k| {
                         let t = times[k];
-                        quarter_power(cx.random.at(key.wrapping_add(k as i32 * 2048)), t.quarters, cx.reciprocal) * (t.max - t.min) + t.min
+                        math::quarter_power(cx.random.at(key.wrapping_add(k as i32 * 2048)), t.quarters, cx.reciprocal) * (t.max - t.min) + t.min
                     });
                     // A jump carries every particle along whole.
                     *w = if jumped { 1.0 } else { hold(cx.age(i), cx.particles.float(Attribute::LIFETIME, i), start, end, cx.reciprocal) };

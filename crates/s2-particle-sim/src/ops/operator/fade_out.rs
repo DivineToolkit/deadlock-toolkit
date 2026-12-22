@@ -39,7 +39,7 @@ impl FadeOut {
     fn time(&self, r: f32, reciprocal: Reciprocal) -> f32 {
         let [min, max] = self.time;
         match self.random {
-            Some(quarters) => quarter_power(r, quarters, reciprocal) * (max - min) + min,
+            Some(quarters) => math::quarter_power(r, quarters, reciprocal) * (max - min) + min,
             None => min,
         }
     }
@@ -59,28 +59,6 @@ impl FadeOut {
             (1.0 - x) * initial
         }
     }
-}
-
-/// `v` to the power of a whole number of quarters (`374410`).
-pub(super) fn quarter_power(v: f32, quarters: i32, reciprocal: Reciprocal) -> f32 {
-    let n = quarters.unsigned_abs();
-    let root = v.sqrt();
-    let mut out = if n & 1 != 0 { root.sqrt() } else { 1.0 };
-    if n & 2 != 0 {
-        out *= root;
-    }
-    let (mut left, mut square) = (n >> 2, v);
-    while left != 0 {
-        if left & 1 != 0 {
-            out *= square;
-        }
-        left >>= 1;
-        square *= square;
-    }
-    if quarters >= 0 {
-        return out;
-    }
-    reciprocal.of(if out < f32::MIN_POSITIVE { f32::EPSILON } else { out })
 }
 
 impl Operator for FadeOut {

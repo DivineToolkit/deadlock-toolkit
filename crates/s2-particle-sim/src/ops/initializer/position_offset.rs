@@ -31,20 +31,6 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     Ok(Built::initializer(PositionOffset { min, max, transform, proportional, even }))
 }
 
-/// The digits of `n` in `base`, mirrored behind the point.
-fn mirrored(mut n: i32, base: i32) -> f32 {
-    let step = 1.0 / base as f32;
-    let (mut scale, mut out) = (1.0, 0.0);
-    loop {
-        scale *= step;
-        out += (n % base) as f32 * scale;
-        n /= base;
-        if n <= 0 {
-            return out;
-        }
-    }
-}
-
 impl PositionOffset {
     /// Three numbers from 0 to 1 for one particle, which the driver counts as `count`.
     fn draws(&self, cx: &mut StepCx, count: i32) -> [f32; 3] {
@@ -52,8 +38,7 @@ impl PositionOffset {
         match self.even {
             Some(own) => {
                 let own = if own < 0 { own.wrapping_add(seed) } else { own };
-                let n = own.wrapping_add(count) & i32::MAX;
-                [mirrored(n, 2), mirrored(n, 3), mirrored(n, 5)]
+                math::spread(own.wrapping_add(count))
             }
             None => {
                 // The seed counts twice here (`13A971`).
@@ -131,18 +116,5 @@ impl Initializer for PositionOffset {
                 Self::shift(cx, i, offset);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // 13A880..13A935
-    #[test]
-    fn mirrored_digits() {
-        assert_eq!([0, 1, 2, 5].map(|n| mirrored(n, 2)), [0.0, 0.5, 0.25, 0.625]);
-        assert!((mirrored(5, 3) - (2.0 / 3.0 + 1.0 / 9.0)).abs() < 1e-6);
-        assert!((mirrored(7, 5) - (2.0 / 5.0 + 1.0 / 25.0)).abs() < 1e-6);
     }
 }

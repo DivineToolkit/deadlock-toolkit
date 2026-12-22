@@ -38,34 +38,6 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     Ok(Built::initializer(ring))
 }
 
-/// The engine's parabola for a sine and cosine (`131728`).
-fn parabola(angle: f32) -> [f32; 2] {
-    let x = angle * 0.31830987;
-    let a = x.abs();
-    let mut even = f32::from_bits((a + 8_388_608.0).to_bits() & !1) - 8_388_608.0;
-    if a < even {
-        even -= 2.0;
-    }
-    let f = a - even;
-    let second = f >= 1.0;
-    let g = f - if second { 1.0 } else { 0.0 };
-    let v = g * (4.0 - g * 4.0);
-    let sin = (v * v - v) * 0.225 + v;
-    let cos = (1.0 - sin * sin).sqrt();
-    let sin = if second != (x < 0.0) { -sin } else { sin };
-    [sin, if (0.5..=1.5).contains(&f) { -cos } else { cos }]
-}
-
-/// A point of the unit ball from three draws.
-fn jitter(r: [f32; 3]) -> Vec3 {
-    let [u1, u2, u3] = r.map(|r| r * 0.9999 + 0.0001);
-    let z = (u1 + u1) - 1.0;
-    let p = u3.powf(0.33333334);
-    let [sin, cos] = parabola(u2 * 6.2831855);
-    let xy = (1.0 - z * z).sqrt() * p;
-    [xy * cos, xy * sin, p * z]
-}
-
 /// The rows of the rotation by pitch, yaw and roll in degrees (`364800`).
 fn rows([pitch, yaw, roll]: Vec3) -> [Vec3; 3] {
     let [(sp, cp), (sy, cy), (sr, cr)] = [pitch, yaw, roll].map(|a| (a * 0.017_453_292).sin_cos());
@@ -103,7 +75,7 @@ impl Initializer for Ring {
             let [speed_min, speed_max] = [speed_min.at(cx, i), speed_max.at(cx, i)];
             let angles = [pitch.at(cx, i), yaw.at(cx, i), roll.at(cx, i)];
             *placed = placed.wrapping_add(1);
-            let jitter = jitter([cx.random.query(), cx.random.query(), cx.random.query()]);
+            let (jitter, _) = math::ball([cx.random.query(), cx.random.query(), cx.random.query()]);
             let born = cx.particles.float(Attribute::CREATION_TIME, i);
             let at = self.transform.at(&cx.points, &time, born);
             // Without an even spread every particle draws the step its own number counts in.

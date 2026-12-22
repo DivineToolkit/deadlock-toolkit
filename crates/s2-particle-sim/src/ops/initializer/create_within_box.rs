@@ -23,25 +23,6 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     Ok(Built::initializer(WithinBox { min, max, point, local, evenly: evenly.then_some(seed) }))
 }
 
-/// The digits of `n` mirrored behind the point, `step` being one part of `base`.
-fn mirrored(mut n: i32, base: i32, step: f32) -> f32 {
-    let (mut part, mut out) = (1.0, 0.0);
-    loop {
-        part *= step;
-        out += (n % base) as f32 * part;
-        n /= base;
-        if n <= 0 {
-            return out;
-        }
-    }
-}
-
-/// A point of the evenly spread sequence in the unit box.
-fn spread(n: i32) -> Vec3 {
-    let n = n & i32::MAX;
-    [mirrored(n, 2, 0.5), mirrored(n, 3, 0.33333334), mirrored(n, 5, 0.2)]
-}
-
 fn inside(min: Vec3, max: Vec3, r: Vec3) -> Vec3 {
     std::array::from_fn(|k| (max[k] - min[k]) * r[k] + min[k])
 }
@@ -76,7 +57,7 @@ impl WithinBox {
             let r = match self.evenly {
                 Some(seed) => {
                     let seed = if seed < 0 { seed.wrapping_add(cx.random.seed()) } else { seed };
-                    spread(seed.wrapping_add(number))
+                    math::spread(seed.wrapping_add(number))
                 }
                 None => {
                     // The system's seed counts twice here.

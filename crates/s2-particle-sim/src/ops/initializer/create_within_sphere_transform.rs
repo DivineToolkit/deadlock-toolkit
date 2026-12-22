@@ -57,34 +57,6 @@ fn vector_or_unused(b: &mut Build<'_>, field: &str) -> Result<Attribute, BuildEr
     vector(b, field)
 }
 
-/// The engine's parabola for a sine and cosine (`131728`).
-fn sin_cos(angle: f32) -> [f32; 2] {
-    let x = angle * 0.31830987;
-    let a = x.abs();
-    let mut even = f32::from_bits((a + 8_388_608.0).to_bits() & !1) - 8_388_608.0;
-    if a < even {
-        even -= 2.0;
-    }
-    let f = a - even;
-    let second = f >= 1.0;
-    let g = f - if second { 1.0 } else { 0.0 };
-    let v = g * (4.0 - g * 4.0);
-    let sin = (v * v - v) * 0.225 + v;
-    let cos = (1.0 - sin * sin).sqrt();
-    let sin = if second != (x < 0.0) { -sin } else { sin };
-    [sin, if (0.5..=1.5).contains(&f) { -cos } else { cos }]
-}
-
-/// A direction and the cube root of an even draw, from three draws.
-fn direction(r: [f32; 3]) -> (Vec3, f32) {
-    let [u1, u2, u3] = r.map(|r| r * 0.9999 + 0.0001);
-    let z = (u1 + u1) - 1.0;
-    let p = u3.powf(0.33333334);
-    let [sin, cos] = sin_cos(u2 * 6.2831855);
-    let xy = (1.0 - z * z).sqrt() * p;
-    ([xy * cos, xy * sin, p * z], p)
-}
-
 /// A point in the unit ball for each of four neighbours: all are drawn again until the last one is inside (`132951`).
 fn inside(cx: &mut StepCx) -> [Vec3; 4] {
     let mut points = [[0.0; 3]; 4];
@@ -103,28 +75,6 @@ fn inside(cx: &mut StepCx) -> [Vec3; 4] {
         again = true;
     }
     points
-}
-
-/// `v` to the power of a whole number of quarters (`374410`).
-fn quarter_power(v: f32, quarters: i32, reciprocal: Reciprocal) -> f32 {
-    let n = quarters.unsigned_abs();
-    let root = v.sqrt();
-    let mut out = if n & 1 != 0 { root.sqrt() } else { 1.0 };
-    if n & 2 != 0 {
-        out *= root;
-    }
-    let (mut left, mut square) = (n >> 2, v);
-    while left != 0 {
-        if left & 1 != 0 {
-            out *= square;
-        }
-        left >>= 1;
-        square *= square;
-    }
-    if quarters >= 0 {
-        return out;
-    }
-    reciprocal.of(if out < f32::MIN_POSITIVE { f32::EPSILON } else { out })
 }
 
 impl Sphere {
@@ -164,7 +114,7 @@ impl Initializer for Sphere {
         let per_second = if time.dt > 0.0 { 1.0 / time.dt } else { 0.0 };
         for i in new {
             let born = cx.particles.float(Attribute::CREATION_TIME, i).max(start);
-            let (mut d, p) = direction([cx.random.query(), cx.random.query(), cx.random.query()]);
+            let (mut d, p) = math::ball([cx.random.query(), cx.random.query(), cx.random.query()]);
             for (d, abs) in d.iter_mut().zip(self.bias_abs) {
                 if abs != 0.0 {
                     *d = d.abs();
@@ -242,44 +192,11 @@ impl Initializer for Sphere {
             let along = [(); 3].map(|()| cx.random.four());
             for (k, i) in lanes.into_iter().enumerate() {
                 let [slow, fast] = speed.each_ref().map(|s| s.at(cx, i));
-                let outward = quarter_power(r[k], quarters, cx.reciprocal) * (fast - slow) + slow;
+                let outward = math::quarter_power(r[k], quarters, cx.reciprocal) * (fast - slow) + slow;
                 let along = std::array::from_fn(|a| (max[k][a] - min[k][a]) * along[a][k] + min[k][a]);
                 let velocity = math::add(math::scale(directions[k], outward), math::rotate(rotations[k], along));
                 self.set_velocity(cx, i, positions[k], math::scale(velocity, -1.0));
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // 131728
-    #[test]
-    fn the_parabola_stays_near_sine_and_cosine() {
-        for k in -40..=40 {
-            let a = k as f32 * 0.2;
-            let [s, c] = sin_cos(a);
-            assert!((s - a.sin()).abs() < 0.0012 && (c - a.cos()).abs() < 0.03, "{a}: {s} {c}");
-        }
-    }
-
-    // 374410
-    #[test]
-    fn powers_go_by_quarters() {
-        let p = |v, quarters| quarter_power(v, quarters, Reciprocal::Exact);
-        assert_eq!([0, 1, 2, 3, 4, 8, 20].map(|q| p(0.0625, q)), [1.0, 0.5, 0.25, 0.125, 0.0625, 0.00390625, 9.536_743e-7]);
-        assert_eq!([p(0.0625, -2), p(0.0, 4), p(0.0, -4)], [4.0, 0.0, 8_388_608.0]);
-    }
-
-    // The worked example, effect 1: u1 0.5769463, u2 * 2 pi 4.4579334, u3 0.5188471.
-    #[test]
-    fn intermediate_values_of_the_worked_example() {
-        let [s, c] = sin_cos(4.4579334);
-        assert_eq!([s, c], [-0.96800935, -0.2509141]);
-        let back = |u: f32| (u - 0.0001) / 0.9999;
-        let (d, p) = direction([back(0.5769463), back(4.4579334 / 6.2831855), back(0.5188471)]);
-        assert!((p - 0.8035504).abs() < 1e-6 && (d[2] / p - 0.15389264).abs() < 1e-5, "{d:?} {p}");
     }
 }

@@ -27,53 +27,6 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     Ok(Built::initializer(Velocity { speed, local, point, ignore_dt, evenly: evenly.then_some(seed) }))
 }
 
-/// The engine's parabola for a sine and cosine (`13EA2F`).
-fn sin_cos(angle: f32) -> [f32; 2] {
-    let x = angle * 0.31830987;
-    let a = x.abs();
-    let mut even = f32::from_bits((a + 8_388_608.0).to_bits() & !1) - 8_388_608.0;
-    if a < even {
-        even -= 2.0;
-    }
-    let f = a - even;
-    let second = f >= 1.0;
-    let g = f - if second { 1.0 } else { 0.0 };
-    let v = g * (4.0 - g * 4.0);
-    let sin = (v * v - v) * 0.225 + v;
-    let cos = (1.0 - sin * sin).sqrt();
-    let sin = if second != (x < 0.0) { -sin } else { sin };
-    [sin, if (0.5..=1.5).contains(&f) { -cos } else { cos }]
-}
-
-/// A unit direction from three draws: a point in the ball, made unit length.
-fn direction(r: [f32; 3]) -> Vec3 {
-    let [u1, u2, u3] = r.map(|r| r * 0.9999 + 0.0001);
-    let z = (u1 + u1) - 1.0;
-    let p = u3.powf(0.33333334);
-    let [sin, cos] = sin_cos(u2 * 6.2831855);
-    let xy = (1.0 - z * z).sqrt() * p;
-    math::unit([xy * cos, xy * sin, p * z])
-}
-
-/// The digits of `n` mirrored behind the point, `step` being one part of `base`.
-fn mirrored(mut n: i32, base: i32, step: f32) -> f32 {
-    let (mut part, mut out) = (1.0, 0.0);
-    loop {
-        part *= step;
-        out += (n % base) as f32 * part;
-        n /= base;
-        if n <= 0 {
-            return out;
-        }
-    }
-}
-
-/// A point of the evenly spread sequence in the unit box.
-fn spread(n: i32) -> Vec3 {
-    let n = n & i32::MAX;
-    [mirrored(n, 2, 0.5), mirrored(n, 3, 0.33333334), mirrored(n, 5, 0.2)]
-}
-
 impl Velocity {
     /// A speed between the two corners, along the point's axes at the particle's birth; `n` counts the spread ones.
     fn along(&self, cx: &mut StepCx, born: f32, [min, max]: [Vec3; 2], n: &mut i32) -> Vec3 {
@@ -82,7 +35,7 @@ impl Velocity {
                 let seed = if seed < 0 { seed.wrapping_add(cx.random.seed()) } else { seed };
                 let number = seed.wrapping_add(*n);
                 *n = n.wrapping_add(1);
-                spread(number)
+                math::spread(number)
             }
             None => {
                 // The system's seed counts twice here.
@@ -109,7 +62,7 @@ impl Velocity {
             let born = cx.particles.float(Attribute::CREATION_TIME, i);
             let mut velocity = if corners == [[0.0; 3]; 2] { [0.0; 3] } else { self.along(cx, born, corners, &mut n) };
             if high != 0.0 || low != 0.0 {
-                let outward = direction([cx.random.query(), cx.random.query(), cx.random.query()]);
+                let outward = math::unit(math::ball([cx.random.query(), cx.random.query(), cx.random.query()]).0);
                 let by = (high - low) * cx.random.query() + low;
                 velocity = math::add(velocity, math::scale(outward, by));
             }

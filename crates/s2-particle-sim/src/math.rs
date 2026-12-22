@@ -198,6 +198,75 @@ pub fn pow(x: f32, k: f32) -> f32 {
     exp(ln(x) * k)
 }
 
+/// `v` to the power of a whole number of quarters (`374410`).
+pub fn quarter_power(v: f32, quarters: i32, reciprocal: Reciprocal) -> f32 {
+    let n = quarters.unsigned_abs();
+    let root = v.sqrt();
+    let mut out = if n & 1 != 0 { root.sqrt() } else { 1.0 };
+    if n & 2 != 0 {
+        out *= root;
+    }
+    let (mut left, mut square) = (n >> 2, v);
+    while left != 0 {
+        if left & 1 != 0 {
+            out *= square;
+        }
+        left >>= 1;
+        square *= square;
+    }
+    if quarters >= 0 {
+        return out;
+    }
+    reciprocal.of(if out < f32::MIN_POSITIVE { f32::EPSILON } else { out })
+}
+
+/// The engine's parabola for a sine and cosine (`131728`).
+pub fn parabola(angle: f32) -> [f32; 2] {
+    let x = angle * 0.31830987;
+    let a = x.abs();
+    let mut even = f32::from_bits((a + 8_388_608.0).to_bits() & !1) - 8_388_608.0;
+    if a < even {
+        even -= 2.0;
+    }
+    let f = a - even;
+    let second = f >= 1.0;
+    let g = f - if second { 1.0 } else { 0.0 };
+    let v = g * (4.0 - g * 4.0);
+    let sin = (v * v - v) * 0.225 + v;
+    let cos = (1.0 - sin * sin).sqrt();
+    let sin = if second != (x < 0.0) { -sin } else { sin };
+    [sin, if (0.5..=1.5).contains(&f) { -cos } else { cos }]
+}
+
+/// A point in the unit ball from three draws, and the cube root the last one gave (`131728`).
+pub fn ball(r: [f32; 3]) -> (Vec3, f32) {
+    let [u1, u2, u3] = r.map(|r| r * 0.9999 + 0.0001);
+    let z = (u1 + u1) - 1.0;
+    let p = u3.powf(0.33333334);
+    let [sin, cos] = parabola(u2 * 6.2831855);
+    let xy = (1.0 - z * z).sqrt() * p;
+    ([xy * cos, xy * sin, p * z], p)
+}
+
+/// The digits of `n` mirrored behind the point, `step` being one part of `base`.
+fn mirrored(mut n: i32, base: i32, step: f32) -> f32 {
+    let (mut part, mut out) = (1.0, 0.0);
+    loop {
+        part *= step;
+        out += (n % base) as f32 * part;
+        n /= base;
+        if n <= 0 {
+            return out;
+        }
+    }
+}
+
+/// Point `n` of the evenly spread sequence in the unit box.
+pub fn spread(n: i32) -> Vec3 {
+    let n = n & i32::MAX;
+    [mirrored(n, 2, 0.5), mirrored(n, 3, 0.33333334), mirrored(n, 5, 0.2)]
+}
+
 /// A float to an int as the engine's instruction does it: out of range is the smallest int.
 pub fn truncate(v: f32) -> i32 {
     if (-2_147_483_648.0..2_147_483_648.0).contains(&v) {
@@ -374,6 +443,43 @@ mod tests {
         let half = std::f32::consts::FRAC_PI_8;
         close(&blend(IDENTITY, quarter, 0.5), &[0.0, 0.0, half.sin(), half.cos()]);
         close(&blend(IDENTITY, quarter.map(|c| -c), 1.0), &quarter);
+    }
+
+    // 131728
+    #[test]
+    fn the_parabola_stays_near_sine_and_cosine() {
+        for k in -40..=40 {
+            let a = k as f32 * 0.2;
+            let [s, c] = parabola(a);
+            assert!((s - a.sin()).abs() < 0.0012 && (c - a.cos()).abs() < 0.03, "{a}: {s} {c}");
+        }
+    }
+
+    // 374410
+    #[test]
+    fn powers_go_by_quarters() {
+        let p = |v, quarters| quarter_power(v, quarters, Reciprocal::Exact);
+        assert_eq!([0, 1, 2, 3, 4, 8, 20].map(|q| p(0.0625, q)), [1.0, 0.5, 0.25, 0.125, 0.0625, 0.00390625, 9.536_743e-7]);
+        assert_eq!([p(0.0625, -2), p(0.0, 4), p(0.0, -4)], [4.0, 0.0, 8_388_608.0]);
+    }
+
+    // The worked example, effect 1: u1 0.5769463, u2 * 2 pi 4.4579334, u3 0.5188471.
+    #[test]
+    fn a_point_in_the_ball_of_the_worked_example() {
+        let [s, c] = parabola(4.4579334);
+        assert_eq!([s, c], [-0.96800935, -0.2509141]);
+        let back = |u: f32| (u - 0.0001) / 0.9999;
+        let (d, p) = ball([back(0.5769463), back(4.4579334 / 6.2831855), back(0.5188471)]);
+        assert!((p - 0.8035504).abs() < 1e-6 && (d[2] / p - 0.15389264).abs() < 1e-5, "{d:?} {p}");
+    }
+
+    #[test]
+    fn the_even_sequence_mirrors_digits() {
+        let mirror = |n, base, step| [0, n].map(|n| mirrored(n, base, step));
+        assert_eq!([1, 2, 5].map(|n| mirror(n, 2, 0.5)), [[0.0, 0.5], [0.0, 0.25], [0.0, 0.625]]);
+        close(&spread(5), &[0.625, 2.0 / 3.0 + 1.0 / 9.0, 0.04]);
+        // The sign does not count.
+        assert_eq!(spread(i32::MIN + 5), spread(5));
     }
 
     #[test]
