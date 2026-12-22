@@ -835,11 +835,13 @@ mod tests {
                 several += 1;
                 let want: Vec<(u32, u32)> = (0..a.frame_count / per + 2).map(|k| ((k * per).min(last), ((k + 1) * per).min(last))).collect();
                 assert_eq!(a.blocks.iter().map(|b| (b.start, b.end)).collect::<Vec<_>>(), want, "{} {}", item.path, a.name);
-                // A frame two blocks hold: how far the first of them is from the one the engine reads.
+                // Of the blocks that hold a frame the last is read, unless one block is long enough; how far is the first from it?
                 for f in 0..a.frame_count {
                     let first = a.blocks.iter().position(|b| b.start <= f && f <= b.end).unwrap();
                     let (x, y) = (e.samples(&a.blocks[first], (f - a.blocks[first].start) as usize, f).unwrap(), e.frame(i, f).unwrap());
                     let (used, local) = a.place(f);
+                    let last_holder = a.blocks.iter().rposition(|b| b.start <= f && f <= b.end).unwrap();
+                    assert_eq!(used, if a.frame_count > per { last_holder } else { 0 }, "{} {} frame {f}", item.path, a.name);
                     assert_eq!(a.blocks[used].start + local as u32, f);
                     shared += u64::from(used != first);
                     differ += u64::from(x != y);
@@ -863,7 +865,8 @@ mod tests {
         });
         println!("{one} animations in one block, {several} in several; {shared} frames held by an earlier block too, {differ} not bit-equal there");
         println!("largest difference: rotation {turn} degrees, position {shift}, scale {scale}");
-        assert!(several > 0);
+        // No frame is shared when the first block that holds a frame is the one read.
+        assert!(several > 0 && shared > 0);
     }
 
     fn seg(kind: Decoder, n: usize, data: Vec<u8>) -> Segment {
