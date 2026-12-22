@@ -140,22 +140,26 @@ mod tests {
         let mut m = Model::parse(&f).unwrap();
         let d = m.data.doc_mut();
         let mut set = |at: &str, v: f64| d.set_number(&format!("m_modelSkeleton.{at}").parse().unwrap(), s2_kv3::Number::Double(v)).unwrap();
-        // Root at (1, 2, 3), a quarter turn about x (z goes to -y), scale 2; head 60 along z, scale 1.5.
+        // Root at (1, 2, 3), a quarter turn about x (z goes to -y), scale 2; head 60 along z, a quarter turn about z, scale 1.5.
         let h = std::f64::consts::FRAC_1_SQRT_2;
         for (k, v) in [1.0, 2.0, 3.0].into_iter().enumerate() {
             set(&format!("m_bonePosParent[0][{k}]"), v);
         }
         set("m_boneRotParent[0][0]", h);
         set("m_boneRotParent[0][3]", h);
+        set("m_boneRotParent[1][2]", h);
+        set("m_boneRotParent[1][3]", h);
         set("m_boneScaleParent[0]", 2.0);
         set("m_boneScaleParent[1]", 1.5);
         let p = m.bind_pose().unwrap();
         assert_eq!((p[0].position, p[0].scale), ([1.0, 2.0, 3.0], 2.0));
         // (1, 2, 3) + 2 * (0, -60, 0) and 2 * 1.5; without the parent's scale it would be (1, -58, 3).
         assert!(close(&p[1].position, &[1.0, -118.0, 3.0]) && p[1].scale == 3.0, "{:?}", p[1]);
-        // A grandchild takes the product: (1, -118, 3) + 3 * (10, 0, 0).
+        // The head's own turn comes first: its x goes to y, then the root's turn takes that to z. The other order leaves it on y.
+        assert!(close(&p[1].rotation, &[0.5, -0.5, 0.5, 0.5]), "{:?}", p[1]);
+        // A grandchild takes the product: (1, -118, 3) + 3 * (0, 0, 10).
         let hand = p[1].then(&BonePose { position: [10.0, 0.0, 0.0], scale: 0.5, ..BonePose::IDENTITY });
-        assert!(close(&hand.position, &[31.0, -118.0, 3.0]) && hand.scale == 1.5, "{hand:?}");
+        assert!(close(&hand.position, &[1.0, -118.0, 33.0]) && hand.scale == 1.5, "{hand:?}");
     }
 
     #[test]
