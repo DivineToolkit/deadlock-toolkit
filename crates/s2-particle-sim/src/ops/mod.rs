@@ -22,6 +22,7 @@ mod operator {
     pub mod fade_out;
     pub mod fade_out_simple;
     pub mod interpolate_radius;
+    pub mod spin_update;
 }
 
 mod renderer {
@@ -44,5 +45,6 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::fade_out::CLASS,
     &operator::fade_out_simple::CLASS,
     &operator::interpolate_radius::CLASS,
+    &operator::spin_update::CLASS,
     &renderer::render_sprites::CLASS,
 ];

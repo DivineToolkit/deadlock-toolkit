@@ -31,3 +31,16 @@ fn each_particle_draws_its_own_fade_out_time() {
     }
     assert!(alpha.iter().any(|a| *a != alpha[0]));
 }
+
+// 1DB500
+#[test]
+fn a_rotation_speed_turns_the_particle() {
+    let speed = init(Attribute::ROTATION_SPEED, num(90.0));
+    let spin = class("C_OP_SpinUpdate", vec![]);
+    let effect = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", arr(vec![speed])), ("m_Operators", arr(vec![spin]))]);
+    let mut s = sim(&effect, 5);
+    s.step(FRAME);
+    s.step(FRAME);
+    let want = 90.0_f32.to_radians() * FRAME * 2.0;
+    assert!((s.floats(Attribute::ROTATION)[0] - want).abs() < 1e-6, "{:?} {want}", s.floats(Attribute::ROTATION));
+}
