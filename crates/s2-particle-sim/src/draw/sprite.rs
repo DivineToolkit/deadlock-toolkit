@@ -1,0 +1,145 @@
+use super::SpriteRecord;
+
+/// How a pixel joins what is behind it (`m_nOutputBlendMode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlendMode {
+    Alpha,
+    Add,
+    BlendAdd,
+    HalfBlendAdd,
+    NegHalfBlendAdd,
+    Mod2x,
+    Lighten,
+}
+
+/// Which way a sprite faces (`m_nOrientationType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Orientation {
+    ScreenAligned,
+    ScreenZAligned,
+    WorldZAligned,
+    ParticleNormal,
+    ScreenAlignToNormal,
+    Full3Axis,
+}
+
+/// The order inside a renderer (`m_nSortMethod`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sort {
+    /// Far to near.
+    Nearest,
+    /// Storage order: records are in creation order.
+    CreationTime,
+}
+
+/// What runs a sprite sheet (`m_nAnimationType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Animation {
+    FixedRate,
+    FitLifetime,
+    ManualFrames,
+}
+
+/// Soft edges against the scene (`m_nFeatheringMode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Feathering {
+    Off,
+    Optional,
+    Required,
+}
+
+/// One enabled entry of `m_vecTexturesInput`. The first is the base, the others are layers over it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpriteTexture {
+    /// The texture's name, `None` for an empty handle.
+    pub name: Option<String>,
+    /// `SpriteCardTextureType_t`; 0 is a plain sample.
+    pub kind: i64,
+    /// `SpriteCardTextureChannel_t`; 1 is RGBA.
+    pub channels: i64,
+    /// `ParticleTextureLayerBlendType_t`; 0 is multiply.
+    pub blend_mode: i64,
+    pub randomize_offsets: bool,
+    pub clamp_uvs: bool,
+}
+
+/// A sprite renderer's fixed settings.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpriteSettings {
+    pub blend: BlendMode,
+    pub orientation: Orientation,
+    pub sort: Sort,
+    pub textures: Vec<SpriteTexture>,
+    /// Vertex colours are sRGB and become linear in the shader.
+    pub gamma_correct_colors: bool,
+    pub animation: Animation,
+    pub animation_rate: f32,
+    pub animate_in_fps: bool,
+    pub blend_frames: bool,
+    pub start_fade_dot: f32,
+    pub end_fade_dot: f32,
+    pub feathering: Feathering,
+    pub disable_depth_test: bool,
+}
+
+/// A sprite renderer's values for one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct SpriteParams {
+    pub self_illum: f32,
+    /// 0 is unlit.
+    pub diffuse: f32,
+    pub overbright: f32,
+    pub add_self: f32,
+    pub desaturation: f32,
+    /// Radius over camera distance, as are the next three.
+    pub min_size: f32,
+    pub max_size: f32,
+    pub start_fade_size: f32,
+    pub end_fade_size: f32,
+    /// In radii.
+    pub center_offset: [f32; 2],
+    /// Inches towards the camera, for the depth test only.
+    pub depth_bias: f32,
+    pub feather_min: f32,
+    pub feather_max: f32,
+    pub feather_filter: f32,
+    pub alpha_to_zero: f32,
+    pub alpha_to_one: f32,
+}
+
+/// A texture entry's values for one frame.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct TextureParams {
+    pub blend: f32,
+    pub scale: [f32; 2],
+    pub offset: [f32; 2],
+    pub rotation: f32,
+    pub zoom: f32,
+    pub distortion: f32,
+}
+
+/// What one sprite renderer draws in a frame.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SpriteBatch {
+    /// The renderer's position in `m_Renderers`; its settings come from [`crate::Program::renderers`].
+    pub renderer: usize,
+    pub params: SpriteParams,
+    /// One per entry of [`SpriteSettings::textures`].
+    pub textures: Vec<TextureParams>,
+    /// In storage order: the page sorts by its own camera.
+    pub records: Vec<SpriteRecord>,
+}
+
+impl SpriteBatch {
+    pub(crate) fn reset(&mut self, renderer: usize) {
+        self.renderer = renderer;
+        self.params = SpriteParams::default();
+        self.textures.clear();
+        self.records.clear();
+    }
+
+    /// Appends every record, 76 bytes each.
+    pub fn write(&self, out: &mut Vec<u8>) {
+        self.records.iter().for_each(|r| r.write(out));
+    }
+}

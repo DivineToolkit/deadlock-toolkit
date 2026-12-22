@@ -1,0 +1,91 @@
+//! What a program can and cannot run, by name.
+
+use std::fmt;
+
+use s2_kv3::Path;
+
+/// One thing that is not run as in the game.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Reason {
+    /// This crate has no such class.
+    Class,
+    /// The engine drops the function on load: a class of another list, or not for this behavior version.
+    Dropped,
+    /// The field is set to something this crate does not run.
+    Field { field: String },
+    /// The field's value is of a kind this crate does not evaluate.
+    Kind { field: String, kind: String },
+    /// Not proven from the engine's code.
+    Unproven(&'static str),
+    /// The field cannot be read.
+    Unreadable(String),
+}
+
+impl Reason {
+    pub(crate) fn inside(self, at: &str) -> Reason {
+        match self {
+            Reason::Field { field } => Reason::Field { field: format!("{at}.{field}") },
+            Reason::Kind { field, kind } => Reason::Kind { field: format!("{at}.{field}"), kind },
+            other => other,
+        }
+    }
+}
+
+impl fmt::Display for Reason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Reason::Class => f.write_str("the class is not implemented"),
+            Reason::Dropped => f.write_str("the engine drops the function on load"),
+            Reason::Field { field } => write!(f, "{field} is set and not run"),
+            Reason::Kind { field, kind } => write!(f, "{field} is a {kind}, which is not evaluated"),
+            Reason::Unproven(what) => write!(f, "not proven: {what}"),
+            Reason::Unreadable(why) => f.write_str(why),
+        }
+    }
+}
+
+/// How a function runs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum State {
+    Implemented,
+    /// Runs, with these differences.
+    Approximate(Vec<Reason>),
+    /// Does not run; the rest of the system does.
+    Missing(Reason),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FunctionReport {
+    /// Where the function is in the file.
+    pub path: Path,
+    pub class: String,
+    pub state: State,
+    /// Off in the file, so the engine never runs it either.
+    pub disabled: bool,
+}
+
+/// What a system's program runs.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SystemReport {
+    /// Every function of the file, in engine order.
+    pub functions: Vec<FunctionReport>,
+    /// What the system itself asks for beyond its functions.
+    pub system: Vec<Reason>,
+}
+
+impl SystemReport {
+    /// Whether everything the engine would run runs as in the game.
+    pub fn is_exact(&self) -> bool {
+        self.system.is_empty() && self.active().all(|f| f.state == State::Implemented)
+    }
+
+    /// The functions the engine would run and this program does not.
+    pub fn missing(&self) -> impl Iterator<Item = &FunctionReport> {
+        self.active().filter(|f| matches!(f.state, State::Missing(_)))
+    }
+
+    fn active(&self) -> impl Iterator<Item = &FunctionReport> {
+        self.functions.iter().filter(|f| !f.disabled)
+    }
+}

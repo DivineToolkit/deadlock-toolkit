@@ -1,0 +1,303 @@
+//! A particle file compiled into functions that run.
+
+use s2_particle::typed::{Color, ObjectRef, Value};
+use s2_particle::{Entry, Format, Function as Stored, List, ParticleFile, System, LATEST};
+
+use crate::attribute::{Attribute, AttributeSet};
+use crate::draw::RendererSettings;
+use crate::error::SimError;
+use crate::gate::Gate;
+use crate::math::{finite, Vec3};
+use crate::op::{Access, Build, BuildError, Built, ClassDef, Note, Role};
+use crate::ops::REGISTRY;
+use crate::report::{FunctionReport, Reason, State, SystemReport};
+use crate::store::{Cell, Masks, MAX_PARTICLES};
+use crate::value::{constant_random_inputs, reads_random};
+
+/// The system's own fields.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Definition {
+    pub behavior_version: i64,
+    /// Limited to what the engine allows.
+    pub max_particles: usize,
+    pub initial_particles: usize,
+    /// Red, green, blue and alpha, 0 to 1.
+    pub color: [f32; 4],
+    pub normal: Vec3,
+    pub radius: f32,
+    pub rotation: f32,
+    pub rotation_speed: f32,
+    pub lifespan: f32,
+    pub sequence: [f32; 2],
+    pub stop_after: f32,
+    pub max_step: f32,
+    pub min_step: f32,
+    pub max_sim_time: f32,
+    pub min_sim_time: f32,
+    pub min_frames: i32,
+    /// Added to the distance the effect is sorted by among others.
+    pub sort_bias: f32,
+    first_override: i32,
+}
+
+impl Definition {
+    fn read(o: ObjectRef<'_>) -> Result<Definition, SimError> {
+        let float = |name: &str| match o.effective(name)?.value() {
+            Some(Value::Float(v)) => Ok::<f32, SimError>(finite(*v)),
+            _ => Ok(0.0),
+        };
+        let int = |name: &str| match o.effective(name)?.value() {
+            Some(Value::Int(v)) => Ok::<i32, SimError>((*v).clamp(i32::MIN.into(), i32::MAX.into()) as i32),
+            _ => Ok(0),
+        };
+        let color = match o.effective("m_ConstantColor")?.value() {
+            Some(Value::Color(c)) => *c,
+            _ => Color::rgb(255, 255, 255),
+        };
+        let [r, g, b] = color.rgb;
+        let normal = match o.effective("m_ConstantNormal")?.value() {
+            Some(Value::Vector(v)) => v.map(finite),
+            _ => [0.0, 0.0, 1.0],
+        };
+        // The engine limits both ends, so 0 means one particle.
+        let max_particles = int("m_nMaxParticles")?.clamp(1, MAX_PARTICLES as i32) as usize;
+        Ok(Definition {
+            behavior_version: int("m_nBehaviorVersion")?.into(),
+            max_particles,
+            initial_particles: (int("m_nInitialParticles")?.max(0) as usize).min(max_particles),
+            color: [r, g, b, color.a()].map(|c| f32::from(c) / 255.0),
+            normal,
+            radius: float("m_flConstantRadius")?,
+            rotation: float("m_flConstantRotation")?,
+            rotation_speed: float("m_flConstantRotationSpeed")?,
+            lifespan: float("m_flConstantLifespan")?,
+            sequence: [int("m_nConstantSequenceNumber")? as f32, int("m_nConstantSequenceNumber1")? as f32],
+            stop_after: float("m_flStopSimulationAfterTime")?,
+            max_step: Some(float("m_flMaximumTimeStep")?).filter(|s| *s > 0.0).unwrap_or(0.1),
+            min_step: float("m_flMinimumTimeStep")?,
+            max_sim_time: float("m_flMaximumSimTime")?,
+            min_sim_time: float("m_flMinimumSimTime")?,
+            min_frames: int("m_nMinimumFrames")?,
+            sort_bias: float("m_flDepthSortBias")?,
+            first_override: int("m_nFirstMultipleOverride_BackwardCompat")?,
+        })
+    }
+
+    /// The value of an attribute nothing sets (`3B520`).
+    pub(crate) fn default(&self, a: Attribute) -> Cell {
+        let [r, g, b, alpha] = self.color;
+        match a {
+            Attribute::LIFETIME => Cell::Float(self.lifespan),
+            Attribute::RADIUS => Cell::Float(self.radius),
+            Attribute::ROTATION => Cell::Float(self.rotation),
+            Attribute::ROTATION_SPEED => Cell::Float(self.rotation_speed),
+            Attribute::TINT => Cell::Vector([r, g, b]),
+            Attribute::ALPHA => Cell::Float(alpha),
+            Attribute::SEQUENCE => Cell::Float(self.sequence[0]),
+            Attribute::SEQUENCE1 => Cell::Float(self.sequence[1]),
+            Attribute::TRAIL_LENGTH => Cell::Float(0.1),
+            Attribute::NORMAL => Cell::Vector(self.normal),
+            Attribute::ALPHA2 | Attribute::GLOW_ALPHA | Attribute::FORCE_SCALE | Attribute::EXTRA_DATA1 | Attribute::EXTRA_DATA2 => Cell::Float(1.0),
+            Attribute::GLOW => Cell::Vector([1.0; 3]),
+            Attribute::PARENT_INDEX => Cell::Int(0xBF80_0000_u32 as i32),
+            Attribute::PARENT_ID => Cell::Int(0xCF00_0000_u32 as i32),
+            _ => match a.kind() {
+                crate::attribute::AttributeKind::Float => Cell::Float(0.0),
+                crate::attribute::AttributeKind::Vector => Cell::Vector([0.0; 3]),
+                _ => Cell::Int(0),
+            },
+        }
+    }
+}
+
+pub(crate) struct Function {
+    pub(crate) list: List,
+    /// Position in the file's list.
+    pub(crate) index: usize,
+    pub(crate) gate: Gate,
+    /// `None` when the class cannot run; the function still takes its turn, as salts and ids depend on it.
+    pub(crate) built: Option<Built>,
+    pub(crate) reads: AttributeSet,
+    pub(crate) writes: AttributeSet,
+    /// The emitter this one is, or the one an initializer belongs to; -1 for any.
+    pub(crate) emitter: i32,
+    pub(crate) run_once: bool,
+}
+
+/// One particle system, ready to simulate.
+pub struct Program {
+    pub(crate) definition: Definition,
+    pub(crate) functions: Vec<Function>,
+    pub(crate) masks: Masks,
+    pub(crate) keep_order: bool,
+    pub(crate) slots: usize,
+    report: SystemReport,
+}
+
+impl std::fmt::Debug for Program {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Program").field("definition", &self.definition).field("report", &self.report).finish_non_exhaustive()
+    }
+}
+
+impl Program {
+    /// Compiles a file with every class this crate has. An older file is converted first, as the engine does. What
+    /// cannot run is in the report; the rest runs without it.
+    pub fn build(file: &ParticleFile) -> Result<Program, SimError> {
+        Program::build_with(file, REGISTRY)
+    }
+
+    /// The same with other classes.
+    pub fn build_with(file: &ParticleFile, registry: &[&ClassDef]) -> Result<Program, SimError> {
+        if file.format() == Format::Vpcf(LATEST) {
+            return Program::compile(&file.system(), registry);
+        }
+        let mut file = file.clone();
+        file.upgrade()?;
+        Program::compile(&file.system(), registry)
+    }
+
+    fn compile(system: &System<'_>, registry: &[&ClassDef]) -> Result<Program, SimError> {
+        let object = system.typed()?;
+        let definition = Definition::read(object)?;
+        let mut report = SystemReport { functions: Vec::new(), system: system_reasons(system, object) };
+        let (mut functions, mut slots, mut keep_order) = (Vec::new(), 0, false);
+        for stored in List::ALL.into_iter().flat_map(|l| system.functions(l)).filter_map(Entry::function) {
+            let (function, state, access) = compile_function(&stored, &definition, registry, &mut slots);
+            // From version 5 on the engine removes disabled functions on load.
+            let disabled = function.as_ref().map_or(is_disabled(&stored), |f| f.gate.is_disabled());
+            report.functions.push(FunctionReport { path: stored.path(), class: stored.class().to_owned(), state, disabled });
+            if let Some(f) = function {
+                keep_order |= access.keep_order;
+                functions.push((f, access));
+            }
+        }
+        let masks = masks(&functions);
+        let functions = functions.into_iter().map(|(f, _)| f).collect();
+        Ok(Program { definition, functions, masks, keep_order, slots, report })
+    }
+
+    pub fn definition(&self) -> &Definition {
+        &self.definition
+    }
+
+    pub fn report(&self) -> &SystemReport {
+        &self.report
+    }
+
+    /// The renderers that run, by position in `m_Renderers`, with what does not change while the effect plays.
+    pub fn renderers(&self) -> impl Iterator<Item = (usize, RendererSettings)> + '_ {
+        self.functions.iter().filter_map(|f| match f.built.as_ref().map(|b| &b.role) {
+            Some(Role::Renderer(r)) => Some((f.index, r.settings())),
+            _ => None,
+        })
+    }
+
+    pub(crate) fn list(&self, list: List) -> impl Iterator<Item = (usize, &Function)> {
+        self.functions.iter().enumerate().filter(move |(_, f)| f.list == list)
+    }
+
+    /// Whether an initializer of an old system is skipped because it sets nothing new.
+    pub(crate) fn is_overridden(&self, f: &Function, pending: AttributeSet) -> bool {
+        self.definition.behavior_version < 6 && (f.index as i64) < self.definition.first_override.into() && (f.writes & pending).is_empty()
+    }
+}
+
+fn is_disabled(f: &Stored<'_>) -> bool {
+    f.get("m_bDisableOperator").and_then(|n| n.as_bool()).unwrap_or(false)
+}
+
+fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&ClassDef], slots: &mut usize) -> (Option<Function>, State, Access) {
+    let version = definition.behavior_version;
+    let object = match stored.typed() {
+        Ok(o) => o,
+        Err(e) => return (None, State::Missing(Reason::Unreadable(e.to_string())), Access::default()),
+    };
+    let class = object.class();
+    let gated = class.min_version.is_some_and(|v| version < v.into()) || class.max_version.is_some_and(|v| version > v.into());
+    if gated || !class.is_function() || class.list != Some(stored.list) {
+        return (None, State::Missing(Reason::Dropped), Access::default());
+    }
+    let first_slot = *slots;
+    let mut b = Build::new(object, definition, first_slot);
+    let gate = Gate::read(&mut b);
+    let (emitter, run_once) = common(&mut b, stored.list);
+    let def = registry.iter().find(|d| d.name == class.name);
+    let built = match (def, &gate) {
+        (None, _) => Err(BuildError(Reason::Class)),
+        (_, Err(e)) => Err(e.clone()),
+        (Some(d), Ok(_)) => (d.build)(&mut b),
+    };
+    let built = built.and_then(|f| if f.fits(stored.list) { Ok(f) } else { Err(BuildError(Reason::Class)) });
+    let gate = gate.unwrap_or_else(|_| Gate::open(is_disabled(stored)));
+    let (built, state, access) = match built {
+        Ok(f) => {
+            b.check_unread();
+            let unproven = def.iter().flat_map(|d| d.notes).filter_map(|n| match n {
+                Note::Unproven(what) => Some(Reason::Unproven(what)),
+                Note::Rounding(_) => None,
+            });
+            let reasons: Vec<Reason> = std::mem::take(&mut b.reasons).into_iter().chain(unproven).collect();
+            let mut access = f.access;
+            access.reads |= b.inputs;
+            (Some(f), if reasons.is_empty() { State::Implemented } else { State::Approximate(reasons) }, access)
+        }
+        Err(e) => {
+            // A class that does not run still makes the engine hand out ids for its random inputs.
+            let reads = if reads_random(object) { Attribute::ID.set() } else { AttributeSet::EMPTY };
+            (None, State::Missing(e.0), Access { reads, ..Access::default() })
+        }
+    };
+    if gate.is_disabled() && version >= 5 {
+        return (None, state, Access::default());
+    }
+    *slots = b.slot.max(first_slot + constant_random_inputs(object));
+    let function =
+        Function { list: stored.list, index: stored.index, gate, built, reads: access.reads | access.initial, writes: access.writes, emitter, run_once };
+    (Some(function), state, access)
+}
+
+/// The fields a list's base class adds.
+fn common(b: &mut Build<'_>, list: List) -> (i32, bool) {
+    match list {
+        List::PreEmission => (-1, b.bool("m_bRunOnce").unwrap_or(false)),
+        List::Emitters => (b.int_or("m_nEmitterIndex", -1).unwrap_or(-1), false),
+        List::Initializers => (b.int_or("m_nAssociatedEmitterIndex", -1).unwrap_or(-1), false),
+        _ => (-1, false),
+    }
+}
+
+// `AC230`
+fn masks(functions: &[(Function, Access)]) -> Masks {
+    let mut m = Masks::default();
+    for (f, access) in functions {
+        match f.list {
+            List::Emitters | List::Initializers => m.live |= access.writes,
+            _ => {
+                m.written |= access.writes;
+                m.initial |= access.initial;
+            }
+        }
+        if (access.reads | access.initial).contains(Attribute::ID) {
+            m.live |= Attribute::ID.set();
+            m.initial |= Attribute::ID.set();
+        }
+    }
+    m
+}
+
+fn system_reasons(system: &System<'_>, o: ObjectRef<'_>) -> Vec<Reason> {
+    let mut out = Vec::new();
+    let mut field = |name: &str, set: bool| {
+        if set {
+            out.push(Reason::Field { field: name.to_owned() });
+        }
+    };
+    field("m_Children", !system.children().is_empty());
+    for name in ["m_hSnapshot", "m_hFallback", "m_hReferenceReplacement"] {
+        field(name, matches!(o.get(name), Ok(Some(Value::Resource(s))) if !s.is_empty()));
+    }
+    field("m_flPreSimulationTime", matches!(o.get("m_flPreSimulationTime"), Ok(Some(Value::Float(v))) if v != 0.0));
+    field("m_bIsGPUParticleSystem", matches!(o.get("m_bIsGPUParticleSystem"), Ok(Some(Value::Bool(true)))));
+    out
+}

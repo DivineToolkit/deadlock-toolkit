@@ -1,0 +1,342 @@
+//! The step loop: one frame of one system.
+
+use std::num::NonZeroU32;
+use std::ops::Range;
+use std::sync::Arc;
+
+use s2_particle::List;
+
+use crate::attribute::{Attribute, AttributeSet};
+use crate::draw::{DrawCx, DrawList};
+use crate::error::{Limits, SimError};
+use crate::math::Reciprocal;
+use crate::op::{Role, State, StepCx};
+use crate::point::{ControlPoint, ControlPoints};
+use crate::program::Program;
+use crate::random::Random;
+use crate::store::Particles;
+use crate::tables::Tables;
+
+/// Added to the salt after each function that ran.
+const SALT: i32 = 17;
+
+/// A system's clocks, in seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Time {
+    /// Simulated time.
+    pub current: f32,
+    /// Before the last step.
+    pub previous: f32,
+    /// The last step.
+    pub dt: f32,
+    /// The step before that.
+    pub previous_dt: f32,
+    /// The sum of the frames; behind `current` when a minimum step ran ahead.
+    pub target: f32,
+}
+
+impl Default for Time {
+    fn default() -> Self {
+        Time { current: 0.0, previous: f32::MAX, dt: 0.0, previous_dt: 0.05, target: 0.0 }
+    }
+}
+
+/// What the random numbers start from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Seed {
+    /// The path the engine takes for a system created with a seed: initializers run one particle at a time. The game
+    /// itself seeds every effect from its memory address and the clock, so no two casts are the same.
+    Explicit(NonZeroU32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Options {
+    pub seed: Seed,
+    pub limits: Limits,
+    pub reciprocal: Reciprocal,
+}
+
+impl Default for Options {
+    fn default() -> Self {
+        Options { seed: Seed::Explicit(NonZeroU32::MIN), limits: Limits::default(), reciprocal: Reciprocal::default() }
+    }
+}
+
+impl Options {
+    /// The defaults with this seed; 0 counts as 1.
+    pub fn seeded(seed: u32) -> Options {
+        Options { seed: Seed::Explicit(NonZeroU32::new(seed).unwrap_or(NonZeroU32::MIN)), ..Options::default() }
+    }
+}
+
+/// One running particle system. A clone runs on exactly as the original does.
+#[derive(Debug, Clone)]
+pub struct Sim {
+    program: Arc<Program>,
+    cx: StepCx,
+    states: Vec<State>,
+    first_frame: bool,
+    frozen: bool,
+    ahead: bool,
+    frames: i32,
+}
+
+impl Sim {
+    pub fn new(program: Arc<Program>, tables: Arc<Tables>, options: Options) -> Result<Sim, SimError> {
+        let (wanted, limit) = (program.definition.max_particles, options.limits.max_particles);
+        if wanted > limit {
+            return Err(SimError::TooManyParticles { wanted, limit });
+        }
+        let Seed::Explicit(seed) = options.seed;
+        let mut random = Random::new(tables, seed.get());
+        random.draw_slots(program.slots);
+        let particles = Particles::new(wanted, program.masks, |a| program.definition.default(a));
+        let cx = StepCx {
+            particles,
+            points: ControlPoints::default(),
+            time: Time::default(),
+            random,
+            reciprocal: options.reciprocal,
+            pending: AttributeSet::EMPTY,
+            killed: Vec::new(),
+        };
+        let states = new_states(&program);
+        Ok(Sim { program, cx, states, first_frame: true, frozen: false, ahead: false, frames: 0 })
+    }
+
+    pub fn program(&self) -> &Arc<Program> {
+        &self.program
+    }
+
+    pub fn particles(&self) -> &Particles {
+        &self.cx.particles
+    }
+
+    pub fn time(&self) -> Time {
+        self.cx.time
+    }
+
+    pub fn points(&self) -> &ControlPoints {
+        &self.cx.points
+    }
+
+    pub fn random(&self) -> &Random {
+        &self.cx.random
+    }
+
+    /// Moves a control point from the next frame on; false past the last one.
+    pub fn set_point(&mut self, index: usize, point: ControlPoint) -> bool {
+        self.cx.points.set(index, point)
+    }
+
+    /// Whether nothing is alive and nothing will be emitted any more.
+    pub fn finished(&self) -> bool {
+        !self.first_frame
+            && self.cx.particles.is_empty()
+            && self.cx.time.current > 0.0
+            && self.program.list(List::Emitters).all(|(i, f)| match (f.built.as_ref().map(|b| &b.role), self.states.get(i)) {
+                (Some(Role::Emitter(e)), Some(s)) => e.finished_with(s),
+                _ => true,
+            })
+    }
+
+    /// Starts over at time 0 without particles. The random counters run on, as in the engine, so the result differs.
+    pub fn restart(&mut self) {
+        self.cx.particles.clear();
+        self.cx.time = Time::default();
+        self.cx.random.draw_slots(self.program.slots);
+        self.states = new_states(&self.program);
+        (self.first_frame, self.frozen, self.ahead) = (true, false, false);
+    }
+
+    /// Simulates one frame of `dt` seconds (`474F0`) and returns the number of steps it took. The result depends on the
+    /// frame length, as it does in the game. A `dt` that is not a positive number only starts the effect.
+    pub fn step(&mut self, dt: f32) -> u32 {
+        if self.frozen {
+            return 0;
+        }
+        let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
+        if self.first_frame {
+            self.start();
+        }
+        if dt < 1e-22 {
+            return 0;
+        }
+        let steps = self.run_frame(dt);
+        self.cx.points.end_frame();
+        self.frozen = self.cx.time.current > self.program.definition.stop_after;
+        steps
+    }
+
+    fn run_frame(&mut self, mut dt: f32) -> u32 {
+        let program = Arc::clone(&self.program);
+        let d = &program.definition;
+        if d.max_sim_time != 0.0 && self.frames <= d.min_frames {
+            if self.cx.time.current + dt > d.max_sim_time {
+                dt = d.min_sim_time.max(d.max_sim_time - self.cx.time.current);
+            }
+            self.frames = self.frames.saturating_add(1);
+        }
+        let mut remaining = dt.min(d.max_step * 10.0);
+        let time = &mut self.cx.time;
+        time.target += remaining;
+        if time.target >= time.previous && time.current > time.target {
+            // An earlier step already ran past this frame.
+            remaining = 0.0;
+        } else {
+            self.ahead = false;
+        }
+        let mut steps = 0;
+        // Ten full steps use a frame up; rounding can leave one more, tiny.
+        while remaining > 0.0 && steps < 12 {
+            let mut step = remaining;
+            if remaining > d.max_step {
+                step = d.max_step;
+            } else if d.min_step > remaining {
+                step = d.min_step;
+                self.ahead = true;
+            }
+            remaining -= step;
+            self.run_step(&program, step);
+            steps += 1;
+        }
+        steps
+    }
+
+    // `442C0`
+    fn start(&mut self) {
+        let program = Arc::clone(&self.program);
+        self.first_frame = false;
+        self.frames = 0;
+        self.cx.points.end_frame();
+        self.cx.random.salt = 0;
+        for (i, f) in program.list(List::PreEmission) {
+            if let Some(strength) = f.gate.strength(&self.cx.time, &mut self.cx.random) {
+                self.operate(&program, i, strength);
+            }
+            self.cx.random.salt += SALT;
+        }
+        if program.definition.initial_particles > 0 {
+            let new = self.cx.particles.create(program.definition.initial_particles);
+            self.initialize(&program, new, AttributeSet::EMPTY, -1);
+        }
+    }
+
+    fn run_step(&mut self, program: &Program, dt: f32) {
+        let time = &mut self.cx.time;
+        if time.dt != 0.0 {
+            time.previous_dt = time.dt;
+        }
+        time.previous = time.current;
+        time.current += dt;
+        time.dt = dt;
+        if self.ahead {
+            self.cx.particles.save_ahead();
+        } else {
+            self.cx.particles.drop_ahead();
+        }
+
+        self.cx.random.salt = 0;
+        for (i, f) in program.list(List::PreEmission) {
+            if let Some(strength) = f.gate.strength(&self.cx.time, &mut self.cx.random).filter(|_| !f.run_once) {
+                self.operate(program, i, strength);
+                self.cx.random.salt += SALT;
+            }
+        }
+        for (i, f) in program.list(List::Emitters) {
+            let Some(strength) = f.gate.strength(&self.cx.time, &mut self.cx.random) else { continue };
+            let (Some(Role::Emitter(e)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) else { continue };
+            let new = e.emit_with(state, &mut self.cx, strength);
+            if !new.is_empty() {
+                self.initialize(program, new, f.writes, f.emitter);
+            }
+        }
+        self.cx.random.salt = 0;
+        for (i, f) in program.list(List::Operators) {
+            if self.cx.particles.is_empty() {
+                break;
+            }
+            if let Some(strength) = f.gate.strength(&self.cx.time, &mut self.cx.random) {
+                self.operate(program, i, strength);
+                if self.cx.particles.is_empty() {
+                    break;
+                }
+                self.cx.random.salt += SALT;
+            }
+        }
+    }
+
+    fn operate(&mut self, program: &Program, i: usize, strength: f32) {
+        let role = program.functions.get(i).and_then(|f| f.built.as_ref()).map(|b| &b.role);
+        if let (Some(Role::Operator(f)), Some(state)) = (role, self.states.get_mut(i)) {
+            f.run_with(state, &mut self.cx, strength);
+        }
+        if !self.cx.killed.is_empty() {
+            let mut killed = std::mem::take(&mut self.cx.killed);
+            killed.sort_unstable();
+            killed.dedup();
+            killed.retain(|k| *k < self.cx.particles.len());
+            self.cx.particles.remove(&killed, program.keep_order);
+        }
+    }
+
+    // `1A2C0`
+    fn initialize(&mut self, program: &Program, new: Range<usize>, emitter_written: AttributeSet, emitter: i32) {
+        let live = program.masks.live;
+        self.cx.pending = !emitter_written & (live | program.masks.written);
+        for (i, f) in program.list(List::Initializers) {
+            let gated = f.gate.strength(&self.cx.time, &mut self.cx.random).is_none();
+            if gated || (f.emitter != -1 && f.emitter != emitter) || program.is_overridden(f, self.cx.pending) {
+                continue;
+            }
+            // An attribute that is only read stays pending: an initializer that reads ids gets new ones.
+            self.fill(self.cx.pending & live & (f.reads | f.writes), &new);
+            if let (Some(Role::Initializer(f)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) {
+                // A system with an explicit seed runs its initializers one particle at a time.
+                for p in new.clone() {
+                    f.run_with(state, &mut self.cx, p..p + 1);
+                }
+            }
+            self.cx.pending = self.cx.pending & !f.writes;
+        }
+        self.fill(self.cx.pending, &new);
+        self.cx.pending = AttributeSet::EMPTY;
+        self.cx.particles.keep_initial(new);
+    }
+
+    fn fill(&mut self, set: AttributeSet, new: &Range<usize>) {
+        self.cx.particles.fill_defaults(set, new.clone(), self.cx.time.current, &mut self.cx.random);
+    }
+
+    /// Replaces `out` with what the renderers show now, one batch per renderer that draws, in drawing order.
+    pub fn draw(&self, out: &mut DrawList) {
+        let mut spare = std::mem::take(&mut out.sprites);
+        // Drawing must not move the simulation's own counters.
+        let mut random = self.cx.random.clone();
+        for (_, f) in self.program.list(List::Renderers) {
+            let Some(Role::Renderer(r)) = f.built.as_ref().map(|b| &b.role) else { continue };
+            if f.gate.strength(&self.cx.time, &mut random).is_none() {
+                continue;
+            }
+            let mut batch = spare.pop().unwrap_or_default();
+            batch.reset(f.index);
+            r.draw(&mut DrawCx::new(&self.cx.particles, self.cx.time, &mut random), &mut batch);
+            out.sprites.push(batch);
+        }
+    }
+
+    /// Particles alive.
+    pub fn count(&self) -> usize {
+        self.cx.particles.len()
+    }
+
+    /// One attribute of every particle, in storage order.
+    pub fn floats(&self, a: Attribute) -> Vec<f32> {
+        (0..self.count()).map(|i| self.cx.particles.float(a, i)).collect()
+    }
+}
+
+fn new_states(program: &Program) -> Vec<State> {
+    program.functions.iter().map(|f| f.built.as_ref().map_or_else(State::empty, |b| b.new_state())).collect()
+}

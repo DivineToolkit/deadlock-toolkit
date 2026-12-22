@@ -1,0 +1,543 @@
+//! What a particle function class is to the core: a definition that reads its fields through [`Build`], and one trait
+//! per role that runs on a [`StepCx`].
+
+use std::any::Any;
+use std::collections::BTreeSet;
+use std::ops::Range;
+
+use s2_particle::schema::Type;
+use s2_particle::typed::{default_node, Color, ObjectRef, Value};
+use s2_particle::List;
+
+use crate::attribute::{Attribute, AttributeKind, AttributeSet};
+use crate::draw::{DrawCx, RendererSettings, SpriteBatch};
+use crate::math::{finite, Reciprocal, Vec3};
+use crate::point::ControlPoints;
+use crate::program::Definition;
+use crate::random::Random;
+use crate::report::Reason;
+use crate::step::Time;
+use crate::store::Particles;
+use crate::value::{FloatValue, TransformValue, VectorValue};
+
+/// Everything a class file needs.
+pub mod prelude {
+    pub use super::{Access, Build, BuildError, Built, ClassDef, Emitter, Initializer, Note, Operator, Renderer, StepCx};
+    pub use crate::attribute::{Attribute, AttributeKind, AttributeSet};
+    pub use crate::math::{self, truncate, Reciprocal, Vec3};
+    pub use crate::report::Reason;
+    pub use crate::store::{Cell, MAX_PARTICLES};
+    pub use crate::value::{FloatValue, TransformValue, VectorValue};
+    pub use s2_particle::List;
+    pub use std::ops::Range;
+}
+
+/// One particle function class.
+#[derive(Debug)]
+pub struct ClassDef {
+    /// The engine's name.
+    pub name: &'static str,
+    pub list: List,
+    /// Where the class's code is in `particles.dll` build 27545739, relative to the image base.
+    pub engine: &'static [u32],
+    pub notes: &'static [Note],
+    pub build: fn(&mut Build<'_>) -> Result<Built, BuildError>,
+}
+
+/// What is known about a class beyond its code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Note {
+    /// The result can differ from the game's in the last digits.
+    Rounding(&'static str),
+    /// Not proven from the engine's code: makes the class approximate.
+    Unproven(&'static str),
+}
+
+/// The attributes a function touches besides those its inputs read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Access {
+    pub reads: AttributeSet,
+    pub writes: AttributeSet,
+    /// Read as the value at creation.
+    pub initial: AttributeSet,
+    /// Whether removing particles must keep their order.
+    pub keep_order: bool,
+}
+
+/// What a running function works on.
+#[derive(Debug, Clone)]
+pub struct StepCx {
+    pub particles: Particles,
+    pub points: ControlPoints,
+    pub time: Time,
+    pub random: Random,
+    pub reciprocal: Reciprocal,
+    pub(crate) pending: AttributeSet,
+    pub(crate) killed: Vec<usize>,
+}
+
+impl StepCx {
+    /// Emits up to `n` particles born at `time`.
+    pub fn create(&mut self, n: usize, time: f32) -> Range<usize> {
+        let new = self.particles.create(n);
+        for i in new.clone() {
+            self.particles.set_float(Attribute::CREATION_TIME, i, time);
+        }
+        new
+    }
+
+    /// Removes a particle once the current operator has ended.
+    pub fn kill(&mut self, i: usize) {
+        self.killed.push(i);
+    }
+
+    /// Whether an initializer still has to set the attribute of the new particles.
+    pub fn is_pending(&self, a: Attribute) -> bool {
+        self.pending.contains(a)
+    }
+
+    /// Seconds since a particle's birth.
+    pub fn age(&self, i: usize) -> f32 {
+        self.time.current - self.particles.float(Attribute::CREATION_TIME, i)
+    }
+}
+
+pub trait Emitter: Send + Sync + 'static {
+    type State: Clone + Default + Send + 'static;
+    fn access(&self) -> Access;
+    /// Creates this step's particles and returns them.
+    fn emit(&self, state: &mut Self::State, cx: &mut StepCx, strength: f32) -> Range<usize>;
+    /// Whether it will never emit again.
+    fn finished(&self, state: &Self::State) -> bool;
+}
+
+pub trait Initializer: Send + Sync + 'static {
+    type State: Clone + Default + Send + 'static;
+    fn access(&self) -> Access;
+    fn run(&self, state: &mut Self::State, cx: &mut StepCx, new: Range<usize>);
+}
+
+/// A pre-emission operator or an operator.
+pub trait Operator: Send + Sync + 'static {
+    type State: Clone + Default + Send + 'static;
+    fn access(&self) -> Access;
+    fn run(&self, state: &mut Self::State, cx: &mut StepCx, strength: f32);
+}
+
+pub trait Renderer: Send + Sync + 'static {
+    fn access(&self) -> Access;
+    /// What does not change while the effect plays.
+    fn settings(&self) -> RendererSettings;
+    /// Fills in this frame's values and records.
+    fn draw(&self, cx: &mut DrawCx<'_>, out: &mut SpriteBatch);
+}
+
+/// A function's own memory, cloned with the simulation.
+pub(crate) trait AnyState: Send {
+    fn boxed_clone(&self) -> Box<dyn AnyState>;
+    fn as_any(&self) -> &dyn Any;
+    fn as_any_mut(&mut self) -> &mut dyn Any;
+}
+
+impl<T: Clone + Send + 'static> AnyState for T {
+    fn boxed_clone(&self) -> Box<dyn AnyState> {
+        Box::new(self.clone())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+
+    fn as_any_mut(&mut self) -> &mut dyn Any {
+        self
+    }
+}
+
+pub(crate) struct State(Box<dyn AnyState>);
+
+impl State {
+    pub(crate) fn empty() -> State {
+        State::new::<()>()
+    }
+
+    fn new<T: Clone + Default + Send + 'static>() -> State {
+        State(Box::new(T::default()))
+    }
+
+    fn get<T: 'static>(&self) -> Option<&T> {
+        (*self.0).as_any().downcast_ref()
+    }
+
+    fn get_mut<T: 'static>(&mut self) -> Option<&mut T> {
+        (*self.0).as_any_mut().downcast_mut()
+    }
+}
+
+impl Clone for State {
+    fn clone(&self) -> State {
+        State((*self.0).boxed_clone())
+    }
+}
+
+impl std::fmt::Debug for State {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("State")
+    }
+}
+
+/// The traits without their state type, so that one list can hold every class.
+pub(crate) trait AnyEmitter: Send + Sync {
+    fn new_state(&self) -> State;
+    fn emit_with(&self, state: &mut State, cx: &mut StepCx, strength: f32) -> Range<usize>;
+    fn finished_with(&self, state: &State) -> bool;
+}
+
+impl<T: Emitter> AnyEmitter for T {
+    fn new_state(&self) -> State {
+        State::new::<T::State>()
+    }
+
+    fn emit_with(&self, state: &mut State, cx: &mut StepCx, strength: f32) -> Range<usize> {
+        let end = cx.particles.len();
+        state.get_mut().map_or(end..end, |s| self.emit(s, cx, strength))
+    }
+
+    fn finished_with(&self, state: &State) -> bool {
+        state.get().is_none_or(|s| self.finished(s))
+    }
+}
+
+pub(crate) trait AnyInitializer: Send + Sync {
+    fn new_state(&self) -> State;
+    fn run_with(&self, state: &mut State, cx: &mut StepCx, new: Range<usize>);
+}
+
+impl<T: Initializer> AnyInitializer for T {
+    fn new_state(&self) -> State {
+        State::new::<T::State>()
+    }
+
+    fn run_with(&self, state: &mut State, cx: &mut StepCx, new: Range<usize>) {
+        if let Some(s) = state.get_mut() {
+            self.run(s, cx, new);
+        }
+    }
+}
+
+pub(crate) trait AnyOperator: Send + Sync {
+    fn new_state(&self) -> State;
+    fn run_with(&self, state: &mut State, cx: &mut StepCx, strength: f32);
+}
+
+impl<T: Operator> AnyOperator for T {
+    fn new_state(&self) -> State {
+        State::new::<T::State>()
+    }
+
+    fn run_with(&self, state: &mut State, cx: &mut StepCx, strength: f32) {
+        if let Some(s) = state.get_mut() {
+            self.run(s, cx, strength);
+        }
+    }
+}
+
+/// A class with its fields read, ready to run.
+pub struct Built {
+    pub(crate) access: Access,
+    pub(crate) role: Role,
+}
+
+pub(crate) enum Role {
+    Emitter(Box<dyn AnyEmitter>),
+    Initializer(Box<dyn AnyInitializer>),
+    Operator(Box<dyn AnyOperator>),
+    Renderer(Box<dyn Renderer>),
+}
+
+impl Built {
+    pub fn emitter(f: impl Emitter) -> Built {
+        Built { access: f.access(), role: Role::Emitter(Box::new(f)) }
+    }
+
+    pub fn initializer(f: impl Initializer) -> Built {
+        Built { access: f.access(), role: Role::Initializer(Box::new(f)) }
+    }
+
+    /// Also for pre-emission operators.
+    pub fn operator(f: impl Operator) -> Built {
+        Built { access: f.access(), role: Role::Operator(Box::new(f)) }
+    }
+
+    pub fn renderer(f: impl Renderer) -> Built {
+        Built { access: f.access(), role: Role::Renderer(Box::new(f)) }
+    }
+
+    pub(crate) fn new_state(&self) -> State {
+        match &self.role {
+            Role::Emitter(f) => f.new_state(),
+            Role::Initializer(f) => f.new_state(),
+            Role::Operator(f) => f.new_state(),
+            Role::Renderer(_) => State::empty(),
+        }
+    }
+
+    pub(crate) fn fits(&self, list: List) -> bool {
+        matches!(
+            (&self.role, list),
+            (Role::Emitter(_), List::Emitters)
+                | (Role::Initializer(_), List::Initializers)
+                | (Role::Operator(_), List::PreEmission | List::Operators)
+                | (Role::Renderer(_), List::Renderers)
+        )
+    }
+}
+
+/// Why a function cannot run at all.
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[error("{0}")]
+pub struct BuildError(pub Reason);
+
+impl From<s2_particle::typed::ValueError> for BuildError {
+    fn from(e: s2_particle::typed::ValueError) -> Self {
+        BuildError(Reason::Unreadable(e.to_string()))
+    }
+}
+
+/// Reads a function's fields and remembers which: a stored field nobody read is reported, never skipped in silence.
+#[derive(Debug)]
+pub struct Build<'a> {
+    object: ObjectRef<'a>,
+    definition: &'a Definition,
+    read: BTreeSet<String>,
+    pub(crate) slot: usize,
+    pub(crate) inputs: AttributeSet,
+    pub(crate) reasons: Vec<Reason>,
+}
+
+macro_rules! plain {
+    ($(#[$doc:meta])* $name:ident, $or:ident, $variant:ident, $out:ty, $convert:expr) => {
+        $(#[$doc])*
+        pub fn $name(&mut self, field: &str) -> Result<$out, BuildError> {
+            match self.value(field)? {
+                Some(Value::$variant(v)) => Ok($convert(v)),
+                Some(_) => Err(self.shape(field)),
+                None => Err(self.no_default(field)),
+            }
+        }
+
+        /// The same with the default of a field the class table has none for.
+        pub fn $or(&mut self, field: &str, default: $out) -> Result<$out, BuildError> {
+            match self.value(field)? {
+                Some(Value::$variant(v)) => Ok($convert(v)),
+                Some(_) => Err(self.shape(field)),
+                None => Ok(default),
+            }
+        }
+    };
+}
+
+impl<'a> Build<'a> {
+    pub(crate) fn new(object: ObjectRef<'a>, definition: &'a Definition, slot: usize) -> Self {
+        Build { object, definition, read: BTreeSet::new(), slot, inputs: AttributeSet::EMPTY, reasons: Vec::new() }
+    }
+
+    /// The system the function is in.
+    pub fn definition(&self) -> &'a Definition {
+        self.definition
+    }
+
+    fn value(&mut self, field: &str) -> Result<Option<Value>, BuildError> {
+        self.read.insert(field.to_owned());
+        Ok(self.object.effective(field)?.value().cloned())
+    }
+
+    fn shape(&self, field: &str) -> BuildError {
+        BuildError(Reason::Unreadable(format!("{field} is of another type")))
+    }
+
+    fn no_default(&self, field: &str) -> BuildError {
+        BuildError(Reason::Unreadable(format!("{field} is absent and its default is not known")))
+    }
+
+    plain!(bool, bool_or, Bool, bool, |v| v);
+    plain!(int, int_or, Int, i32, |v| i64::clamp(v, i32::MIN.into(), i32::MAX.into()) as i32);
+    plain!(float, float_or, Float, f32, finite);
+    plain!(
+        /// An enum's number.
+        choice,
+        choice_or,
+        Enum,
+        i64,
+        |v: s2_particle::typed::EnumValue| v.value
+    );
+    plain!(vector, vector_or, Vector, Vec3, |v: [f64; 3]| v.map(finite));
+    plain!(color, color_or, Color, Color, |v| v);
+
+    /// The field that names an attribute. Pointers and unknown indices cannot run.
+    pub fn attribute(&mut self, field: &str) -> Result<Attribute, BuildError> {
+        let index = self.int(field)?;
+        self.known_attribute(field, index)
+    }
+
+    pub fn attribute_or(&mut self, field: &str, default: Attribute) -> Result<Attribute, BuildError> {
+        let index = self.int_or(field, default.index() as i32)?;
+        self.known_attribute(field, index)
+    }
+
+    fn known_attribute(&self, field: &str, index: i32) -> Result<Attribute, BuildError> {
+        match Attribute::new(index.into()) {
+            Some(a) if a.kind() != AttributeKind::Opaque => Ok(a),
+            _ => Err(BuildError(Reason::Field { field: format!("{field} = {index}") })),
+        }
+    }
+
+    /// Inputs must be read in the order the class registers them: it decides which random integer each one gets.
+    pub fn float_input(&mut self, field: &str) -> Result<FloatValue, BuildError> {
+        match self.float_or_kind(field)? {
+            Some(v) => v.map_err(BuildError),
+            None => Err(self.no_default(field)),
+        }
+    }
+
+    fn float_or_kind(&mut self, field: &str) -> Result<Option<Result<FloatValue, Reason>>, BuildError> {
+        match self.value(field)? {
+            Some(Value::FloatInput(input)) => {
+                let v = FloatValue::new(&input, &mut self.slot).map_err(|kind| Reason::Kind { field: field.to_owned(), kind });
+                if let Ok(v) = &v {
+                    self.inputs |= v.reads();
+                }
+                Ok(Some(v))
+            }
+            Some(_) => Err(self.shape(field)),
+            None => Ok(None),
+        }
+    }
+
+    /// For a value the function can do without: `default` stands in when absent, and reported when of a kind not run.
+    pub fn float_input_or(&mut self, field: &str, default: f32) -> Result<FloatValue, BuildError> {
+        Ok(match self.float_or_kind(field)? {
+            Some(Ok(v)) => v,
+            Some(Err(reason)) => {
+                self.reasons.push(reason);
+                FloatValue::Literal(default)
+            }
+            None => FloatValue::Literal(default),
+        })
+    }
+
+    pub fn vector_input(&mut self, field: &str) -> Result<VectorValue, BuildError> {
+        match self.vector_or_kind(field)? {
+            Some(v) => v.map_err(BuildError),
+            None => Err(self.no_default(field)),
+        }
+    }
+
+    fn vector_or_kind(&mut self, field: &str) -> Result<Option<Result<VectorValue, Reason>>, BuildError> {
+        match self.value(field)? {
+            Some(Value::VecInput(input)) => {
+                let v = VectorValue::new(&input, &mut self.slot).map_err(|kind| Reason::Kind { field: field.to_owned(), kind });
+                if let Ok(v) = &v {
+                    self.inputs |= v.reads();
+                }
+                Ok(Some(v))
+            }
+            Some(_) => Err(self.shape(field)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn vector_input_or(&mut self, field: &str, default: Vec3) -> Result<VectorValue, BuildError> {
+        Ok(match self.vector_or_kind(field)? {
+            Some(Ok(v)) => v,
+            Some(Err(reason)) => {
+                self.reasons.push(reason);
+                VectorValue::Literal(default)
+            }
+            None => VectorValue::Literal(default),
+        })
+    }
+
+    pub fn transform(&mut self, field: &str) -> Result<TransformValue, BuildError> {
+        match self.value(field)? {
+            Some(Value::Transform(t)) => TransformValue::new(&t).map_err(|kind| BuildError(Reason::Kind { field: field.to_owned(), kind })),
+            Some(_) => Err(self.shape(field)),
+            None => Err(self.no_default(field)),
+        }
+    }
+
+    /// The enabled or disabled objects of a list field, each read by `f` on its own.
+    pub fn objects<T>(&mut self, field: &str, mut f: impl FnMut(&mut Build<'a>) -> Result<T, BuildError>) -> Result<Vec<T>, BuildError> {
+        self.read.insert(field.to_owned());
+        let objects = self.object.objects(field)?;
+        objects.into_iter().enumerate().map(|(i, o)| self.nested(o, &format!("{field}[{i}]"), &mut f)).collect()
+    }
+
+    /// An embedded object, read by `f`.
+    pub fn object<T>(&mut self, field: &str, mut f: impl FnMut(&mut Build<'a>) -> Result<T, BuildError>) -> Result<T, BuildError> {
+        self.read.insert(field.to_owned());
+        let object = self.object.object(field)?;
+        self.nested(object, field, &mut f)
+    }
+
+    fn nested<T>(&mut self, object: ObjectRef<'a>, at: &str, f: &mut impl FnMut(&mut Build<'a>) -> Result<T, BuildError>) -> Result<T, BuildError> {
+        let mut inner = Build::new(object, self.definition, self.slot);
+        let out = f(&mut inner).map_err(|e| BuildError(e.0.inside(at)));
+        inner.check_unread();
+        self.slot = inner.slot;
+        self.inputs |= inner.inputs;
+        self.reasons.extend(inner.reasons.into_iter().map(|r| r.inside(at)));
+        out
+    }
+
+    /// The name of a texture or other resource; `None` for an empty handle.
+    pub fn resource(&mut self, field: &str) -> Result<Option<String>, BuildError> {
+        match self.value(field)? {
+            Some(Value::Resource(s)) => Ok(Some(s).filter(|s| !s.is_empty())),
+            Some(_) => Err(self.shape(field)),
+            None => Err(self.no_default(field)),
+        }
+    }
+
+    /// Fields that never change what this crate computes.
+    pub fn ignore(&mut self, fields: &[&str]) {
+        self.read.extend(fields.iter().map(|f| (*f).to_owned()));
+    }
+
+    /// Reports the field unless it is absent or false.
+    pub fn expect_false(&mut self, field: &str) -> Result<(), BuildError> {
+        let set = self.bool_or(field, false)?;
+        self.expect(field, !set);
+        Ok(())
+    }
+
+    /// Reports the field unless it holds the value for which it does nothing.
+    pub fn expect(&mut self, field: &str, does_nothing: bool) {
+        if !does_nothing {
+            self.reasons.push(Reason::Field { field: field.to_owned() });
+        }
+    }
+
+    pub(crate) fn check_unread(&mut self) {
+        let mut seen = BTreeSet::new();
+        for (name, _) in self.object.stored() {
+            // A key the class does not have is never read by the engine either.
+            if seen.insert(name) && !self.read.contains(name) && differs(self.object, name) {
+                self.reasons.push(Reason::Field { field: name.to_owned() });
+            }
+        }
+    }
+}
+
+/// Whether a stored field reads as something else than its default.
+fn differs(object: ObjectRef<'_>, name: &str) -> bool {
+    let Ok(f) = object.field(name) else { return false };
+    match f.field.ty {
+        Type::Class(_) => object.object(name).is_ok_and(|o| o.stored().any(|(inner, _)| differs(o, inner))),
+        Type::Vec(_) | Type::Pointer(_) => f.node.is_some_and(|n| !n.is_empty()),
+        ty => {
+            let default = default_node(f.owner, f.field).and_then(|(n, _)| Value::read(ty, s2_kv3::NodeRef { ty: n.ty, flag: n.flag, value: &n.value }).ok());
+            object.get(name).ok().flatten() != default
+        }
+    }
+}

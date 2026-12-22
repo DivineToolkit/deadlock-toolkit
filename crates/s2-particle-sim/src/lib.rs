@@ -1,4 +1,6 @@
-//! Plays Source 2 particle systems (`vpcf_c`) by the engine's own rules.
+//! Plays Source 2 particle systems (`vpcf_c`) by the engine's own rules: [`Program::build`] compiles a file and
+//! reports by name what it cannot run, [`Sim::step`] simulates frames of any length as the game does, and
+//! [`Sim::draw`] gives one record per sprite in the engine's layout.
 //!
 //! The engine's random table is not part of this crate: [`Tables::from_particles_dll`] reads it from an installed game.
 
@@ -8,13 +10,29 @@
 extern crate self as s2_particle_sim;
 
 mod attribute;
+pub mod draw;
+mod error;
+mod gate;
 pub mod math;
+pub mod op;
+mod ops;
+mod point;
+mod program;
 mod random;
+mod report;
+mod step;
 mod store;
 pub mod tables;
+pub mod value;
 
 pub use attribute::{Attribute, AttributeKind, AttributeSet, ATTRIBUTES};
+pub use error::{Limits, SimError};
 pub use math::Reciprocal;
+pub use ops::REGISTRY;
+pub use point::{ControlPoint, ControlPoints, Transform, POINTS};
+pub use program::{Definition, Program};
 pub use random::Random;
+pub use report::{FunctionReport, Reason, State, SystemReport};
+pub use step::{Options, Seed, Sim, Time};
 pub use store::{Cell, Particles, MAX_PARTICLES};
 pub use tables::{Source, Tables};
