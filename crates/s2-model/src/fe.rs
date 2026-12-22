@@ -23,6 +23,7 @@ pub struct FeNodeIntegrator {
 /// A node's rest transform (`CTransform`, stored as eight numbers: position, scale, rotation).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct FeTransform {
+    /// Translation.
     pub position: [f32; 3],
     /// The fourth stored number; 1 within float error in every game file.
     pub scale: f32,
@@ -203,6 +204,7 @@ impl FeModel {
         self.ctrl_name.len()
     }
 
+    /// Whether the model has no nodes.
     pub fn is_empty(&self) -> bool {
         self.ctrl_name.is_empty()
     }
@@ -464,7 +466,8 @@ fn read(index: usize, fe: NodeRef<'_>) -> Result<FeModel> {
 
 impl Model<'_> {
     /// The cloth simulation model of the `PHYS` block `CTRL` names; `None` without physics or when
-    /// `m_pFeModel` is null. The block is decoded within what is left of the model's heap budget.
+    /// `m_pFeModel` is null. The block is decoded within what is left of the model's heap budget. A model that
+    /// fails [`FeModel::check`] is an error, so the per-node helpers answer for every node in range.
     pub fn fe_model(&self) -> Result<Option<FeModel>> {
         let Some(p) = self.ctrl().and_then(|c| c.physics_block).and_then(|p| usize::try_from(p).ok()) else { return Ok(None) };
         let Some(block) = self.block(p) else { return Ok(None) };
@@ -476,7 +479,9 @@ impl Model<'_> {
         if !kv::is_object(fe) {
             return if fe.ty == s2_kv3::WireType::Null { Ok(None) } else { Err(Error::Field { index: p, path: "m_pFeModel".into(), want: "a table or null" }) };
         }
-        read(p, fe).map(Some)
+        let fe = read(p, fe)?;
+        fe.check()?;
+        Ok(Some(fe))
     }
 }
 
@@ -629,6 +634,20 @@ mod tests {
         assert!(matches!(&e, Error::Field { path, .. } if path == "m_pFeModel.m_Rods[0]"), "{e}");
         let bytes = model_with(Version::V5, i(3));
         assert!(matches!(Model::parse(&bytes).unwrap().fe_model(), Err(Error::Field { .. })));
+    }
+
+    #[test]
+    fn a_model_that_fails_check_is_an_error() {
+        // 65535 static nodes in a three-node model: the per-node helpers would all answer None.
+        let mut fe = fe_value();
+        let Value::Object(m) = &mut fe else { unreachable!() };
+        for (k, v) in m.iter_mut() {
+            if k == "m_nStaticNodes" {
+                *v = i(65535);
+            }
+        }
+        let bytes = model_with(Version::V5, fe);
+        assert!(matches!(Model::parse(&bytes).unwrap().fe_model(), Err(Error::FeModel { .. })));
     }
 
     #[test]
