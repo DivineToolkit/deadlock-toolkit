@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use s2_kv3::Node;
 use s2_particle_sim::draw::DrawList;
-use s2_particle_sim::{Attribute, MAX_PARTICLES};
+use s2_particle_sim::{Attribute, ControlPoint, MAX_PARTICLES};
 
 const ODD: [f64; 9] = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e300, 0.0, -1.0, 1e-45, 3e9];
 
@@ -50,6 +50,31 @@ fn odd_values_everywhere() {
             sim.draw(&mut list);
         }
         assert!(sim.count() <= 64);
+    }
+}
+
+#[test]
+fn points_that_are_no_numbers() {
+    let point =
+        |kind: &str| obj(vec![("m_nType", s(kind)), ("m_nControlPoint", int(1)), ("m_nDeltaControlPoint", int(2)), ("m_vCPValueScale", nums(&[1.0; 3]))]);
+    let input = |a: Attribute, kind: &str| class("C_INIT_InitVec", vec![("m_nOutputField", int(a.index() as i64)), ("m_InputValue", point(kind))]);
+    let mut fields = all(64, 1.0);
+    fields.push(("m_PreEmissionOperators", arr(vec![class("C_OP_SetControlPointPositions", vec![("m_nCP1", int(3))])])));
+    fields[2].1 =
+        arr(vec![input(Attribute::POSITION, "PVEC_TYPE_CP_VALUE"), input(Attribute::TINT, "PVEC_TYPE_CP_DELTA"), init(Attribute::LIFETIME, num(3.0))]);
+    let effect = effect(fields);
+    for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX] {
+        let mut sim = sim(&effect, 3);
+        for i in 0..4 {
+            sim.set_point(i, ControlPoint { forward: [v; 3], ..ControlPoint::at([v, 0.0, v]) });
+        }
+        let mut list = DrawList::default();
+        for _ in 0..8 {
+            sim.step(FRAME);
+            sim.draw(&mut list);
+        }
+        let at = sim.particles().vector(Attribute::POSITION, 0);
+        assert!(at[0] == v || at[0].is_nan());
     }
 }
 

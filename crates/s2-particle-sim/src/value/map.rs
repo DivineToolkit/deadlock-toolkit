@@ -30,7 +30,12 @@ impl Between {
 
     pub(super) fn at(self, t: f32) -> f32 {
         let Between(a, b) = self;
-        (t * (b - a) + a).max(a.min(b)).min(a.max(b))
+        let v = t * (b - a) + a;
+        if v.is_nan() {
+            v
+        } else {
+            v.max(a.min(b)).min(a.max(b))
+        }
     }
 }
 
@@ -70,7 +75,7 @@ impl Map {
         }
     }
 
-    /// Always a number: where the engine gets none, this gives 0.
+    /// What is no number goes through, as in the engine.
     pub(super) fn apply(&self, x: f32) -> f32 {
         let wrap = |looped: bool, length: f32| {
             if looped {
@@ -80,7 +85,7 @@ impl Map {
                 x
             }
         };
-        let y = match self {
+        match self {
             Map::Direct => x,
             Map::Times(f) => x * f,
             Map::Remap { input: [from, to], output, looped, bias } => {
@@ -107,8 +112,7 @@ impl Map {
             Map::Floor => x.floor(),
             Map::Ceil => x.ceil(),
             Map::Rest(c) => x - c * truncate(x / c) as f32,
-        };
-        finite(y.into())
+        }
     }
 }
 
@@ -145,8 +149,6 @@ impl OutputRemap {
 
     pub fn apply(&self, x: f32) -> f32 {
         match &self.map {
-            // As it is, infinite or not.
-            Some(Map::Direct) => x,
             Some(map) => map.apply(x),
             None => 0.0,
         }
@@ -171,7 +173,7 @@ mod tests {
     fn direct_and_times() {
         assert_eq!(mapped(FloatMap::Direct, [-2.5, 1e30]), [-2.5, 1e30]);
         assert_eq!(mapped(FloatMap::Mult { factor: -3.0 }, [2.0, -0.5]), [-6.0, 1.5]);
-        assert_eq!(mapped(FloatMap::Mult { factor: 1e30 }, [1e30, -1e30]), [f32::MAX, f32::MIN]);
+        assert_eq!(mapped(FloatMap::Mult { factor: 1e30 }, [1e30, -1e30]), [f32::INFINITY, f32::NEG_INFINITY]);
     }
 
     #[test]
@@ -221,10 +223,13 @@ mod tests {
     }
 
     #[test]
-    fn no_number_is_zero() {
+    fn what_is_no_number_goes_through() {
         assert_eq!(mapped(FloatMap::Mod { divisor: 0.0 }, [0.0]), [0.0]);
         let looped = FloatMap::Remap { input: [1.0, 0.0], output: [5.0, 6.0], mode: mode(1) };
-        assert!(mapped(looped, [0.0, 1.0, f32::NAN]).iter().all(|v| v.is_finite()));
+        assert!(mapped(looped, [0.0, 1.0, f32::NAN]).iter().all(|v| v.is_nan()));
+        let clamped = FloatMap::Remap { input: [0.0, 1.0], output: [5.0, 6.0], mode: mode(0) };
+        let [none, high, low] = mapped(clamped, [f32::NAN, f32::INFINITY, f32::NEG_INFINITY]);
+        assert!(none.is_nan() && [high, low] == [6.0, 5.0]);
         assert!(Map::new(&FloatMap::Round { kind: mode(7) }).is_err() && Map::new(&FloatMap::Other(mode(7))).is_err());
     }
 }

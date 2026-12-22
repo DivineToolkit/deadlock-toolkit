@@ -5,7 +5,7 @@ use super::kinds::vector_kind_name;
 use super::scope::{Now, Scope, Setup, Span};
 use super::{FloatReader, FloatValue};
 use crate::attribute::Attribute;
-use crate::math::{add, finite, mul, saturate, scale, sub, Vec3};
+use crate::math::{add, finite, mul, scale, sub, Vec3};
 use crate::random::Random;
 
 /// A vector input, ready to evaluate.
@@ -169,7 +169,6 @@ impl VectorValue {
                 d.moved(&cx.now(), 0, drawn)
             }
         }
-        .map(number)
     }
 
     /// Starts reading for the particles the function was called for, always up to the last one there is. The engine starts
@@ -190,7 +189,7 @@ impl VectorValue {
             Kind::Literal(v) => Reading::Same(*v),
             Kind::Components(c) => Reading::Components(c.each_ref().map(|f| f.over(cx, span, 0))),
             Kind::Along { input, from, to, path } => Reading::Along { input: input.over(cx, span, 0), from: *from, to: *to, path },
-            Kind::Point(p) => Reading::Same(p.at(&cx.now()).map(number)),
+            Kind::Point(p) => Reading::Same(p.at(&cx.now())),
             Kind::Particle(p) => Reading::Particle(*p),
             Kind::Random(d) => Reading::Random(d),
         };
@@ -240,23 +239,19 @@ impl Reading<'_> {
             match self {
                 Reading::Same(v) => *v,
                 Reading::Components(c) => c.each_ref().map(|f| f.at(cx, i)),
-                Reading::Along { input, from, to, path } => path.at((input.at(cx, i) - from) / (to - from)).map(number),
-                Reading::Particle(p) => p.at(&cx.now(), i).map(number),
-                Reading::Random(d) => d.moved(&cx.now(), i, drawn[k]).map(number),
+                Reading::Along { input, from, to, path } => path.at((input.at(cx, i) - from) / (to - from)),
+                Reading::Particle(p) => p.at(&cx.now(), i),
+                Reading::Random(d) => d.moved(&cx.now(), i, drawn[k]),
             }
         })
     }
-}
-
-fn number(v: f32) -> f32 {
-    finite(v.into())
 }
 
 impl Path {
     fn at(&self, t: f32) -> Vec3 {
         match self {
             Path::Line { from, to, clamped } => {
-                let t = if *clamped { saturate(t) } else { t };
+                let t = if *clamped { t.clamp(0.0, 1.0) } else { t };
                 add(*from, scale(sub(*to, *from), t))
             }
             Path::Colors(g) => g.at(t),
@@ -376,6 +371,15 @@ mod tests {
     }
 
     #[test]
+    fn what_is_no_number_goes_through() {
+        let mut s = Still::new(1);
+        s.points.place(1, [f32::NAN, f32::INFINITY, 1.0], 0.0);
+        let [one, whole] = both(&mut s, &VecInput::ControlPoint { control_point: 1, scale: [1.0, -1.0, 1.0] });
+        assert!(one[0].is_nan() && whole[0].is_nan());
+        assert_eq!([one[1], one[2], whole[1], whole[2]], [f32::NEG_INFINITY, 1.0, f32::NEG_INFINITY, 1.0]);
+    }
+
+    #[test]
     fn what_a_particle_has_is_0_for_the_system() {
         let mut s = Still::new(1);
         s.particles.set_vector(Attribute::TINT, 0, [0.5, 1.0, 2.0]);
@@ -409,7 +413,10 @@ mod tests {
         assert_eq!(both(&mut s, &input([5.0, 7.0])), [[127.0, 0.0, 127.0].map(|c| c * (1.0 / 255.0)); 2]);
         // A range without extent is past its end.
         assert_eq!(both(&mut s, &input([5.0; 2])), [[1.0, 0.0, 0.0]; 2]);
-        assert_eq!(both(&mut s, &VecInput::InterpOpen { input: Box::new(age()), range: [6.0; 2], output }), [[0.0; 3]; 2]);
+        assert_eq!(
+            both(&mut s, &VecInput::InterpOpen { input: Box::new(age()), range: [5.0; 2], output }),
+            [[f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY]; 2]
+        );
     }
 
     // C21E0
