@@ -191,6 +191,12 @@ impl FloatValue {
         self.over(cx, span.at_zero(), span.first)
     }
 
+    /// Evaluates for every particle there is and hands the values out from particle 0 on, as some initializers do.
+    pub fn reader_of_all(&self, cx: &mut impl Scope) -> FloatReader<'_> {
+        let span = cx.now().span;
+        self.over(cx, Span { first: 0, end: usize::MAX, ..span }, span.first)
+    }
+
     /// `back` is taken off every index the reader is asked for.
     pub(super) fn over(&self, cx: &mut impl Scope, span: Span, back: usize) -> FloatReader<'_> {
         let now = cx.now();
