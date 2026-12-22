@@ -165,8 +165,6 @@ impl FloatValue {
                 let (source, map) = m.as_ref();
                 match source {
                     Source::Noise(n) => map.apply(n.collection(&now)),
-                    // The engine measures from the first particle.
-                    Source::Particle(p @ OfParticle::PointDistance(_)) => map.apply(p.at(&now, 0, 0)),
                     Source::Particle(_) => 0.0,
                     s => map.apply(s.at(&now, 0, 0)),
                 }
@@ -477,7 +475,8 @@ mod tests {
         // It moved by 3 and 4.
         assert_eq!(both(&mut s, FloatSource::ControlPointSpeed { control_point: 2 }), [10.0; 2]);
         s.particles.set(Attribute::POSITION, 0, Cell::Vector([1.0, 5.0, 19.0]));
-        assert_eq!(both(&mut s, FloatSource::ControlPointDistance { control_point: 2 }), [12.0; 2]);
+        // Only a particle has a distance (`59880`).
+        assert_eq!(both(&mut s, FloatSource::ControlPointDistance { control_point: 2 }), [12.0, 0.0]);
         s.time.dt = 0.0;
         assert_eq!(both(&mut s, FloatSource::ControlPointSpeed { control_point: 2 }), [50.0; 2]);
     }
