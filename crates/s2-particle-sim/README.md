@@ -24,6 +24,20 @@ Plays Source 2 particle systems (`vpcf_c`, read by `s2-particle`) by the rules o
   ending: functions marked for the endcap run, those marked for before it do not. Keep stepping until `is_finished()`;
   `restart()` plays the effect again from 0. An effect without anything that kills its particles never finishes.
 
+## Control points and parts of an effect
+
+`FunctionReport::points` lists the control points a function reads and sets, with the field, the component when it is only
+one, and what the point stands for (`PointKind`: a position, a direction, a colour, a plain value). It follows the engine's
+own report of them. `SystemReport::points()` goes over the system's and those of the functions that are on.
+
+`effect.start(None)` gives the points a player without the game starts with, from the file's `preview` configuration, or the
+one that is named: where each stands, the place it belongs to (`Anchor`: the scene, a model, one of its attachments, the
+camera) and whether the file says so (`Origin::File`), a rule does (`Default`) or nothing (`Unknown`). A point that
+is a value and not a place says `is_value()`.
+
+`without(&file, &paths)` gives the file with functions turned off, by the paths of the report. The rest plays as the game
+plays it without them, with its other random numbers.
+
 ## Children
 
 `Effect::load` asks its closure for each file once, by the name the parent gives it. `systems()` lists the systems, the effect
