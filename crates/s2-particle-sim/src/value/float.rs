@@ -54,7 +54,7 @@ enum OfParticle {
         component: usize,
     },
     Speed,
-    /// Its number among all; one being initialized counts on from those emitted before.
+    /// Its number among all; one being initialized counts on from those emitted before (`5B308`).
     Number {
         reverse: bool,
         initializing: bool,
@@ -156,9 +156,9 @@ impl FloatValue {
                 match source {
                     Source::Noise(n) => map.apply(n.collection(&now)),
                     // The engine measures from the first particle.
-                    Source::Particle(p @ OfParticle::PointDistance(_)) => map.apply(p.at(&now, 0)),
+                    Source::Particle(p @ OfParticle::PointDistance(_)) => map.apply(p.at(&now, 0, 0)),
                     Source::Particle(_) => 0.0,
-                    s => map.apply(s.at(&now, 0)),
+                    s => map.apply(s.at(&now, 0, 0)),
                 }
             }
         }
@@ -174,16 +174,16 @@ impl FloatValue {
                 let blocks = if particles.start < end { (end - 1) / 4 - particles.start / 4 + 1 } else { 0 };
                 Reading::Varying { draw: d, block: particles.start / 4, query: cx.random().reserve(blocks * d.queries()) }
             }
-            Kind::Mapped(m) if !matches!(m.0, Source::Noise(_) | Source::Particle(_)) => Reading::Same(m.1.apply(m.0.at(&cx.now(), 0))),
-            _ => Reading::Each(self),
+            Kind::Mapped(m) if !matches!(m.0, Source::Noise(_) | Source::Particle(_)) => Reading::Same(m.1.apply(m.0.at(&cx.now(), 0, 0))),
+            _ => Reading::Each { value: self, first: particles.start },
         })
     }
 
-    fn particle(&self, now: &Now<'_>, i: usize) -> f32 {
+    fn particle(&self, now: &Now<'_>, i: usize, first: usize) -> f32 {
         match &self.kind {
             Kind::Literal(v) => *v,
             Kind::Random(d) => d.constant(now.random, now.particles.int(Attribute::ID, i)),
-            Kind::Mapped(m) => m.1.apply(m.0.at(now, i)),
+            Kind::Mapped(m) => m.1.apply(m.0.at(now, i, first)),
         }
     }
 }
@@ -196,7 +196,11 @@ pub struct FloatReader<'v>(Reading<'v>);
 #[derive(Debug, Clone)]
 enum Reading<'v> {
     Same(f32),
-    Each(&'v FloatValue),
+    Each {
+        value: &'v FloatValue,
+        /// The first particle of the range.
+        first: usize,
+    },
     /// One draw for each four neighbours from `block` on.
     Varying {
         draw: &'v Draw,
@@ -209,7 +213,7 @@ impl FloatReader<'_> {
     pub fn at(&self, cx: &impl Scope, i: usize) -> f32 {
         match &self.0 {
             Reading::Same(v) => *v,
-            Reading::Each(v) => v.particle(&cx.now(), i),
+            Reading::Each { value, first } => value.particle(&cx.now(), i, *first),
             Reading::Varying { draw, block, query } => {
                 let past = (i / 4).saturating_sub(*block) * draw.queries();
                 draw.varying(cx.now().random, query.wrapping_add(past as i32))
@@ -229,7 +233,7 @@ fn per_second(dt: f32) -> f32 {
 }
 
 impl Source {
-    fn at(&self, now: &Now<'_>, i: usize) -> f32 {
+    fn at(&self, now: &Now<'_>, i: usize, first: usize) -> f32 {
         let (points, time) = (now.points, now.time);
         match self {
             Source::Age => time.current,
@@ -241,13 +245,13 @@ impl Source {
             Source::PointChangeAge(point) => time.current - points.changed(*point),
             Source::PointSpeed(point) => length(sub(points.get(*point).position, points.previous(*point).position)) * per_second(time.dt),
             Source::Noise(n) => n.particle(now, i),
-            Source::Particle(p) => p.at(now, i),
+            Source::Particle(p) => p.at(now, i, first),
         }
     }
 }
 
 impl OfParticle {
-    fn at(self, now: &Now<'_>, i: usize) -> f32 {
+    fn at(self, now: &Now<'_>, i: usize, first: usize) -> f32 {
         let (particles, time) = (now.particles, now.time);
         // Files and maps have degrees, particles radians.
         let number = |a: Option<Attribute>, get: &dyn Fn(Attribute) -> Cell| {
@@ -271,17 +275,10 @@ impl OfParticle {
             OfParticle::InitialFloat(a) => number(a, &|a| particles.initial(a, i)),
             OfParticle::Component { attribute, component } => attribute.map_or(0.0, |a| position(a)[component]),
             OfParticle::Speed => length(sub(position(Attribute::POSITION), position(Attribute::PREVIOUS_POSITION))) * per_second(time.dt),
-            OfParticle::Number { reverse, initializing } => {
-                // Numbers start at the group of four the first new particle is in.
-                let i = if initializing { i.saturating_sub(now.birth.first & !3) as i32 } else { i as i32 };
-                if reverse {
-                    particles.len() as f32 - i as f32
-                } else if initializing {
-                    now.birth.emitted.wrapping_add(i) as f32
-                } else {
-                    i as f32
-                }
-            }
+            OfParticle::Number { reverse: false, initializing: true } => now.birth.emitted.wrapping_add(i as i32 - now.birth.first as i32) as f32,
+            // Backwards, an initializer counts from the first particle it is called for.
+            OfParticle::Number { reverse: true, initializing } => particles.len() as f32 - (i - if initializing { first.min(i) } else { 0 }) as f32,
+            OfParticle::Number { .. } => i as f32,
             OfParticle::NumberNormalized { below_one } => i as f32 * (1.0 / (particles.len() - usize::from(!below_one && !particles.is_empty())).max(1) as f32),
             OfParticle::RopeSegment => position(Attribute::ROPE_SEGMENT)[1],
         }
@@ -529,9 +526,10 @@ mod tests {
         s.birth = Birth { first: 8, emitted: 100 };
         assert_eq!(numbers(&mut s, List::Initializers, false, 8), [100.0, 101.0]);
         assert_eq!(numbers(&mut s, List::Initializers, true, 8), [10.0, 9.0]);
-        // Four at a time: the numbers of a batch start with its first group.
-        s.birth.first = 6;
-        assert_eq!(numbers(&mut s, List::Initializers, false, 6), [102.0, 105.0]);
+        // Where the call starts inside a group of four does not matter, nor for a later call of the same batch.
+        s.birth.first = 5;
+        assert_eq!(numbers(&mut s, List::Initializers, false, 7), [102.0, 104.0]);
+        assert_eq!(numbers(&mut s, List::Initializers, true, 7), [10.0, 8.0]);
     }
 
     #[test]
