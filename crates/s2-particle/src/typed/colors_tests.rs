@@ -5,10 +5,10 @@ use s2_resource::{FourCC, ResourceBuf};
 use s2_testkit::{Corpus, Filter};
 
 use super::colors::STEPS;
-use super::{Color, ColorValue, ValueError};
+use super::{Color, ColorIndex, ColorValue, Value, ValueError};
 use crate::schema::Type;
 use crate::validate::validate;
-use crate::{Format, ParticleFile};
+use crate::{Format, List, ParticleFile};
 
 fn obj(members: Vec<(&str, Node)>) -> Node {
     Node::new(WireType::Object, Val::Object(members.into_iter().map(|(k, n)| (k.to_owned(), n)).collect()))
@@ -178,6 +178,94 @@ fn a_repeated_input_sets_as_a_full_scan_sets_it() {
     }
 }
 
+struct Rng(u64);
+
+impl Rng {
+    fn below(&mut self, n: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 % n as u64) as usize
+    }
+}
+
+/// Every kind of site, with members the engine never reads before some of them.
+fn colourful() -> ParticleFile {
+    let junk = || ("m_junk", string("x"));
+    let stop = |v| obj(vec![("m_Color", ints([v, 2, 3]))]);
+    let gradient = |stops| obj(vec![("m_Stops", Node::new(WireType::Array, Val::Array(stops)))]);
+    let input = obj(vec![("m_nType", string("PVEC_TYPE_FLOAT_INTERP_GRADIENT")), ("m_Gradient", gradient(vec![stop(10), stop(11)]))]);
+    let layer = obj(vec![("m_bReplaceTextureWithGradient", Node::new(WireType::True, Val::None)), ("m_Gradient", gradient(vec![stop(8)]))]);
+    system(vec![
+        ("m_nBehaviorVersion", Node::new(WireType::Int32, Val::Int(12))),
+        junk(),
+        ("m_ConstantColor", ints([1, 2, 3])),
+        (
+            "m_Initializers",
+            list(vec![
+                class("C_INIT_RandomColor", vec![junk(), ("m_ColorMin", ints([4, 2, 3])), ("m_ColorMax", ints([5, 2, 3]))]),
+                class("C_INIT_InitVec", vec![("m_InputValue", unit(0.25))]),
+            ]),
+        ),
+        ("m_Operators", list(vec![class("C_OP_SetVec", vec![("m_InputValue", input)])])),
+        ("m_Renderers", list(vec![class("C_OP_RenderSprites", vec![("m_vecColorScale", unit(0.75)), ("m_vecTexturesInput", list(vec![layer]))])])),
+    ])
+}
+
+/// One edit that is not a colour set; it moves, removes or adds sites, or is refused.
+fn edit(p: &mut ParticleFile, kind: usize, at: usize, v: u8) -> Result<(), ValueError> {
+    let red = Value::Color(Color::rgb(v, 0, 0));
+    match kind {
+        0 => p.definition_mut()?.set("m_ConstantColor", &red),
+        1 => p.definition_mut()?.reset("m_ConstantColor").map(drop),
+        2 => p.definition_mut()?.remove_unknown("m_junk").map(drop),
+        3 => p.insert_function(List::Initializers, at, "C_INIT_RandomColor").map(drop),
+        4 => p.insert_function(List::Renderers, at, "C_OP_RenderSprites").map(drop),
+        5 => p.remove_function(List::Initializers, at),
+        6 => p.remove_function(List::Renderers, at),
+        7 => p.function_mut(List::Initializers, at)?.set("m_ColorMin", &red),
+        8 => p.function_mut(List::Initializers, at)?.remove_unknown("m_junk").map(drop),
+        _ => p.function_mut(List::Renderers, at)?.reset("m_vecTexturesInput").map(drop),
+    }
+}
+
+/// Colour sets with other edits between them, against the full scan; a kept index is what a new one would be.
+#[test]
+fn edits_between_sets_leave_no_stale_index() {
+    let (mut kept, mut refused, mut edited) = (0, 0, 0);
+    for seed in 1..=300u64 {
+        let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let mut new = colourful();
+        let mut old = new.clone();
+        let mut known = new.system().colors().unwrap();
+        for step in 0..20 {
+            if r.below(4) == 0 {
+                let (kind, at, v) = (r.below(10), r.below(3), r.below(3) as u8);
+                let got = edit(&mut new, kind, at, v);
+                assert_eq!(got, edit(&mut old, kind, at, v));
+                edited += usize::from(got.is_ok());
+                // Sites an edit removed stay known, so sets reach for them too.
+                known.extend(new.system().colors().unwrap());
+                known.sort_by_key(|s| s.path.to_string());
+                known.dedup_by(|a, b| a.path == b.path);
+            } else {
+                let s = &known[r.below(known.len())];
+                let value = recoloured(s.value, r.below(9), r.below(3));
+                let want = set_color_by_scan(&mut old, &s.path, value);
+                refused += usize::from(want.is_err());
+                assert_eq!(new.set_color(&s.path, value), want, "seed {seed} step {step}: {}", s.path);
+            }
+            assert_eq!(new.write().unwrap(), old.write().unwrap(), "seed {seed} step {step}");
+            if let Some(index) = &new.color_index {
+                assert_eq!(*index, ColorIndex::build(&new).unwrap(), "seed {seed} step {step}: a stale index");
+                kept += 1;
+            }
+        }
+    }
+    println!("{edited} edits, {refused} sets refused, {kept} kept indexes compared");
+    assert!(edited > 500 && refused > 100 && kept > 2_000);
+}
+
 /// `set_color` as it was, scanning the whole file for every set: the reference for its output.
 fn set_color_by_scan(p: &mut ParticleFile, path: &Path, value: ColorValue) -> Result<(), ValueError> {
     let site = p.system().colors()?.into_iter().find(|s| &s.path == path).ok_or_else(|| ValueError::NotAnObject(format!("{path} (not a colour)")))?;
@@ -255,6 +343,7 @@ fn every_game_colour_sets_as_a_full_scan_sets_it() {
             assert_eq!(new.write().unwrap(), old.write().unwrap(), "{}: round {round}", item.path);
         }
         assert_eq!(new.system().colors().unwrap(), old.system().colors().unwrap(), "{}", item.path);
+        assert_eq!(new.color_index, Some(ColorIndex::build(&new).unwrap()), "{}", item.path);
         files += 1;
     });
     println!("{files} files, {sets} sets ({refused} refused): same results and bytes as a full scan");

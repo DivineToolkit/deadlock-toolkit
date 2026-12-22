@@ -131,10 +131,10 @@ pub(super) fn step() {
 }
 
 /// What `set_color` needs of every site: one scan finds it, and it holds until another edit.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ColorIndex(HashMap<Path, Site>);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Site {
     /// Positions of the path's members and items; `None` when the file does not store the node.
     at: Option<Vec<usize>>,
@@ -190,7 +190,7 @@ fn member_at<'a>(v: &'a mut Val, at: &[usize]) -> Option<&'a mut Node> {
 }
 
 impl ColorIndex {
-    fn build(file: &ParticleFile) -> Result<ColorIndex, ValueError> {
+    pub(super) fn build(file: &ParticleFile) -> Result<ColorIndex, ValueError> {
         let root = &file.document().root.value;
         let mut seen = Seen::new();
         // No path comes twice: a site is reached through first copies only.
