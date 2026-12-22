@@ -49,6 +49,10 @@ mod operator {
     pub mod vector_noise;
 }
 
+mod preemission {
+    pub mod set_single_control_point_position;
+}
+
 mod renderer {
     pub mod render_sprites;
 }
@@ -91,5 +95,6 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::spin::CLASS,
     &operator::spin_update::CLASS,
     &operator::vector_noise::CLASS,
+    &preemission::set_single_control_point_position::CLASS,
     &renderer::render_sprites::CLASS,
 ];
