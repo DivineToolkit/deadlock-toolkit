@@ -11,6 +11,7 @@ mod initializer {
     pub mod init_float;
     pub mod normal_align_to_cp;
     pub mod random_color;
+    pub mod random_sequence;
     pub mod random_yaw_flip;
     pub mod remap_initial_direction;
     pub mod remap_particle_count_to_scalar;
@@ -38,6 +39,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::init_float::CLASS,
     &initializer::normal_align_to_cp::CLASS,
     &initializer::random_color::CLASS,
+    &initializer::random_sequence::CLASS,
     &initializer::random_yaw_flip::CLASS,
     &initializer::remap_initial_direction::CLASS,
     &initializer::remap_particle_count_to_scalar::CLASS,
