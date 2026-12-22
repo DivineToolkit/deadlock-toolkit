@@ -18,11 +18,14 @@ Plays Source 2 particle systems (`vpcf_c`, read by `s2-particle`) by the rules o
   `TextureParams`) and one `SpriteRecord` per particle; `SpriteBatch::write` appends the records as 76 bytes each. What
   does not change over time (blend mode, textures, sorting, orientation) is in `program.renderers()`.
 - `set_point(index, control_point)` places one of the 64 control points.
+- `stop(Stop { .. })` ends the emission, as the game does when an effect is over. With `play_endcap` the system plays its
+  ending: functions marked for the endcap run, those marked for before it do not. Keep stepping until `is_finished()`;
+  `restart()` plays the effect again from 0. An effect without anything that kills its particles never finishes.
 
-One system at a time: children are named in the report and are left to the caller. Classes so far: `C_OP_InstantaneousEmitter`,
-`C_INIT_InitFloat`, `C_INIT_CreateWithinSphereTransform`, `C_INIT_RandomColor`, `C_OP_Decay`, `C_OP_BasicMovement`,
-`C_OP_InterpolateRadius`, `C_OP_FadeOutSimple`, `C_OP_RenderSprites`, `C_OP_ContinuousEmitter`,
-`C_OP_SetSingleControlPointPosition`, `C_OP_SetControlPointOrientation`.
+One system at a time: children are named in the report and are left to the caller. A caller that plays them stops each
+child with what `stop_now` returned for the parent, and starts those marked `endcap_only` with `start_endcap` only then.
+
+`src/ops/mod.rs` lists the classes there are so far; `coverage` below tells which are missing most.
 
 ## Inputs
 
@@ -77,13 +80,15 @@ what the instructions give on one maker's processors, bit for bit, on every mach
    numbers are evaluated, for the particles the function was called for. An initializer that passes the engine a first
    particle of 0 instead of its own uses `v.reader_from_zero(cx)`. One with its own code in slot 35 also states that form,
    in `run_groups`; compare the draws, the readers and the rounding, as they often differ from slot 34 (`run`). One that
-   answers yes in slot 23 returns true from `stays_whole`.
+   answers yes in slot 23 returns true from `stays_whole`. An emitter also states what a start (slot 35) and a stop
+   (slot 36) do to its state, and when it is finished; both are called whatever its endcap state is.
 2. Test it alone: `S2_SIM_CLASS=<absolute path> cargo test -p s2-particle-sim --features one-class --test one_class`.
 3. `cargo run -p s2-particle-sim --example gen-registry` rewrites `src/ops/mod.rs`.
 
 ## Checks against the game
 
 - `cargo test -p s2-particle-sim --release --test game -- --ignored --nocapture`: the tables, two effects worked by hand, every
-  input of every effect evaluated at four ages, and every effect built and run for two seconds twice, without and with a seed. `S2_PARTICLES_DLL` names another copy of the library.
+  input of every effect evaluated at four ages, every effect built and run for two seconds
+  twice, without and with a seed, and every effect stopped after 60 frames and played to its end. `S2_PARTICLES_DLL` names another copy of the library.
 - `cargo run -p s2-particle-sim --release --example coverage`: how many files and whole effects are covered, and what is
   missing most. With part of a name, what one file lacks.
