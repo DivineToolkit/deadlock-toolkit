@@ -250,7 +250,7 @@ impl Model<'_> {
         Ok(out)
     }
 
-    fn mesh_infos(&self, mesh: usize) -> Result<Vec<BufferInfo>> {
+    pub(crate) fn mesh_infos(&self, mesh: usize) -> Result<Vec<BufferInfo>> {
         let mut out = Vec::new();
         self.mesh_buffers(mesh, &mut self.work(), &mut out)?;
         Ok(out)

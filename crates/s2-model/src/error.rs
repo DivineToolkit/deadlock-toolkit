@@ -91,6 +91,8 @@ pub enum Error {
     Vbib { index: usize, reason: &'static str },
     #[error(transparent)]
     Codec(#[from] CodecError),
+    #[error("buffer {at:?}: {semantic} {reason}")]
+    Vertex { at: crate::model::BufferAt, semantic: &'static str, reason: &'static str },
     #[error("cloth model {field}: {reason}")]
     FeModel { field: String, reason: &'static str },
 }
