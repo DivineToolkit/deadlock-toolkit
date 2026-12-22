@@ -1,13 +1,13 @@
 //! Write side over every game clip: (a) each clip re-encoded from its own decoded poses with its own settings gives
 //! its words and its file again; (b) with the crate's own settings, how many come out identical and how far the
-//! rest are; (c) the additive check on re-encoded clips.
+//! rest are; (c) the additive check on re-encoded clips; (d) `additive_delta` against the additive clips as shipped.
 //!
 //! cargo test -p s2-anim --release --test write -- --ignored --nocapture --test-threads 1
 
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
-use s2_anim::{compress, dropped_component, encode_frames, encode_rotation_dropping, Clip, Range, Track, Transform};
+use s2_anim::{additive_delta, compress, dropped_component, encode_frames, encode_rotation_dropping, Clip, Range, Track, Transform};
 use s2_testkit::{Corpus, Filter, Report};
 
 fn only(ext: &str) -> Filter {
@@ -136,6 +136,45 @@ fn setting_diffs(mine: &[Track], file: &[Track], census: &mut Census) {
     }
 }
 
+// (d): one shipped additive clip against `additive_delta` of its source over the reference its first frame implies.
+#[derive(Default)]
+struct Deltas {
+    pairs: u64,
+    rotation: f64,
+    translation: f64,
+    scale: f64,
+    samples: u64,
+    zero_scale: u64,
+    // Samples a scale stored as a ratio would miss by more than 0.01.
+    ratio_off: u64,
+}
+
+fn gate_d(d: &mut Deltas, clip: &Clip, src: &Clip) -> s2_anim::Result<()> {
+    let (add, src) = (clip.frames()?, src.frames()?);
+    let reference: Vec<Transform> = src[0]
+        .iter()
+        .zip(&add[0])
+        .map(|(s, a)| Transform {
+            translation: [0, 1, 2].map(|k| s.translation[k] - a.translation[k]),
+            scale: s.scale - a.scale,
+            rotation: qmul(s.rotation, conj(a.rotation)),
+        })
+        .collect();
+    let mine: Vec<Vec<Transform>> = src.iter().map(|pose| reference.iter().zip(pose).map(|(r, p)| additive_delta(r, p)).collect()).collect();
+    for ((a, m), s) in add.iter().flatten().zip(mine.iter().flatten()).zip(src.iter().flatten()) {
+        d.rotation = d.rotation.max(angle(a.rotation, m.rotation));
+        d.translation = (0..3).map(|k| f64::from((a.translation[k] - m.translation[k]).abs())).fold(d.translation, f64::max);
+        d.scale = d.scale.max(f64::from((a.scale - m.scale).abs()));
+        d.samples += 1;
+        d.zero_scale += u64::from(a.scale == 0.0);
+        d.ratio_off += u64::from((a.scale - s.scale).abs() > 0.01);
+    }
+    let mut again = clip.clone();
+    again.set_poses(&mine)?;
+    d.pairs += 1;
+    Ok(())
+}
+
 #[test]
 #[ignore = "reads the installed game"]
 fn every_clip_re_encodes_from_its_poses() {
@@ -145,6 +184,7 @@ fn every_clip_re_encodes_from_its_poses() {
     let mut census = Census::default();
     let (mut rot_err, mut tr_steps, mut tr_abs) = (Spread::default(), Spread::default(), Spread::default());
     let mut additive: HashMap<String, Vec<Vec<Transform>>> = HashMap::new();
+    let mut shipped: HashMap<String, Clip> = HashMap::new();
     let mut shown = 0;
     corpus.for_each(&only("vnmclip_c"), |item| {
         let clip = Clip::parse(item.bytes).unwrap();
@@ -231,6 +271,7 @@ fn every_clip_re_encodes_from_its_poses() {
         }
         if clip.is_additive() || item.path.ends_with("+non_additive.vnmclip_c") {
             additive.insert(item.path.to_string(), (0..back.frame_count()).map(|f| back.frame(f).unwrap()).collect());
+            shipped.insert(item.path.to_string(), clip.clone());
         }
         // Root motion with one transform: is it the root track at frame 0?
         let rm = clip.root_motion();
@@ -245,11 +286,15 @@ fn every_clip_re_encodes_from_its_poses() {
     // (c) implied additive reference on the re-encoded pairs: one constant pose per pair under base * delta.
     let mut implied = Spread::default();
     let mut pairs = 0;
+    let mut deltas = Deltas::default();
     let mut keys: Vec<&String> = additive.keys().filter(|p| !p.ends_with("+non_additive.vnmclip_c")).collect();
     keys.sort();
     for path in keys {
         let Some(src) = additive.get(&format!("{}+non_additive.vnmclip_c", path.trim_end_matches("_c"))) else { continue };
         let add = &additive[path];
+        if add.len() == src.len() {
+            gate_d(&mut deltas, &shipped[path], &shipped[&format!("{}+non_additive.vnmclip_c", path.trim_end_matches("_c"))]).unwrap();
+        }
         if add.len() != src.len() || add.len() < 2 {
             continue;
         }
@@ -276,5 +321,11 @@ fn every_clip_re_encodes_from_its_poses() {
     println!("(b) worst translation difference per clip where either side is static, units: {}", tr_abs.summary());
     let under = implied.0.iter().filter(|&&w| w < 1.0).count();
     println!("(c) re-encoded additive pairs (multi-frame): {pairs}; implied reference constant within 1: {under}; worst per pair: {}", implied.summary());
+    println!(
+        "(d) additive_delta against {} shipped additive clips: rotation within {:.5} degrees, translation {:.5}, scale {:.6}; {} of {} samples store scale 0; a ratio would miss {}",
+        deltas.pairs, deltas.rotation, deltas.translation, deltas.scale, deltas.zero_scale, deltas.samples, deltas.ratio_off
+    );
     println!("in {:.1?}", start.elapsed());
+    assert!(deltas.pairs > 0 && deltas.ratio_off > 0);
+    assert!(deltas.rotation < 0.05 && deltas.translation < 0.01 && deltas.scale < 1e-4);
 }
