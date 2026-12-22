@@ -217,10 +217,12 @@ impl Particles {
         self.get(a, i).int()
     }
 
-    /// Writes nothing when the attribute has no column.
+    /// Without a column the value goes to the default of the particle's lane, which every fourth particle shares (`3D770`).
     pub fn set(&mut self, a: Attribute, i: usize, cell: Cell) {
         if let Some(d) = self.current.get_mut(a.index()).and_then(Option::as_mut) {
             d.set(i, cell);
+        } else if let Some(lanes) = self.defaults.get_mut(a.index()) {
+            lanes[i % 4] = cell;
         }
     }
 
@@ -484,11 +486,13 @@ mod tests {
         assert_eq!(p.create(1), 3..3);
     }
 
+    // 3D770
     #[test]
-    fn unstored_attributes_read_the_default_and_ignore_writes() {
-        let mut p = particles(&[7]);
-        p.set_float(Attribute::ALPHA, 0, 3.0);
+    fn every_fourth_particle_shares_what_an_unstored_attribute_is_set_to() {
+        let mut p = particles(&[7, 8, 9, 10, 11]);
         assert_eq!(p.float(Attribute::ALPHA, 0), 0.0);
+        p.set_float(Attribute::ALPHA, 0, 3.0);
+        assert_eq!([0, 1, 4].map(|i| p.float(Attribute::ALPHA, i)), [3.0, 0.0, 3.0]);
         assert!(!p.is_stored(Attribute::ALPHA));
     }
 

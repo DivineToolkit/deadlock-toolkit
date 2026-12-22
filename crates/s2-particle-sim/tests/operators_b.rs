@@ -181,3 +181,15 @@ fn a_new_particle_starts_from_what_operators_left_in_its_place() {
     assert_eq!(still.1[0], falling.1[0]);
     assert!((still.1[1] - falling.1[1]).abs() > 1e-4, "{still:?} {falling:?}");
 }
+
+// 1D5140, 3D770
+#[test]
+fn noise_added_to_what_nothing_stores_goes_to_the_shared_default() {
+    let ends = nums(&[60.0, 0.0, 0.0]);
+    let noise = class("C_OP_VectorNoise", vec![("m_vecOutputMin", ends.clone()), ("m_vecOutputMax", ends), ("m_nFieldOutput", int(0)), ("m_bAdditive", yes())]);
+    let s = system(10.0, 5.0, vec![noise]);
+    assert!(!s.particles().is_stored(Attribute::PREVIOUS_POSITION));
+    // Once for each of the two blocks.
+    let before = s.particles().vector(Attribute::PREVIOUS_POSITION, 0)[0];
+    assert!((before - 2.0).abs() < 1e-5 && (s.particles().vector(Attribute::POSITION, 0)[0] - 1.0).abs() < 1e-5, "{before}");
+}
