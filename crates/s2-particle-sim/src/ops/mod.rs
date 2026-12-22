@@ -20,10 +20,12 @@ mod initializer {
 mod operator {
     pub mod basic_movement;
     pub mod decay;
+    pub mod fade_and_kill;
     pub mod fade_in_simple;
     pub mod fade_out;
     pub mod fade_out_simple;
     pub mod interpolate_radius;
+    pub mod spin;
     pub mod spin_update;
 }
 
@@ -45,10 +47,12 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::remap_particle_count_to_scalar::CLASS,
     &operator::basic_movement::CLASS,
     &operator::decay::CLASS,
+    &operator::fade_and_kill::CLASS,
     &operator::fade_in_simple::CLASS,
     &operator::fade_out::CLASS,
     &operator::fade_out_simple::CLASS,
     &operator::interpolate_radius::CLASS,
+    &operator::spin::CLASS,
     &operator::spin_update::CLASS,
     &renderer::render_sprites::CLASS,
 ];
