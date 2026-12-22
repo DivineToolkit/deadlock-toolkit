@@ -1,0 +1,213 @@
+//! Draw calls resolved against their buffers, with what decides whether the game draws them.
+//!
+//! A mesh is drawn at LOD `n` when bit `n` of its `m_refLODGroupMasks` entry is set and its `m_refMeshGroupMasks`
+//! entry shares a bit with the body group mask, as `scenesystem.dll` tests both (`sub_18017C700`). The masks are
+//! taken by the mesh's place in `CTRL`, which equals `m_nMeshIndex` in every game file.
+
+use crate::buffer::bound;
+use crate::error::{Error, Result};
+use crate::model::{BufferAt, Model};
+
+/// One draw call with its buffers and visibility masks.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Draw {
+    /// Mesh, scene object and draw call positions.
+    pub mesh: usize,
+    pub object: usize,
+    pub draw: usize,
+    /// `m_material`, a `.vmat` path.
+    pub material: String,
+    /// `m_nPrimitiveType` (`RENDER_PRIM_TRIANGLES` in every game file).
+    pub primitive: String,
+    /// The vertex buffers it binds.
+    pub vertex_buffers: Vec<BufferAt>,
+    pub index_buffer: BufferAt,
+    /// Bytes per index: 2 or 4.
+    pub index_size: u32,
+    pub base_vertex: u32,
+    pub vertex_count: u32,
+    pub start_index: u32,
+    pub index_count: u32,
+    /// `m_bUseCompressedNormalTangent`: set on every draw call of a buffer whose `NORMAL` is the packed frame.
+    pub compressed_normal_tangent: bool,
+    /// The mesh's `m_refLODGroupMasks` entry: bit `n` for LOD `n`.
+    pub lod_mask: u64,
+    /// The mesh's `m_refMeshGroupMasks` entry.
+    pub mesh_group_mask: u64,
+}
+
+impl Draw {
+    /// Whether the game draws this at LOD `lod` with the body group mask `mesh_groups`.
+    pub fn drawn(&self, lod: u32, mesh_groups: u64) -> bool {
+        lod < 64 && self.lod_mask >> lod & 1 == 1 && self.mesh_group_mask & mesh_groups != 0
+    }
+}
+
+impl Model<'_> {
+    /// `m_nDefaultMeshGroupMask`: the body groups a model shows until something sets others.
+    pub fn default_mesh_groups(&self) -> Result<u64> {
+        self.body_groups()?.default_mask.ok_or(Error::Field { index: self.data.index, path: "m_nDefaultMeshGroupMask".into(), want: "an integer" })
+    }
+
+    /// Every draw call of every mesh, its buffers resolved; a draw call binding a buffer the mesh lacks, a range
+    /// outside the index buffer or a mesh without masks is an error.
+    pub fn draws(&self) -> Result<Vec<Draw>> {
+        let lods = self.lods()?.mesh_masks;
+        let groups = self.body_groups()?.mesh_masks;
+        let mut out = Vec::new();
+        for (mesh, m) in self.meshes().enumerate() {
+            let need = |v: &Vec<u64>, path: &str| {
+                v.get(mesh).copied().ok_or(Error::Field { index: self.data.index, path: format!("{path}[{mesh}]"), want: "an integer" })
+            };
+            let (lod_mask, mesh_group_mask) = (need(&lods, "m_refLODGroupMasks")?, need(&groups, "m_refMeshGroupMasks")?);
+            let old = m.entry().vbib_block >= 0;
+            let infos = self.mesh_infos(mesh)?;
+            let doc = m.document();
+            for (object, so) in m.scene_objects()?.into_iter().enumerate() {
+                for (draw, dc) in so.draw_calls.into_iter().enumerate() {
+                    let bad = |reason: &'static str| Error::DrawCall { mesh, object, draw, reason };
+                    let find = |index: bool, h: u64| bound(old, mesh, index, h).and_then(|at| infos.iter().find(|b| b.at == at));
+                    let vertex_buffers = dc
+                        .vertex_buffers
+                        .iter()
+                        .map(|&h| find(false, h).map(|b| b.at))
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or(bad("binds a vertex buffer that does not exist"))?;
+                    let ib = find(true, dc.index_buffer).ok_or(bad("binds an index buffer that does not exist"))?;
+                    if ib.stride != 2 && ib.stride != 4 {
+                        return Err(bad("its index buffer has an element size other than 2 or 4"));
+                    }
+                    let u = |v: i64| u32::try_from(v).map_err(|_| bad("a negative or too large start, count or base vertex"));
+                    let (start_index, index_count) = (u(dc.start_index)?, u(dc.index_count)?);
+                    if u64::from(start_index) + u64::from(index_count) > u64::from(ib.count) {
+                        return Err(bad("its index range runs past its index buffer"));
+                    }
+                    let flag: s2_kv3::Path =
+                        format!("m_sceneObjects[{object}].m_drawCalls[{draw}].m_bUseCompressedNormalTangent").parse().map_err(|_| bad("no path"))?;
+                    out.push(Draw {
+                        mesh,
+                        object,
+                        draw,
+                        material: dc.material,
+                        primitive: dc.primitive,
+                        vertex_buffers,
+                        index_buffer: ib.at,
+                        index_size: ib.stride,
+                        base_vertex: u(dc.base_vertex)?,
+                        vertex_count: u(dc.vertex_count)?,
+                        start_index,
+                        index_count,
+                        compressed_normal_tangent: doc.get(&flag).and_then(|n| n.as_bool()).unwrap_or(false),
+                        lod_mask,
+                        mesh_group_mask,
+                    });
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The draws the game shows at LOD 0 with the default body groups.
+    pub fn default_draws(&self) -> Result<Vec<Draw>> {
+        let groups = self.default_mesh_groups()?;
+        Ok(self.draws()?.into_iter().filter(|d| d.drawn(0, groups)).collect())
+    }
+
+    /// A triangle-list draw call's triangles as vertex indices into its vertex buffers, base vertex added; every
+    /// index must lie in each bound vertex buffer. The output counts against the buffer limit.
+    pub fn triangles(&self, d: &Draw) -> Result<Vec<[u32; 3]>> {
+        let bad = |reason: &'static str| Error::DrawCall { mesh: d.mesh, object: d.object, draw: d.draw, reason };
+        if d.primitive != "RENDER_PRIM_TRIANGLES" {
+            return Err(bad("is not a triangle list"));
+        }
+        if !d.index_count.is_multiple_of(3) {
+            return Err(bad("its index count is not a whole number of triangles"));
+        }
+        let need = u64::from(d.index_count) * 4;
+        let limit = self.limits.buffer_limit();
+        if need > limit {
+            return Err(Error::TooLarge { need, limit });
+        }
+        let infos = self.mesh_infos(d.mesh)?;
+        let mut vertices = u64::MAX;
+        for at in &d.vertex_buffers {
+            vertices = vertices.min(u64::from(infos.iter().find(|b| b.at == *at).ok_or(Error::NoBuffer(*at))?.count));
+        }
+        let raw = self.decode_buffer(d.index_buffer)?;
+        let size = d.index_size as usize;
+        let (s, n) = (d.start_index as usize, d.index_count as usize);
+        let range = s.checked_mul(size).zip(s.checked_add(n).and_then(|e| e.checked_mul(size)));
+        let drawn = range.and_then(|(a, b)| raw.get(a..b)).ok_or(bad("its index range runs past its index buffer"))?;
+        let index = |c: &[u8]| if size == 2 { u64::from(u16::from_le_bytes([c[0], c[1]])) } else { u64::from(u32::from_le_bytes([c[0], c[1], c[2], c[3]])) };
+        let mut out = Vec::new();
+        out.try_reserve_exact(n / 3).map_err(|_| Error::TooLarge { need, limit })?;
+        let mut tri = [0u32; 3];
+        for (k, c) in drawn.chunks_exact(size).enumerate() {
+            let v = index(c) + u64::from(d.base_vertex);
+            if v >= vertices {
+                return Err(bad("it draws an index past its vertex buffer"));
+            }
+            // Below `vertices`, a 32-bit count.
+            tri[k % 3] = v as u32;
+            if k % 3 == 2 {
+                out.push(tri);
+            }
+        }
+        Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use s2_kv3::{Number, Path, Version};
+
+    use super::*;
+    use crate::model::BufferList;
+    use crate::testutil::{two_meshes, MAT};
+
+    fn set(m: &mut Model<'_>, mdat: usize, key: &str, v: i64) {
+        let p: Path = format!("m_sceneObjects[0].m_drawCalls[0].{key}").parse().unwrap();
+        m.mdats[mdat].doc_mut().set_number(&p, Number::Int(v)).unwrap();
+    }
+
+    #[test]
+    fn draws_resolve_their_buffers_and_masks() {
+        let f = two_meshes(Version::V5);
+        let m = Model::parse(&f).unwrap();
+        let d = m.draws().unwrap();
+        assert_eq!(d.len(), 2);
+        assert_eq!((d[1].mesh, d[1].material.as_str(), d[1].index_size, d[1].index_count), (1, MAT, 2, 3));
+        assert_eq!(d[1].vertex_buffers, [BufferAt::List { mesh: 1, list: BufferList::Vertex, buffer: 0 }]);
+        assert_eq!(d[0].index_buffer, BufferAt::List { mesh: 0, list: BufferList::Index, buffer: 0 });
+        assert_eq!((d[0].lod_mask, d[0].mesh_group_mask, d[0].compressed_normal_tangent), (1, u64::MAX, false));
+        assert!(d[0].drawn(0, 1) && !d[0].drawn(1, u64::MAX) && !d[0].drawn(0, 0) && !d[0].drawn(64, u64::MAX));
+        assert_eq!(m.default_mesh_groups().unwrap(), u64::MAX);
+        assert_eq!(m.default_draws().unwrap().len(), 2);
+        assert_eq!(m.triangles(&d[0]).unwrap(), [[0, 1, 2]]);
+    }
+
+    #[test]
+    fn bad_ranges_and_indices_are_errors() {
+        let f = two_meshes(Version::V5);
+        let mut m = Model::parse(&f).unwrap();
+        set(&mut m, 0, "m_nBaseVertex", 1);
+        let d = m.draws().unwrap();
+        assert_eq!(d[0].base_vertex, 1);
+        assert!(matches!(m.triangles(&d[0]), Err(Error::DrawCall { reason: "it draws an index past its vertex buffer", .. })));
+        set(&mut m, 0, "m_nStartIndex", 1);
+        assert!(matches!(m.draws(), Err(Error::DrawCall { mesh: 0, .. })));
+        set(&mut m, 0, "m_nStartIndex", -1);
+        assert!(m.draws().is_err());
+        let mut m = Model::parse(&f).unwrap();
+        set(&mut m, 1, "m_nIndexCount", 2);
+        let d = m.draws().unwrap();
+        assert!(matches!(m.triangles(&d[1]), Err(Error::DrawCall { reason: "its index count is not a whole number of triangles", .. })));
+        let mut odd = d[0].clone();
+        odd.primitive = "RENDER_PRIM_LINES".into();
+        assert!(m.triangles(&odd).is_err());
+        let small = crate::Limits::new(None).with_max_buffer_bytes(11);
+        let m = Model::parse_with(&f, small).unwrap();
+        assert!(matches!(m.triangles(&d[0]), Err(Error::TooLarge { need: 12, limit: 11 })));
+    }
+}

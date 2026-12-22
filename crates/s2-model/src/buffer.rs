@@ -157,7 +157,7 @@ fn mesh_of(at: BufferAt) -> usize {
 }
 
 // A draw call's index buffer, or its vertex buffer `h`.
-fn bound(old_form: bool, mesh: usize, index: bool, h: u64) -> Option<BufferAt> {
+pub(crate) fn bound(old_form: bool, mesh: usize, index: bool, h: u64) -> Option<BufferAt> {
     let buffer = usize::try_from(h).ok()?;
     Some(match (old_form, index) {
         (true, index) => BufferAt::Vbib { mesh, index, buffer },

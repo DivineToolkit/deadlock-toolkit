@@ -7,6 +7,8 @@ mod attr;
 mod buffer;
 mod ctrl;
 mod diff;
+#[cfg(feature = "mesh")]
+mod draw;
 mod edit;
 #[cfg(test)]
 mod edit_tests;
@@ -38,6 +40,8 @@ pub use attr::{unpack_tangent_frame, Attribute, Values, VertexData};
 pub use buffer::{decode_stored, encode_stored, BufferInfo, Codec};
 pub use ctrl::{BufferDesc, Ctrl, EmbeddedAnimation, LayoutField, MeshEntry, MeshForm};
 pub use diff::changed_leaves;
+#[cfg(feature = "mesh")]
+pub use draw::Draw;
 pub use edit::AttachmentEdit;
 pub use error::{CodecError, Error, RefKind, Result};
 pub use fe::{
