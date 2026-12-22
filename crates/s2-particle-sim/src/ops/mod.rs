@@ -10,6 +10,7 @@ mod initializer {
     pub mod create_within_sphere_transform;
     pub mod init_float;
     pub mod random_color;
+    pub mod remap_particle_count_to_scalar;
 }
 
 mod operator {
@@ -31,6 +32,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::create_within_sphere_transform::CLASS,
     &initializer::init_float::CLASS,
     &initializer::random_color::CLASS,
+    &initializer::remap_particle_count_to_scalar::CLASS,
     &operator::basic_movement::CLASS,
     &operator::decay::CLASS,
     &operator::fade_in_simple::CLASS,
