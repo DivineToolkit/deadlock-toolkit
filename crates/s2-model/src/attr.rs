@@ -22,7 +22,8 @@ pub enum Values {
     Float { width: usize, data: Vec<f32> },
     /// Uint and sint formats, `width` per vertex.
     Int { width: usize, data: Vec<i64> },
-    /// `NORMAL` in R32_UINT, or in R8G8B8A8_UNORM (8-bit octahedral): the normal and the tangent with its handedness sign (+1 or -1) in `w`.
+    /// `NORMAL` in R32_UINT, or in R8G8B8A8_UNORM (8-bit octahedral, in no game file: only the engine's reader is evidence
+    /// for it): the normal and the tangent with its handedness sign (+1 or -1) in `w`.
     TangentFrame { normals: Vec<[f32; 3]>, tangents: Vec<[f32; 4]> },
     /// `BLENDINDICES` as the mesh packer stores them, `width` slots per vertex.
     Joints { width: usize, data: Vec<u16> },
