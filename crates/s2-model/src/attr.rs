@@ -227,6 +227,7 @@ impl Plan {
     // Output bytes per vertex.
     fn cost(&self) -> u64 {
         (match self {
+            Plan::Plain(n, _, Kind::Uint | Kind::Sint) => 8 * n,
             Plan::Plain(n, ..) => 4 * n,
             Plan::Frame => 28,
             Plan::Joints(p) => 2 * p.slots,
@@ -539,6 +540,15 @@ mod tests {
         assert!(matches!(Model::parse_with(&f, small).unwrap().attributes(at()), Err(Error::TooLarge { need: 40, limit: 39 })));
         let fits = crate::Limits::new(None).with_max_buffer_bytes(40);
         assert!(Model::parse_with(&f, fits).unwrap().attributes(at()).is_ok());
+    }
+
+    #[test]
+    fn integers_count_at_their_decoded_size() {
+        // Two vertices of POSITION and four 32-bit integers, each kept in 8 bytes.
+        let f = skinned(28, vec![field("POSITION", 6, 0), field("X", 3, 12)], vec![0; 56]);
+        let limited = |n| Model::parse_with(&f, crate::Limits::new(None).with_max_buffer_bytes(n)).unwrap().attributes(at()).map(|d| d.count);
+        assert!(matches!(limited(87), Err(Error::TooLarge { need: 88, limit: 87 })));
+        assert_eq!(limited(88).unwrap(), 2);
     }
 
     #[test]
