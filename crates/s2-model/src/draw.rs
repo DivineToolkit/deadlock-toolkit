@@ -4,6 +4,7 @@
 //! entry shares a bit with the body group mask, as `scenesystem.dll` tests both (`sub_18017C700`). The masks are
 //! taken by the mesh's place in `CTRL`, which equals `m_nMeshIndex` in every game file.
 
+use crate::budget::Budget;
 use crate::buffer::bound;
 use crate::error::{Error, Result};
 use crate::model::{BufferAt, Model};
@@ -115,33 +116,51 @@ impl Model<'_> {
     }
 
     /// A triangle-list draw call's triangles as vertex indices into its vertex buffers, base vertex added; every
-    /// index must lie in each bound vertex buffer. The output counts against the buffer limit.
+    /// index must lie in each bound vertex buffer. The output counts against the buffer limit. Each call decodes the
+    /// whole index buffer again; [`Model::default_parts`] decodes each buffer once for all its draw calls.
     pub fn triangles(&self, d: &Draw) -> Result<Vec<[u32; 3]>> {
-        let bad = |reason: &'static str| Error::DrawCall { mesh: d.mesh, object: d.object, draw: d.draw, reason };
-        if d.primitive != "RENDER_PRIM_TRIANGLES" {
-            return Err(bad("is not a triangle list"));
-        }
-        if !d.index_count.is_multiple_of(3) {
-            return Err(bad("its index count is not a whole number of triangles"));
-        }
-        let need = u64::from(d.index_count) * 4;
-        let limit = self.limits.buffer_limit();
-        if need > limit {
-            return Err(Error::TooLarge { need, limit });
-        }
+        d.check_list()?;
+        Budget::new(self.limits.buffer_limit()).charge(d.triangle_bytes())?;
         let infos = self.mesh_infos(d.mesh)?;
         let mut vertices = u64::MAX;
         for at in &d.vertex_buffers {
             vertices = vertices.min(u64::from(infos.iter().find(|b| b.at == *at).ok_or(Error::NoBuffer(*at))?.count));
         }
-        let raw = self.decode_buffer(d.index_buffer)?;
+        d.triangles_in(&self.decode_buffer(d.index_buffer)?, vertices)
+    }
+}
+
+impl Draw {
+    fn bad(&self, reason: &'static str) -> Error {
+        Error::DrawCall { mesh: self.mesh, object: self.object, draw: self.draw, reason }
+    }
+
+    // Decoded bytes of its triangles.
+    pub(crate) fn triangle_bytes(&self) -> u64 {
+        u64::from(self.index_count) * 4
+    }
+
+    // Whether it draws whole triangles.
+    pub(crate) fn check_list(&self) -> Result<()> {
+        if self.primitive != "RENDER_PRIM_TRIANGLES" {
+            return Err(self.bad("is not a triangle list"));
+        }
+        if !self.index_count.is_multiple_of(3) {
+            return Err(self.bad("its index count is not a whole number of triangles"));
+        }
+        Ok(())
+    }
+
+    // Its triangles from the decoded index buffer; `vertices` is the smallest count of its vertex buffers.
+    pub(crate) fn triangles_in(&self, raw: &[u8], vertices: u64) -> Result<Vec<[u32; 3]>> {
+        let (d, bad) = (self, |reason| self.bad(reason));
         let size = d.index_size as usize;
         let (s, n) = (d.start_index as usize, d.index_count as usize);
         let range = s.checked_mul(size).zip(s.checked_add(n).and_then(|e| e.checked_mul(size)));
         let drawn = range.and_then(|(a, b)| raw.get(a..b)).ok_or(bad("its index range runs past its index buffer"))?;
         let index = |c: &[u8]| if size == 2 { u64::from(u16::from_le_bytes([c[0], c[1]])) } else { u64::from(u32::from_le_bytes([c[0], c[1], c[2], c[3]])) };
         let mut out = Vec::new();
-        out.try_reserve_exact(n / 3).map_err(|_| Error::TooLarge { need, limit })?;
+        out.try_reserve_exact(n / 3).map_err(|_| Error::TooLarge { need: d.triangle_bytes(), limit: isize::MAX as u64 })?;
         let mut tri = [0u32; 3];
         for (k, c) in drawn.chunks_exact(size).enumerate() {
             let v = index(c) + u64::from(d.base_vertex);

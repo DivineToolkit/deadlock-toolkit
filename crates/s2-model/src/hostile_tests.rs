@@ -191,3 +191,29 @@ fn decoded_vertex_buffers_count_together() {
     assert!(matches!(parts, Err(crate::Error::TooLarge { .. })), "{parts:?}, {} bytes held for a {} byte file", held, f.len());
     assert!(held < 4 * limit as usize, "{held} bytes held");
 }
+
+// `default_parts` of a small file with 2,000 draw calls over one large buffer.
+#[cfg(feature = "mesh")]
+fn assert_quick(f: &[u8]) {
+    assert!(f.len() < 10_000, "{} bytes", f.len());
+    let m = Model::parse(f).unwrap();
+    let start = Instant::now();
+    assert_eq!(m.default_parts().unwrap()[0].triangles.len(), 2000);
+    // Under 0.2 s alone; one decode per draw call takes over a minute.
+    assert!(start.elapsed() < Duration::from_secs(15), "took {:?}", start.elapsed());
+}
+
+#[cfg(feature = "mesh")]
+fn zeros(bytes: usize, stride: u32) -> Vec<u8> {
+    crate::encode_stored(&vec![0; bytes], stride, crate::Codec { coded: false, zstd: true, vertex: false, other: false }).unwrap()
+}
+
+/// A 48 MB index buffer in a few KB.
+#[cfg(feature = "mesh")]
+#[test]
+fn many_draws_decode_their_index_buffer_once() {
+    use crate::testutil::{buffer, field, one_mesh};
+    let n = 24 << 20;
+    let vertices = vec![buffer(0, 3, 12, (false, false), vec![field("POSITION", 6, 0)])];
+    assert_quick(&one_mesh(vec![0; 36], zeros(n * 2, 2), vertices, buffer(1, n as u64, 2, (false, true), vec![]), &vec![(0, 0, 3); 2000]));
+}

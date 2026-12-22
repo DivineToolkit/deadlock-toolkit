@@ -1,9 +1,10 @@
 //! The triangles the game draws by default, gathered by material.
 
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
-use crate::attr::VertexData;
 use crate::budget::Budget;
+use crate::buffer::BufferInfo;
 use crate::error::{Error, Result};
 use crate::model::{BufferAt, Model};
 use crate::skin::Vertices;
@@ -47,22 +48,48 @@ impl Model<'_> {
     /// What the game draws at LOD 0 with the default body groups ([`Model::default_draws`]), one [`Part`] per
     /// material in first-use order. Each draw call adds the vertices its triangles use; joints become model bones
     /// through the remapping table. Coordinates stay as stored (Z up, inches); converting them is the caller's.
+    /// Each buffer is decoded once; the decoded buffers and the output count together against the buffer limit.
     pub fn default_parts(&self) -> Result<Vec<Part>> {
         let mut builds: Vec<Build> = Vec::new();
-        let mut cache: HashMap<BufferAt, (VertexData, Vertices)> = HashMap::new();
+        let draws = self.default_draws()?;
+        if draws.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut budget = Budget::new(self.limits.buffer_limit());
-        for d in self.default_draws()? {
-            let tris = self.triangles(&d)?;
+        let infos: HashMap<BufferAt, BufferInfo> = self.buffers()?.into_iter().map(|b| (b.at, b)).collect();
+        let info = |at: BufferAt| infos.get(&at).ok_or(Error::NoBuffer(at));
+        let mut sources: HashMap<BufferAt, Source> = HashMap::new();
+        let mut indices: HashMap<BufferAt, Vec<u8>> = HashMap::new();
+        let mut bones: HashMap<usize, Vec<Option<usize>>> = HashMap::new();
+        for d in draws {
+            d.check_list()?;
             let at = *d.vertex_buffers.first().ok_or(Error::DrawCall { mesh: d.mesh, object: d.object, draw: d.draw, reason: "binds no vertex buffer" })?;
-            if let std::collections::hash_map::Entry::Vacant(e) = cache.entry(at) {
-                let info = self.mesh_infos(d.mesh)?.into_iter().find(|b| b.at == at).ok_or(Error::NoBuffer(at))?;
-                let data = self.attributes_of(&info, &mut budget)?;
-                let mut skin = self.vertices_of(&info, &mut budget)?;
-                skin.bones = self.mesh_remap(d.mesh)?;
-                budget.charge((skin.bones.len() * size_of::<Option<usize>>()) as u64)?;
-                e.insert((data, skin));
+            let mut vertices = u64::MAX;
+            for &vb in &d.vertex_buffers {
+                vertices = vertices.min(u64::from(info(vb)?.count));
             }
-            let (data, skin) = &cache[&at];
+            let raw = match indices.entry(d.index_buffer) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => {
+                    let info = info(d.index_buffer)?;
+                    budget.charge(u64::from(info.count) * u64::from(info.stride))?;
+                    e.insert(self.decode_info(info)?)
+                }
+            };
+            budget.charge(d.triangle_bytes())?;
+            let tris = d.triangles_in(raw, vertices)?;
+            let source = match sources.entry(at) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => e.insert(self.source(info(at)?, &mut budget)?),
+            };
+            let bones = match bones.entry(d.mesh) {
+                Entry::Occupied(e) => e.into_mut(),
+                Entry::Vacant(e) => {
+                    let run = self.mesh_remap(d.mesh)?;
+                    budget.charge((run.len() * size_of::<Option<usize>>()) as u64)?;
+                    e.insert(run)
+                }
+            };
             let b = match builds.iter().position(|b| b.part.material == d.material) {
                 Some(i) => &mut builds[i],
                 None => {
@@ -70,17 +97,37 @@ impl Model<'_> {
                     builds.last_mut().ok_or(Error::NoMeshes)?
                 }
             };
-            budget.charge(tris.len() as u64 * 12 + data.count as u64 * VERTEX_BYTES)?;
-            add(b, data, skin, &tris, at)?;
+            budget.charge(source.positions.len() as u64 * VERTEX_BYTES)?;
+            add(b, source, bones, &tris, at)?;
         }
         Ok(builds.into_iter().map(finish).collect())
     }
+
+    // Everything a vertex buffer holds is decoded and counted; what no part takes is dropped here.
+    fn source(&self, info: &BufferInfo, budget: &mut Budget) -> Result<Source> {
+        let data = self.attributes_of(info, budget)?;
+        Ok(Source {
+            positions: data.positions().ok_or(Error::Vertex { at: info.at, semantic: "POSITION", reason: "missing" })?,
+            normals: data.normals(),
+            tangents: data.tangents(),
+            uv0: data.uv(0),
+            skin: self.vertices_of(info, budget)?,
+        })
+    }
 }
 
-fn add(b: &mut Build, data: &VertexData, skin: &Vertices, tris: &[[u32; 3]], at: BufferAt) -> Result<()> {
-    let positions = data.positions().ok_or(Error::Vertex { at, semantic: "POSITION", reason: "missing" })?;
-    let (normals, tangents, uv) = (data.normals(), data.tangents(), data.uv(0));
-    for (k, present) in [normals.is_some(), tangents.is_some(), uv.is_some()].into_iter().enumerate() {
+/// What a part takes from one vertex buffer.
+struct Source {
+    positions: Vec<[f32; 3]>,
+    normals: Option<Vec<[f32; 3]>>,
+    tangents: Option<Vec<[f32; 4]>>,
+    uv0: Option<Vec<[f32; 2]>>,
+    skin: Vertices,
+}
+
+fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]], at: BufferAt) -> Result<()> {
+    let Source { positions, normals, tangents, uv0, skin } = from;
+    for (k, present) in [normals.is_some(), tangents.is_some(), uv0.is_some()].into_iter().enumerate() {
         b.has[k] &= present;
     }
     let mut map: HashMap<u32, u32> = HashMap::new();
@@ -96,20 +143,21 @@ fn add(b: &mut Build, data: &VertexData, skin: &Vertices, tris: &[[u32; 3]], at:
             let i = v as usize;
             let short = || Error::Vertex { at, semantic: "POSITION", reason: "an index past the decoded vertices" };
             p.positions.push(*positions.get(i).ok_or_else(short)?);
-            if let Some(n) = &normals {
+            if let Some(n) = normals {
                 p.normals.push(*n.get(i).ok_or_else(short)?);
             }
-            if let Some(t) = &tangents {
+            if let Some(t) = tangents {
                 p.tangents.push(*t.get(i).ok_or_else(short)?);
             }
-            if let Some(u) = &uv {
+            if let Some(u) = uv0 {
                 p.uv0.push(*u.get(i).ok_or_else(short)?);
             }
             let mut row = ([0u16; SLOTS], [0f32; SLOTS]);
             let width = skin.influences.min(SLOTS);
             for s in 0..width {
-                let (bone, w) = skin.influence(i, s).ok_or_else(short)?;
-                let bone = match bone {
+                let slot = i * skin.influences + s;
+                let (joint, w) = skin.joints.get(slot).zip(skin.weights.get(slot)).map(|(&j, &w)| (j, w)).ok_or_else(short)?;
+                let bone = match bones.get(usize::from(joint)).copied().flatten() {
                     Some(bone) => u16::try_from(bone).map_err(|_| Error::Vertex { at, semantic: "BLENDINDICES", reason: "a bone past 16 bits" })?,
                     None if w == 0.0 => 0,
                     None => return Err(Error::Vertex { at, semantic: "BLENDINDICES", reason: "a weighted joint maps to no model bone" }),
