@@ -41,6 +41,7 @@ mod operator {
     pub mod set_vec;
     pub mod spin;
     pub mod spin_update;
+    pub mod vector_noise;
 }
 
 mod renderer {
@@ -82,5 +83,6 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::set_vec::CLASS,
     &operator::spin::CLASS,
     &operator::spin_update::CLASS,
+    &operator::vector_noise::CLASS,
     &renderer::render_sprites::CLASS,
 ];

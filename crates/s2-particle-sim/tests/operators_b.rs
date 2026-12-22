@@ -66,3 +66,28 @@ fn each_particle_ramps_at_its_own_rate() {
         assert!((second - first - (first - start)).abs() < 1e-4);
     }
 }
+
+// 1D5140
+#[test]
+fn vector_noise_sets_or_adds() {
+    let noise = |additive: bool, strength: f64| {
+        let ends = nums(&[60.0, 0.0, -60.0]);
+        let mut fields = vec![("m_vecOutputMin", ends.clone()), ("m_vecOutputMax", ends), ("m_flOpStrength", num(strength))];
+        fields.push(("m_nFieldOutput", int(0)));
+        if additive {
+            fields.push(("m_bAdditive", yes()));
+            // Says it writes the previous position, which is stored only then or when another function writes it.
+            fields.push(("m_bOffset", yes()));
+        }
+        class("C_OP_VectorNoise", fields)
+    };
+    let at = |a| {
+        let s = system(10.0, 1.0, vec![noise(a, 0.5)]);
+        (s.particles().vector(Attribute::POSITION, 0), s.particles().vector(Attribute::PREVIOUS_POSITION, 0))
+    };
+    // Setting takes neither the step nor the strength; adding takes both and moves the previous position along.
+    assert_eq!(at(false).0, [60.0, 0.0, -60.0]);
+    let (now, before) = at(true);
+    assert!((now[0] - 0.5).abs() < 1e-6 && now[1] == 0.0 && (now[2] + 0.5).abs() < 1e-6, "{now:?}");
+    assert_eq!(now, before);
+}
