@@ -80,7 +80,9 @@ fn bits(v: &[f32]) -> Vec<u32> {
     v.iter().map(|v| v.to_bits()).collect()
 }
 
-// Worked by hand from the engine's code for seed 1234 and frames of 1/60 s.
+// Worked by hand from the engine's code for seed 1234 and frames of 1/60 s. What that code gave when run
+// outside the game are the values with exact reciprocals, the count of draws, the colour and the position: the last two
+// come from numbers drawn in turn, after the one the sprite renderer takes.
 #[test]
 #[ignore = "reads the installed game"]
 fn the_impact_flash_plays_as_worked_out() {
@@ -91,6 +93,16 @@ fn the_impact_flash_plays_as_worked_out() {
     assert!(program.report().is_exact(), "{:#?}", program.report());
     let radii = [16.518276, 27.531893, 35.39947, 41.300533, 45.89048, 49.562576, 52.56712, 55.070965];
     let alphas = [1.0, 1.0, 1.0, 1.0, 0.8443674, 0.50106174, 0.1572259, 0.0000030994415];
+    let exact = [
+        [0x4184_22CD, 0x3F80_0000],
+        [0x41DC_3DAB, 0x3F80_0000],
+        [0x420D_970C, 0x3F80_0000],
+        [0x4225_31B2, 0x3F80_0000],
+        [0x4237_8DD2, 0x3F58_2CEB],
+        [0x4246_3E1B, 0x3F00_47EE],
+        [0x4252_42D4, 0x3E20_FC0C],
+        [0x425C_46D8, 0x3640_0000],
+    ];
     for reciprocal in [Reciprocal::Approximate, Reciprocal::Exact] {
         let mut sim = Sim::new(program.clone(), tables.clone(), Options { reciprocal, ..Options::seeded(1234) }).unwrap();
         assert!(sim.is_exact());
@@ -102,17 +114,17 @@ fn the_impact_flash_plays_as_worked_out() {
             if reciprocal == Reciprocal::Approximate {
                 assert_eq!(bits(&got), bits(&[radius, alpha]), "step {}", k + 1);
             } else {
-                assert!((got[0] / radius - 1.0).abs() < 1e-3 && (got[1] - alpha).abs() < 1e-3, "step {}: {got:?}", k + 1);
+                assert_eq!(bits(&got), exact[k], "step {}", k + 1);
             }
             assert_eq!(p.float(Attribute::LIFETIME, 0).to_bits(), 0x3E08_9998);
             assert_eq!(p.initial(Attribute::RADIUS, 0), s2_particle_sim::Cell::Float(f32::from_bits(0x4212_E003)));
-            assert_eq!(bits(&p.vector(Attribute::TINT, 0)), [0x3F63_EE2E, 0x3EED_7C7B, 0x3E5D_FBF8]);
+            assert_eq!(bits(&p.vector(Attribute::TINT, 0)), [0x3F64_AD0D, 0x3ED2_A527, 0x3E28_4D52]);
             assert_eq!(p.float(Attribute::ROTATION, 0).to_bits(), 0xC02D_1508);
             let position = p.vector(Attribute::POSITION, 0);
-            for (a, b) in position.into_iter().zip([0xBF19_004F, 0xC013_9129, 0x3EBD_F147].map(f32::from_bits)) {
+            for (a, b) in position.into_iter().zip([0xBF8E_50EC, 0xBE06_57D7, 0x3F04_426B].map(f32::from_bits)) {
                 assert!((a - b).abs() <= b.abs() * 1e-6, "{position:?}");
             }
-            assert_eq!((ids(&sim), sim.random().queries()), (vec![1246], 11));
+            assert_eq!((ids(&sim), sim.random().queries()), (vec![1246], 12));
         }
         sim.step(FRAME);
         assert_eq!((sim.count(), sim.finished()), (0, true));
@@ -130,8 +142,10 @@ fn the_second_effect_falls_and_is_lit() {
     let mut sim = Sim::new(program, tables, Options::seeded(1234)).unwrap();
     let mut list = DrawList::default();
     sim.step(FRAME);
-    // Three integers, then seven draws for each of the six particles.
-    assert_eq!((sim.count(), sim.random().queries(), sim.random().id_counter()), (6, 45, 32));
+    // Three integers and the renderer's, then seven draws for each of the six particles. The engine's code gives the same
+    // counts, ids and radii outside the game.
+    assert_eq!((sim.count(), sim.random().queries(), sim.random().id_counter()), (6, 46, 32));
+    assert_eq!(bits(&sim.floats(Attribute::RADIUS)), [0x41B9_DC2B, 0x41DF_7B66, 0x4209_0329, 0x41CD_F257, 0x41C4_2F30, 0x418E_0332]);
     assert_eq!(ids(&sim), (1258..1264).collect::<Vec<_>>());
     sim.draw(&mut list);
     let first = list.clone();

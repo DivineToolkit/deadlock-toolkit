@@ -428,3 +428,31 @@ fn inputs_take_their_integers_in_the_order_the_class_registers_them() {
     let p = &batch.params;
     assert_eq!([p.diffuse, p.add_self, batch.textures[0].blend, p.min_size], [0, 2, 3, 4].map(|slot| draw(100, slot, 0, 0)));
 }
+
+/// How many numbers a system with this one draws for one particle, and whether its particles have ids.
+fn drawn(list: &'static str, node: Node) -> (i32, bool) {
+    let mut sim = sim(&effect(vec![("m_Emitters", arr(vec![burst(1.0)])), (list, arr(vec![node]))]), 100);
+    sim.step(FRAME);
+    (sim.random().queries(), sim.particles().is_stored(Attribute::ID))
+}
+
+// 358EC0: an input that is in no file and that nothing reads.
+#[test]
+fn a_sprite_renderer_draws_a_number_and_needs_ids() {
+    let renderer = |name| drawn("m_Renderers", class(name, vec![]));
+    assert_eq!([renderer("C_OP_RenderSprites"), renderer("C_OP_RenderTrails")], [(1, true), (0, false)]);
+}
+
+// The engine loads these as C_INIT_InitFloat.
+#[test]
+fn an_old_random_initializer_draws_only_when_it_is_random() {
+    let radius = |min: f64, max: f64, more: Vec<(&str, Node)>| {
+        let ends = [vec![("m_flRadiusMin", num(min)), ("m_flRadiusMax", num(max))], more].concat();
+        drawn("m_Initializers", class("C_INIT_RandomRadius", ends))
+    };
+    assert_eq!([radius(1.0, 2.0, vec![]), radius(2.0, 2.0, vec![])], [(1, true), (0, false)]);
+    // An exponent in the file always draws, 1 too.
+    assert_eq!(radius(2.0, 2.0, vec![("m_flRadiusRandExponent", num(1.0))]), (1, true));
+    let rotation = |ends| drawn("m_Initializers", class("C_INIT_RandomRotation", ends));
+    assert_eq!([rotation(vec![]), rotation(vec![("m_flDegreesMax", num(0.0))])], [(1, true), (0, false)]);
+}

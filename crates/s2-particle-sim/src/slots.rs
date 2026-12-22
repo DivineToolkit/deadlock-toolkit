@@ -9,6 +9,9 @@ use crate::value::constant_draws;
 
 /// `Class: field field`, the fields as the class registers them; `[]` stands for each object of a list. Classes not
 /// listed have only the strength.
+///
+/// `~` is an input no file can set: always random (`358EC0`), or with `~low/high/exponent` that of an old class the engine
+/// loads as `C_INIT_InitFloat`, random when the ends differ or the file has the exponent, 1 too.
 const ORDER: &str = include_str!("input_order.txt");
 
 /// The inputs of a class in the engine's order.
@@ -19,7 +22,11 @@ pub(crate) fn order(class: &str) -> impl Iterator<Item = &'static str> {
 
 /// The first integer of each input of one function, by path.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct Slots(BTreeMap<String, usize>);
+pub(crate) struct Slots {
+    first: BTreeMap<String, usize>,
+    /// Whether an input no file can set is random, for which the particles need ids.
+    pub(crate) hidden: bool,
+}
 
 impl Slots {
     /// Gives the inputs of a function their integers from `next` on.
@@ -30,15 +37,21 @@ impl Slots {
     }
 
     pub(crate) fn of(&self, path: &str) -> Option<usize> {
-        self.0.get(path).copied()
+        self.first.get(path).copied()
     }
 
     fn add(&mut self, object: ObjectRef<'_>, at: &str, fields: &[&str], next: &mut usize) {
         let head = |f: &str| f.split_once('.').map_or(String::new(), |(h, _)| h.to_owned());
         for group in fields.chunk_by(|a, b| a.contains('.') && head(a) == head(b)) {
             let Some(first) = group.first() else { continue };
+            if let Some(ends) = first.strip_prefix('~') {
+                let random = is_random(object, ends);
+                self.hidden |= random;
+                *next += usize::from(random);
+                continue;
+            }
             let Some((name, _)) = first.split_once('.') else {
-                self.0.insert(format!("{at}{first}"), *next);
+                self.first.insert(format!("{at}{first}"), *next);
                 *next += object.effective(first).ok().and_then(|v| v.value().map(constant_draws)).unwrap_or(0);
                 continue;
             };
@@ -53,6 +66,17 @@ impl Slots {
             }
         }
     }
+}
+
+fn is_random(object: ObjectRef<'_>, ends: &str) -> bool {
+    let [low, high, exponent] = ends.split('/').collect::<Vec<_>>()[..] else { return true };
+    let number = |f: &str| match object.effective(f).ok().and_then(|v| v.value().cloned()) {
+        Some(Value::Float(v)) => v,
+        Some(Value::Int(v)) => v as f64,
+        _ if f == "m_flDegreesMax" => 360.0,
+        _ => 0.0,
+    };
+    object.get(exponent).is_ok_and(|v| v.is_some()) || number(low) != number(high)
 }
 
 /// Whether a class goes through this object of a list: a sprite's textures only when they show (`2CD270`).
@@ -94,7 +118,7 @@ mod tests {
             let mut has = BTreeSet::new();
             inputs(class.name, "", &mut has);
             let is_input = |f: &&str| !matches!(schema().field(class.name, f), Some((_, f)) if matches!(f.ty, Type::TransformInput | Type::ModelInput));
-            let order: Vec<&str> = order(class.name).filter(is_input).collect();
+            let order: Vec<&str> = order(class.name).filter(|f| !f.starts_with('~')).filter(is_input).collect();
             assert_eq!(order.len(), has.len(), "{}: {order:?} {has:?}", class.name);
             assert_eq!(order.into_iter().map(str::to_owned).collect::<BTreeSet<_>>(), has, "{}", class.name);
             listed += usize::from(ORDER.contains(&format!("{}: ", class.name)));

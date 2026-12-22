@@ -257,6 +257,7 @@ fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&C
     }
     let mut next = *slots;
     let own = Slots::assign(object, &mut next);
+    let hidden = if own.hidden { Attribute::ID.set() } else { AttributeSet::EMPTY };
     let mut b = Build::new(object, definition, Setup::new(stored.list, version, next), own);
     let gate = Gate::read(&mut b);
     let (emitter, run_once) = common(&mut b, stored.list);
@@ -277,14 +278,14 @@ fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&C
             });
             let reasons: Vec<Reason> = std::mem::take(&mut b.reasons).into_iter().chain(unproven).collect();
             let mut access = f.access;
-            access.reads |= b.setup.reads;
+            access.reads |= b.setup.reads | hidden;
             access.initial |= b.setup.initial;
             (Some(f), if reasons.is_empty() { State::Implemented } else { State::Approximate(reasons) }, access)
         }
         Err(e) => {
             // A class that does not run still makes the engine fill what its inputs read, new ids for one.
             let (reads, initial) = input_reads(object, Setup::new(stored.list, version, 0));
-            (None, State::Missing(e.0), Access { reads, initial, ..Access::default() })
+            (None, State::Missing(e.0), Access { reads: reads | hidden, initial, ..Access::default() })
         }
     };
     if gate.is_disabled() && version >= 5 {
