@@ -68,7 +68,7 @@ impl Gate {
 
     fn clock(&self, Now { time, random, .. }: Now<'_>) -> f32 {
         if self.oscillate > 0.0 {
-            return (time.current / self.oscillate) % 1.0;
+            return ((1.0 / self.oscillate) * time.current) % 1.0;
         }
         let pick = |seed: i32, [min, max]: [f32; 2]| (max - min) * random.at(random.seed().wrapping_add(seed)) + min;
         let mut t = time.current.max(0.0);
@@ -77,7 +77,7 @@ impl Gate {
         }
         let start = self.fade_in[0];
         if self.scale.0 != 0 && t > start {
-            t = start + (t - start) / pick(self.scale.0, self.scale.1).max(1e-4);
+            t = (1.0 / pick(self.scale.0, self.scale.1).max(1e-4)) * (t - start) + start;
         }
         t
     }

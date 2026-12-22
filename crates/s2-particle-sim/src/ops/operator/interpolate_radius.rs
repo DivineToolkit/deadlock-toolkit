@@ -62,7 +62,7 @@ impl InterpolateRadius {
         };
         let x = (t - start) * per_range;
         let y = match self.curve {
-            Curve::Ease => (x * -2.0 + 3.0) * x * x,
+            Curve::Ease => (x * x) * (x * -2.0 + 3.0),
             Curve::Bias(k) => x / ((1.0 - x) * k + 1.0),
             Curve::Constant(c) => c,
         };
