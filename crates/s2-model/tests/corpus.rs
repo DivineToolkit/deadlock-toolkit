@@ -20,6 +20,8 @@ struct Gate {
     noop: Report,
     edits: Report,
     phys: Report,
+    /// Meshes the masks always hide.
+    hidden: Vec<String>,
     n: BTreeMap<String, usize>,
 }
 
@@ -55,6 +57,9 @@ fn block_map(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
         g.count(format!("blocks {} referenced {}", b.kind, !m.roles()[i].is_empty()), 1);
     }
     g.count(format!("meshes per file {}", bucket(m.mesh_count())), 1);
+    for mesh in m.undrawn_meshes().unwrap() {
+        g.hidden.push(format!("{} {}", item.path, m.mesh(mesh).unwrap().entry().name));
+    }
     if m.ctrl().is_none() {
         g.count("files without CTRL", 1);
     }
@@ -444,7 +449,18 @@ fn every_model_maps_views_and_edits() {
         println!("\n## {name}\n");
         r.print();
     }
+    println!("\n{} models without an oddity; meshes the masks always hide: {:#?}", g.parse.passed(), g.hidden);
     g.parse.assert_all_pass();
+    assert_eq!(g.parse.passed(), 6689);
+    assert_eq!(
+        g.hidden,
+        [
+            "models/heroes_wip/deadpack/deadpack.vmdl_c primary_weapon_phys_hull_only",
+            "models/heroes_wip/priest/priest.vmdl_c head_ui_gritty_cigar",
+            "models/heroes_wip/priest/priest.vmdl_c head_ui_psycho_cigar",
+            "models/npc/trooper/super_trooper_humanoid.vmdl_c shield",
+        ]
+    );
     g.same.assert_all_pass();
     g.views.assert_all_pass();
     g.noop.assert_all_pass();
