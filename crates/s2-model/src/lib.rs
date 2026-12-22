@@ -16,6 +16,7 @@ mod kv;
 mod kvtext;
 mod layout;
 mod model;
+mod pose;
 #[cfg(test)]
 mod review_tests;
 #[cfg(feature = "mesh")]
@@ -39,6 +40,7 @@ pub use fe::{
 };
 pub use layout::{Format, VertexElement, VertexLayout};
 pub use model::{BufferAt, BufferList, Limits, Model, Oddity, Role, MAX_BUFFER_BYTES, MAX_MODEL_HEAP};
+pub use pose::BonePose;
 pub use view::{
     bone_flags, is_camera_attachment, AnimGraphRef, Attachment, BodyGroups, Bone, CameraAttachment, CameraAttachments, CameraUse, DrawCall, Influence, Lods,
     MaterialGroup, Mesh, MeshBone, MeshSkeleton, ModelInfo, SceneObject, FLAG_MODEL_DOC,
