@@ -293,4 +293,29 @@ mod tests {
         let zero = Transform { rotation: [0.0; 4], ..a };
         assert_eq!(blend(&zero, &zero, 0.5).rotation, [0.0, 0.0, 0.0, 1.0]);
     }
+
+    #[test]
+    fn hostile_clips_decode_without_panic() {
+        let words: Vec<u16> = (0..14).map(|i| 4000 * i).collect();
+        let f = file(&clip_value(&words, 2));
+        let mut g = f.clone();
+        for i in 0..g.len() {
+            for x in [0x01, 0x80, 0xff] {
+                g[i] ^= x;
+                if let Ok(c) = Clip::parse(&g) {
+                    for frame in [0, 1, 2, u32::MAX] {
+                        let _ = c.frame(frame);
+                        for t in 0..4 {
+                            let _ = c.track_frame(t, frame);
+                        }
+                    }
+                    for p in [0.0, 0.3, 1.0, -0.7, 7.5, f32::INFINITY, f32::NAN] {
+                        let _ = c.sample(p);
+                        let _ = c.sample_track(2, p);
+                    }
+                }
+                g[i] ^= x;
+            }
+        }
+    }
 }
