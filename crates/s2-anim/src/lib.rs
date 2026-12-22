@@ -9,6 +9,8 @@ mod edit;
 mod embedded;
 mod encode;
 mod error;
+#[cfg(test)]
+mod memory_tests;
 mod skeleton;
 #[cfg(test)]
 mod testutil;

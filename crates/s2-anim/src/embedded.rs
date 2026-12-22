@@ -206,6 +206,9 @@ pub struct EmbeddedAnimations {
     targets: Vec<HashMap<u16, Option<usize>>>,
 }
 
+// About the most heap an entry of the two maps below takes, spare room included.
+const MAP_ENTRY: u64 = 64;
+
 // The first element with an id and the first bone with a name count.
 fn targets(bones: &[KeyBone], channels: &[Channel]) -> Vec<HashMap<u16, Option<usize>>> {
     let mut by_name = HashMap::with_capacity(bones.len());
@@ -341,7 +344,7 @@ impl EmbeddedAnimations {
         Self::parse_with(vmdl_c, Limits::default())
     }
 
-    /// [`EmbeddedAnimations::parse`] within `limits`: both KV3 blocks and the segments copied from them share the heap budget.
+    /// [`EmbeddedAnimations::parse`] within `limits`: both KV3 blocks and what is read out of them share the heap budget.
     pub fn parse_with(vmdl_c: &[u8], limits: Limits) -> Result<Option<EmbeddedAnimations>> {
         let res = Resource::parse(vmdl_c)?;
         let Some((_, anim)) = res.find(FourCC::ANIM) else { return Ok(None) };
@@ -352,7 +355,7 @@ impl EmbeddedAnimations {
         let key = g.get("m_decodeKey")?;
         let bones_at = key.get("m_boneArray")?;
         let n = bones_at.len();
-        let mut bones = Vec::with_capacity(n);
+        let mut bones = budget.room(n)?;
         for (i, b) in bones_at.items()?.enumerate() {
             let parent = match b.get("m_parent")?.int()? {
                 -1 => None,
@@ -361,29 +364,23 @@ impl EmbeddedAnimations {
             };
             let [x, y, z] = b.get("m_pos")?.floats::<3>()?;
             let pose = Transform { translation: [x, y, z], scale: b.get("m_scale")?.f32()?, rotation: b.get("m_quat")?.floats::<4>()? };
-            bones.push(KeyBone { name: b.get("m_name")?.str()?.to_string(), parent, pose });
+            bones.push(KeyBone { name: budget.text(&b.get("m_name")?)?, parent, pose });
         }
         let channels_at = key.get("m_dataChannelArray")?;
-        let channels = channels_at
-            .items()?
-            .map(|c| {
-                let class = c.get("m_szChannelClass")?.str()?.to_string();
-                let variable = c.get("m_szVariableName")?.str()?.to_string();
-                let names = c.get("m_szElementNameArray")?;
-                let elements = names.items()?.map(|e| Ok(e.str()?.to_string())).collect::<Result<Vec<_>>>()?;
-                let ids = c.get("m_nElementIndexArray")?;
-                let element_ids = ids.items()?.map(|e| e.int()).collect::<Result<Vec<_>>>()?;
-                if element_ids.len() != elements.len() {
-                    return Err(Error::Count { what: "m_nElementIndexArray", len: element_ids.len(), other: "m_szElementNameArray", expected: elements.len() });
-                }
-                Ok(Channel { kind: channel_kind(&class, &variable), class, variable, elements, element_ids })
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let channels = budget.list(&channels_at, |budget, c| {
+            let class = budget.text(&c.get("m_szChannelClass")?)?;
+            let variable = budget.text(&c.get("m_szVariableName")?)?;
+            let elements = budget.list(&c.get("m_szElementNameArray")?, Budget::text)?;
+            let element_ids = budget.list(&c.get("m_nElementIndexArray")?, |_, e| e.int())?;
+            if element_ids.len() != elements.len() {
+                return Err(Error::Count { what: "m_nElementIndexArray", len: element_ids.len(), other: "m_szElementNameArray", expected: elements.len() });
+            }
+            Ok(Channel { kind: channel_kind(&class, &variable), class, variable, elements, element_ids })
+        })?;
         let decoders_at = a.get("m_decoderArray")?;
-        let decoders = decoders_at.items()?.map(|d| Ok(d.get("m_szName")?.str()?.to_string())).collect::<Result<Vec<_>>>()?;
+        let decoders = budget.list(&decoders_at, |budget, d| budget.text(&d.get("m_szName")?))?;
         let segments_at = a.get("m_segmentArray")?;
-        let mut segments = Vec::with_capacity(segments_at.len());
-        for s in segments_at.items()? {
+        let segments = budget.list(&segments_at, |budget, s| {
             let container = s.get("m_container")?;
             let b = container.blob()?;
             let bad = || container.bad("a segment container: decoder, cardinality, element count, size, element ids");
@@ -399,36 +396,29 @@ impl EmbeddedAnimations {
             let channel =
                 usize::try_from(ch.int()?).ok().filter(|&c| c < channels.len()).ok_or_else(|| Error::Field { path: ch.path(), want: "a channel index" })?;
             budget.charge((b.len() + decoder.len()) as u64)?;
-            segments.push(Segment { channel, kind: Decoder::from_name(decoder), decoder: decoder.clone(), elements, data: b[ids_end..].to_vec() });
-        }
+            Ok(Segment { channel, kind: Decoder::from_name(decoder), decoder: decoder.clone(), elements, data: b[ids_end..].to_vec() })
+        })?;
         let anims_at = a.get("m_animArray")?;
-        let mut animations = Vec::with_capacity(anims_at.len());
-        for x in anims_at.items()? {
+        let animations = budget.list(&anims_at, |budget, x| {
             let data = x.get("m_pData")?;
             let flags = x.get("m_flags")?;
             let blocks_at = data.get("m_frameblockArray")?;
-            let mut blocks = Vec::with_capacity(blocks_at.len());
-            for fb in blocks_at.items()? {
-                let list = fb.get("m_segmentIndexArray")?;
-                let segs = list
-                    .items()?
-                    .map(|i| {
-                        usize::try_from(i.int()?).ok().filter(|&i| i < segments.len()).ok_or_else(|| Error::Field { path: i.path(), want: "a segment index" })
-                    })
-                    .collect::<Result<Vec<_>>>()?;
+            let blocks = budget.list(&blocks_at, |budget, fb| {
+                let segs = budget.list(&fb.get("m_segmentIndexArray")?, |_, i| {
+                    usize::try_from(i.int()?).ok().filter(|&i| i < segments.len()).ok_or_else(|| Error::Field { path: i.path(), want: "a segment index" })
+                })?;
                 let (start, end) = (count(&fb.get("m_nStartFrame")?, "a frame")?, count(&fb.get("m_nEndFrame")?, "a frame")?);
                 if end < start {
                     return fb.bad("a block that ends at or after its start");
                 }
-                blocks.push(FrameBlock { start, end, segments: segs });
-            }
+                Ok(FrameBlock { start, end, segments: segs })
+            })?;
             let moves = x.get("m_movementArray")?;
-            let movement = moves
-                .items()?
-                .map(|m| Ok(Movement { end_frame: m.get("endframe")?.int()?, position: m.get("position")?.floats::<3>()?, angle: m.get("angle")?.f32()? }))
-                .collect::<Result<Vec<_>>>()?;
-            animations.push(EmbeddedAnimation {
-                name: x.get("m_name")?.str()?.to_string(),
+            let movement = budget.list(&moves, |_, m| {
+                Ok(Movement { end_frame: m.get("endframe")?.int()?, position: m.get("position")?.floats::<3>()?, angle: m.get("angle")?.f32()? })
+            })?;
+            Ok(EmbeddedAnimation {
+                name: budget.text(&x.get("m_name")?)?,
                 fps: x.get("fps")?.f32()?,
                 frame_count: count(&data.get("m_nFrames")?, "a frame count")?,
                 frames_per_block: count(&data.get("m_nFramesPerBlock")?, "a frame count")?,
@@ -437,8 +427,9 @@ impl EmbeddedAnimations {
                 hidden: flags.get("m_bHidden")?.bool()?,
                 blocks,
                 movement,
-            });
-        }
+            })
+        })?;
+        budget.charge(MAP_ENTRY * (bones.len() + channels.iter().map(|c| c.elements.len()).sum::<usize>()) as u64)?;
         let targets = targets(&bones, &channels);
         Ok(Some(EmbeddedAnimations { bones, channels, animations, segments, targets }))
     }

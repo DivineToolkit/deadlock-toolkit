@@ -2,7 +2,7 @@
 
 use s2_kv3::{Document, Node};
 
-use crate::doc::{root, At, Data, Limits, NodeLen};
+use crate::doc::{root, At, Budget, Data, Limits, NodeLen};
 use crate::transform::Transform;
 use crate::{Error, Result};
 
@@ -69,9 +69,9 @@ impl Skeleton {
     /// in bone order never meets a bone whose parent is not done; the low-detail count and gameplay bones lie
     /// within the bones.
     pub fn parse_with(bytes: &[u8], limits: Limits) -> Result<Skeleton> {
-        let (data, doc) = Data::parse(bytes, limits)?;
+        let (data, doc, mut budget) = Data::parse(bytes, limits)?;
         let root = At::root(root(&doc));
-        let id = root.get("m_ID")?.str()?.to_string();
+        let id = budget.text(&root.get("m_ID")?)?;
         let names = root.get("m_boneIDs")?;
         let parents = root.get("m_parentIndices")?;
         let local = root.get("m_parentSpaceReferencePose")?;
@@ -85,7 +85,7 @@ impl Skeleton {
                 return Err(Error::Count { what, len: at.len(), other: "m_boneIDs", expected: n });
             }
         }
-        let mut bones = Vec::with_capacity(n);
+        let mut bones = budget.room(n)?;
         for (i, (((name, parent), l), m)) in names.items()?.zip(parents.items()?).zip(local.items()?).zip(model.items()?).enumerate() {
             let p = parent.int()?;
             let parent = match p {
@@ -93,23 +93,16 @@ impl Skeleton {
                 p if (0..i as i64).contains(&p) => Some(p as usize),
                 p => return Err(Error::Parent { bone: i, parent: p }),
             };
-            bones.push(Bone { name: name.str()?.to_string(), parent, parent_space: l.transform()?, model_space: m.transform()? });
+            bones.push(Bone { name: budget.text(&name)?, parent, parent_space: l.transform()?, model_space: m.transform()? });
         }
         let masks_at = root.get("m_maskDefinitions")?;
-        let mut masks = Vec::with_capacity(masks_at.len());
-        for m in masks_at.items()? {
-            let primary = weight_list(&m.get("m_primaryWeightList")?)?;
-            let sec = m.get("m_secondaryWeightLists")?;
-            let secondary = sec.items()?.map(|w| weight_list(&w)).collect::<Result<Vec<_>>>()?;
-            masks.push(BoneMask { id: m.get("m_ID")?.str()?.to_string(), primary, secondary });
-        }
-        let raw = |key: &'static str| -> Result<Node> {
-            let at = root.get(key)?;
-            let _ = at.items()?.count();
-            Ok(at.owned())
-        };
+        let masks = budget.list(&masks_at, |budget, m| {
+            let primary = weight_list(budget, &m.get("m_primaryWeightList")?)?;
+            let secondary = budget.list(&m.get("m_secondaryWeightLists")?, weight_list)?;
+            Ok(BoneMask { id: budget.text(&m.get("m_ID")?)?, primary, secondary })
+        })?;
         let gameplay = root.get("m_gameplayRelevantBoneIndices")?;
-        let gameplay_bones = gameplay.items()?.map(|b| b.int()).collect::<Result<Vec<_>>>()?;
+        let gameplay_bones = budget.list(&gameplay, |_, b| b.int())?;
         if gameplay_bones.iter().any(|&b| !(0..n as i64).contains(&b)) {
             return gameplay.bad("bone indices within the skeleton");
         }
@@ -124,7 +117,7 @@ impl Skeleton {
             low_lod_bones,
             prop: root.get("m_bIsPropSkeleton")?.bool()?,
             masks,
-            unread: [raw(UNREAD[0])?, raw(UNREAD[1])?],
+            unread: [budget.array(&root.get(UNREAD[0])?)?, budget.array(&root.get(UNREAD[1])?)?],
             gameplay_bones,
             hash: root.get("m_nSpecialDependencyHash")?.int()?,
             data,
@@ -203,15 +196,18 @@ impl Skeleton {
     }
 }
 
-fn weight_list(at: &At<'_>) -> Result<WeightList> {
+fn weight_list(budget: &mut Budget, at: &At<'_>) -> Result<WeightList> {
     let names = at.get("m_boneIDs")?;
     let weights = at.get("m_weights")?;
     let n = names.items()?.count();
     if weights.items()?.count() != n {
         return Err(Error::Count { what: "m_weights", len: weights.len(), other: "m_boneIDs", expected: n });
     }
-    let bones = names.items()?.zip(weights.items()?).map(|(b, w)| Ok((b.str()?.to_string(), w.f32()?))).collect::<Result<Vec<_>>>()?;
-    Ok(WeightList { skeleton: at.get("m_skeletonName")?.str()?.to_string(), bones })
+    let mut bones = budget.room(n)?;
+    for (b, w) in names.items()?.zip(weights.items()?) {
+        bones.push((budget.text(&b)?, w.f32()?));
+    }
+    Ok(WeightList { skeleton: budget.text(&at.get("m_skeletonName")?)?, bones })
 }
 
 #[cfg(test)]

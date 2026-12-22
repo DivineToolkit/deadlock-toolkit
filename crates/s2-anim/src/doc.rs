@@ -10,7 +10,7 @@ use crate::{Error, Result};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Limits {
-    /// Heap one file's KV3 blocks, and the copies made of them, may use together. A block never gets more than
+    /// Heap one file's KV3 blocks, and the values read out of them, may use together. A block never gets more than
     /// 4096 bytes per byte of it plus 1 MiB, whatever this says. The poses [`crate::Clip::frames`] returns may not
     /// take more either; the largest of the game's clips needs 3.6 MB.
     pub max_kv3_heap: u64,
@@ -63,6 +63,41 @@ impl Budget {
         self.used = len;
         Ok(())
     }
+
+    /// Room for `n` values, counted before it is allocated.
+    pub(crate) fn room<T>(&mut self, n: usize) -> Result<Vec<T>> {
+        self.charge((n as u64).saturating_mul(size_of::<T>() as u64))?;
+        Ok(Vec::with_capacity(n))
+    }
+
+    /// The items of an array, each read by `read`.
+    pub(crate) fn list<T>(&mut self, at: &At<'_>, mut read: impl FnMut(&mut Budget, &At<'_>) -> Result<T>) -> Result<Vec<T>> {
+        let items = at.items()?;
+        let mut out = self.room(at.len())?;
+        for item in items {
+            out.push(read(self, &item)?);
+        }
+        Ok(out)
+    }
+
+    /// A copy of a string.
+    pub(crate) fn text(&mut self, at: &At<'_>) -> Result<String> {
+        let s = at.str()?;
+        self.charge(s.len() as u64)?;
+        Ok(s.to_owned())
+    }
+
+    /// A copy of a node as stored.
+    pub(crate) fn node(&mut self, n: NodeRef<'_>) -> Result<Node> {
+        self.charge(val_heap(n.value))?;
+        Ok(Node { ty: n.ty, flag: n.flag, value: n.value.clone() })
+    }
+
+    /// A copy of an array as stored.
+    pub(crate) fn array(&mut self, at: &At<'_>) -> Result<Node> {
+        let _ = at.items()?.count();
+        self.node(at.node)
+    }
 }
 
 // About the heap a decoded node holds.
@@ -95,8 +130,8 @@ pub(crate) struct Data {
 }
 
 impl Data {
-    /// The container and its decoded `DATA` document; the document is the caller's to read and drop.
-    pub(crate) fn parse(bytes: &[u8], limits: Limits) -> Result<(Data, Document)> {
+    /// The container, its decoded `DATA` document, which the caller reads and drops, and the heap left for copies of it.
+    pub(crate) fn parse(bytes: &[u8], limits: Limits) -> Result<(Data, Document, Budget)> {
         let res = Resource::parse(bytes)?;
         let (index, block) = res.find(FourCC::DATA).ok_or(Error::MissingBlock(FourCC::DATA))?;
         // RED2 is dropped before DATA decodes, so each may use the whole budget.
@@ -105,8 +140,9 @@ impl Data {
             .and_then(|(_, b)| Budget::new(limits).decode(b, false).ok())
             .and_then(|r| r.get(&OLD_SAVER_MARK.parse().ok()?).map(|n| n.ty == WireType::Int64Zero))
             .unwrap_or(false);
-        let doc = Budget::new(limits).decode(block, false)?;
-        Ok((Data { buf: res.to_buf(), index, header: doc.header, old_saver, limits }, doc))
+        let mut budget = Budget::new(limits);
+        let doc = budget.decode(block, false)?;
+        Ok((Data { buf: res.to_buf(), index, header: doc.header, old_saver, limits }, doc, budget))
     }
 
     pub(crate) fn version(&self) -> u16 {
@@ -133,11 +169,6 @@ impl NodeLen for Node {
     fn value_len(&self) -> usize {
         NodeRef { ty: self.ty, flag: self.flag, value: &self.value }.len()
     }
-}
-
-/// An owned copy of a node.
-pub(crate) fn own(n: NodeRef<'_>) -> Node {
-    Node { ty: n.ty, flag: n.flag, value: n.value.clone() }
 }
 
 /// The root of a decoded document.
@@ -218,11 +249,6 @@ impl<'a> At<'a> {
 
     pub(crate) fn len(&self) -> usize {
         self.node.len()
-    }
-
-    /// The node as stored.
-    pub(crate) fn owned(&self) -> Node {
-        own(self.node)
     }
 
     pub(crate) fn str(&self) -> Result<&'a str> {

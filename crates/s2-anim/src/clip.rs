@@ -2,7 +2,7 @@
 
 use s2_kv3::{Document, Node};
 
-use crate::doc::{root, At, Data, Limits, NodeLen};
+use crate::doc::{root, At, Budget, Data, Limits, NodeLen};
 use crate::transform::Transform;
 use crate::{Error, Result};
 
@@ -180,49 +180,46 @@ impl Clip {
 
     /// Reads a `vnmclip_c`; a missing or mistyped field is an error naming it.
     pub fn parse_with(bytes: &[u8], limits: Limits) -> Result<Clip> {
-        let (data, doc) = Data::parse(bytes, limits)?;
+        let (data, doc, mut budget) = Data::parse(bytes, limits)?;
         let root = At::root(root(&doc));
         let tracks_at = root.get("m_trackCompressionSettings")?;
-        let tracks = tracks_at.items()?.map(|t| track(&t)).collect::<Result<Vec<_>>>()?;
+        let tracks = budget.list(&tracks_at, |_, t| track(t))?;
         if tracks.len() > crate::skeleton::MAX_BONES {
             return Err(Error::TooLarge { what: "tracks", len: tracks.len() as u64, max: crate::skeleton::MAX_BONES as u64 });
         }
         let offsets_at = root.get("m_compressedPoseOffsets")?;
-        let offsets = offsets_at.items()?.map(|o| o.u32()).collect::<Result<Vec<_>>>()?;
+        let offsets = budget.list(&offsets_at, |_, o| o.u32())?;
         let events_at = root.get("m_events")?;
-        let events = events_at.items()?.map(|e| event(&e)).collect::<Result<Vec<_>>>()?;
+        let events = budget.list(&events_at, event)?;
         let sync_at = root.get("m_syncTrack")?;
         let sync_events = sync_at.get("m_syncEvents")?;
         let sync = SyncTrack {
-            events: sync_events
-                .items()?
-                .map(|e| {
-                    Ok(SyncEvent { id: e.get("m_ID")?.str()?.to_string(), start: e.get("m_startTime")?.percent()?, duration: e.get("m_duration")?.percent()? })
-                })
-                .collect::<Result<Vec<_>>>()?,
+            events: budget.list(&sync_events, |budget, e| {
+                Ok(SyncEvent { id: budget.text(&e.get("m_ID")?)?, start: e.get("m_startTime")?.percent()?, duration: e.get("m_duration")?.percent()? })
+            })?,
             start_event_offset: sync_at.get("m_nStartEventOffset")?.int()?,
         };
         let rm = root.get("m_rootMotion")?;
         let rm_transforms = rm.get("m_transforms")?;
         let root_motion = RootMotion {
-            transforms: rm_transforms.items()?.map(|t| t.transform()).collect::<Result<Vec<_>>>()?,
+            transforms: budget.list(&rm_transforms, |_, t| t.transform())?,
             frame_count: rm.get("m_nNumFrames")?.int()?,
             average_linear_velocity: rm.get("m_flAverageLinearVelocity")?.f32()?,
             average_angular_velocity: rm.get("m_flAverageAngularVelocityRadians")?.f32()?,
             total_delta: rm.get("m_totalDelta")?.transform()?,
         };
-        let raw = |key: &'static str| -> Result<Node> {
-            let at = root.get(key)?;
-            let _ = at.items()?.count();
-            Ok(at.owned())
-        };
+        let mut raw = |key: &'static str| budget.array(&root.get(key)?);
+        let unread = [raw(UNREAD[0])?, raw(UNREAD[1])?, raw(UNREAD[2])?, raw(UNREAD[3])?];
+        let pose_at = root.get("m_compressedPoseData")?;
+        let pose_data = pose_at.blob()?;
+        budget.charge(pose_data.len() as u64)?;
         Ok(Clip {
-            skeleton: root.get("m_skeleton")?.str()?.to_string(),
+            skeleton: budget.text(&root.get("m_skeleton")?)?,
             frame_count: root.get("m_nNumFrames")?.u32()?,
             duration: root.get("m_flDuration")?.f32()?,
             additive: root.get("m_bIsAdditive")?.bool()?,
-            pose_data: root.get("m_compressedPoseData")?.blob()?.to_vec(),
-            unread: [raw(UNREAD[0])?, raw(UNREAD[1])?, raw(UNREAD[2])?, raw(UNREAD[3])?],
+            pose_data: pose_data.to_vec(),
+            unread,
             tracks,
             offsets,
             events,
@@ -322,9 +319,9 @@ fn track(t: &At<'_>) -> Result<Track> {
     })
 }
 
-fn event(e: &At<'_>) -> Result<Event> {
-    let class = e.get("_class")?.str()?.to_string();
-    let text = |k: &'static str| -> Result<String> { Ok(e.get(k)?.str()?.to_string()) };
+fn event(budget: &mut Budget, e: &At<'_>) -> Result<Event> {
+    let class = budget.text(&e.get("_class")?)?;
+    let mut text = |k: &'static str| budget.text(&e.get(k)?);
     let kind = match class.as_str() {
         "CNmTaggedSoundEvent" => EventKind::Sound {
             name: text("m_name")?,
@@ -336,7 +333,7 @@ fn event(e: &At<'_>) -> Result<Event> {
         },
         "CNmFootEvent" => EventKind::Foot { phase: text("m_phase")? },
         "CNmIDEvent" => EventKind::Id { id: text("m_ID")?, secondary_id: text("m_secondaryID")? },
-        "CNmLegacyEvent" => EventKind::Legacy { class_name: text("m_animEventClassName")?, kv: e.get("m_KV")?.owned() },
+        "CNmLegacyEvent" => EventKind::Legacy { class_name: text("m_animEventClassName")?, kv: budget.node(e.get("m_KV")?.node)? },
         "CNmTransitionEvent" => EventKind::Transition { rule: text("m_rule")?, id: text("m_ID")? },
         "CNmParticleEvent" => EventKind::Particle(Box::new(ParticleEvent {
             relevance: text("m_relevance")?,
@@ -353,9 +350,23 @@ fn event(e: &At<'_>) -> Result<Event> {
         })),
         "CNmBodyGroupEvent" => EventKind::BodyGroup { target: text("m_target")?, group: text("m_groupName")?, choice: text("m_choiceName")? },
         "CNmOrientationWarpEvent" => EventKind::OrientationWarp,
-        _ => EventKind::Other(e.node.members().skip_while(|(k, _)| *k != "m_syncID").skip(1).map(|(k, n)| (k.to_string(), crate::doc::own(n))).collect()),
+        _ => {
+            let own = || e.node.members().skip_while(|(k, _)| *k != "m_syncID").skip(1);
+            let mut members = budget.room(own().count())?;
+            for (k, n) in own() {
+                budget.charge(k.len() as u64)?;
+                members.push((k.to_string(), budget.node(n)?));
+            }
+            EventKind::Other(members)
+        }
     };
-    Ok(Event { start: e.get("m_flStartTime")?.percent()?, duration: e.get("m_flDuration")?.percent()?, sync_id: text("m_syncID")?, class, kind })
+    Ok(Event {
+        start: e.get("m_flStartTime")?.percent()?,
+        duration: e.get("m_flDuration")?.percent()?,
+        sync_id: budget.text(&e.get("m_syncID")?)?,
+        class,
+        kind,
+    })
 }
 
 #[cfg(test)]
