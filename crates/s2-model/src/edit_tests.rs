@@ -292,3 +292,53 @@ fn put_attachment_adds_where_missing_and_checks_its_input() {
     assert!(matches!(m.put_attachment(&c), Err(Error::Influence { .. })));
     assert_eq!(m.to_bytes().unwrap(), f);
 }
+
+#[test]
+fn put_attachment_adds_where_the_other_meshes_have_it() {
+    let f = two_meshes(Version::V5);
+    let mut m = Model::parse(&f).unwrap();
+    // Mesh 1 lacks the first attachment: it comes back first, not after near_00.
+    m.mdats[1].doc_mut().remove(&"m_attachments".parse().unwrap(), 0).unwrap();
+    let a = pivot([0.0, 0.0, 60.0]);
+    m.put_attachment(&a).unwrap();
+    for mesh in m.meshes() {
+        let keys: Vec<String> = mesh.attachments().unwrap().into_iter().map(|x| x.key).collect();
+        assert_eq!(keys, ["standing_pivot", "near_00"]);
+    }
+}
+
+// Both meshes and the model skeleton without bones.
+fn boneless(m: &mut Model<'_>) {
+    use s2_kv3::{Node, Val, WireType};
+    let empty = || Node::new(WireType::Array, Val::Array(Vec::new()));
+    for k in ["m_boneName", "m_nParent", "m_boneSphere", "m_nFlag", "m_bonePosParent", "m_boneRotParent", "m_boneScaleParent"] {
+        let p: Path = format!("m_modelSkeleton.{k}").parse().unwrap();
+        *crate::kv::node_mut(&mut m.data.doc_mut().root, &p).unwrap() = empty();
+    }
+    for b in &mut m.mdats {
+        *crate::kv::node_mut(&mut b.doc_mut().root, &"m_skeleton.m_bones".parse().unwrap()).unwrap() = empty();
+    }
+}
+
+#[test]
+fn put_attachment_on_a_model_without_bones_takes_no_bone_or_a_stored_one() {
+    let f = two_meshes(Version::V5);
+    let mut m = Model::parse(&f).unwrap();
+    boneless(&mut m);
+    assert!(m.skeleton().unwrap().is_empty());
+    // Game files without bones name "" (638 influences) or the bone their own copy names ("root", 3).
+    let mut a = pivot([0.0; 3]);
+    a.influences[0].bone = "nope".into();
+    assert!(matches!(m.put_attachment(&a), Err(Error::NoBone(_))));
+    a.influences[0].bone = "root".into();
+    m.put_attachment(&a).unwrap();
+    a.influences[0].bone = String::new();
+    m.put_attachment(&a).unwrap();
+    let mut b = pivot([0.0; 3]);
+    b.key = "new_one".into();
+    b.name = "new_one".into();
+    b.influences[0].bone = "root".into();
+    assert!(matches!(m.put_attachment(&b), Err(Error::NoBone(_))));
+    b.influences[0].bone = String::new();
+    m.put_attachment(&b).unwrap();
+}

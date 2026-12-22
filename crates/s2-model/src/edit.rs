@@ -245,10 +245,10 @@ impl Model<'_> {
     }
 
     /// Writes the whole attachment `a` into every mesh: in place where a mesh has its key (any case), keeping its
-    /// position and wire shape, else appended as `set_attachment` adds one. Meshes that disagreed all end with
-    /// `a`, as every game model's meshes carry one set. Slots past its influences are written empty; it needs 1 to 3
-    /// influences (`CAttachment` holds 3) whose bones a skeleton of the model or
-    /// its stored copy of this attachment names.
+    /// position and wire shape; a mesh without it gets it where the other meshes have it (after the same
+    /// predecessor), or at the end when no mesh has it, so the meshes keep one order as in every game model.
+    /// Slots past its influences are written empty; it needs 1 to 3 influences (`CAttachment` holds 3), each with
+    /// an empty bone name or one a skeleton of the model or its stored copy of this attachment names.
     pub fn put_attachment(&mut self, a: &Attachment) -> Result<()> {
         if self.mdats.is_empty() {
             return Err(Error::NoMeshes);
@@ -264,13 +264,16 @@ impl Model<'_> {
             let same = m.attachments()?.into_iter().filter(|x| x.key.eq_ignore_ascii_case(&a.key));
             bones.extend(same.flat_map(|x| x.influences.into_iter().map(|i| i.bone)));
         }
-        if let Some(i) = a.influences.iter().find(|i| !i.bone.is_empty() && !bones.is_empty() && !bones.contains(&i.bone)) {
+        // An empty name is a slot without a bone (845 game influences); any other name must be one of these.
+        if let Some(i) = a.influences.iter().find(|i| !i.bone.is_empty() && !bones.contains(&i.bone)) {
             return Err(Error::NoBone(i.bone.clone()));
         }
         let mut mdats = self.mdats.clone();
         let like = mdats.iter().find_map(|b| {
             Some((b.doc.header.version, b.doc.get(&attachments_path())?.items().next().map(|x| Node { ty: x.ty, flag: x.flag, value: x.value.clone() })?))
         });
+        // The keys of a mesh that has it, so a mesh without it gets it at the same place.
+        let order = mdats.iter().map(|b| attachment_keys(&b.doc)).find(|k| k.iter().any(|x| x.eq_ignore_ascii_case(&a.key)));
         for b in &mut mdats {
             let index = b.index;
             match find_attachment(&b.doc, &a.key) {
@@ -286,7 +289,8 @@ impl Model<'_> {
                 None => {
                     let version = b.doc.header.version;
                     let node = shaped(shape_for(like.as_ref(), version), version, a).map_err(edit(index))?;
-                    append(b, node)?;
+                    let at = order.as_deref().map(|o| place(o, &attachment_keys(&b.doc), &a.key));
+                    append_at(b, node, at)?;
                 }
             }
         }
@@ -397,6 +401,23 @@ fn shape_for(like: Option<&(Version, Node)>, version: Version) -> Node {
 
 // Appends an attachment entry; an empty plain array becomes the typed array the saver writes for objects.
 fn append(b: &mut Kv3Block, node: Node) -> Result<()> {
+    append_at(b, node, None)
+}
+
+fn attachment_keys(doc: &Document) -> Vec<String> {
+    let Some(list) = doc.get(&attachments_path()) else { return Vec::new() };
+    list.items().map(|x| member(x, "key").and_then(kv::str_of).unwrap_or_default().to_owned()).collect()
+}
+
+// Where `key` goes in `keys`: after the nearest attachment that comes before it in `order`.
+fn place(order: &[String], keys: &[String], key: &str) -> usize {
+    let at = order.iter().position(|k| k.eq_ignore_ascii_case(key)).unwrap_or(order.len());
+    let before = order.get(..at).unwrap_or_default();
+    before.iter().rev().find_map(|k| keys.iter().position(|x| x.eq_ignore_ascii_case(k))).map_or(0, |i| i + 1)
+}
+
+// Adds an attachment at `at` (the end when `None`).
+fn append_at(b: &mut Kv3Block, node: Node, at: Option<usize>) -> Result<()> {
     let index = b.index;
     let doc = b.doc_mut();
     let list = attachments_path();
@@ -406,7 +427,10 @@ fn append(b: &mut Kv3Block, node: Node) -> Result<()> {
             let slot = kv::node_mut(&mut doc.root, &list).ok_or_else(|| Error::Field { index, path: "m_attachments".into(), want: "an array" })?;
             *slot = typed(node);
         }
-        Some(_) => doc.push(&list, node).map_err(edit(index))?,
+        Some(n) => match at.filter(|&i| i < n.len()) {
+            Some(i) => doc.insert(&list, i, node).map_err(edit(index))?,
+            None => doc.push(&list, node).map_err(edit(index))?,
+        },
         None => doc.insert_member(&Path::root(), "m_attachments", typed(node)).map_err(edit(index))?,
     }
     Ok(())
