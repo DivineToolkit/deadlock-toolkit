@@ -211,9 +211,18 @@ fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
     Ok(())
 }
 
+impl Sprites {
+    fn shows_normal(&self) -> bool {
+        matches!(self.settings.orientation, Orientation::ParticleNormal | Orientation::ScreenAlignToNormal)
+    }
+}
+
 impl Renderer for Sprites {
     fn access(&self) -> Access {
-        let mut reads = self.inputs.alpha2.set() | Attribute::EXTRA_DATA1.set() | Attribute::EXTRA_DATA2.set() | Attribute::YAW.set();
+        let mut reads = self.inputs.alpha2.set() | Attribute::EXTRA_DATA1.set() | Attribute::EXTRA_DATA2.set() | Attribute::YAW.set() | Attribute::PITCH.set();
+        if self.shows_normal() {
+            reads |= Attribute::NORMAL.set();
+        }
         for a in [
             Attribute::POSITION,
             Attribute::LIFETIME,
@@ -271,6 +280,7 @@ impl Renderer for Sprites {
             color: v.color_scale.collection(cx),
             sequence: Some(override_).filter(|n| *n != -1),
             alpha2: v.alpha2,
+            normal: self.shows_normal(),
         };
         out.records.extend((0..cx.particles().len()).map(|i| cx.record(i, &scales)));
     }

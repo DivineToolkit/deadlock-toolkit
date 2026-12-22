@@ -25,6 +25,7 @@ pub struct SpriteRecord {
     pub pitch: f32,
     /// Half the size of the quad.
     pub radius: f32,
+    /// The particle's for the two orientations that use it, otherwise 1, 1, 1.
     pub normal: Vec3,
 }
 
@@ -52,6 +53,8 @@ pub struct Scales {
     /// Replaces both sequence numbers.
     pub sequence: Option<i32>,
     pub alpha2: Attribute,
+    /// Whether records carry the particle's normal (`358FA0`).
+    pub normal: bool,
 }
 
 pub(super) fn record(cx: &DrawCx<'_>, i: usize, s: &Scales) -> SpriteRecord {
@@ -71,9 +74,9 @@ pub(super) fn record(cx: &DrawCx<'_>, i: usize, s: &Scales) -> SpriteRecord {
         position: cx.vector(Attribute::POSITION, i),
         roll: cx.float(Attribute::ROTATION, i) * s.roll,
         yaw: cx.float(Attribute::YAW, i),
-        pitch: 0.0,
+        pitch: cx.float(Attribute::PITCH, i),
         radius: cx.float(Attribute::RADIUS, i) * s.radius,
-        normal: cx.vector(Attribute::NORMAL, i),
+        normal: if s.normal { cx.vector(Attribute::NORMAL, i) } else { [1.0; 3] },
     }
 }
 

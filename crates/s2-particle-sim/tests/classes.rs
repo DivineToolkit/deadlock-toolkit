@@ -196,7 +196,7 @@ fn the_flash_draws_one_sprite_with_its_settings() {
     let r = batch.records[0];
     let c = sim.particles();
     assert_eq!((r.position, r.radius, r.roll), (c.vector(Attribute::POSITION, 0), c.float(Attribute::RADIUS, 0), c.float(Attribute::ROTATION, 0)));
-    assert_eq!((r.age, r.color[3], r.normal), (FRAME, 255, [0.0, 0.0, 1.0]));
+    assert_eq!((r.age, r.color[3], r.normal), (FRAME, 255, [1.0; 3]));
     assert_eq!(r.random, Tables::substitute().random(ids(&sim)[0] + 9 + 235));
     let mut bytes = Vec::new();
     batch.write(&mut bytes);
@@ -361,4 +361,27 @@ fn a_colour_takes_one_draw_per_particle() {
     let colour = class("C_INIT_RandomColor", vec![("m_ColorMin", ints(&[0, 0, 0])), ("m_ColorMax", ints(&[255, 255, 255]))]);
     let sim = run(vec![("m_Emitters", arr(vec![burst(3.0)])), ("m_Initializers", arr(vec![colour]))], 1);
     assert_eq!(sim.random().queries(), 3);
+}
+
+// 28DAE, 2D602D, 358FA0
+#[test]
+fn records_carry_the_pitch_and_the_normal_where_it_is_used() {
+    let record = |orientation: &str| {
+        let sprites = class("C_OP_RenderSprites", vec![("m_nOrientationType", s(orientation))]);
+        let system = vec![
+            ("m_ConstantNormal", nums(&[0.0, 1.0, 0.0])),
+            ("m_Emitters", arr(vec![burst(1.0)])),
+            ("m_Initializers", arr(vec![init(Attribute::YAW, num(180.0)), init(Attribute::PITCH, num(90.0))])),
+            ("m_Renderers", arr(vec![sprites])),
+        ];
+        let mut list = DrawList::default();
+        run(system, 1).draw(&mut list);
+        list.sprites[0].records[0]
+    };
+    let flat = record("PARTICLE_ORIENTATION_SCREEN_ALIGNED");
+    assert!((flat.yaw - std::f32::consts::PI).abs() < 1e-6 && (flat.pitch - std::f32::consts::FRAC_PI_2).abs() < 1e-6, "{flat:?}");
+    assert_eq!(flat.normal, [1.0; 3]);
+    let with = ["PARTICLE_ORIENTATION_ALIGN_TO_PARTICLE_NORMAL", "PARTICLE_ORIENTATION_SCREENALIGN_TO_PARTICLE_NORMAL"];
+    assert_eq!(with.map(|o| record(o).normal), [[0.0, 1.0, 0.0]; 2]);
+    assert_eq!(record("PARTICLE_ORIENTATION_FULL_3AXIS_ROTATION").normal, [1.0; 3]);
 }
