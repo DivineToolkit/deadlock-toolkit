@@ -114,7 +114,8 @@ pub enum FloatSource {
     ParticleNumberNormalized,
     /// `PF_TYPE_PARTICLE_ROPE_SEGMENT_NORMALIZED`.
     RopeSegmentNormalized,
-    /// A type no game file uses; its members are reached through the object view.
+    /// What reading gives for a type no game file uses; its members are reached through the object view. Not for
+    /// building a type that has its own variant: only the type would be written.
     Other(EnumValue),
 }
 
@@ -155,7 +156,7 @@ pub enum FloatMap {
     Mod {
         divisor: f64,
     },
-    /// A map no game file uses.
+    /// What reading gives for a map no game file uses. Not for building one that has its own variant.
     Other(EnumValue),
 }
 
@@ -437,7 +438,8 @@ pub enum VecInput {
     RandomOffset { min: [f64; 3], max: [f64; 3], attribute: i64, scale: [f64; 3] },
     /// `PVEC_TYPE_CP_DELTA`: from one control point to another.
     ControlPointDelta { control_point: i64, delta_control_point: i64 },
-    /// A type no game file uses; its members are reached through the object view.
+    /// What reading gives for a type no game file uses; its members are reached through the object view. Not for
+    /// building a type that has its own variant: only the type would be written.
     Other(EnumValue),
 }
 
