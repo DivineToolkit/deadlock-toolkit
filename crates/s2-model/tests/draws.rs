@@ -125,6 +125,21 @@ fn model(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
         }
         _ => g.shown.pass("model"),
     }
+    match m.parts(&draws) {
+        Ok(all) => {
+            let mut materials: Vec<&str> = all.iter().map(|p| p.material.as_str()).collect();
+            materials.sort_unstable();
+            if materials.windows(2).any(|w| w[0] == w[1]) {
+                g.count("models with a material both skinned and unskinned", 1);
+            }
+            let unweighted = all.iter().any(|p| p.influences > 0 && p.weights.chunks_exact(p.influences).any(|w| w.iter().sum::<f32>() < 0.5));
+            match unweighted {
+                false => g.parts.pass("all draws weighted"),
+                true => g.parts.fail("all draws weighted", item.path, "a skinned part has a vertex without weight"),
+            }
+        }
+        Err(e) => g.parts.fail("all draws", item.path, &e.to_string()),
+    }
     match m.default_parts() {
         Ok(parts) => {
             g.parts.pass("model");
@@ -257,6 +272,7 @@ fn every_draw_call_resolves_and_draws_triangles() {
     assert_eq!(coloured, [("citadel", [10_124, 4_344, 36, 27]), ("core", [76, 0, 0, 0])]);
     let n = |k: &str| g.n.get(k).copied().unwrap_or(0);
     assert_eq!(["default parts", "default part vertices", "default part triangles"].map(n), [9_993, 30_200_403, 34_461_337]);
+    assert_eq!(n("models with a material both skinned and unskinned"), 8);
     assert_eq!(["default parts with colours true", "default parts mixing draw calls with and without colours"].map(n), [4_303, 0]);
     let share = along as f64 / (along + against).max(1) as f64;
     println!("default triangles wound along their normals: {along} of {}, {:.2} %", along + against, share * 100.0);

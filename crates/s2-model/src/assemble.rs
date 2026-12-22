@@ -15,7 +15,9 @@ use crate::skin::{vertices_of, Vertices};
 /// Most influences a vertex of a part keeps: the most the packer's index formats hold.
 const SLOTS: usize = 8;
 
-/// The vertices and triangles of one material, in model space as stored.
+/// Vertices and triangles of one material, in model space as stored. A material drawn from both skinned and unskinned
+/// vertex buffers gives two parts, so that every vertex of a skinned part has its weights; where the engine puts an
+/// unskinned mesh of a skinned model was not traced.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct Part {
@@ -59,7 +61,8 @@ impl Model<'_> {
         self.parts(&self.default_draws()?)
     }
 
-    /// The vertices and triangles of these draw calls, in their order, one [`Part`] per material in first-use order.
+    /// The vertices and triangles of these draw calls, in their order, gathered into [`Part`]s in first-use order: one per
+    /// material, or two where its draw calls are both skinned and unskinned (as in eight game models with all draws).
     /// Each draw call adds the vertices its triangles use; joints become model bones through the remapping table.
     /// Coordinates stay as stored (Z up, inches); converting them is the caller's. A draw call the caller made or
     /// changed is an error when it names a mesh, buffer or range the model does not have. Each buffer is unpacked once;
@@ -108,7 +111,8 @@ impl Model<'_> {
                     e.insert(run)
                 }
             };
-            let b = match builds.iter().position(|b| b.part.material == d.material) {
+            let skinned = source.skin.influences > 0;
+            let b = match builds.iter().position(|b| b.part.material == d.material && (b.part.influences > 0) == skinned) {
                 Some(i) => &mut builds[i],
                 None => {
                     builds.push(Build { part: Part { material: d.material.clone(), ..Part::default() }, rows: Vec::new(), has: [true; 4] });
@@ -288,6 +292,20 @@ mod tests {
         assert_eq!((one(0).positions.len(), one(0).colors.len()), (3, 3));
         assert_eq!((one(1).positions.len(), one(1).colors.len()), (3, 0));
         assert_eq!(m.parts(&[]).unwrap(), []);
+    }
+
+    #[test]
+    fn skinned_and_unskinned_draws_of_one_material_stay_apart() {
+        let skin = vec![field("POSITION", 6, 0), field("BLENDINDICES", 30, 12), field("BLENDWEIGHT", 28, 16)];
+        let vertex: Vec<u8> = [vec![0; 12], vec![0, 0, 0, 0], vec![255, 0, 0, 0]].concat();
+        let raw = (false, false);
+        let buffers = vec![buffer(0, 3, 20, raw, skin), buffer(0, 3, 20, raw, vec![field("POSITION", 6, 0)])];
+        let f = one_mesh(vertex.repeat(3), vec![0, 0, 1, 0, 2, 0], buffers, buffer(1, 3, 2, raw, vec![]), &[(0, 0, 3), (1, 0, 3), (0, 0, 3)]);
+        let m = Model::parse(&f).unwrap();
+        let parts = m.default_parts().unwrap();
+        let shape: Vec<_> = parts.iter().map(|p| (p.material.as_str(), p.positions.len(), p.influences, p.weights.len())).collect();
+        assert_eq!(shape, [(MAT, 6, 4, 24), (MAT, 3, 0, 0)]);
+        assert!(parts[0].weights.chunks_exact(4).all(|w| w.iter().sum::<f32>() == 1.0));
     }
 
     #[test]
