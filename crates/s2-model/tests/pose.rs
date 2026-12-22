@@ -1,4 +1,7 @@
-//! The composed bind pose of every game model against the inverse bind poses its meshes store.
+//! The composed bind pose of every game model against the engine's arithmetic and the inverse bind poses its meshes store.
+//!
+//! The stored inverses do not tell the scale rules apart: game scales are 1 within 2.04e-4, and the inverses follow
+//! no rule clearly better than the others. The comparison with `engine` below does, in the models with the largest scales.
 //!
 //! cargo test -p s2-model --release --test pose -- --ignored --nocapture
 
@@ -22,10 +25,38 @@ fn mul(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
     m
 }
 
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+}
+
+// Positions and scales as `meshsystem.dll` `sub_180030A70` chains them, in f64: parent + rotate(parent, local) * scale.
+fn engine(bones: &[Bone]) -> Vec<([f64; 3], f64)> {
+    let mut out: Vec<([f64; 3], [f64; 4], f64)> = Vec::new();
+    for (i, b) in bones.iter().enumerate() {
+        let (p, q, s) = usize::try_from(b.parent).ok().filter(|&p| p < i).map_or(([0.0; 3], [0.0, 0.0, 0.0, 1.0], 1.0), |p| out[p]);
+        let (v, r) = (b.position.map(f64::from), b.rotation.map(f64::from));
+        let u = [q[0], q[1], q[2]];
+        let t = cross(u, v).map(|x| x + x);
+        let w = cross(u, t);
+        let at = std::array::from_fn(|k| p[k] + (v[k] + q[3] * t[k] + w[k]) * s);
+        let c = cross(u, [r[0], r[1], r[2]]);
+        let xyz: [f64; 3] = std::array::from_fn(|k| q[3] * r[k] + r[3] * u[k] + c[k]);
+        let rot = [xyz[0], xyz[1], xyz[2], q[3] * r[3] - u[0] * r[0] - u[1] * r[1] - u[2] * r[2]];
+        let len = rot.iter().map(|x| x * x).sum::<f64>().sqrt();
+        out.push((at, rot.map(|x| x / len), s * f64::from(b.scale)));
+    }
+    out.into_iter().map(|(p, _, s)| (p, s)).collect()
+}
+
+// Farthest a pose's position lies from another's.
+fn apart(a: [f32; 3], b: [f64; 3]) -> f64 {
+    (0..3).map(|k| (f64::from(a[k]) - b[k]).powi(2)).sum::<f64>().sqrt()
+}
+
 /// How a child takes its parent's scale.
 #[derive(Clone, Copy, Debug)]
 enum Rule {
-    /// Child offsets scaled by the parent's composed scale, scales multiplied down the chain.
+    /// The engine's: child offsets scaled by the parent's composed scale, scales multiplied down the chain.
     Inherit,
     /// Offsets not scaled by the parent; each bone keeps its own stored scale.
     OwnScale,
@@ -73,6 +104,9 @@ fn error(pose: &BonePose, inv: &[f32; 12]) -> (f32, f32) {
     (rot, pos / size)
 }
 
+// f32 rounding down a chain, of the model's size: 2.2e-6 at most in the game.
+const ROUNDING: f64 = 3e-6;
+
 const BINS: [f32; 6] = [1e-5, 1e-4, 5e-4, 1e-3, 5e-3, 1e-2];
 
 fn bin(x: f32) -> usize {
@@ -90,6 +124,10 @@ fn bind_pose_times_stored_inverse_is_identity() {
     let mut per_model = [[0u32; 7]; 5];
     let mut rule_worst = [(0f32, 0f32); 5];
     let mut sums = [0f64; 5];
+    let (mut from_engine, mut scale_from_engine, mut unscaled) = (0f64, 0f64, (0f64, String::new()));
+    let mut unit = 0f32;
+    let mut composed = Report::default();
+    let mut told_apart = 0;
     let filter = Filter { extensions: vec!["vmdl_c".into()], every_nth: 1, max_per_extension: None };
     corpus.for_each(&filter, |item| {
         let m = Model::parse(item.bytes).unwrap();
@@ -110,6 +148,31 @@ fn bind_pose_times_stored_inverse_is_identity() {
             *n.entry("models with a bone scale other than 1".into()).or_default() += 1;
         }
         *n.entry("bones with a scale other than 1".into()).or_default() += bones.iter().filter(|b| b.scale != 1.0).count();
+        let exact = engine(&bones);
+        // Rounding grows with the farthest bone a chain passes through, not with where it ends.
+        let size = exact.iter().flat_map(|(p, _)| p).fold(1f64, |a, x| a.max(x.abs()));
+        let mut worst_here = 0f64;
+        let mut plain_here = 0f64;
+        for (i, (p, s)) in exact.iter().enumerate() {
+            let (d, ds) = (apart(pose[i].position, *p) / size, (f64::from(pose[i].scale) - s).abs());
+            worst_here = worst_here.max(d).max(ds);
+            from_engine = from_engine.max(d);
+            scale_from_engine = scale_from_engine.max(ds);
+        }
+        if worst_here < ROUNDING {
+            composed.pass("vmdl_c");
+        } else {
+            composed.fail("vmdl_c", item.path, &format!("off the engine's pose by {worst_here:e}"));
+        }
+        for (b, (plain, (p, _))) in bones.iter().zip(compose(&bones, Rule::NoScale).iter().zip(&exact)) {
+            let d = apart(plain.position, *p);
+            plain_here = plain_here.max(d / size);
+            if d > unscaled.0 {
+                unscaled = (d, format!("{} {}", item.path, b.name));
+            }
+            unit = unit.max((b.rotation.iter().map(|x| x * x).sum::<f32>().sqrt() - 1.0).abs());
+        }
+        told_apart += usize::from(plain_here >= ROUNDING);
         let variants: Vec<Vec<BonePose>> = RULES.iter().map(|&r| compose(&bones, r)).collect();
         let mut model_worst = [(0f32, 0f32); 5];
         for mesh in m.meshes() {
@@ -140,11 +203,11 @@ fn bind_pose_times_stored_inverse_is_identity() {
                 let size = pose[i].position.iter().fold(1f32, |a, x| a.max(x.abs()));
                 let rot =
                     (0..3).flat_map(|r| (0..3).map(move |c| (r, c))).map(|(r, c)| (id[4 * r + c] - f32::from(u8::from(r == c))).abs()).fold(0.0, f32::max);
-                // What the game's data allows: 2e-4 in rotation, 1e-3 of the distance from the origin in position.
+                // What the engine's rule needs on the game's data: 5.47e-4 in rotation, 4.81e-3 of the distance in position.
                 let pos = (0..3).map(|r| id[4 * r + 3].abs()).fold(0.0, f32::max);
                 worst_rot = worst_rot.max(rot);
                 worst_pos = worst_pos.max(pos / size);
-                if rot > 2e-4 || pos > 1e-3 * size {
+                if rot > 5.5e-4 || pos > 4.9e-3 * size {
                     bad = Some(format!("{}: rotation off by {rot}, position by {pos} at {size}", mb.name));
                 }
             }
@@ -179,10 +242,18 @@ fn bind_pose_times_stored_inverse_is_identity() {
             rule_worst[k].1
         );
     }
-    println!("mean relative position error per mesh bone by rule: {:?}", sums.map(|x| x / 137_814.0));
+    println!("mean relative position error per mesh bone by rule: {:?}", sums.map(|x| x / n.get("mesh bones compared").map_or(1.0, |&c| c as f64)));
     println!("largest error: rotation {worst_rot:e}, position {worst_pos:e} of the distance from the origin (at least 1)");
+    println!("largest difference from the engine's arithmetic in f64: position {from_engine:e} of the model's size, scale {scale_from_engine:e}");
+    println!("largest move from leaving the scale out: {} units, {}", unscaled.0, unscaled.1);
+    println!("models where leaving the scale out misses the engine's pose: {told_apart}");
+    println!("largest | |q| - 1 | of a stored rotation: {unit:e}");
+    println!("\n## composed bind pose equals the engine's arithmetic\n");
+    composed.print();
     println!("\n## composed bind pose times the stored inverse is identity\n");
     gate.print();
+    composed.assert_all_pass();
+    assert!(told_apart > 0, "no game model tells the rules apart");
     gate.assert_all_pass();
 }
 

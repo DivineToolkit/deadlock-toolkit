@@ -61,9 +61,9 @@ fn rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
 }
 
 impl Model<'_> {
-    /// Every bone's model-space bind pose: the parent-relative positions and rotations of `m_modelSkeleton` chained
-    /// from the root, scale 1. `m_boneScaleParent` is left out: the animation skeletons hold 1 for those bones, and
-    /// so composed the poses meet the meshes' `m_invBindPose`. A parent past the skeleton or a loop is an error.
+    /// Every bone's model-space bind pose as `meshsystem.dll` composes it (`sub_18003A330`, `sub_180030A70`): the
+    /// parent-relative poses of `m_modelSkeleton` chained from the root, a parent's scale multiplying its children's
+    /// offsets and scales (`m_boneScaleParent`). A parent past the skeleton or a loop is an error.
     pub fn bind_pose(&self) -> Result<Vec<BonePose>> {
         let bones = self.skeleton()?;
         let mut out: Vec<Option<BonePose>> = vec![None; bones.len()];
@@ -94,7 +94,7 @@ impl Model<'_> {
             let mut pose = base;
             for &b in chain.iter().rev() {
                 let bone = &bones[b];
-                pose = pose.then(&BonePose { position: bone.position, rotation: bone.rotation, scale: 1.0 });
+                pose = pose.then(&BonePose { position: bone.position, rotation: bone.rotation, scale: bone.scale });
                 out[b] = Some(pose);
             }
         }
@@ -124,15 +124,26 @@ mod tests {
     }
 
     #[test]
-    fn bind_pose_leaves_the_stored_scale_out() {
+    fn bind_pose_scales_children_by_their_parents() {
         let f = crate::testutil::two_meshes(s2_kv3::Version::V5);
         let mut m = Model::parse(&f).unwrap();
-        let at: s2_kv3::Path = "m_modelSkeleton.m_boneScaleParent[0]".parse().unwrap();
-        m.data.doc_mut().set_number(&at, s2_kv3::Number::Double(2.0)).unwrap();
-        assert_eq!(m.skeleton().unwrap()[0].scale, 2.0);
+        let d = m.data.doc_mut();
+        let mut set = |at: &str, v: f64| d.set_number(&format!("m_modelSkeleton.{at}").parse().unwrap(), s2_kv3::Number::Double(v)).unwrap();
+        // Root at (1, 2, 3), a quarter turn about x (z goes to -y), scale 2; head 60 along z, scale 1.5.
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        for (k, v) in [1.0, 2.0, 3.0].into_iter().enumerate() {
+            set(&format!("m_bonePosParent[0][{k}]"), v);
+        }
+        set("m_boneRotParent[0][0]", h);
+        set("m_boneRotParent[0][3]", h);
+        set("m_boneScaleParent[0]", 2.0);
+        set("m_boneScaleParent[1]", 1.5);
         let p = m.bind_pose().unwrap();
-        // The head sits 60 up from the root, not 120, and both poses keep scale 1.
-        assert_eq!(p[1].position, [0.0, 0.0, 60.0]);
-        assert_eq!((p[0].scale, p[1].scale), (1.0, 1.0));
+        assert_eq!((p[0].position, p[0].scale), ([1.0, 2.0, 3.0], 2.0));
+        // (1, 2, 3) + 2 * (0, -60, 0) and 2 * 1.5; without the parent's scale it would be (1, -58, 3).
+        assert!(close(&p[1].position, &[1.0, -118.0, 3.0]) && p[1].scale == 3.0, "{:?}", p[1]);
+        // A grandchild takes the product: (1, -118, 3) + 3 * (10, 0, 0).
+        let hand = p[1].then(&BonePose { position: [10.0, 0.0, 0.0], scale: 0.5, ..BonePose::IDENTITY });
+        assert!(close(&hand.position, &[31.0, -118.0, 3.0]) && hand.scale == 1.5, "{hand:?}");
     }
 }
