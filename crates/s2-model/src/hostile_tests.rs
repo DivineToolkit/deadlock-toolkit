@@ -134,20 +134,20 @@ fn hostile_layouts_never_panic_or_overallocate() {
     }
 }
 
-/// Bytes this thread has allocated and their peak, for the tests that bound memory.
+/// Bytes this thread holds, their peak and all it ever allocated, for the tests that bound memory and work.
 #[cfg(feature = "mesh")]
 mod heap {
     use std::alloc::{GlobalAlloc, Layout, System};
     use std::cell::Cell;
 
-    thread_local!(static HELD: Cell<(isize, isize)> = const { Cell::new((0, 0)) });
+    thread_local!(static HELD: Cell<(isize, isize, usize)> = const { Cell::new((0, 0, 0)) });
 
     struct Counting;
 
     fn add(n: isize) {
         let _ = HELD.try_with(|h| {
-            let (now, peak) = h.get();
-            h.set((now + n, peak.max(now + n)));
+            let (now, peak, all) = h.get();
+            h.set((now + n, peak.max(now + n), all + usize::try_from(n).unwrap_or(0)));
         });
     }
 
@@ -166,15 +166,16 @@ mod heap {
     #[global_allocator]
     static COUNTING: Counting = Counting;
 
-    /// What `f` returns, and the most bytes it held at once.
-    pub(super) fn peak<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    /// What `f` returns, the most bytes it held at once, and all it allocated.
+    pub(super) fn measure<T>(f: impl FnOnce() -> T) -> (T, usize, usize) {
         let base = HELD.with(|h| {
-            let (now, _) = h.get();
-            h.set((now, now));
+            let (now, _, _) = h.get();
+            h.set((now, now, 0));
             now
         });
         let out = f();
-        (out, usize::try_from(HELD.with(Cell::get).1 - base).unwrap())
+        let (_, peak, all) = HELD.with(Cell::get);
+        (out, usize::try_from(peak - base).unwrap(), all)
     }
 }
 
@@ -192,20 +193,23 @@ fn decoded_vertex_buffers_count_together() {
     let f = one_mesh(vertices, vec![0, 0, 1, 0, 2, 0], buffers, buffer(1, 3, 2, (false, false), vec![]), &draws);
     let limit = 9 << 20;
     let m = Model::parse_with(&f, crate::Limits::default().with_max_buffer_bytes(limit)).unwrap();
-    let (parts, held) = heap::peak(|| m.default_parts().map(|p| p.len()));
+    let (parts, held, _) = heap::measure(|| m.default_parts().map(|p| p.len()));
     assert!(matches!(parts, Err(crate::Error::TooLarge { .. })), "{parts:?}, {} bytes held for a {} byte file", held, f.len());
     assert!(held < 4 * limit as usize, "{held} bytes held");
 }
 
-// `default_parts` of a small file with 2,000 draw calls over one large buffer.
+// `default_parts` of a small file with 2,000 draw calls over one large buffer of `size` bytes: a decode or copy of it
+// per draw call would allocate 2,000 times that, whatever the speed of the machine.
 #[cfg(feature = "mesh")]
-fn assert_quick(f: &[u8]) {
+fn assert_decoded_once(f: &[u8], size: usize) {
     assert!(f.len() < 10_000, "{} bytes", f.len());
     let m = Model::parse(f).unwrap();
     let start = Instant::now();
-    assert_eq!(m.default_parts().unwrap()[0].triangles.len(), 2000);
-    // Under 0.2 s alone; one decode per draw call takes over a minute.
-    assert!(start.elapsed() < Duration::from_secs(15), "took {:?}", start.elapsed());
+    let (triangles, _, allocated) = heap::measure(|| m.default_parts().unwrap()[0].triangles.len());
+    println!("{} byte file, {size} byte buffer: {allocated} bytes allocated in {:?}", f.len(), start.elapsed());
+    assert_eq!(triangles, 2000);
+    assert!(allocated < 20 * size, "{allocated} bytes allocated");
+    assert!(start.elapsed() < Duration::from_secs(60), "took {:?}", start.elapsed());
 }
 
 #[cfg(feature = "mesh")]
@@ -220,15 +224,17 @@ fn many_draws_decode_their_index_buffer_once() {
     use crate::testutil::{buffer, field, one_mesh};
     let n = 24 << 20;
     let vertices = vec![buffer(0, 3, 12, (false, false), vec![field("POSITION", 6, 0)])];
-    assert_quick(&one_mesh(vec![0; 36], zeros(n * 2, 2), vertices, buffer(1, n as u64, 2, (false, true), vec![]), &vec![(0, 0, 3); 2000]));
+    let f = one_mesh(vec![0; 36], zeros(n * 2, 2), vertices, buffer(1, n as u64, 2, (false, true), vec![]), &vec![(0, 0, 3); 2000]);
+    assert_decoded_once(&f, n * 2);
 }
 
-/// A 48 MB vertex buffer in a few KB: draw calls sharing it take only the vertices they add.
+/// A 12 MB vertex buffer in a few KB: draw calls sharing it take only the vertices they add.
 #[cfg(feature = "mesh")]
 #[test]
 fn many_draws_share_their_vertex_buffer() {
     use crate::testutil::{buffer, field, one_mesh};
-    let n = 4 << 20;
+    let n = 1 << 20;
     let vertices = vec![buffer(0, n as u64, 12, (false, true), vec![field("POSITION", 6, 0)])];
-    assert_quick(&one_mesh(zeros(n * 12, 12), vec![0, 0, 1, 0, 2, 0], vertices, buffer(1, 3, 2, (false, false), vec![]), &vec![(0, 0, 3); 2000]));
+    let f = one_mesh(zeros(n * 12, 12), vec![0, 0, 1, 0, 2, 0], vertices, buffer(1, 3, 2, (false, false), vec![]), &vec![(0, 0, 3); 2000]);
+    assert_decoded_once(&f, n * 12);
 }
