@@ -38,7 +38,10 @@ impl Operator for Dampen {
     type State = ();
 
     fn access(&self) -> Access {
-        Access { reads: Attribute::POSITION.set() | Attribute::PREVIOUS_POSITION.set(), writes: Attribute::POSITION.set(), ..Access::default() }
+        // The engine also lists the lifetime, creation time and id (1C8970), so the system keeps ids.
+        let moved = Attribute::POSITION.set() | Attribute::PREVIOUS_POSITION.set();
+        let listed = Attribute::LIFETIME.set() | Attribute::CREATION_TIME.set() | Attribute::ID.set();
+        Access { reads: moved | listed, writes: moved, ..Access::default() }
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, strength: f32) {
@@ -47,7 +50,7 @@ impl Operator for Dampen {
         }
         // Where the point is now, not where it was at the particle's time.
         let center = cx.points.get(self.point).position;
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             let position = cx.particles.vector(Attribute::POSITION, i);
             if let Some(v) = self.held(position, cx.particles.vector(Attribute::PREVIOUS_POSITION, i), center, strength) {
                 cx.particles.set_vector(Attribute::POSITION, i, v);
@@ -81,5 +84,11 @@ mod tests {
         assert_eq!(op(1.0).held([0.0, 10.5, 0.0], [0.0, 2.0, 0.0], [0.0; 3], 1.0), None);
         // At the point itself nothing moves on.
         assert_eq!(op(1.0).held([1.0, 2.0, 3.0], [0.0; 3], [1.0, 2.0, 3.0], 1.0), Some([0.0; 3]));
+    }
+
+    // 1C8970
+    #[test]
+    fn it_lists_the_id_though_it_never_reads_it() {
+        assert!(op(1.0).access().reads.contains(Attribute::ID));
     }
 }
