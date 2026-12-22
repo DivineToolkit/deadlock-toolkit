@@ -55,7 +55,7 @@ pub enum State {
     Implemented,
     /// Runs, with these differences.
     Approximate(Vec<Reason>),
-    /// Does not run; the rest of the system does.
+    /// Does not run; the rest of the system does. With [`Reason::Dropped`] it does not run in the game either.
     Missing(Reason),
 }
 
@@ -91,6 +91,6 @@ impl SystemReport {
     }
 
     fn active(&self) -> impl Iterator<Item = &FunctionReport> {
-        self.functions.iter().filter(|f| !f.disabled)
+        self.functions.iter().filter(|f| !f.disabled && f.state != State::Missing(Reason::Dropped))
     }
 }

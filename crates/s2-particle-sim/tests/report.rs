@@ -45,6 +45,8 @@ fn an_unproven_kind_runs_and_is_named() {
 fn classes_the_engine_drops_are_said_to_be() {
     let wrong_list = effect(vec![("m_Operators", arr(vec![class("C_INIT_InitFloat", vec![])]))]);
     assert_eq!(reasons(&wrong_list), [Reason::Dropped]);
+    let p = program(&wrong_list);
+    assert!(p.report().is_exact() && p.report().missing().count() == 0);
     let unknown = effect(vec![("m_Operators", arr(vec![class("C_OP_NoSuchThing", vec![])]))]);
     assert!(matches!(&reasons(&unknown)[..], [Reason::Unreadable(why)] if why.contains("C_OP_NoSuchThing")));
 }
