@@ -1,0 +1,114 @@
+// Sets one vector of each new particle.
+use s2_particle_sim::op::prelude::*;
+
+pub static CLASS: ClassDef = ClassDef {
+    name: "C_INIT_InitVec",
+    list: List::Initializers,
+    engine: &[0x173520, 0x173D30],
+    notes: &[Note::Rounding("in groups of four the game makes vectors unit length with an approximate root")],
+    build,
+};
+
+struct InitVec {
+    value: VectorValue,
+    field: Attribute,
+    method: Method,
+    unit: bool,
+    previous: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Method {
+    Replace,
+    Multiply,
+    Add,
+    Ramp,
+}
+
+fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
+    let value = b.vector_input_or("m_InputValue", [0.0; 3])?;
+    let field = b.attribute_or("m_nOutputField", Attribute::TINT)?;
+    if field.kind() != AttributeKind::Vector {
+        return Err(BuildError(Reason::Field { field: format!("m_nOutputField = {field}") }));
+    }
+    let method = match b.choice_or("m_nSetMethod", 0)? {
+        1 | 4 => Method::Multiply,
+        2 | 5 => Method::Add,
+        3 => Method::Ramp,
+        _ => Method::Replace,
+    };
+    let unit = b.bool_or("m_bNormalizedOutput", false)?;
+    let previous = b.bool_or("m_bWritePreviousPosition", false)? && field == Attribute::POSITION;
+    Ok(Built::initializer(InitVec { value, field, method, unit, previous }))
+}
+
+impl InitVec {
+    fn combined(&self, value: Vec3, current: Vec3, dt: f32) -> Vec3 {
+        match self.method {
+            Method::Replace => value,
+            Method::Multiply => math::mul(current, value),
+            Method::Add => math::add(current, value),
+            Method::Ramp => math::add(math::scale(value, dt), current),
+        }
+    }
+
+    fn set(&self, cx: &mut StepCx, i: usize, value: Vec3, unit: fn(Vec3) -> Vec3) {
+        let mut out = self.combined(value, cx.particles.vector(self.field, i), cx.time.dt);
+        if self.unit {
+            out = unit(out);
+        }
+        cx.particles.set_vector(self.field, i, out);
+        if self.previous {
+            cx.particles.set_vector(Attribute::PREVIOUS_POSITION, i, out);
+        }
+    }
+}
+
+/// One step of the root's refinement and no guard: no length gives no number (`173FF4`).
+fn unit_in_group([x, y, z]: Vec3) -> Vec3 {
+    let square = z * z + (y * y + x * x);
+    let root = 1.0 / square.sqrt();
+    let root = (root * (3.0 - (root * root) * square)) * 0.5;
+    [x * root, y * root, z * root]
+}
+
+impl Initializer for InitVec {
+    type State = ();
+
+    fn access(&self) -> Access {
+        let mut writes = self.field.set();
+        if self.previous {
+            writes |= Attribute::PREVIOUS_POSITION.set();
+        }
+        Access { writes, ..Access::default() }
+    }
+
+    fn run(&self, _: &mut (), cx: &mut StepCx, new: Range<usize>) {
+        let mut value = self.value.reader(cx, new.start);
+        for i in new {
+            let v = value.at(cx, i);
+            self.set(cx, i, v, math::unit);
+        }
+    }
+
+    fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
+        let mut value = self.value.reader(cx, groups.start * 4);
+        for i in groups.start * 4..groups.end * 4 {
+            let v = value.at(cx, i);
+            self.set(cx, i, v, unit_in_group);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 1738C7, 173FF4
+    #[test]
+    fn only_the_form_for_one_guards_against_no_length() {
+        assert_eq!(math::unit([0.0; 3]), [0.0; 3]);
+        assert!(unit_in_group([0.0; 3]).iter().all(|v| v.is_nan()));
+        assert_eq!(unit_in_group([0.0, 3.0, 4.0]), [0.0, 0.6, 0.8]);
+    }
+}
