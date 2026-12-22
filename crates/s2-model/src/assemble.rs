@@ -34,7 +34,9 @@ pub struct Part {
     /// red, green and blue are an sRGB tint that multiplies the material's base colour. The environment shaders read
     /// alpha as the strength of that tint (0 leaves the base colour as it is), pbr as opacity; whether a material uses
     /// the colour at all is its shader's and features' choice. `COLOR` 1 is baked light (`PerVertexLighting`) and not
-    /// in here. Empty when a draw call of the part has none; what the engine gives a shader then was not traced.
+    /// in here. Empty when no draw call of the part has any. Where only some have, the others are white, which leaves
+    /// the material as it is; what the engine gives a shader then was not traced. An element under the semantic name
+    /// `VertexPaintTintColor` is not read.
     pub colors: Vec<[f32; 4]>,
     /// Influences per vertex (0 for unskinned parts); slots past a vertex's own have weight 0 and any bone.
     pub influences: usize,
@@ -45,11 +47,12 @@ pub struct Part {
     pub triangles: Vec<[u32; 3]>,
 }
 
-// A part being built: attributes kept while every draw so far had them.
+// A part being built: normals, tangents and UVs kept while every draw so far had them, colours once one has.
 struct Build {
     part: Part,
     rows: Vec<([u16; SLOTS], [f32; SLOTS])>,
-    has: [bool; 4],
+    has: [bool; 3],
+    colored: bool,
 }
 
 // Output bytes of one vertex: position, normal, tangent, uv, colour, slots of bone and weight.
@@ -115,7 +118,7 @@ impl Model<'_> {
             let b = match builds.iter().position(|b| b.part.material == d.material && (b.part.influences > 0) == skinned) {
                 Some(i) => &mut builds[i],
                 None => {
-                    builds.push(Build { part: Part { material: d.material.clone(), ..Part::default() }, rows: Vec::new(), has: [true; 4] });
+                    builds.push(Build { part: Part { material: d.material.clone(), ..Part::default() }, rows: Vec::new(), has: [true; 3], colored: false });
                     builds.last_mut().ok_or(Error::NoMeshes)?
                 }
             };
@@ -153,9 +156,10 @@ struct Source {
 
 fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]], at: BufferAt, budget: &mut Budget) -> Result<()> {
     let Source { positions, normals, tangents, uv0, colors, skin } = from;
-    for (k, present) in [normals.is_some(), tangents.is_some(), uv0.is_some(), colors.is_some()].into_iter().enumerate() {
+    for (k, present) in [normals.is_some(), tangents.is_some(), uv0.is_some()].into_iter().enumerate() {
         b.has[k] &= present;
     }
+    b.colored |= colors.is_some();
     let mut map: HashMap<u32, u32> = HashMap::new();
     let p = &mut b.part;
     for t in tris {
@@ -179,9 +183,10 @@ fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]],
             if let Some(u) = uv0 {
                 p.uv0.push(*u.get(i).ok_or_else(short)?);
             }
-            if let Some(c) = colors {
-                p.colors.push(*c.get(i).ok_or_else(short)?);
-            }
+            p.colors.push(match colors {
+                Some(c) => *c.get(i).ok_or_else(short)?,
+                None => [1.0; 4],
+            });
             let mut row = ([0u16; SLOTS], [0f32; SLOTS]);
             let width = skin.influences.min(SLOTS);
             for s in 0..width {
@@ -205,7 +210,7 @@ fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]],
 
 fn finish(b: Build) -> Part {
     let mut p = b.part;
-    let [n, t, u, c] = b.has;
+    let [n, t, u] = b.has;
     if !n {
         p.normals.clear();
     }
@@ -215,7 +220,7 @@ fn finish(b: Build) -> Part {
     if !u {
         p.uv0.clear();
     }
-    if !c {
+    if !b.colored {
         p.colors.clear();
     }
     let k = p.influences;
@@ -282,11 +287,17 @@ mod tests {
     }
 
     #[test]
-    fn a_part_with_an_uncoloured_draw_has_no_colours() {
+    fn an_uncoloured_draw_is_white_in_a_coloured_part() {
         let f = half_coloured(&[(0, 0, 3), (1, 0, 3)]);
         let m = Model::parse(&f).unwrap();
         let p = &m.default_parts().unwrap()[0];
-        assert_eq!((p.positions.len(), p.triangles.len(), p.colors.len()), (6, 2, 0));
+        assert_eq!((p.positions.len(), p.triangles.len(), p.colors.len()), (6, 2, 6));
+        assert_eq!((p.colors[1], &p.colors[3..]), ([0.0, 0.2, 0.0, 0.0], &[[1.0; 4]; 3][..]));
+        // The order of the draw calls does not matter.
+        let mut back = m.draws().unwrap();
+        back.reverse();
+        let q = m.parts(&back).unwrap().remove(0);
+        assert_eq!((&q.colors[..3], q.colors[4]), (&[[1.0; 4]; 3][..], [0.0, 0.2, 0.0, 0.0]));
         let draws = m.draws().unwrap();
         let one = |i: usize| m.parts(&draws[i..=i]).unwrap().remove(0);
         assert_eq!((one(0).positions.len(), one(0).colors.len()), (3, 3));

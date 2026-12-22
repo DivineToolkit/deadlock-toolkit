@@ -163,8 +163,8 @@ fn model(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
                         g.count("default parts mixing draw calls with and without colours", 1);
                     }
                 }
-                if p.colors.is_empty() != (with[0] > 0) {
-                    g.parts.fail("colours", item.path, "a part keeps colours exactly when all its draw calls have them");
+                if p.colors.is_empty() != (with[1] == 0) {
+                    g.parts.fail("colours", item.path, "a part has colours exactly when one of its draw calls has them");
                 }
                 let [along, against] = facing(p);
                 g.facing[0] += along;
