@@ -8,6 +8,7 @@ mod emitter {
 }
 
 mod force {
+    pub mod attract_to_control_point;
     pub mod curl_noise_force;
 }
 
@@ -73,6 +74,7 @@ mod renderer {
 pub static REGISTRY: &[&ClassDef] = &[
     &emitter::continuous_emitter::CLASS,
     &emitter::instantaneous_emitter::CLASS,
+    &force::attract_to_control_point::CLASS,
     &force::curl_noise_force::CLASS,
     &initializer::create_sequential_path_v2::CLASS,
     &initializer::create_within_box::CLASS,
