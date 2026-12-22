@@ -177,7 +177,7 @@ impl VectorValue {
             Kind::Along { input, from, to, path } => Reading::Along { input: input.reader(cx, first..usize::MAX), from: *from, to: *to, path },
             Kind::Point(p) => Reading::Same(p.at(&cx.now()).map(number)),
             Kind::Particle(p) => Reading::Particle(*p),
-            Kind::Random(d) => Reading::Random { draw: d, base: 0, group: None, four: [[0.0; 3]; 4] },
+            Kind::Random(d) => Reading::Random { draw: d, group: None, four: [[0.0; 3]; 4] },
         })
     }
 }
@@ -200,33 +200,23 @@ enum Reading<'v> {
     /// The draws of the four neighbours read last.
     Random {
         draw: &'v Draw,
-        base: usize,
         group: Option<usize>,
         four: [Vec3; 4],
     },
 }
 
 impl VectorReader<'_> {
-    /// Counts the neighbours of random draws from particle `first`, as a form for single particles does, not from 0.
-    pub fn lanes_from(mut self, first: usize) -> Self {
-        if let Reading::Random { base, .. } = &mut self.0 {
-            *base = first;
-        }
-        self
-    }
-
     pub fn at(&mut self, cx: &mut impl Scope, i: usize) -> Vec3 {
         match &mut self.0 {
             Reading::Same(v) => *v,
             Reading::Components(c) => c.each_ref().map(|f| f.at(cx, i)),
             Reading::Along { input, from, to, path } => path.at((input.at(cx, i) - *from) / (*to - *from)).map(number),
             Reading::Particle(p) => p.at(&cx.now(), i).map(number),
-            Reading::Random { draw, base, group, four } => {
-                let place = i.wrapping_sub(*base);
-                if *group != Some(place / 4) {
-                    (*group, *four) = (Some(place / 4), draw.four(cx.random()));
+            Reading::Random { draw, group, four } => {
+                if *group != Some(i / 4) {
+                    (*group, *four) = (Some(i / 4), draw.four(cx.random()));
                 }
-                draw.moved(&cx.now(), i, four[place % 4]).map(number)
+                draw.moved(&cx.now(), i, four[i % 4]).map(number)
             }
         }
     }

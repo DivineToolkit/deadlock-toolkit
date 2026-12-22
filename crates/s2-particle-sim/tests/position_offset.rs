@@ -141,3 +141,25 @@ fn random_bounds_are_drawn_for_each_single_particle() {
         assert_eq!(at(&sim, i), expected, "{i}");
     }
 }
+
+// 13A683: a bound that differs between particles is read from the start of the system. Seeded, every particle is a call
+// of its own, so each one reads particle 0.
+#[test]
+fn bounds_are_read_from_the_first_particle_on() {
+    let radius = obj(vec![("m_nType", s("PF_TYPE_PARTICLE_FLOAT")), ("m_nScalarAttribute", int(3)), ("m_nMapType", s("PF_MAP_TYPE_DIRECT"))]);
+    let along_x = obj(vec![
+        ("m_nType", s("PVEC_TYPE_FLOAT_COMPONENTS")),
+        ("m_FloatComponentX", radius),
+        ("m_FloatComponentY", num(0.0)),
+        ("m_FloatComponentZ", num(0.0)),
+    ]);
+    let inits =
+        vec![init(Attribute::RADIUS, uniform(1.0, 2.0)), class("C_INIT_PositionOffset", vec![("m_OffsetMin", along_x.clone()), ("m_OffsetMax", along_x)])];
+    let mut sim = sim(&effect(vec![("m_Emitters", arr(vec![burst(3.0)])), ("m_Initializers", arr(inits))]), SEED);
+    sim.step(FRAME);
+    let radii = sim.floats(Attribute::RADIUS);
+    assert!(radii[0] != radii[1]);
+    for i in 0..3 {
+        assert_eq!(at(&sim, i), [radii[0], 0.0, 0.0], "{i}");
+    }
+}

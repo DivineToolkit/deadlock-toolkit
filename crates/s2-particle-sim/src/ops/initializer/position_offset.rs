@@ -110,10 +110,13 @@ impl Initializer for PositionOffset {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, new: Range<usize>) {
-        let mut min = self.min.reader(cx, new.start).lanes_from(new.start);
-        let mut max = self.max.reader(cx, new.start).lanes_from(new.start);
+        // The engine reads the bounds from the first particle of the system on, not from the first new one (`13A683`):
+        // what differs between particles comes from the old ones.
+        let first = new.start;
+        let mut min = self.min.reader(cx, 0);
+        let mut max = self.max.reader(cx, 0);
         for i in new {
-            let (lo, hi) = (min.at(cx, i), max.at(cx, i));
+            let (lo, hi) = (min.at(cx, i - first), max.at(cx, i - first));
             let count = count_of(cx, i);
             let t = self.draws(cx, count);
             let offset = self.turned(cx, self.offset(cx, i, lo, hi, t));
@@ -124,13 +127,14 @@ impl Initializer for PositionOffset {
     // `13AED0`: the four neighbours draw from the last to the first.
     fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
         let first = groups.start * 4;
-        let mut min = self.min.reader(cx, first);
-        let mut max = self.max.reader(cx, first);
+        // As one by one (`13B1C4`).
+        let mut min = self.min.reader(cx, 0);
+        let mut max = self.max.reader(cx, 0);
         let mut count = count_of(cx, first);
         for group in groups {
             let lanes: [usize; 4] = std::array::from_fn(|k| group * 4 + k);
-            let lo = lanes.map(|i| min.at(cx, i));
-            let hi = lanes.map(|i| max.at(cx, i));
+            let lo = lanes.map(|i| min.at(cx, i - first));
+            let hi = lanes.map(|i| max.at(cx, i - first));
             for k in (0..4).rev() {
                 let i = lanes[k];
                 let t = self.draws(cx, count);
