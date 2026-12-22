@@ -393,3 +393,26 @@ fn defaults_name_their_source() {
     let _ = Gradient::default();
     let _ = TransformInput::control_point(1).unwrap();
 }
+
+// Two fields of the game's files hold an enum value as a string of digits.
+#[test]
+fn a_digit_string_reads_as_its_enum_value() {
+    for (ty, stored, name) in [("ParticleColorBlendMode_t", "2", "PARTICLEBLEND_DARKEN"), ("BlurFilterType_t", "0", "BLURFILTER_GAUSSIAN")] {
+        let ty = Type::Enum(ty);
+        let v = Value::read(ty, nref(&s(stored))).unwrap();
+        assert_eq!(v, Value::Enum(EnumValue { value: stored.parse().unwrap(), name: Some(name) }));
+        assert_eq!(v.to_node(ty, Some(&s(stored)), Version::V5).unwrap(), s(stored));
+    }
+}
+
+#[test]
+fn a_stale_key_survives_an_edit() {
+    let init = class("C_INIT_CreateWithinSphereTransform", vec![("m_flEndCPGrowthTime", dbl(1.0))]);
+    let mut p = read(definition(vec![("m_nMinCPULevel", int(1)), ("m_Initializers", typed_objects(vec![init]))]), Version::V5);
+    p.function_mut(List::Initializers, 0).unwrap().set("m_fRadiusMax", &Value::FloatInput(FloatInput::literal(3.0))).unwrap();
+    let again = ParticleFile::read(&p.write().unwrap()).unwrap();
+    let sys = again.system();
+    assert_eq!(sys.typed().unwrap().unknown_fields(), ["m_nMinCPULevel"]);
+    let f = sys.functions(List::Initializers)[0].function().unwrap().typed().unwrap();
+    assert_eq!(f.unknown_fields(), ["m_flEndCPGrowthTime"]);
+}
