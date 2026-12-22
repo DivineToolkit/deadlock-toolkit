@@ -103,6 +103,12 @@ pub fn program(file: &ParticleFile) -> Arc<Program> {
     Arc::new(Program::build(file).unwrap())
 }
 
+/// The program of a crate that does not have this class, whichever others come.
+pub fn program_without(file: &ParticleFile, class: &str) -> Arc<Program> {
+    let others: Vec<_> = s2_particle_sim::REGISTRY.iter().copied().filter(|d| d.name != class).collect();
+    Arc::new(Program::build_with(file, &others).unwrap())
+}
+
 pub fn sim(file: &ParticleFile, seed: u32) -> Sim {
     Sim::new(program(file), Arc::new(Tables::substitute()), Options::seeded(seed)).unwrap()
 }

@@ -342,7 +342,8 @@ fn two_varying_inputs_do_not_share_their_draws_by_turns() {
 fn the_integers_of_a_missing_class_are_drawn() {
     let wave = class("C_INIT_RingWave", vec![("m_flInitialRadius", uniform(1.0, 2.0)), ("m_flRoll", uniform(1.0, 2.0)), ("m_flPitch", num(1.0))]);
     let e = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", arr(vec![wave, init(SCRATCH[0], uniform(0.0, 1.0))]))]);
-    let mut sim = sim(&e, 100);
+    let program = program_without(&e, "C_INIT_RingWave");
+    let mut sim = Sim::new(program, Arc::new(Tables::substitute()), Options::seeded(100)).unwrap();
     sim.step(FRAME);
     assert_eq!(sim.random().queries(), 3);
     stored(&sim, SCRATCH[0], 0, draw(100, 2, 104, 0));

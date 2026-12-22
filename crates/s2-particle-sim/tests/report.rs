@@ -9,11 +9,11 @@ use std::sync::Arc;
 #[test]
 fn a_missing_class_does_not_stop_the_rest() {
     let e = effect(vec![("m_Emitters", arr(vec![class("C_OP_ContinuousEmitter", vec![]), burst(2.0)])), ("m_Operators", arr(vec![decay()]))]);
-    let p = program(&e);
+    let p = program_without(&e, "C_OP_ContinuousEmitter");
     let missing: Vec<_> = p.report().missing().map(|f| (f.path.to_string(), f.class.clone(), f.state.clone())).collect();
     assert_eq!(missing, [("m_Emitters[0]".to_owned(), "C_OP_ContinuousEmitter".to_owned(), State::Missing(Reason::Class))]);
     assert!(!p.report().is_exact());
-    let mut sim = sim(&e, 1);
+    let mut sim = Sim::new(p, Arc::new(Tables::substitute()), Options::seeded(1)).unwrap();
     sim.step(FRAME);
     assert_eq!(sim.count(), 2);
 }
