@@ -10,6 +10,7 @@ mod initializer {
     pub mod create_within_sphere_transform;
     pub mod init_float;
     pub mod normal_align_to_cp;
+    pub mod position_offset;
     pub mod random_color;
     pub mod random_sequence;
     pub mod random_yaw_flip;
@@ -40,6 +41,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::create_within_sphere_transform::CLASS,
     &initializer::init_float::CLASS,
     &initializer::normal_align_to_cp::CLASS,
+    &initializer::position_offset::CLASS,
     &initializer::random_color::CLASS,
     &initializer::random_sequence::CLASS,
     &initializer::random_yaw_flip::CLASS,
