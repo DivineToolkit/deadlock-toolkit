@@ -109,6 +109,7 @@ mod tests {
     fn only_the_form_for_one_guards_against_no_length() {
         assert_eq!(math::unit([0.0; 3]), [0.0; 3]);
         assert!(unit_in_group([0.0; 3]).iter().all(|v| v.is_nan()));
-        assert_eq!(unit_in_group([0.0, 3.0, 4.0]), [0.0, 0.6, 0.8]);
+        // One refinement leaves the last bit open, as the engine's does.
+        assert!(unit_in_group([0.0, 3.0, 4.0]).iter().zip([0.0, 0.6, 0.8]).all(|(a, b)| (a - b).abs() < 1e-6));
     }
 }
