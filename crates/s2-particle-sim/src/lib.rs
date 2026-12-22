@@ -15,6 +15,7 @@ pub mod coverage;
 pub mod draw;
 mod effect;
 mod error;
+pub mod expression;
 mod gate;
 pub mod math;
 pub mod noise;

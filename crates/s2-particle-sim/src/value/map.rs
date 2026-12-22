@@ -1,4 +1,4 @@
-use s2_particle::typed::{EnumValue, FloatMap};
+use s2_particle::typed::{EnumValue, FloatInput, FloatMap, FloatSource};
 
 use super::bias::Bias;
 use super::curve::Curve;
@@ -109,6 +109,47 @@ impl Map {
             Map::Rest(c) => x - c * truncate(x / c) as f32,
         };
         finite(y.into())
+    }
+}
+
+/// What an `m_flOutputRemap` does with a result: the engine takes only the map of the input, never its source. A random
+/// source stands for its range without a draw.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OutputRemap {
+    map: Option<Map>,
+}
+
+impl Default for OutputRemap {
+    fn default() -> Self {
+        OutputRemap { map: Some(Map::Direct) }
+    }
+}
+
+impl OutputRemap {
+    pub(crate) fn new(input: &FloatInput) -> Result<OutputRemap, String> {
+        let map = match (&input.source, &input.map) {
+            (FloatSource::Random { min, max, .. } | FloatSource::RandomBiased { min, max, .. }, _) => {
+                Some(Map::Remap { input: [0.0, 1.0], output: Between::new([*min, *max]), looped: false, bias: None })
+            }
+            // The invalid map type gives 0.
+            (_, FloatMap::Other(e)) if e.value == -1 => None,
+            (_, map) => Some(Map::new(map)?),
+        };
+        Ok(OutputRemap { map })
+    }
+
+    /// A multiplication.
+    pub fn times(factor: f32) -> OutputRemap {
+        OutputRemap { map: Some(Map::Times(factor)) }
+    }
+
+    pub fn apply(&self, x: f32) -> f32 {
+        match &self.map {
+            // As it is, infinite or not.
+            Some(Map::Direct) => x,
+            Some(map) => map.apply(x),
+            None => 0.0,
+        }
     }
 }
 

@@ -8,7 +8,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use s2_particle::schema::Type;
-use s2_particle::typed::{default_node, Color, ObjectRef, Value};
+use s2_particle::typed::{default_node, Color, FloatSource, ObjectRef, Value};
 use s2_particle::List;
 
 use crate::attribute::{Attribute, AttributeKind, AttributeSet};
@@ -22,7 +22,7 @@ use crate::slots::Slots;
 use crate::step::{Emitted, Stop, Time};
 use crate::store::Particles;
 use crate::tree::{Child, Events, Parent};
-use crate::value::{texels, FloatValue, Now, Scope, Setup, Span, TransformValue, VectorValue};
+use crate::value::{texels, FloatValue, Now, OutputRemap, Scope, Setup, Span, TransformValue, VectorValue};
 
 /// Everything a class file needs.
 pub mod prelude {
@@ -36,6 +36,7 @@ pub mod prelude {
     pub use crate::store::{Cell, MAX_PARTICLES, PARENT_GONE};
     pub use crate::tree::{Events, Parent};
     pub use crate::value::{FloatReader, FloatValue, Scope, TransformValue, VectorReader, VectorValue};
+    pub use crate::value::OutputRemap;
     pub use s2_particle::List;
     pub use std::ops::Range;
 }
@@ -701,6 +702,22 @@ impl<'a> Build<'a> {
             }
             None => default.into(),
         })
+    }
+
+    /// What a result is passed through; no change when absent.
+    pub fn output_remap(&mut self, field: &str) -> Result<OutputRemap, BuildError> {
+        match self.value(field)? {
+            Some(Value::FloatInput(input)) => {
+                // The engine fills ids for a random source here too, though nothing draws.
+                if matches!(input.source, FloatSource::Random { .. } | FloatSource::RandomBiased { .. }) {
+                    self.setup.reads |= Attribute::ID.set();
+                }
+                let remap = OutputRemap::new(&input);
+                self.checked(field, remap).map_err(BuildError)
+            }
+            Some(_) => Err(self.shape(field)),
+            None => Ok(OutputRemap::default()),
+        }
     }
 
     pub fn vector_input(&mut self, field: &str) -> Result<VectorValue, BuildError> {
