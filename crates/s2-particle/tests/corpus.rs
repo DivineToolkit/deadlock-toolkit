@@ -173,14 +173,8 @@ mod typed_gate {
             }
             Value::VecInput(x) => {
                 let k = match x {
-                    VecInput::Literal(_) => "literal".to_owned(),
-                    VecInput::LiteralColor(_) => "literal colour".to_owned(),
-                    VecInput::ControlPoint { .. } => "control point".to_owned(),
-                    VecInput::Random { .. } => "random".to_owned(),
-                    VecInput::Components(_) => "components".to_owned(),
-                    VecInput::Gradient { .. } => "gradient".to_owned(),
                     VecInput::Other(x) => e(x),
-                    _ => "?".to_owned(),
+                    x => variant(x),
                 };
                 format!("{table} {k}")
             }
