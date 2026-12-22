@@ -206,6 +206,9 @@ impl ParticleFile {
     /// Sets one colour found by [`System::colors`], keeping its form: integers stay three components while alpha is
     /// 255 and the site stored three, a unit colour stays three numbers. Refuses a path that is not a colour site and
     /// a value of the other kind. Nothing changes when the colour already reads as the value.
+    ///
+    /// The first call finds every site and keeps the list with the file until another edit; it takes about the
+    /// memory of the sites [`System::colors`] gives, and a clone copies it.
     pub fn set_color(&mut self, path: &Path, value: ColorValue) -> Result<(), ValueError> {
         let mut index = match self.color_index.take() {
             Some(index) => index,
