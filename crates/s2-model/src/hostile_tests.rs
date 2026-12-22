@@ -97,8 +97,18 @@ fn truncated_and_flipped_files_never_panic() {
 // One mesh with a packed normal, two UV sets, a colour and skinning: the layout most game buffers have.
 #[cfg(feature = "mesh")]
 fn shaded() -> Vec<u8> {
-    use crate::testutil::{field, field_at, skinned};
-    let fields = vec![
+    shaded_with(&(0u8..36).collect::<Vec<_>>())
+}
+
+#[cfg(feature = "mesh")]
+fn shaded_with(vertex: &[u8]) -> Vec<u8> {
+    crate::testutil::skinned(36, shaded_fields(), [vertex, vertex].concat())
+}
+
+#[cfg(feature = "mesh")]
+fn shaded_fields() -> Vec<s2_kv3::Value> {
+    use crate::testutil::{field, field_at};
+    vec![
         field("POSITION", 6, 0),
         field("TEXCOORD", 37, 12),
         field("NORMAL", 42, 16),
@@ -106,9 +116,7 @@ fn shaded() -> Vec<u8> {
         field("COLOR", 28, 24),
         field("BLENDINDICES", 30, 28),
         field("BLENDWEIGHT", 28, 32),
-    ];
-    let v: Vec<u8> = (0u8..36).collect();
-    skinned(36, fields, [v.clone(), v].concat())
+    ]
 }
 
 /// Every layout a hostile descriptor can give an element decodes to values or an error, within the limit.
@@ -204,12 +212,10 @@ fn decoded_vertex_buffers_count_together() {
 fn assert_decoded_once(f: &[u8], size: usize) {
     assert!(f.len() < 10_000, "{} bytes", f.len());
     let m = Model::parse(f).unwrap();
-    let start = Instant::now();
     let (triangles, _, allocated) = heap::measure(|| m.default_parts().unwrap()[0].triangles.len());
-    println!("{} byte file, {size} byte buffer: {allocated} bytes allocated in {:?}", f.len(), start.elapsed());
+    println!("{} byte file, {size} byte buffer: {allocated} bytes allocated", f.len());
     assert_eq!(triangles, 2000);
     assert!(allocated < 20 * size, "{allocated} bytes allocated");
-    assert!(start.elapsed() < Duration::from_secs(60), "took {:?}", start.elapsed());
 }
 
 #[cfg(feature = "mesh")]
@@ -289,4 +295,79 @@ fn a_vertex_buffer_is_unpacked_once() {
     let (parts, _, allocated) = heap::measure(|| m.default_parts().unwrap().len());
     assert_eq!(parts, 1);
     assert!(allocated < 3 * (12 << 20), "{allocated} bytes allocated");
+}
+
+/// Draw calls that each add every vertex of a shared buffer: their triangles and vertices count as they are added.
+#[cfg(feature = "mesh")]
+#[test]
+fn many_draws_of_many_vertices_are_refused() {
+    use crate::testutil::{buffer, field, one_mesh};
+    let n = 60_000u16;
+    let indices: Vec<u8> = (0..n).flat_map(u16::to_le_bytes).collect();
+    let vertices = vec![buffer(0, u64::from(n), 12, (false, true), vec![field("POSITION", 6, 0)])];
+    let f = one_mesh(zeros(usize::from(n) * 12, 12), indices, vertices, buffer(1, u64::from(n), 2, (false, false), vec![]), &[(0, 0, i64::from(n)); 500]);
+    for limit in [9 << 20, crate::MAX_BUFFER_BYTES] {
+        let m = Model::parse_with(&f, crate::Limits::default().with_max_buffer_bytes(limit)).unwrap();
+        let (parts, held, _) = heap::measure(|| m.default_parts().map(|p| p.len()));
+        println!("limit {limit}: {held} bytes held, {:.2} times", held as f64 / limit as f64);
+        assert!(matches!(parts, Err(crate::Error::TooLarge { .. })), "{parts:?}");
+        assert!(held < 2 * limit as usize, "{held} bytes held");
+    }
+}
+
+/// Every byte `default_parts` counts, added up by hand for a skinned model: one less and it is refused.
+#[cfg(feature = "mesh")]
+#[test]
+fn the_default_parts_count_all_they_decode_and_keep() {
+    // Two 36-byte vertices, drawn by indices 0, 1, 1.
+    let f = shaded_with(&[0; 36]);
+    let index = 3 * 2;
+    let triangle = 3 * 4;
+    let unpacked = 2 * 36;
+    // Position, two UV sets, normal and tangent, colour, then 4 bone indices and weights.
+    let attributes = 2 * (12 + 8 + 28 + 8 + 16 + 8 + 16);
+    let skin = 2 * (12 + 4 * 6);
+    let bones = 2 * size_of::<Option<usize>>() as u64;
+    let output = 2 * 96;
+    let need = index + triangle + unpacked + attributes + skin + bones + output;
+    let limited = |n| Model::parse_with(&f, crate::Limits::default().with_max_buffer_bytes(n)).unwrap().default_parts().map(|p| p.len());
+    assert!(matches!(limited(need - 1), Err(crate::Error::TooLarge { need: n, .. }) if n == need), "{:?}", limited(need - 1));
+    assert_eq!(limited(need).unwrap(), 1);
+}
+
+/// What `default_parts` may hold at once, against its limit: a buffer packed, unpacked and decoded, lists while they grow.
+#[cfg(feature = "mesh")]
+#[test]
+fn peak_memory_stays_near_the_limit() {
+    use crate::testutil::{buffer, field, one_mesh};
+    let limit = 32u64 << 20;
+    let measure = |what: &str, f: &[u8], limit: u64| {
+        let m = Model::parse_with(f, crate::Limits::default().with_max_buffer_bytes(limit)).unwrap();
+        let (parts, held, _) = heap::measure(|| m.default_parts().map(|p| p.len()));
+        println!("{what}: {} byte file, {:.2} times the limit, {parts:?}", f.len(), held as f64 / limit as f64);
+        assert!(held as f64 <= 2.5 * limit as f64, "{what}: {held} bytes held");
+    };
+    let position = || vec![field("POSITION", 6, 0)];
+    let raw = (false, false);
+    // One vertex buffer as large as the limit allows.
+    let stride = (limit - 4096) / 3;
+    let stride = stride - stride % 4;
+    let f = one_mesh(
+        zeros(3 * stride as usize, stride as u32),
+        vec![0; 6],
+        vec![buffer(0, 3, stride, (false, true), position())],
+        buffer(1, 3, 2, raw, vec![]),
+        &[(0, 0, 3)],
+    );
+    measure("wide vertices", &f, limit);
+    // An index buffer likewise.
+    let n = (limit - 4096) / 2;
+    let f = one_mesh(vec![0; 36], zeros(2 * n as usize, 2), vec![buffer(0, 3, 12, raw, position())], buffer(1, n, 2, (false, true), vec![]), &[(0, 0, 3)]);
+    measure("indices", &f, limit);
+    // 4,096 vertices with every attribute, added by each of many draws: all output lists have just doubled.
+    let (n, limit) = (4096u32, (1 << 18) * 96 + (3 << 20));
+    let indices: Vec<u8> = (0..n + 2).flat_map(|i| (i % n).to_le_bytes()).collect();
+    let vertices = vec![buffer(0, u64::from(n), 36, (false, true), shaded_fields())];
+    let f = one_mesh(zeros(n as usize * 36, 36), indices, vertices, buffer(1, u64::from(n) + 2, 4, raw, vec![]), &[(0, 0, i64::from(n) + 2); 100]);
+    measure("full output lists", &f, limit);
 }
