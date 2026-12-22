@@ -46,7 +46,7 @@ impl Default for Time {
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Emitted {
     /// In the frames before.
-    before: i32,
+    pub(crate) before: i32,
     frame: i32,
     step: i32,
 }

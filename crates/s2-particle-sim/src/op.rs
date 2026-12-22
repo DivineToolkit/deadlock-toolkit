@@ -100,6 +100,11 @@ impl StepCx {
         self.points.set(index, point, self.time.current)
     }
 
+    /// How many particles the system emitted in the frames before this one.
+    pub fn emitted_before(&self) -> i32 {
+        self.emitted.before
+    }
+
     /// Whether an initializer still has to set the attribute of the new particles.
     pub fn is_pending(&self, a: Attribute) -> bool {
         self.pending.contains(a)
