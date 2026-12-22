@@ -239,16 +239,43 @@ fn many_draws_share_their_vertex_buffer() {
     assert_decoded_once(&f, n * 12);
 }
 
-/// A 6 MB index buffer and a vertex buffer decoded twice at 2 MB fit a 9 MB limit alone, not together.
+/// A 6 MB index buffer and a 2 MB vertex buffer with what it decodes to fit a 9 MB limit alone, not together.
 #[cfg(feature = "mesh")]
 #[test]
 fn index_and_vertex_buffers_count_together() {
     use crate::testutil::{buffer, field, one_mesh};
-    let (indices, vertices) = (3_000_000, 170_000);
-    let vertex_buffers = vec![buffer(0, vertices as u64, 12, (false, true), vec![field("POSITION", 6, 0)])];
-    let index_buffer = buffer(1, indices as u64, 2, (false, true), vec![]);
-    let f = one_mesh(zeros(vertices * 12, 12), zeros(indices * 2, 2), vertex_buffers, index_buffer, &[(0, 0, 3)]);
+    let (indices, vertices) = (3_000_000u64, 170_000u64);
+    let vertex_buffers = vec![buffer(0, vertices, 12, (false, true), vec![field("POSITION", 6, 0)])];
+    let index_buffer = buffer(1, indices, 2, (false, true), vec![]);
+    let f = one_mesh(zeros(vertices as usize * 12, 12), zeros(indices as usize * 2, 2), vertex_buffers, index_buffer, &[(0, 0, 3)]);
     let limited = |n| Model::parse_with(&f, crate::Limits::default().with_max_buffer_bytes(n)).unwrap().default_parts().map(|p| p.len());
     assert!(matches!(limited(9_000_000), Err(crate::Error::TooLarge { .. })));
-    assert_eq!(limited(11_000_000).unwrap(), 1);
+    // The vertex buffer counts as stored, as attributes and as positions; then one triangle, two remapped bones and one vertex.
+    let need = indices * 2 + vertices * 12 * 3 + 12 + 2 * size_of::<Option<usize>>() as u64 + 96;
+    assert!(matches!(limited(need - 1), Err(crate::Error::TooLarge { .. })));
+    assert_eq!(limited(need).unwrap(), 1);
+}
+
+// `count` vertex buffers over one block of 12 MB of zeros, three vertices of 4 MB each, all drawn.
+#[cfg(feature = "mesh")]
+fn wide_vertices(count: usize) -> Vec<u8> {
+    use crate::testutil::{buffer, field, one_mesh};
+    let stride = 4 << 20;
+    let buffers = vec![buffer(0, 3, stride, (false, true), vec![field("POSITION", 6, 0)]); count];
+    let draws: Vec<_> = (0..count as u64).map(|b| (b, 0, 3)).collect();
+    one_mesh(zeros(3 * stride as usize, stride as u32), vec![0, 0, 1, 0, 2, 0], buffers, buffer(1, 3, 2, (false, false), vec![]), &draws)
+}
+
+/// Few vertices with a huge stride decode to little but unpack to a lot: the unpacked bytes count too.
+#[cfg(feature = "mesh")]
+#[test]
+fn wide_vertex_buffers_count_as_stored() {
+    let f = wide_vertices(1000);
+    assert!(f.len() < 20_000, "{} bytes", f.len());
+    let limit = 64 << 20;
+    let m = Model::parse_with(&f, crate::Limits::default().with_max_buffer_bytes(limit)).unwrap();
+    let (parts, held, allocated) = heap::measure(|| m.default_parts().map(|p| p.len()));
+    println!("{} byte file: {held} bytes held, {allocated} allocated", f.len());
+    assert!(matches!(parts, Err(crate::Error::TooLarge { .. })), "{parts:?}, {allocated} bytes allocated");
+    assert!(allocated < 4 * limit as usize, "{allocated} bytes allocated");
 }

@@ -48,7 +48,7 @@ impl Model<'_> {
     /// What the game draws at LOD 0 with the default body groups ([`Model::default_draws`]), one [`Part`] per
     /// material in first-use order. Each draw call adds the vertices its triangles use; joints become model bones
     /// through the remapping table. Coordinates stay as stored (Z up, inches); converting them is the caller's.
-    /// Each buffer is decoded once; the decoded buffers and the output count together against the buffer limit.
+    /// The unpacked bytes of each buffer, what they decode to and the output count together against the buffer limit.
     pub fn default_parts(&self) -> Result<Vec<Part>> {
         let mut builds: Vec<Build> = Vec::new();
         let draws = self.default_draws()?;
@@ -102,8 +102,9 @@ impl Model<'_> {
         Ok(builds.into_iter().map(finish).collect())
     }
 
-    // Everything a vertex buffer holds is decoded and counted; what no part takes is dropped here.
+    // Everything a vertex buffer holds is decoded and counted, its unpacked bytes too; what no part takes is dropped here.
     fn source(&self, info: &BufferInfo, budget: &mut Budget) -> Result<Source> {
+        budget.charge(u64::from(info.count) * u64::from(info.stride))?;
         let data = self.attributes_of(info, budget)?;
         Ok(Source {
             positions: data.positions().ok_or(Error::Vertex { at: info.at, semantic: "POSITION", reason: "missing" })?,
