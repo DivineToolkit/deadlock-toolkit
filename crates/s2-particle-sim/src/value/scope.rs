@@ -56,7 +56,10 @@ impl Setup {
         let a = Attribute::new(index);
         let set = a.map_or(AttributeSet::EMPTY, Attribute::set);
         if initial {
-            self.initial |= set;
+            // An initializer reads it all the same, but the engine does not count it (`38CC90`, `3962C0`).
+            if !self.initializing() {
+                self.initial |= set;
+            }
         } else {
             self.reads |= set;
         }

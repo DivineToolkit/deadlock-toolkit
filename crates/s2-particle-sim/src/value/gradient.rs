@@ -87,6 +87,9 @@ mod tests {
         let g = [(0.0, [0; 3]), (0.5, [10; 3]), (0.500_001, [200; 3]), (1.0, [255; 3])];
         assert_eq!([bytes(&g, 0.5), bytes(&g, 0.500_001)], [[10; 3], [200; 3]]);
         assert_eq!(bytes(&g, f32::NAN), [255; 3]);
+        // Stops less than 0.00001 apart are not blended.
+        let joined = [(0.0, [0; 3]), (0.000_008, [200; 3])];
+        assert_eq!(bytes(&joined, 0.000_004), [0; 3]);
     }
 
     #[test]

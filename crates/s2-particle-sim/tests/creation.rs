@@ -143,6 +143,23 @@ fn old_systems_skip_an_initializer_that_sets_nothing_new() {
     }
 }
 
+// AC3AF: a dropped initializer in front of the limit lowers it, so that it ends at the same one.
+#[test]
+fn a_limit_counts_initializers_that_were_dropped() {
+    for (limit, radius) in [(1, 2.0), (2, 2.0), (3, 1.0)] {
+        let off = class("C_INIT_InitFloat", vec![("m_bDisableOperator", yes()), ("m_nOutputField", int(4)), ("m_InputValue", num(9.0))]);
+        let members = vec![
+            ("m_nBehaviorVersion", int(5)),
+            ("m_Emitters", arr(vec![burst(1.0)])),
+            ("m_Initializers", arr(vec![off, init(Attribute::RADIUS, num(1.0)), init(Attribute::RADIUS, num(2.0))])),
+            ("m_nFirstMultipleOverride_BackwardCompat", int(limit)),
+        ];
+        let mut sim = sim(&file(class("CParticleSystemDefinition", members)), 1);
+        sim.step(FRAME);
+        assert_eq!(sim.floats(Attribute::RADIUS), [radius], "{limit}");
+    }
+}
+
 #[test]
 fn a_restart_draws_new_integers_and_keeps_counting_ids() {
     let mut sim = sim(&effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", random_inits(1))]), 100);

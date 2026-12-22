@@ -133,7 +133,9 @@ impl Sim {
         &self.program
     }
 
-    /// Whether the program runs everything as in the game, with the game's own tables.
+    /// Whether the program runs everything by the game's rules, with the game's own tables. The numbers of one match can
+    /// still differ: without an explicit seed they hang on what that machine played before, and [`Reciprocal::Exact`] is
+    /// closer to `1/x` than the game.
     pub fn is_exact(&self) -> bool {
         self.program.report().is_exact() && self.cx.random.tables().are_the_games()
     }

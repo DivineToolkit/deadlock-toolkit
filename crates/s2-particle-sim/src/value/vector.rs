@@ -124,7 +124,10 @@ impl VectorValue {
             VecInput::ParticleInitialVector { attribute, scale } if !setup.initializing() => {
                 Kind::Particle(OfParticle::InitialVector(Scaled { attribute: setup.attribute(*attribute, true), by: vector(scale) }))
             }
-            VecInput::ParticleVector { attribute, scale } | VecInput::ParticleInitialVector { attribute, scale } => {
+            VecInput::ParticleInitialVector { attribute, scale } => {
+                Kind::Particle(OfParticle::Vector(Scaled { attribute: setup.attribute(*attribute, true), by: vector(scale) }))
+            }
+            VecInput::ParticleVector { attribute, scale } => {
                 Kind::Particle(OfParticle::Vector(Scaled { attribute: setup.attribute(*attribute, false), by: vector(scale) }))
             }
             VecInput::ParticleVelocity { scale } => {
@@ -362,7 +365,7 @@ mod tests {
         let mut setup = Setup::new(List::Initializers, 14, 0);
         let v = VectorValue::new(&initial, &mut setup).unwrap();
         assert_eq!(v.reader(&mut s, 0).at(&mut s, 0), [8.0, 15.0, 24.0]);
-        assert_eq!((setup.reads, setup.initial), (Attribute::TINT.set(), AttributeSet::EMPTY));
+        assert_eq!((setup.reads, setup.initial), (AttributeSet::EMPTY, AttributeSet::EMPTY));
         s.particles.set_vector(Attribute::POSITION, 0, [1.0, 2.0, 3.0]);
         s.particles.set_vector(Attribute::PREVIOUS_POSITION, 0, [0.0, 0.0, 1.0]);
         s.time.dt = 0.5;
@@ -403,6 +406,9 @@ mod tests {
         assert_eq!(s.random.queries(), 36);
         let still = read(&VecInput::Random { min: [3.0; 3], max: [3.0, 3.0, 3.0001] });
         assert_eq!((still.collection(&mut s), s.random.queries()), ([3.0; 3], 36));
+        let along_z = read(&VecInput::Random { min: [0.0; 3], max: [0.0, 0.0, 1.0] });
+        let z = s.random.at(7 + 36 + 8);
+        assert_eq!((along_z.collection(&mut s), s.random.queries()), ([0.0, 0.0, z], 48));
     }
 
     #[test]

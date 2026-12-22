@@ -115,10 +115,10 @@ impl FloatValue {
             FloatSource::ParticleInitialFloat { attribute } if !setup.initializing() => {
                 Source::Particle(OfParticle::InitialFloat(setup.attribute(*attribute, true)))
             }
-            FloatSource::ParticleFloat { attribute } | FloatSource::ParticleInitialFloat { attribute } => {
-                Source::Particle(OfParticle::Float(setup.attribute(*attribute, false)))
-            }
+            FloatSource::ParticleInitialFloat { attribute } => Source::Particle(OfParticle::Float(setup.attribute(*attribute, true))),
+            FloatSource::ParticleFloat { attribute } => Source::Particle(OfParticle::Float(setup.attribute(*attribute, false))),
             FloatSource::ParticleVectorComponent { attribute, component } => {
+                // The engine lets 3 through and reads past the vector.
                 Source::Particle(OfParticle::Component { attribute: setup.attribute(*attribute, false), component: (*component).clamp(0, 2) as usize })
             }
             FloatSource::ParticleSpeed => {
@@ -284,8 +284,10 @@ impl OfParticle {
             OfParticle::Component { attribute, component } => attribute.map_or(0.0, |a| position(a)[component]),
             OfParticle::Speed => length(sub(position(Attribute::POSITION), position(Attribute::PREVIOUS_POSITION))) * per_second(time.dt),
             OfParticle::Number { reverse: false, initializing: true } => now.birth.emitted.wrapping_add(i as i32 - now.birth.first as i32) as f32,
-            // Backwards, an initializer counts from the first particle it is called for.
-            OfParticle::Number { reverse: true, initializing } => particles.len() as f32 - (i - if initializing { first.min(i) } else { 0 }) as f32,
+            // Backwards it counts from the first particle read, for an operator from the four neighbours that one is in.
+            OfParticle::Number { reverse: true, initializing } => {
+                particles.len() as f32 - i.saturating_sub(if initializing { first } else { first & !3 }) as f32
+            }
             OfParticle::Number { .. } => i as f32,
             OfParticle::NumberNormalized { below_one } => i as f32 * (1.0 / (particles.len() - usize::from(!below_one && !particles.is_empty())).max(1) as f32),
             OfParticle::RopeSegment => position(Attribute::ROPE_SEGMENT)[1],
@@ -515,7 +517,7 @@ mod tests {
         let v = FloatValue::new(&FloatInput { source: source.clone(), map: FloatMap::Direct }, &mut initializer).unwrap();
         let reader = v.reader(&mut s, 0..1);
         assert_eq!(reader.at(&s, 0), 8.0);
-        assert_eq!((initializer.reads, initializer.initial), (Attribute::RADIUS.set(), AttributeSet::EMPTY));
+        assert_eq!((initializer.reads, initializer.initial), (AttributeSet::EMPTY, AttributeSet::EMPTY));
         let mut operator = setup(List::Operators);
         FloatValue::new(&FloatInput { source, map: FloatMap::Direct }, &mut operator).unwrap();
         assert_eq!((operator.reads, operator.initial), (AttributeSet::EMPTY, Attribute::RADIUS.set()));
@@ -532,6 +534,7 @@ mod tests {
         };
         assert_eq!(numbers(&mut s, List::Operators, false, 0), [0.0, 9.0]);
         assert_eq!(numbers(&mut s, List::Operators, true, 0), [10.0, 1.0]);
+        assert_eq!(numbers(&mut s, List::Operators, true, 6), [8.0, 5.0]);
         s.birth = Birth { first: 8, emitted: 100 };
         assert_eq!(numbers(&mut s, List::Initializers, false, 8), [100.0, 101.0]);
         assert_eq!(numbers(&mut s, List::Initializers, true, 8), [10.0, 9.0]);

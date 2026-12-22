@@ -111,7 +111,8 @@ impl Curve {
 
     /// The value at `x` (`6F410`); a curve needs two keys to be one.
     pub(super) fn at(&self, x: f32) -> f32 {
-        let right = self.keys.iter().skip(1).position(|k| k.x >= x).map_or(self.keys.len().wrapping_sub(1), |i| i + 1);
+        // The first key at or past `x`, but never the first of all; the last when there is none.
+        let right = self.keys.partition_point(|k| k.x < x || x.is_nan()).clamp(1, self.keys.len().max(2) - 1);
         let (Some(a), Some(b)) = (right.checked_sub(1).and_then(|i| self.keys.get(i)), self.keys.get(right)) else { return 0.0 };
         let (dx, dy) = (b.x - a.x, b.y - a.y);
         let t = if dx == 0.0 { x - a.x } else { (x - a.x) / dx };
@@ -152,6 +153,7 @@ mod tests {
         let c = curve(&HILL, "LINEAR");
         assert_eq!(slopes(&c), [(0.0, 8.0), (8.0, -4.0), (-4.0, 0.0)]);
         assert_eq!([-3.0, 0.0, 0.25, 0.5, 0.75, 1.0, 9.0].map(|x| c.at(x)), [0.0, 0.0, 2.0, 4.0, 3.0, 2.0, 2.0]);
+        assert_eq!(c.at(f32::NAN), 4.0);
     }
 
     #[test]
