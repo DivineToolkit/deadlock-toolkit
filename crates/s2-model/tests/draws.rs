@@ -163,3 +163,64 @@ fn every_draw_call_resolves_and_draws_triangles() {
         r.assert_all_pass();
     }
 }
+
+/// Game models with bytes flipped in every block: every mesh call returns values or an error, quickly.
+#[test]
+#[ignore = "reads the installed game"]
+fn flipped_game_models_never_panic() {
+    let Some(corpus) = Corpus::open() else { return };
+    let filter = Filter { extensions: vec!["vmdl_c".into()], every_nth: 1, max_per_extension: None };
+    let picks = ["models/heroes_staging/haze/haze.vmdl_c", "models/heroes_wip/abrams/abrams.vmdl_c", "models/props_industrial/barrel_01.vmdl_c"];
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let (mut runs, mut errors, mut slowest) = (0, 0, std::time::Duration::ZERO);
+    let begin = std::time::Instant::now();
+    corpus.for_each(&filter, |item| {
+        if !picks.contains(&item.path) {
+            return;
+        }
+        let res = s2_resource::Resource::parse(item.bytes).unwrap();
+        let blocks: Vec<(usize, usize)> =
+            (0..res.blocks().len()).filter_map(|i| res.block(i).map(|b| (b.as_ptr() as usize - item.bytes.as_ptr() as usize, b.len()))).collect();
+        for &(start, len) in &blocks {
+            for _ in 0..12 {
+                let mut f = item.bytes.to_vec();
+                for _ in 0..=next() % 4 {
+                    let at = start + (next() as usize) % len.max(1);
+                    f[at] ^= 1 << (next() % 8);
+                }
+                let t = std::time::Instant::now();
+                runs += 1;
+                let parsed = Model::parse(&f);
+                if t.elapsed() > std::time::Duration::from_secs(2) {
+                    eprintln!("SLOW PARSE {:?} {} block at {start}", t.elapsed(), item.path);
+                }
+                let Ok(m) = parsed else {
+                    errors += 1;
+                    continue;
+                };
+                for b in m.buffers().unwrap_or_default() {
+                    errors += usize::from(m.attributes(b.at).is_err());
+                }
+                if let Ok(d) = m.draws() {
+                    for d in &d {
+                        errors += usize::from(m.triangles(d).is_err());
+                    }
+                }
+                errors += usize::from(m.default_parts().is_err());
+                let took = t.elapsed();
+                if took > std::time::Duration::from_secs(2) {
+                    eprintln!("SLOW {:?} {} block at {start}", took, item.path);
+                }
+                slowest = slowest.max(took);
+            }
+        }
+    });
+    println!("{runs} flipped files, {errors} errors returned, slowest {slowest:?}, all in {:?}", begin.elapsed());
+    assert!(runs > 0 && slowest < std::time::Duration::from_secs(10));
+}
