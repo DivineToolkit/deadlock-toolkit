@@ -16,6 +16,7 @@ struct Gate {
     triangles: Report,
     ranges: Report,
     shown: Report,
+    parts: Report,
     flag: Report,
     n: BTreeMap<String, u64>,
 }
@@ -63,6 +64,31 @@ fn model(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
             g.shown.fail("model", item.path, &why);
         }
         _ => g.shown.pass("model"),
+    }
+    match m.default_parts() {
+        Ok(parts) => {
+            g.parts.pass("model");
+            for p in &parts {
+                g.count("default parts", 1);
+                g.count("default part vertices", p.positions.len() as u64);
+                g.count("default part triangles", p.triangles.len() as u64);
+                g.count(
+                    format!(
+                        "default parts with normals {} tangents {} uv0 {} influences {}",
+                        !p.normals.is_empty(),
+                        !p.tangents.is_empty(),
+                        !p.uv0.is_empty(),
+                        p.influences
+                    ),
+                    1,
+                );
+                let k = p.influences;
+                if k > 1 && p.weights.chunks_exact(k).any(|w| (w.iter().sum::<f32>() - 1.0).abs() > 0.5 / 255.0) {
+                    g.parts.fail("weights", item.path, "a vertex's weights do not sum to 1");
+                }
+            }
+        }
+        Err(e) => g.parts.fail("model", item.path, &e.to_string()),
     }
     for d in &draws {
         let old = matches!(d.index_buffer, BufferAt::Vbib { .. });
@@ -128,11 +154,12 @@ fn every_draw_call_resolves_and_draws_triangles() {
         ("triangles decode within their vertex buffers", &g.triangles),
         ("something drawn at LOD 0 with the default body groups (counted, not asserted)", &g.shown),
         ("packed normals drawn with the compressed flag", &g.flag),
+        ("default parts assemble, weights summing to 1", &g.parts),
     ] {
         println!("\n## {name}\n");
         r.print();
     }
-    for r in [&g.draws, &g.ranges, &g.triangles, &g.flag] {
+    for r in [&g.draws, &g.ranges, &g.triangles, &g.flag, &g.parts] {
         r.assert_all_pass();
     }
 }
