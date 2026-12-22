@@ -35,6 +35,7 @@ mod initializer {
 
 mod operator {
     pub mod basic_movement;
+    pub mod calculate_vector_attribute;
     pub mod clamp_scalar;
     pub mod color_interpolate;
     pub mod dampen_to_cp;
@@ -95,6 +96,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::ring_wave::CLASS,
     &initializer::velocity_random::CLASS,
     &operator::basic_movement::CLASS,
+    &operator::calculate_vector_attribute::CLASS,
     &operator::clamp_scalar::CLASS,
     &operator::color_interpolate::CLASS,
     &operator::dampen_to_cp::CLASS,
