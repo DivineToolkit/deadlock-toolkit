@@ -11,9 +11,20 @@ pub struct Sheet {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Sequence {
     pub id: u32,
+    /// Byte 0 is clamp; the engine's bake (`rendersystemdx11.dll` `0x180065F50`) also keeps byte 1.
     pub flags: [u8; 4],
+    /// The time one pass takes: the sum of the frames' display times, not a rate.
+    pub total_time: f32,
+    /// The former name of [`Sequence::total_time`], with the same value.
     pub fps: f32,
     pub frames: Vec<SheetFrame>,
+}
+
+impl Sequence {
+    /// Whether the sequence stops on its last frame instead of looping.
+    pub fn clamps(&self) -> bool {
+        self.flags[0] != 0
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -64,7 +75,8 @@ pub(crate) fn parse(data: &[u8], base: usize) -> Result<Sheet> {
             frames.push(SheetFrame { display_time: float(fr)?, images });
         }
         let flags = data.get(h + 4..h + 8).and_then(|b| b.try_into().ok()).ok_or(Error::Sheet("runs past the DATA block"))?;
-        sequences.push(Sequence { id: word(h)?, flags, fps: float(h + 16)?, frames });
+        let total_time = float(h + 16)?;
+        sequences.push(Sequence { id: word(h)?, flags, total_time, fps: total_time, frames });
     }
     Ok(Sheet { version: word(base)?, sequences })
 }
@@ -72,7 +84,7 @@ pub(crate) fn parse(data: &[u8], base: usize) -> Result<Sheet> {
 #[cfg(test)]
 mod tests {
     use crate::testutil::Tex;
-    use crate::{Error, Texture};
+    use crate::{Error, Sequence, Texture};
 
     fn f32s(v: &[f32]) -> Vec<u8> {
         v.iter().flat_map(|x| x.to_le_bytes()).collect()
@@ -83,13 +95,13 @@ mod tests {
         let mut p = Vec::new();
         p.extend_from_slice(&[1, 0, 0, 0, 2, 0, 0, 0]);
         // Sequences at 8 and 40; frames at 72 and 84; images at 96, 128, 160.
-        for (s, id, frames_at, fps) in [(0usize, 7u32, 72usize, 30.0f32), (1, 8, 84, 12.5)] {
+        for (s, id, frames_at, total) in [(0usize, 7u32, 72usize, 30.0f32), (1, 8, 84, 12.5)] {
             let h = 8 + 32 * s;
             p.extend_from_slice(&id.to_le_bytes());
             p.extend_from_slice(&[1, 0, 1, 0]);
             p.extend_from_slice(&((frames_at - (h + 8)) as u32).to_le_bytes());
             p.extend_from_slice(&1u32.to_le_bytes());
-            p.extend_from_slice(&fps.to_le_bytes());
+            p.extend_from_slice(&total.to_le_bytes());
             p.extend_from_slice(&[0; 12]);
         }
         for (fr, images_at, n) in [(72usize, 96usize, 1u32), (84, 128, 2)] {
@@ -112,11 +124,19 @@ mod tests {
         let sheet = Texture::parse(&f).unwrap().sheet().unwrap().unwrap();
         assert_eq!((sheet.version, sheet.sequences.len()), (1, 2));
         let (a, b) = (&sheet.sequences[0], &sheet.sequences[1]);
-        assert_eq!((a.id, a.flags, a.fps, a.frames.len()), (7, [1, 0, 1, 0], 30.0, 1));
-        assert_eq!((b.id, b.fps, b.frames[0].display_time, b.frames[0].images.len()), (8, 12.5, 0.5, 2));
+        assert_eq!((a.id, a.flags, a.total_time, a.frames.len()), (7, [1, 0, 1, 0], 30.0, 1));
+        assert_eq!((a.clamps(), a.fps), (true, a.total_time));
+        assert_eq!((b.id, b.total_time, b.frames[0].display_time, b.frames[0].images.len()), (8, 12.5, 0.5, 2));
         assert_eq!(b.frames[0].images[1].cropped, [0.5, 0.5, 0.75, 1.0]);
         assert_eq!(a.frames[0].images[0].uncropped, [0.0, 0.0, 0.5, 1.0]);
         assert!(Texture::parse(&Tex::new(4, 1, 1, 1).file(&[0; 4])).unwrap().sheet().is_none());
+    }
+
+    #[test]
+    fn a_sequence_clamps_when_the_first_flag_byte_is_set() {
+        let s = |flags| Sequence { id: 0, flags, total_time: 1.0, fps: 1.0, frames: Vec::new() };
+        assert!(s([1, 0, 0, 0]).clamps());
+        assert!(!s([0, 0, 1, 1]).clamps());
     }
 
     #[test]
