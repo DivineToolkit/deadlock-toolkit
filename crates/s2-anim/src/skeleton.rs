@@ -96,10 +96,19 @@ impl Skeleton {
         let float_channel_sets = root.get("m_floatChannelSets")?.items()?.count();
         let gameplay = root.get("m_gameplayRelevantBoneIndices")?;
         let gameplay_bones = gameplay.items()?.map(|b| b.int()).collect::<Result<Vec<_>>>()?;
+        if gameplay_bones.iter().any(|&b| !(0..n as i64).contains(&b)) {
+            return gameplay.bad("bone indices within the skeleton");
+        }
+        // The sampler loops this many bones at low detail.
+        let low = root.get("m_numBonesToSampleAtLowLOD")?;
+        let low_lod_bones = low.int()?;
+        if !(0..=n as i64).contains(&low_lod_bones) {
+            return low.bad("a bone count from 0 to the number of bones");
+        }
         Ok(Skeleton {
             id,
             bones,
-            low_lod_bones: root.get("m_numBonesToSampleAtLowLOD")?.int()?,
+            low_lod_bones,
             prop: root.get("m_bIsPropSkeleton")?.bool()?,
             masks,
             secondary_skeletons,
@@ -241,6 +250,16 @@ mod tests {
             let v = with(&skeleton_value(), "m_parentIndices", arr(parents.into_iter().map(Value::Int).collect()));
             assert!(matches!(Skeleton::parse(&file(&v)), Err(Error::Parent { .. })));
         }
+    }
+
+    #[test]
+    fn counts_of_bones_stay_inside_the_skeleton() {
+        let v = with(&skeleton_value(), "m_numBonesToSampleAtLowLOD", Value::Int(3));
+        assert!(matches!(Skeleton::parse(&file(&v)), Err(Error::Field { .. })));
+        let v = with(&skeleton_value(), "m_gameplayRelevantBoneIndices", arr(vec![Value::Int(2)]));
+        assert!(matches!(Skeleton::parse(&file(&v)), Err(Error::Field { .. })));
+        let v = with(&skeleton_value(), "m_gameplayRelevantBoneIndices", arr(vec![Value::Int(1)]));
+        assert_eq!(Skeleton::parse(&file(&v)).unwrap().gameplay_bones(), &[1]);
     }
 
     #[test]
