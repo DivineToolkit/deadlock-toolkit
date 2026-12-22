@@ -162,6 +162,9 @@ fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]],
     b.colored |= colors.is_some();
     let mut map: HashMap<u32, u32> = HashMap::new();
     let p = &mut b.part;
+    // Before the loop: a draw call without triangles also decides which part takes the next one.
+    let width = skin.influences.min(SLOTS);
+    p.influences = p.influences.max(width);
     for t in tris {
         let mut out = [0u32; 3];
         for (k, &v) in t.iter().enumerate() {
@@ -188,7 +191,6 @@ fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]],
                 None => [1.0; 4],
             });
             let mut row = ([0u16; SLOTS], [0f32; SLOTS]);
-            let width = skin.influences.min(SLOTS);
             for s in 0..width {
                 let slot = i * skin.influences + s;
                 let (joint, w) = skin.joints.get(slot).zip(skin.weights.get(slot)).map(|(&j, &w)| (j, w)).ok_or_else(short)?;
@@ -200,7 +202,6 @@ fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]],
                 row.0[s] = bone;
                 row.1[s] = w;
             }
-            p.influences = p.influences.max(width);
             b.rows.push(row);
         }
         p.triangles.push(out);
@@ -317,6 +318,12 @@ mod tests {
         let shape: Vec<_> = parts.iter().map(|p| (p.material.as_str(), p.positions.len(), p.influences, p.weights.len())).collect();
         assert_eq!(shape, [(MAT, 6, 4, 24), (MAT, 3, 0, 0)]);
         assert!(parts[0].weights.as_chunks::<4>().0.iter().all(|w| w.iter().sum::<f32>() == 1.0));
+        // One without triangles makes no part of its own.
+        let whole = m.draws().unwrap().remove(0);
+        let mut empty = whole.clone();
+        empty.index_count = 0;
+        let parts = m.parts(&[empty, whole]).unwrap();
+        assert_eq!(parts.iter().map(|p| (p.positions.len(), p.influences)).collect::<Vec<_>>(), [(3, 4)]);
     }
 
     #[test]
