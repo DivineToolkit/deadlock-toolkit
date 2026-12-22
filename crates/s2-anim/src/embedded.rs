@@ -1,6 +1,8 @@
 //! The older animations embedded in models (`ANIM` and `AGRP` blocks of a `vmdl_c`), decoded as
 //! `animationsystem.dll` decodes their segments (decoder classes `CCompressed*`, build 27334807).
 
+use std::collections::{HashMap, HashSet};
+
 use s2_kv3::DecodeOptions;
 use s2_resource::{FourCC, Resource};
 
@@ -183,6 +185,26 @@ pub struct EmbeddedAnimations {
     channels: Vec<Channel>,
     animations: Vec<EmbeddedAnimation>,
     segments: Vec<Segment>,
+    // Per channel: element id to the bone its name is, `None` when no bone has it.
+    targets: Vec<HashMap<u16, Option<usize>>>,
+}
+
+// The first element with an id and the first bone with a name count.
+fn targets(bones: &[KeyBone], channels: &[Channel]) -> Vec<HashMap<u16, Option<usize>>> {
+    let mut by_name = HashMap::with_capacity(bones.len());
+    for (i, b) in bones.iter().enumerate() {
+        by_name.entry(b.name.as_str()).or_insert(i);
+    }
+    let of = |c: &Channel| {
+        let mut ids = HashMap::new();
+        for (&id, name) in c.element_ids.iter().zip(&c.elements) {
+            if let Ok(id) = u16::try_from(id) {
+                ids.entry(id).or_insert_with(|| by_name.get(name.as_str()).copied());
+            }
+        }
+        ids
+    };
+    channels.iter().map(of).collect()
 }
 
 /// Half to float as the engine converts it (`sub_180494A50`): the 15 low bits shifted into place times 2^112,
@@ -399,7 +421,8 @@ impl EmbeddedAnimations {
                 movement,
             });
         }
-        Ok(Some(EmbeddedAnimations { bones, channels, animations, segments }))
+        let targets = targets(&bones, &channels);
+        Ok(Some(EmbeddedAnimations { bones, channels, animations, segments, targets }))
     }
 
     /// The decode key's bones: names, parents and reference poses.
@@ -438,8 +461,11 @@ impl EmbeddedAnimations {
         let local = (frame - block.start) as usize;
         let frames = (block.end - block.start) as usize + 1;
         let mut out = vec![BoneSample::default(); self.bones.len()];
-        let bone_of = |name: &str| self.bones.iter().position(|b| b.name == name);
-        for &si in &block.segments {
+        // A segment listed again only writes the same values again: its last place counts.
+        let mut seen = HashSet::new();
+        let mut order: Vec<usize> = block.segments.iter().rev().copied().filter(|&si| seen.insert(si)).collect();
+        order.reverse();
+        for si in order {
             let s = &self.segments[si];
             let ch = &self.channels[s.channel];
             if ch.kind == ChannelKind::Other {
@@ -449,8 +475,8 @@ impl EmbeddedAnimations {
                 return Err(Error::Truncated { track: si, frame });
             }
             for (e, &id) in s.elements.iter().enumerate() {
-                let Some(name) = ch.element(id) else { return Err(Error::Track { track: usize::from(id), tracks: ch.elements.len() }) };
-                let Some(bone) = bone_of(name) else { continue };
+                let Some(&bone) = self.targets[s.channel].get(&id) else { return Err(Error::Track { track: usize::from(id), tracks: ch.elements.len() }) };
+                let Some(bone) = bone else { continue };
                 let v = s.value(e, local).ok_or(Error::Truncated { track: si, frame })?;
                 let slot = &mut out[bone];
                 match (ch.kind, v) {
@@ -603,6 +629,62 @@ mod tests {
                 }
                 g[i] ^= x;
             }
+        }
+    }
+
+    // `n` bones and elements, ids in reverse order, one rotation segment the single block lists `repeat` times.
+    fn wide_model(n: u16, repeat: usize) -> Vec<u8> {
+        let names: Vec<String> = (0..n).map(|i| format!("b{i}")).collect();
+        let bones = names.iter().map(|name| {
+            obj(vec![
+                ("m_name", s(name)),
+                ("m_parent", V::Int(-1)),
+                ("m_pos", arr(vec![d(0.0), d(0.0), d(0.0)])),
+                ("m_quat", arr(vec![d(0.0), d(0.0), d(0.0), d(1.0)])),
+                ("m_scale", d(1.0)),
+            ])
+        });
+        let channel = obj(vec![
+            ("m_szChannelClass", s("BoneChannel")),
+            ("m_szVariableName", s("Angle")),
+            ("m_szElementNameArray", arr(names.iter().map(|x| s(x)).collect())),
+            ("m_nElementIndexArray", arr((0..n).map(|i| V::Int(i64::from(i))).collect())),
+        ]);
+        let group = obj(vec![("m_decodeKey", obj(vec![("m_boneArray", arr(bones.collect())), ("m_dataChannelArray", arr(vec![channel]))]))]);
+        let mut blob: Vec<u8> = [0, 0, n, 0].iter().flat_map(|w| w.to_le_bytes()).collect();
+        blob.extend((0..n).rev().flat_map(u16::to_le_bytes));
+        // Element 0 of the segment is the last bone: x is its own.
+        blob.extend((0..n).flat_map(|e| [16384 + e % 1000, 16384, 16384]).flat_map(u16::to_le_bytes));
+        let block = obj(vec![("m_nStartFrame", V::Int(0)), ("m_nEndFrame", V::Int(0)), ("m_segmentIndexArray", arr(vec![V::Int(0); repeat]))]);
+        let anim = obj(vec![
+            ("m_name", s("a")),
+            ("m_flags", obj(vec![("m_bLooping", V::Bool(false)), ("m_bDelta", V::Bool(false)), ("m_bHidden", V::Bool(false))])),
+            ("fps", d(30.0)),
+            ("m_pData", obj(vec![("m_nFrames", V::Int(1)), ("m_frameblockArray", arr(vec![block]))])),
+            ("m_movementArray", arr(vec![])),
+        ]);
+        let anims = obj(vec![
+            ("m_animArray", arr(vec![anim])),
+            ("m_decoderArray", arr(vec![obj(vec![("m_szName", s("CCompressedAnimQuaternion"))])])),
+            ("m_segmentArray", arr(vec![obj(vec![("m_nLocalChannel", V::Int(0)), ("m_container", V::Blob(blob))])])),
+        ]);
+        let mut buf = s2_resource::ResourceBuf::new(0);
+        buf.push(FourCC::ANIM, kv3(&anims)).unwrap();
+        buf.push(FourCC::AGRP, kv3(&group)).unwrap();
+        buf.encode()
+    }
+
+    #[test]
+    fn wide_and_repeated_segments_decode_in_time() {
+        for (n, repeat) in [(u16::MAX, 1), (20_000, 20_000)] {
+            let e = EmbeddedAnimations::parse(&wide_model(n, repeat)).unwrap().unwrap();
+            let start = std::time::Instant::now();
+            let f = e.frame(0, 0).unwrap();
+            assert!(start.elapsed() < std::time::Duration::from_secs(1), "{n} elements, listed {repeat} times: {:?}", start.elapsed());
+            let last = usize::from(n) - 1;
+            assert_eq!(f[last].rotation, Some([0.0, 0.0, 0.0, 1.0]));
+            assert_eq!(f[last - 7].rotation, Some(decode_quaternion48([16391, 16384, 16384])));
+            assert!(f.iter().all(|x| x.rotation.is_some()));
         }
     }
 
