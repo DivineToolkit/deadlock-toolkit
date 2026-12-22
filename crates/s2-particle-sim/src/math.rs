@@ -203,6 +203,24 @@ pub fn quarter_power(v: f32, quarters: i32, reciprocal: Reciprocal) -> f32 {
     reciprocal.of(if out < f32::MIN_POSITIVE { f32::EPSILON } else { out })
 }
 
+/// The oscillators' wave, two parabolas: 0, 1, 0, -1 every half (`1CA213`).
+pub fn wave(x: f32) -> f32 {
+    let a = x.abs();
+    let mut even = f32::from_bits((a + 8_388_608.0).to_bits() & !1) - 8_388_608.0;
+    if a < even {
+        even -= 2.0;
+    }
+    let f = a - even;
+    let second = f >= 1.0;
+    let g = f - if second { 1.0 } else { 0.0 };
+    let v = g * (4.0 - g * 4.0);
+    if second != x.is_sign_negative() {
+        -v
+    } else {
+        v
+    }
+}
+
 /// The engine's parabola for a sine and cosine (`131728`).
 pub fn parabola(angle: f32) -> [f32; 2] {
     let x = angle * 0.31830987;
