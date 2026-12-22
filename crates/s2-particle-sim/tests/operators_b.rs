@@ -39,3 +39,14 @@ fn a_simple_ramp_adds_rate_times_step_and_strength() {
     let start = system(10.0, 1.0, vec![]).floats(Attribute::RADIUS)[0];
     assert!((radius(1) - start - 0.5).abs() < 1e-5 && (radius(3) - start - 1.5).abs() < 1e-5);
 }
+
+// 1C9660
+#[test]
+fn a_clamp_reads_its_bounds_for_each_particle() {
+    let clamp = class("C_OP_ClampScalar", vec![("m_nFieldOutput", int(3)), ("m_flOutputMin", num(2.0)), ("m_flOutputMax", uniform(3.0, 4.0))]);
+    let s = system(10.0, 8.0, vec![clamp]);
+    let radius = s.floats(Attribute::RADIUS);
+    // The constant radius is above every upper bound, and each particle has its own.
+    assert!(radius.iter().all(|r| (3.0..=4.0).contains(r)), "{radius:?}");
+    assert!(radius.windows(2).any(|w| w[0] != w[1]), "{radius:?}");
+}
