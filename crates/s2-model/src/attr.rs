@@ -1,7 +1,8 @@
 //! Every vertex attribute of a vertex buffer, decoded as typed values.
 //!
-//! The packed normal and tangent (`NORMAL` in R32_UINT) unpack as `meshsystem.dll` `sub_1800328D0` does; plain
-//! formats read as DXGI defines them; blend elements as the mesh packer stores them (see [`Model::vertices`]).
+//! The packed normal and tangent (`NORMAL` in R32_UINT) unpack as `meshsystem.dll` `sub_1800328D0` does, its 8-bit
+//! form as `sub_18002CE90` does; plain formats read as DXGI defines them; blend elements as the mesh packer stores
+//! them (see [`Model::vertices`]).
 
 use std::f32::consts::TAU;
 
@@ -20,7 +21,7 @@ pub enum Values {
     Float { width: usize, data: Vec<f32> },
     /// Uint and sint formats, `width` per vertex.
     Int { width: usize, data: Vec<i64> },
-    /// `NORMAL` in R32_UINT: the normal and the tangent with its handedness sign (+1 or -1) in `w`.
+    /// `NORMAL` in R32_UINT, or in R8G8B8A8_UNORM (8-bit octahedral): the normal and the tangent with its handedness sign (+1 or -1) in `w`.
     TangentFrame { normals: Vec<[f32; 3]>, tangents: Vec<[f32; 4]> },
     /// `BLENDINDICES` as the mesh packer stores them, `width` slots per vertex.
     Joints { width: usize, data: Vec<u16> },
@@ -123,6 +124,25 @@ fn basis(n: [f32; 3]) -> [f32; 3] {
     [n[0] * s * n[0] * a + 1.0, b * s, -s * n[0]]
 }
 
+// Unpacks the 8-bit frame as `meshsystem.dll` `sub_18002CE90` does: bytes 0 and 1 the normal, 2 and 3 the tangent.
+// Each byte holds a magnitude and two signs: of its own axis, and of z (first of a pair) or the bitangent (last byte).
+fn unpack_byte_frame(b: [u8; 4]) -> ([f32; 3], [f32; 4]) {
+    let split = |v: f32, bias: f32| if v < 0.0 { (-1.0, -v - 1.0 - bias) } else { (1.0, v - bias) };
+    let axis = |b: u8| {
+        let (outer, v) = split(f32::from(b) - 128.0, 64.0);
+        let (inner, v) = split(v, 0.0);
+        (outer, inner, v / 63.0)
+    };
+    let pair = |a: u8, b: u8| {
+        let ((z_sign, x_sign, x), (last, y_sign, y)) = (axis(a), axis(b));
+        let z = 1.0 - x - y;
+        let inv = 1.0 / (y * y + x * x + z * z).sqrt();
+        ([inv * x_sign * x, inv * y_sign * y, inv * z_sign * z], last)
+    };
+    let ((n, _), (t, w)) = (pair(b[0], b[1]), pair(b[2], b[3]));
+    (n, [t[0], t[1], t[2], w])
+}
+
 /// A half float as IEEE 754 binary16.
 pub(crate) fn half(h: u16) -> f32 {
     let sign = if h & 0x8000 != 0 { -1.0 } else { 1.0 };
@@ -215,7 +235,7 @@ fn component(b: &[u8], size: usize, kind: Kind) -> (f32, i64) {
 /// What one element decodes to, before reading the vertices.
 enum Plan {
     Plain(usize, usize, Kind),
-    Frame,
+    Frame { bytes: bool },
     Joints(skin::Indices),
     Weights { slots: usize, wide: bool },
     Bgra,
@@ -229,7 +249,7 @@ impl Plan {
         (match self {
             Plan::Plain(n, _, Kind::Uint | Kind::Sint) => 8 * n,
             Plan::Plain(n, ..) => 4 * n,
-            Plan::Frame => 28,
+            Plan::Frame { .. } => 28,
             Plan::Joints(p) => 2 * p.slots,
             Plan::Weights { slots, .. } => 4 * slots,
             Plan::Bgra | Plan::Rgb10a2 => 16,
@@ -275,11 +295,9 @@ impl Model<'_> {
                     if let Some(wide) = blend.and_then(|p| skin::wide_weights(e.format.0, p.group)) {
                         return Plan::Weights { slots: blend.map_or(0, |p| p.slots), wide };
                     }
-                } else if is(e, &["NORMAL"]) && e.format.0 == 42 {
-                    return Plan::Frame;
-                } else if is(e, &["NORMAL"]) && e.format.0 == 28 {
-                    // The reader's 8-bit octahedral normal and tangent: no game file has it.
-                    return Plan::Raw(size);
+                } else if is(e, &["NORMAL"]) && matches!(e.format.0, 28 | 42) {
+                    // The 8-bit form (28) is in no game file.
+                    return Plan::Frame { bytes: e.format.0 == 28 };
                 } else if e.format.0 == 87 {
                     return Plan::Bgra;
                 } else if e.format.0 == 24 {
@@ -326,13 +344,13 @@ impl Model<'_> {
                         Values::Float { width: n, data: f }
                     }
                 }
-                Plan::Frame => {
+                Plan::Frame { bytes } => {
                     let (mut normals, mut tangents) = (Vec::new(), Vec::new());
                     normals.try_reserve_exact(count).map_err(|_| reserve(count))?;
                     tangents.try_reserve_exact(count).map_err(|_| reserve(count))?;
                     for row in rows {
                         let b: [u8; 4] = field(row, 4).and_then(|b| b.try_into().ok()).ok_or_else(short)?;
-                        let (n, t) = unpack_tangent_frame(u32::from_le_bytes(b));
+                        let (n, t) = if bytes { unpack_byte_frame(b) } else { unpack_tangent_frame(u32::from_le_bytes(b)) };
                         normals.push(n);
                         tangents.push(t);
                     }
@@ -513,11 +531,20 @@ mod tests {
     }
 
     #[test]
-    fn an_eight_bit_normal_stays_raw() {
-        let f = skinned(16, vec![field("POSITION", 6, 0), field("NORMAL", 28, 12)], vec![7; 32]);
-        let d = Model::parse(&f).unwrap().attributes(at()).unwrap();
-        assert_eq!(d.get("NORMAL", 0).unwrap().values, Values::Raw { width: 4, data: vec![7; 8] });
-        assert!(d.normals().is_none());
+    fn an_eight_bit_frame_unpacks_as_the_engine() {
+        // Worked out in f64 from `sub_18002CE90`: normal in bytes 0 and 1, tangent in 2 and 3.
+        let frames = [
+            ([200u8, 240, 150, 100], [0.162724, 0.976344, 0.142384], [-0.727862, -0.639098, -0.248538, -1.0]),
+            ([20, 90, 220, 30], [0.849696, -0.513770, 0.118562], [0.646288, 0.761696, 0.046163, -1.0]),
+            ([191, 192, 64, 191], [0.0, 0.0, 1.0], [0.0, 0.0, -1.0, 1.0]),
+        ];
+        let raw = |b: [u8; 4]| [vec![0; 12], b.to_vec()].concat();
+        for (bytes, normal, tangent) in frames {
+            let f = skinned(16, vec![field("POSITION", 6, 0), field("NORMAL", 28, 12)], [raw(bytes), raw(bytes)].concat());
+            let d = Model::parse(&f).unwrap().attributes(at()).unwrap();
+            let (n, t) = (d.normals().unwrap()[1], d.tangents().unwrap()[1]);
+            assert!(near(&n, &normal, 2e-6) && near(&t, &tangent, 2e-6), "{bytes:?}: {n:?} {t:?}");
+        }
     }
 
     #[test]
