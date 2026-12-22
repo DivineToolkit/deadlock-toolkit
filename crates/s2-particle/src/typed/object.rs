@@ -1,5 +1,7 @@
 //! Schema-checked views over class instances: the definition, functions and embedded objects.
 
+use std::collections::HashSet;
+
 use s2_kv3::{Node, NodeRef, Val, Version, MAX_DEPTH};
 
 use super::defaults::{class_of, default_node, DefaultSource};
@@ -43,6 +45,7 @@ fn lookup(class: &'static Class, name: &str) -> Result<(&'static Class, &'static
 
 /// The class an object of a pointer or class type is: its `_class` when stored, else the declared class.
 fn class_for(declared: &'static str, members: &[(String, Node)]) -> Result<&'static Class, ValueError> {
+    super::colors::step();
     let s = schema();
     let name = members.iter().find(|(k, _)| k == "_class").and_then(|(_, n)| kv::text(node_ref(n))).unwrap_or(declared);
     s.class(name).ok_or_else(|| ValueError::UnknownClass(name.to_owned()))
@@ -80,6 +83,12 @@ impl<'a> ObjectRef<'a> {
     /// The members as stored, `_class` left out.
     pub fn stored(&self) -> impl Iterator<Item = (&'a str, NodeRef<'a>)> + 'a {
         self.members.iter().filter(|(k, _)| k != "_class").map(|(k, n)| (k.as_str(), node_ref(n)))
+    }
+
+    /// The stored members a lookup finds: a repeated key once, its first copy.
+    pub(crate) fn found(&self) -> impl Iterator<Item = (&'a str, NodeRef<'a>)> + 'a {
+        let mut seen = HashSet::new();
+        self.stored().filter(move |(k, _)| seen.insert(*k))
     }
 
     /// Stored members the schema does not have; the engine never reads them.

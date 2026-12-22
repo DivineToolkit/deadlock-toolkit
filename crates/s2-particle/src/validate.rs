@@ -198,10 +198,10 @@ fn check_control_point(path: &Path, field: &str, value: i64, report: &mut Report
     }
 }
 
-/// Every stored member of an object, its embedded objects and list items.
+/// Every member of an object the engine finds (a repeated key's first copy), its embedded objects and list items.
 fn object(o: ObjectRef<'_>, at: Path, report: &mut Report) {
     let lists = o.class().name == crate::DEFINITION_CLASS;
-    for (k, n) in o.stored() {
+    for (k, n) in o.found() {
         let path = at.clone().key(k);
         if lists && List::from_key(k).is_some() {
             if let (Some(list), Val::Array(_) | Val::Typed(_)) = (List::from_key(k), n.value) {

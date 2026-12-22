@@ -1,6 +1,5 @@
 //! Every colour a system draws with, found by schema type and by what a function writes, to recolour in place.
 
-use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
 use s2_kv3::{Node, NodeRef, Path, Seg, Val, Value as Kv};
@@ -48,11 +47,11 @@ fn vector(n: NodeRef<'_>) -> Option<[f64; 3]> {
 
 fn sites(o: ObjectRef<'_>, at: &Path, tint: bool, out: &mut Vec<ColorSite>) {
     let lists = o.class().name == crate::DEFINITION_CLASS;
-    for (k, n) in o.stored() {
+    // Once per key: an object reached again through each copy of a key makes the work exponential in the nesting.
+    for (k, n) in o.found() {
         if lists && crate::List::from_key(k).is_some() {
             continue;
         }
-        // The schema alone: `n` is the stored node, and searching for it again is quadratic in repeated keys.
         let Some((_, field)) = schema().field(o.class().name, k) else { continue };
         let path = at.clone().key(k);
         let site = |path: Path, value| ColorSite { path, class: o.class().name, field: field.name, value };
@@ -122,7 +121,7 @@ impl System<'_> {
 
 #[cfg(test)]
 thread_local! {
-    /// Object members looked at to reach a site.
+    /// Object members looked at and objects made to reach a site.
     pub(super) static STEPS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
@@ -194,15 +193,12 @@ impl ColorIndex {
     fn build(file: &ParticleFile) -> Result<ColorIndex, ValueError> {
         let root = &file.document().root.value;
         let mut seen = Seen::new();
-        let mut sites = HashMap::new();
-        for s in file.system().colors()? {
-            // A path named twice keeps its first site.
-            if let Entry::Vacant(e) = sites.entry(s.path) {
-                let at = positions(root, e.key().segs(), &mut seen);
-                e.insert(Site { at, field: s.field, value: s.value });
-            }
-        }
-        Ok(ColorIndex(sites))
+        // No path comes twice: a site is reached through first copies only.
+        let site = |s: ColorSite| {
+            let at = positions(root, s.path.segs(), &mut seen);
+            (s.path, Site { at, field: s.field, value: s.value })
+        };
+        Ok(ColorIndex(file.system().colors()?.into_iter().map(site).collect()))
     }
 }
 
