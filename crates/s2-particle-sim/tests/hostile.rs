@@ -1,0 +1,92 @@
+//! Values no sane file has: no panic, no endless loop, no memory without bound.
+
+mod common;
+
+use common::*;
+use s2_kv3::Node;
+use s2_particle_sim::draw::DrawList;
+use s2_particle_sim::{Attribute, MAX_PARTICLES};
+
+const ODD: [f64; 9] = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e300, -1e300, 0.0, -1.0, 1e-45, 3e9];
+
+fn all(max: i64, v: f64) -> Vec<(&'static str, Node)> {
+    let sphere = class(
+        "C_INIT_CreateWithinSphereTransform",
+        vec![
+            ("m_fRadiusMax", num(v)),
+            ("m_fSpeedMax", num(v)),
+            ("m_fSpeedRandExp", num(v)),
+            ("m_vecDistanceBias", nums(&[v, v, v])),
+            ("m_TransformInput", obj(vec![("m_nControlPoint", int(i64::from(i32::MAX)))])),
+        ],
+    );
+    vec![
+        ("m_nMaxParticles", int(max)),
+        ("m_Emitters", arr(vec![burst(40.0)])),
+        ("m_Initializers", arr(vec![init(Attribute::LIFETIME, num(v)), init(Attribute::RADIUS, uniform(v, -v)), sphere])),
+        (
+            "m_Operators",
+            arr(vec![
+                class("C_OP_InterpolateRadius", vec![("m_flStartTime", num(v)), ("m_flEndScale", num(v)), ("m_flBias", num(v))]),
+                class("C_OP_FadeOutSimple", vec![("m_flFadeOutTime", num(v))]),
+                class("C_OP_BasicMovement", vec![("m_fDrag", num(v)), ("m_Gravity", nums(&[v, v, v]))]),
+                decay(),
+            ]),
+        ),
+        (
+            "m_Renderers",
+            arr(vec![class("C_OP_RenderSprites", vec![("m_flRadiusScale", num(v)), ("m_nSequenceOverride", num(v)), ("m_vecColorScale", nums(&[v, v, v]))])]),
+        ),
+    ]
+}
+
+#[test]
+fn odd_values_everywhere() {
+    for v in ODD {
+        let mut sim = sim(&effect(all(64, v)), 3);
+        let mut list = DrawList::default();
+        for dt in [FRAME, 0.0, 5.0, FRAME, f32::MAX] {
+            sim.step(dt);
+            sim.draw(&mut list);
+        }
+        assert!(sim.count() <= 64);
+    }
+}
+
+#[test]
+fn odd_step_settings_end() {
+    for field in ["m_flMaximumTimeStep", "m_flMinimumTimeStep", "m_flMaximumSimTime", "m_flMinimumSimTime", "m_flStopSimulationAfterTime"] {
+        for v in ODD {
+            let mut sim = sim(&effect(vec![(field, num(v)), ("m_nMinimumFrames", int(i64::from(i32::MAX)))]), 1);
+            for dt in [FRAME, f32::MAX, f32::MIN_POSITIVE] {
+                assert!(sim.step(dt) <= 12, "{field} {v}");
+            }
+        }
+    }
+}
+
+#[test]
+fn huge_counts_stay_within_the_engine_s_limit() {
+    let counts = |max: i64, n: f64| {
+        let mut sim = sim(&effect(vec![("m_nMaxParticles", int(max)), ("m_nInitialParticles", int(5)), ("m_Emitters", arr(vec![burst(n)]))]), 1);
+        sim.step(FRAME);
+        sim.count()
+    };
+    assert_eq!(counts(i64::from(i32::MAX), 1e8), MAX_PARTICLES);
+    // Past the range of an int the engine's conversion gives a negative count.
+    assert_eq!(counts(100, 1e30), 5);
+    assert_eq!(counts(100, -4.0), 5);
+    assert_eq!([counts(0, 3.0), counts(-9, 3.0)], [1, 1]);
+}
+
+#[test]
+fn a_lifetime_that_is_no_number_never_ends() {
+    let p = |v: f64| {
+        let mut sim = sim(&effect(vec![("m_flConstantLifespan", num(v)), ("m_Emitters", arr(vec![burst(1.0)])), ("m_Operators", arr(vec![decay()]))]), 1);
+        sim.step(FRAME);
+        sim.count()
+    };
+    assert_eq!([p(-5.0), p(1e300)], [0, 1]);
+    // Read from a file it counts as 0.
+    assert_eq!(p(f64::NAN), 0);
+}

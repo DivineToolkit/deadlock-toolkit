@@ -1,0 +1,251 @@
+//! Classes in a running system.
+
+mod common;
+
+use common::*;
+use s2_kv3::Node;
+use s2_particle_sim::draw::{BlendMode, DrawList, Orientation, RendererSettings, Sort};
+use s2_particle_sim::{Attribute, ControlPoint, Options, Reason, Reciprocal, Sim, Tables};
+use std::sync::Arc;
+
+fn run(members: Vec<(&str, Node)>, frames: usize) -> Sim {
+    let mut sim = sim(&effect(members), 5);
+    for _ in 0..frames {
+        sim.step(FRAME);
+    }
+    sim
+}
+
+// 1052E0
+#[test]
+fn the_emitter_gives_what_it_may_and_loses_the_rest() {
+    let count = |emitter: Vec<(&str, Node)>, frames| {
+        run(vec![("m_nMaxParticles", int(10)), ("m_Emitters", arr(vec![class("C_OP_InstantaneousEmitter", emitter)]))], frames).count()
+    };
+    assert_eq!([1, 2, 5].map(|n| count(vec![("m_nParticlesToEmit", num(7.9))], n)), [7, 7, 7]);
+    assert_eq!([1, 2].map(|n| count(vec![], n)), [10, 10]);
+    assert_eq!([1, 2, 3, 4].map(|n| count(vec![("m_nParticlesToEmit", num(7.0)), ("m_nMaxEmittedPerFrame", int(3))], n)), [3, 6, 7, 7]);
+    assert_eq!(count(vec![("m_nParticlesToEmit", num(9.0)), ("m_flOpStrength", num(0.5))], 3), 4);
+    assert_eq!([1, 2].map(|n| count(vec![("m_nParticlesToEmit", num(2.0)), ("m_flStartTime", num(0.02))], n)), [0, 2]);
+}
+
+#[test]
+fn particles_are_born_at_the_start_time() {
+    let sim = run(vec![("m_Emitters", arr(vec![class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(1.0)), ("m_flStartTime", num(0.02))])]))], 2);
+    assert_eq!(sim.floats(Attribute::CREATION_TIME), [0.02]);
+}
+
+#[test]
+fn degrees_become_radians_and_whole_numbers_stay_whole() {
+    let inits = vec![init(Attribute::ROTATION, num(180.0)), init(Attribute::new(45).unwrap(), num(3.9)), init(Attribute::SEQUENCE, num(2.5))];
+    let sim = run(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", arr(inits))], 1);
+    assert!((sim.floats(Attribute::ROTATION)[0] - std::f32::consts::PI).abs() < 1e-6);
+    assert_eq!(sim.particles().int(Attribute::new(45).unwrap(), 0), 3);
+    assert_eq!(sim.floats(Attribute::SEQUENCE), [2.5]);
+}
+
+// 1312F0
+#[test]
+fn a_sphere_takes_seven_draws_per_particle() {
+    let sphere = class("C_INIT_CreateWithinSphereTransform", vec![("m_fRadiusMin", num(2.0)), ("m_fRadiusMax", num(4.0))]);
+    let sim = run(vec![("m_Emitters", arr(vec![burst(50.0)])), ("m_Initializers", arr(vec![sphere]))], 1);
+    assert_eq!(sim.random().queries(), 350);
+    for i in 0..50 {
+        let p = sim.particles().vector(Attribute::POSITION, i);
+        let distance = p.iter().map(|v| v * v).sum::<f32>().sqrt();
+        assert!((1.999..=4.001).contains(&distance), "{distance}");
+        assert_eq!(p, sim.particles().vector(Attribute::PREVIOUS_POSITION, i));
+    }
+}
+
+// 131924
+#[test]
+fn a_sphere_without_width_is_a_point() {
+    let sphere = class(
+        "C_INIT_CreateWithinSphereTransform",
+        vec![("m_fRadiusMin", num(5.0)), ("m_fRadiusMax", num(5.0)), ("m_vecDistanceBias", nums(&[0.0, 0.0, 0.0]))],
+    );
+    let sim = run(vec![("m_Emitters", arr(vec![burst(2.0)])), ("m_Initializers", arr(vec![sphere]))], 1);
+    assert_eq!(sim.particles().vector(Attribute::POSITION, 1), [0.0; 3]);
+}
+
+// 131E82, 1C51F0
+#[test]
+fn a_speed_moves_particles_by_the_whole_first_step() {
+    let down = |v: f64| nums(&[0.0, 0.0, v]);
+    let sphere =
+        class("C_INIT_CreateWithinSphereTransform", vec![("m_LocalCoordinateSystemSpeedMin", down(-100.0)), ("m_LocalCoordinateSystemSpeedMax", down(-100.0))]);
+    let system =
+        |operators: Vec<Node>| vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", arr(vec![sphere.clone()])), ("m_Operators", arr(operators))];
+    let z = |sim: &Sim| sim.particles().vector(Attribute::POSITION, 0)[2];
+    let still = run(system(vec![]), 1);
+    assert_eq!((z(&still), still.particles().vector(Attribute::PREVIOUS_POSITION, 0)[2]), (0.0, 5.0));
+    let falling = class("C_OP_BasicMovement", vec![]);
+    for frames in [1, 2, 6] {
+        let v = z(&run(system(vec![falling.clone()]), frames));
+        assert!((v + 100.0 * FRAME * frames as f32).abs() < 1e-3, "{frames}: {v}");
+    }
+    let pulled = class("C_OP_BasicMovement", vec![("m_Gravity", down(-3600.0))]);
+    let v = z(&run(system(vec![pulled]), 2));
+    // One inch per step per step on top.
+    assert!((v + 100.0 * FRAME * 2.0 + 3.0).abs() < 1e-3, "{v}");
+}
+
+#[test]
+fn a_sphere_follows_its_control_point() {
+    let sphere = |fields| class("C_INIT_CreateWithinSphereTransform", fields);
+    let fields = vec![
+        ("m_TransformInput", obj(vec![("m_nControlPoint", int(4))])),
+        ("m_LocalCoordinateSystemSpeedMin", nums(&[10.0, 0.0, 0.0])),
+        ("m_LocalCoordinateSystemSpeedMax", nums(&[10.0, 0.0, 0.0])),
+    ];
+    let mut sim = sim(&effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", arr(vec![sphere(fields)]))]), 5);
+    assert!(sim.set_point(4, ControlPoint { position: [7.0, 8.0, 9.0], forward: [0.0, 1.0, 0.0], left: [-1.0, 0.0, 0.0], up: [0.0, 0.0, 1.0] }));
+    assert!(!sim.set_point(64, ControlPoint::default()));
+    sim.step(FRAME);
+    assert_eq!(sim.particles().vector(Attribute::POSITION, 0), [7.0, 8.0, 9.0]);
+    let before = sim.particles().vector(Attribute::PREVIOUS_POSITION, 0);
+    // Forward is +Y, so the speed of 10 over 0.05 seconds is half an inch along it.
+    assert!((before[0] - 7.0).abs() < 1e-5 && (before[1] - 7.5).abs() < 1e-5 && before[2] == 9.0, "{before:?}");
+}
+
+// 1D5600
+#[test]
+fn decay_kills_at_and_past_the_lifetime() {
+    let system = |life: f64| vec![("m_flConstantLifespan", num(life)), ("m_Emitters", arr(vec![burst(3.0)])), ("m_Operators", arr(vec![decay()]))];
+    let alive = |life, frames| run(system(life), frames).count();
+    assert_eq!([alive(0.0, 1), alive(-1.0, 1), alive(1.0, 1), alive(1e9, 9)], [0, 0, 3, 3]);
+    // Exactly one frame old.
+    assert_eq!([alive(f64::from(FRAME), 1), alive(f64::from(FRAME) * 1.001, 1), alive(f64::from(FRAME) * 1.001, 2)], [0, 3, 0]);
+}
+
+#[test]
+fn decay_fills_holes_with_the_last_or_keeps_the_order() {
+    let lives = |extra: Vec<(&str, Node)>| {
+        let emitter = |life: f64, k: i64| {
+            let e = class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(1.0)), ("m_nEmitterIndex", int(k))]);
+            let i = class("C_INIT_InitFloat", vec![("m_nOutputField", int(1)), ("m_InputValue", num(life)), ("m_nAssociatedEmitterIndex", int(k))]);
+            (e, i)
+        };
+        let (emitters, inits) = [5.0, 0.001, 6.0, 7.0].iter().enumerate().map(|(k, l)| emitter(*l, k as i64)).unzip();
+        run(vec![("m_Emitters", arr(emitters)), ("m_Initializers", arr(inits)), ("m_Operators", arr(vec![class("C_OP_Decay", extra)]))], 1)
+            .floats(Attribute::LIFETIME)
+    };
+    assert_eq!(lives(vec![]), [5.0, 7.0, 6.0]);
+    assert_eq!(lives(vec![("m_bForcePreserveParticleOrder", yes())]), [5.0, 6.0, 7.0]);
+    // A dead rope point stays while one of its next two lives.
+    assert_eq!(lives(vec![("m_bRopeDecay", yes())]).len(), 4);
+}
+
+#[test]
+fn fading_starts_from_the_initial_alpha() {
+    let fade = class("C_OP_FadeOutSimple", vec![("m_flFadeOutTime", num(1.0))]);
+    let system = vec![
+        ("m_flConstantLifespan", num(4.0 * f64::from(FRAME))),
+        ("m_Emitters", arr(vec![burst(1.0)])),
+        ("m_Initializers", arr(vec![init(Attribute::ALPHA, num(0.8))])),
+        ("m_Operators", arr(vec![fade])),
+    ];
+    let alpha: Vec<f32> = (1..=5).map(|n| run(system.clone(), n).floats(Attribute::ALPHA)[0]).collect();
+    for (a, expected) in alpha.iter().zip([0.675, 0.4, 0.125, 0.0, 0.0]) {
+        assert!((a - expected).abs() < 1e-5, "{alpha:?}");
+    }
+}
+
+#[test]
+fn both_reciprocals_agree_to_a_thousandth() {
+    let program = program(&impact_flash());
+    let tables = Arc::new(Tables::substitute());
+    let mut sims = [Reciprocal::Exact, Reciprocal::Approximate]
+        .map(|reciprocal| Sim::new(program.clone(), tables.clone(), Options { reciprocal, ..Options::seeded(3) }).unwrap());
+    for _ in 0..5 {
+        let [a, b] = sims.each_mut().map(|s| {
+            s.step(FRAME);
+            s.floats(Attribute::RADIUS)[0]
+        });
+        assert!((a / b - 1.0).abs() < 1e-3 && a != b, "{a} {b}");
+    }
+}
+
+// 2D4710
+#[test]
+fn the_flash_draws_one_sprite_with_its_settings() {
+    let e = impact_flash();
+    let program = program(&e);
+    assert!(program.report().is_exact(), "{:?}", program.report());
+    let settings: Vec<_> = program.renderers().collect();
+    let (0, RendererSettings::Sprite(s)) = &settings[0] else { panic!("{settings:?}") };
+    assert_eq!((s.blend, s.orientation, s.sort), (BlendMode::Add, Orientation::ScreenAligned, Sort::Nearest));
+    assert_eq!((s.textures.len(), s.textures[0].name.as_deref(), s.textures[0].channels), (1, Some("materials/particle/flare.vtex"), 1));
+    assert!(s.gamma_correct_colors && s.blend_frames && !s.disable_depth_test);
+
+    let mut sim = sim(&e, 9);
+    let mut list = DrawList::default();
+    sim.draw(&mut list);
+    assert!(list.sprites[0].records.is_empty());
+    sim.step(FRAME);
+    sim.draw(&mut list);
+    let batch = &list.sprites[0];
+    let p = &batch.params;
+    assert_eq!((list.sprites.len(), batch.renderer, batch.records.len()), (1, 0, 1));
+    assert_eq!((p.self_illum, p.diffuse, p.overbright, p.add_self), (1.0, 0.0, 20.0, 1.0));
+    assert_eq!((p.min_size, p.max_size, p.start_fade_size, p.end_fade_size), (0.0, 0.35, 0.1, 0.35));
+    assert_eq!((batch.textures[0].blend, batch.textures[0].scale), (1.0, [1.0, 1.0]));
+    let r = batch.records[0];
+    let c = sim.particles();
+    assert_eq!((r.position, r.radius, r.roll), (c.vector(Attribute::POSITION, 0), c.float(Attribute::RADIUS, 0), c.float(Attribute::ROTATION, 0)));
+    assert_eq!((r.age, r.color[3], r.normal), (FRAME, 255, [0.0, 0.0, 1.0]));
+    assert_eq!(r.random, Tables::substitute().random(ids(&sim)[0] + 9 + 235));
+    let mut bytes = Vec::new();
+    batch.write(&mut bytes);
+    assert_eq!(bytes.len(), 76);
+}
+
+#[test]
+fn renderer_scales_go_into_the_records() {
+    let fields = vec![
+        ("m_flRadiusScale", num(3.0)),
+        ("m_flAlphaScale", num(0.5)),
+        ("m_vecColorScale", nums(&[1.0, 0.5, 0.0])),
+        ("m_nSequenceOverride", num(4.0)),
+        ("m_nSortMethod", s("PARTICLE_SORTING_CREATION_TIME")),
+    ];
+    let sim = run(
+        vec![
+            ("m_ConstantColor", ints(&[99, 141, 255, 100])),
+            ("m_Emitters", arr(vec![burst(1.0)])),
+            ("m_Renderers", arr(vec![class("C_OP_RenderSprites", fields)])),
+        ],
+        1,
+    );
+    let mut list = DrawList::default();
+    sim.draw(&mut list);
+    let r = list.sprites[0].records[0];
+    assert_eq!((r.radius, r.color, r.sequence, r.sequence1), (15.0, [99, 70, 0, 50], 4.0, 4.0));
+}
+
+#[test]
+fn a_renderer_that_is_gated_off_draws_nothing() {
+    let sim = run(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_flOpStrength", num(0.0))])]))], 1);
+    let mut list = DrawList::default();
+    sim.draw(&mut list);
+    assert!(list.sprites.is_empty());
+}
+
+#[test]
+fn what_a_class_cannot_do_is_named() {
+    let field = |f: &str| Reason::Field { field: f.to_owned() };
+    let one = |list, node| reasons(&effect(vec![(list, arr(vec![node]))]));
+    assert_eq!(one("m_Initializers", class("C_INIT_RandomColor", vec![("m_flTintPerc", num(0.5))])), [field("m_flTintPerc")]);
+    assert_eq!(one("m_Initializers", init(Attribute::POSITION, num(1.0))), [field("m_nOutputField = XYZ")]);
+    assert_eq!(one("m_Operators", class("C_OP_BasicMovement", vec![("m_bUseNewCode", yes())])), [field("m_bUseNewCode")]);
+    assert_eq!(
+        one("m_Renderers", class("C_OP_RenderSprites", vec![("m_bOutline", yes()), ("m_bSoftEdges", Node::new(s2_kv3::WireType::False, s2_kv3::Val::None))])),
+        [field("m_bOutline")]
+    );
+    let layer = obj(vec![("m_TextureControls", obj(vec![("m_nPerParticleBlend", s("SPRITECARD_TEXTURE_PP_SCALE_PARTICLE_AGE"))]))]);
+    assert_eq!(
+        one("m_Renderers", class("C_OP_RenderSprites", vec![("m_vecTexturesInput", arr(vec![layer]))])),
+        [field("m_vecTexturesInput[0].m_TextureControls.m_nPerParticleBlend")]
+    );
+}

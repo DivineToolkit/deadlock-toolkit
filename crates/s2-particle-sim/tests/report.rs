@@ -1,0 +1,65 @@
+//! What a program says about the parts it cannot run.
+
+mod common;
+
+use common::*;
+use s2_particle_sim::{Limits, Options, Program, Reason, Sim, SimError, State, Tables};
+use std::sync::Arc;
+
+#[test]
+fn a_missing_class_does_not_stop_the_rest() {
+    let e = effect(vec![("m_Emitters", arr(vec![class("C_OP_ContinuousEmitter", vec![]), burst(2.0)])), ("m_Operators", arr(vec![decay()]))]);
+    let p = program(&e);
+    let missing: Vec<_> = p.report().missing().map(|f| (f.path.to_string(), f.class.clone(), f.state.clone())).collect();
+    assert_eq!(missing, [("m_Emitters[0]".to_owned(), "C_OP_ContinuousEmitter".to_owned(), State::Missing(Reason::Class))]);
+    assert!(!p.report().is_exact());
+    let mut sim = sim(&e, 1);
+    sim.step(FRAME);
+    assert_eq!(sim.count(), 2);
+}
+
+#[test]
+fn a_value_kind_is_named() {
+    let age = obj(vec![("m_nType", s("PF_TYPE_COLLECTION_AGE"))]);
+    let e = effect(vec![("m_Initializers", arr(vec![class("C_INIT_InitFloat", vec![("m_InputValue", age.clone())])]))]);
+    let kind = Reason::Kind { field: "m_InputValue".to_owned(), kind: "PF_TYPE_COLLECTION_AGE".to_owned() };
+    assert_eq!(reasons(&e), std::slice::from_ref(&kind));
+    assert_eq!(kind.to_string(), "m_InputValue is a PF_TYPE_COLLECTION_AGE, which is not evaluated");
+    // A renderer goes on with the default.
+    let e = effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_flOverbrightFactor", age)])]))]);
+    let p = program(&e);
+    assert!(matches!(&p.report().functions[0].state, State::Approximate(r) if r.len() == 1));
+    assert_eq!(p.renderers().count(), 1);
+}
+
+#[test]
+fn classes_the_engine_drops_are_said_to_be() {
+    let wrong_list = effect(vec![("m_Operators", arr(vec![class("C_INIT_InitFloat", vec![])]))]);
+    assert_eq!(reasons(&wrong_list), [Reason::Dropped]);
+    let unknown = effect(vec![("m_Operators", arr(vec![class("C_OP_NoSuchThing", vec![])]))]);
+    assert!(matches!(&reasons(&unknown)[..], [Reason::Unreadable(why)] if why.contains("C_OP_NoSuchThing")));
+}
+
+#[test]
+fn a_disabled_function_does_not_count_against_the_system() {
+    let e = effect(vec![("m_Operators", arr(vec![class("C_OP_VectorNoise", vec![("m_bDisableOperator", yes())])]))]);
+    let p = program(&e);
+    assert!(p.report().functions[0].disabled && p.report().is_exact());
+    assert_eq!(p.report().missing().count(), 0);
+}
+
+#[test]
+fn what_the_system_asks_for_is_named() {
+    let child = obj(vec![("m_ChildRef", res("particles/child.vpcf"))]);
+    let e = effect(vec![("m_Children", arr(vec![child])), ("m_flPreSimulationTime", num(2.0)), ("m_hFallback", res("particles/less.vpcf"))]);
+    let names: Vec<String> = program(&e).report().system.iter().map(ToString::to_string).collect();
+    assert_eq!(names, ["m_Children is set and not run", "m_hFallback is set and not run", "m_flPreSimulationTime is set and not run"]);
+}
+
+#[test]
+fn a_limit_is_an_error() {
+    let p = Arc::new(Program::build(&effect(vec![("m_nMaxParticles", int(500))])).unwrap());
+    let options = Options { limits: Limits { max_particles: 499 }, ..Options::default() };
+    let e = Sim::new(p, Arc::new(Tables::substitute()), options).unwrap_err();
+    assert!(matches!(e, SimError::TooManyParticles { wanted: 500, limit: 499 }));
+}
