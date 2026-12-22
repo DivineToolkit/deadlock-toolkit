@@ -60,6 +60,7 @@ mod operator {
     pub mod remap_velocity_to_vector;
     pub mod set_float;
     pub mod set_vec;
+    pub mod set_vector_attribute_to_vector_expression;
     pub mod spin;
     pub mod spin_update;
     pub mod vector_noise;
@@ -129,6 +130,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::remap_velocity_to_vector::CLASS,
     &operator::set_float::CLASS,
     &operator::set_vec::CLASS,
+    &operator::set_vector_attribute_to_vector_expression::CLASS,
     &operator::spin::CLASS,
     &operator::spin_update::CLASS,
     &operator::vector_noise::CLASS,
