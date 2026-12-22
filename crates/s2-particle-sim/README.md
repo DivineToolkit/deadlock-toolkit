@@ -81,6 +81,6 @@ instruction's result as one processor maker defines it, bit for bit, on every ma
 ## Checks against the game
 
 - `cargo test -p s2-particle-sim --release --test game -- --ignored --nocapture`: the tables, two effects worked by hand, every
-  input of every effect evaluated at four ages, and every effect built and run for two seconds twice. `S2_PARTICLES_DLL` names another copy of the library.
+  input of every effect evaluated at four ages, and every effect built and run for two seconds twice, without and with a seed. `S2_PARTICLES_DLL` names another copy of the library.
 - `cargo run -p s2-particle-sim --release --example coverage`: how many files and whole effects are covered, and what is
   missing most. With part of a name, what one file lacks.

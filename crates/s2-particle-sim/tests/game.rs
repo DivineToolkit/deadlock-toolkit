@@ -191,8 +191,8 @@ fn every_effect_builds_and_runs() {
         }
         report.pass("build");
         runs += usize::from(program.report().missing().count() == 0);
-        let run = |copied: bool| {
-            let mut sim = Sim::new(program.clone(), tables.clone(), Options::seeded(1)).unwrap();
+        let run = |options: Options, copied: bool| {
+            let mut sim = Sim::new(program.clone(), tables.clone(), options).unwrap();
             let (mut list, mut bytes) = (DrawList::default(), Vec::new());
             for k in 0..120 {
                 if copied && k == 60 {
@@ -207,16 +207,18 @@ fn every_effect_builds_and_runs() {
             sim.draw(&mut list);
             (bytes, list)
         };
-        let (bytes, list) = run(false);
-        // The second run goes on from a copy half way.
-        let finite = list.sprites.iter().flat_map(|b| &b.records).all(|r| r.position.iter().chain([&r.radius, &r.roll]).all(|v| v.is_finite()));
-        if !finite {
-            *odd.entry(file_name(path)).or_default() += 1;
-        }
-        if run(true).0 == bytes && finite {
-            report.pass("run");
-        } else {
-            report.fail("run", path, "not finite, or two runs differ");
+        for (what, options) in [("run as the game does", Options::unseeded(1)), ("run with a seed", Options::seeded(1))] {
+            let (bytes, list) = run(options, false);
+            // The second run goes on from a copy half way.
+            let finite = list.sprites.iter().flat_map(|b| &b.records).all(|r| r.position.iter().chain([&r.radius, &r.roll]).all(|v| v.is_finite()));
+            if !finite {
+                *odd.entry(file_name(path)).or_default() += 1;
+            }
+            if run(options, true).0 == bytes && finite {
+                report.pass(what);
+            } else {
+                report.fail(what, path, "not finite, or two runs differ");
+            }
         }
         covered.push(FileCoverage::read(path, &file).unwrap());
     });
