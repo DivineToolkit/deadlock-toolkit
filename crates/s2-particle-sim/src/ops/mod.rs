@@ -7,6 +7,7 @@ mod emitter {
 }
 
 mod initializer {
+    pub mod create_sequential_path_v2;
     pub mod create_within_box;
     pub mod create_within_sphere_transform;
     pub mod init_float;
@@ -48,6 +49,7 @@ mod renderer {
 #[rustfmt::skip]
 pub static REGISTRY: &[&ClassDef] = &[
     &emitter::instantaneous_emitter::CLASS,
+    &initializer::create_sequential_path_v2::CLASS,
     &initializer::create_within_box::CLASS,
     &initializer::create_within_sphere_transform::CLASS,
     &initializer::init_float::CLASS,

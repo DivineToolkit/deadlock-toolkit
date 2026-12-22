@@ -88,6 +88,7 @@ impl Attribute {
     pub const ID: Attribute = Attribute(11);
     pub const YAW: Attribute = Attribute(12);
     pub const SEQUENCE1: Attribute = Attribute(13);
+    pub const HITBOX_RELATIVE: Attribute = Attribute(15);
     pub const ALPHA2: Attribute = Attribute(16);
     /// What a function writes to when it should write nothing.
     pub const UNUSED: Attribute = Attribute(19);
