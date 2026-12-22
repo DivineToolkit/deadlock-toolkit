@@ -168,8 +168,10 @@ pub enum Oddity {
     LodMasks { meshes: usize, masks: usize },
     /// Every mesh's entry in `m_refLODGroupMasks` is 0: the model is drawn at no LOD.
     NoLod,
-    /// The model has `m_meshGroups`, and `m_nDefaultMeshGroupMask` is 0 or absent, which is 0 as well: nothing is
-    /// drawn until game code picks body groups (`meshsystem.dll` `sub_1800282F0`).
+    /// The model has `m_meshGroups`, and `m_nDefaultMeshGroupMask` is 0 or absent: nothing is drawn until game code
+    /// picks body groups (`meshsystem.dll` `sub_1800282F0`). The constructor leaves 0; that an absent field stays so
+    /// after loading is likely, not proven. A mask that no mesh matches draws nothing too and is not reported, as one
+    /// game model has one.
     NoDefaultGroups,
 }
 
