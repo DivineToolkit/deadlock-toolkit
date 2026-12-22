@@ -92,6 +92,12 @@ pub fn rotation_difference(a: [f32; 4], b: [f32; 4]) -> f32 {
     (h + h) * f32::from_bits(0x4265_2EE0)
 }
 
+// The compiler's test, with its sum order.
+fn is_unit(q: [f32; 4]) -> bool {
+    let [x2, y2, z2, w2] = q.map(|c| c * c);
+    (((x2 + y2) + (z2 + w2)).sqrt() - 1.0).abs() < UNIT_TOLERANCE
+}
+
 /// Checks a pose sequence: at least one frame, `tracks` transforms in every frame, finite numbers and unit rotations.
 pub fn check_frames(frames: &[Vec<Transform>], tracks: usize) -> Result<()> {
     if frames.is_empty() {
@@ -109,9 +115,7 @@ pub fn check_frames(frames: &[Vec<Transform>], tracks: usize) -> Result<()> {
             if !x.to_floats().iter().all(|v| v.is_finite()) {
                 return Err(bad("a number is not finite"));
             }
-            let [x2, y2, z2, w2] = x.rotation.map(|c| c * c);
-            let len = ((x2 + y2) + (z2 + w2)).sqrt();
-            if (len - 1.0).abs() >= UNIT_TOLERANCE {
+            if !is_unit(x.rotation) {
                 return Err(bad("the rotation is not unit length"));
             }
         }
@@ -199,8 +203,8 @@ pub(crate) fn settings(frames: &[Vec<Transform>]) -> Vec<Track> {
     out
 }
 
-/// Checks settings against poses: every frame as wide as the first, one setting per track, finite ranges, non-zero lengths where animated, read offsets
-/// the running sums, every animated value inside its range, and every value of a static channel at its constant
+/// Checks settings against poses: every frame as wide as the first, one setting per track, finite ranges, non-zero
+/// lengths where animated, a unit constant for a static rotation, read offsets the running sums, every animated value inside its range, and every value of a static channel at its constant
 /// within what the compiler calls static (0.01 degrees, 1e-4), so no motion is lost.
 pub fn check_tracks(frames: &[Vec<Transform>], tracks: &[Track]) -> Result<()> {
     let n = frames.first().map_or(0, Vec::len);
@@ -218,6 +222,9 @@ pub fn check_tracks(frames: &[Vec<Transform>], tracks: &[Track]) -> Result<()> {
         let ranges = [k.translation[0], k.translation[1], k.translation[2], k.scale];
         if !ranges.iter().all(|r| r.start.is_finite() && r.length.is_finite()) || !k.constant_rotation.iter().all(|c| c.is_finite()) {
             return Err(bad(0, "a range or the constant rotation is not finite"));
+        }
+        if k.rotation_static && !is_unit(k.constant_rotation) {
+            return Err(bad(0, "the constant rotation is not unit length"));
         }
         let fits = |x: f32, r: Range| r.length != 0.0 && (0.0..=65535.0).contains(&value_word(x, r));
         for (f, pose) in frames.iter().enumerate() {
@@ -449,6 +456,23 @@ mod tests {
         let t = compress(&near).unwrap();
         assert!(t[1].rotation_static && t[1].translation_static && t[1].scale_static);
         check_tracks(&near, &t).unwrap();
+    }
+
+    #[test]
+    fn a_static_rotation_must_be_a_rotation() {
+        let frames = [pose(0.0, 0.5, 1.0)];
+        let good = compress(&frames).unwrap();
+        let q = good[1].constant_rotation;
+        for bad in [[0.0; 4], q.map(|c| c * 0.5), q.map(|c| c * 1.00001)] {
+            let mut t = good.clone();
+            t[1].constant_rotation = bad;
+            assert!(matches!(check_tracks(&frames, &t), Err(Error::Pose { track: 1, .. })), "{bad:?}");
+        }
+        // The constant of an animated rotation is not played.
+        let frames = [pose(0.0, 0.0, 1.0), pose(0.0, 0.5, 1.0)];
+        let mut t = compress(&frames).unwrap();
+        t[1].constant_rotation = [0.0; 4];
+        check_tracks(&frames, &t).unwrap();
     }
 
     #[test]
