@@ -51,6 +51,7 @@ mod operator {
     pub mod movement_rotate_particle_around_axis;
     pub mod normal_lock;
     pub mod oscillate_scalar;
+    pub mod oscillate_vector;
     pub mod position_lock;
     pub mod ramp_scalar_linear;
     pub mod ramp_scalar_linear_simple;
@@ -113,6 +114,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::movement_rotate_particle_around_axis::CLASS,
     &operator::normal_lock::CLASS,
     &operator::oscillate_scalar::CLASS,
+    &operator::oscillate_vector::CLASS,
     &operator::position_lock::CLASS,
     &operator::ramp_scalar_linear::CLASS,
     &operator::ramp_scalar_linear_simple::CLASS,
