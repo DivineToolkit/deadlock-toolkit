@@ -269,6 +269,9 @@ impl Model<'_> {
                     }
                 } else if is(e, &["NORMAL"]) && e.format.0 == 42 {
                     return Plan::Frame;
+                } else if is(e, &["NORMAL"]) && e.format.0 == 28 {
+                    // The reader's 8-bit octahedral normal and tangent: no game file has it.
+                    return Plan::Raw(size);
                 } else if e.format.0 == 87 {
                     return Plan::Bgra;
                 } else if e.format.0 == 24 {
@@ -485,6 +488,14 @@ mod tests {
         let d = Model::parse(&f).unwrap().attributes(at()).unwrap();
         assert_eq!(d.normals().unwrap(), [[0.0, 0.0, 1.0]; 2]);
         assert_eq!(d.tangents().unwrap(), [[1.0, 0.0, 0.0, -1.0]; 2]);
+    }
+
+    #[test]
+    fn an_eight_bit_normal_stays_raw() {
+        let f = skinned(16, vec![field("POSITION", 6, 0), field("NORMAL", 28, 12)], vec![7; 32]);
+        let d = Model::parse(&f).unwrap().attributes(at()).unwrap();
+        assert_eq!(d.get("NORMAL", 0).unwrap().values, Values::Raw { width: 4, data: vec![7; 8] });
+        assert!(d.normals().is_none());
     }
 
     #[test]
