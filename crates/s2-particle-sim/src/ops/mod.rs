@@ -50,6 +50,7 @@ mod operator {
 }
 
 mod preemission {
+    pub mod set_control_point_orientation;
     pub mod set_single_control_point_position;
 }
 
@@ -95,6 +96,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::spin::CLASS,
     &operator::spin_update::CLASS,
     &operator::vector_noise::CLASS,
+    &preemission::set_control_point_orientation::CLASS,
     &preemission::set_single_control_point_position::CLASS,
     &renderer::render_sprites::CLASS,
 ];
