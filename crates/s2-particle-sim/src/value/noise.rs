@@ -1,6 +1,5 @@
 use s2_particle::typed::Noise as Stored;
 
-use super::map::Between;
 use super::scope::Now;
 use crate::attribute::{Attribute, AttributeKind, AttributeSet};
 use crate::math::{add, finite, saturate, scale, truncate, Vec3};
@@ -15,7 +14,7 @@ pub(super) struct Noise {
     pub(super) place: Option<Attribute>,
     /// The control point that is the place for the system as a whole.
     point: Option<usize>,
-    output: Between,
+    output: [f32; 2],
     scale: f32,
     rate: Vec3,
     offset: f32,
@@ -84,13 +83,13 @@ impl Noise {
         Noise {
             place: Attribute::new(stored.position_attribute).filter(|a| a.kind() == AttributeKind::Vector),
             point: usize::try_from(stored.control_point).ok().map(|i| i.min(POINTS - 1)),
-            output: Between::new(stored.output),
+            output: stored.output.map(finite),
             scale: finite(stored.scale) * 0.1,
             rate: stored.offset_rate.map(finite),
             offset,
             octaves: if basis == Basis::Nothing { 1 } else { stored.octaves.clamp(1, 4) as u8 },
             basis,
-            jitter: saturate(remainder(offset + 1.7234, 0.6483)) * 0.199_999_99 + 0.75,
+            jitter: saturate(remainder(offset + 1.7234, f32::from_bits(0x3F25_F8B1))) * 0.199_999_99 + 0.75,
             layer: match stored.turbulence.value {
                 1 => Layer::Highlight,
                 2 => Layer::Feedback,
@@ -126,7 +125,8 @@ impl Noise {
     fn at(&self, now: &Now<'_>, place: Vec3) -> f32 {
         let drift = self.rate.map(|r| now.time.current * r * 0.1 + self.offset);
         let v = self.sample(now.random.tables(), std::array::from_fn(|i| (place[i] + 1.0) * self.scale + drift[i]));
-        self.output.at(saturate(self.shape.of(v)))
+        let [low, high] = self.output;
+        low + (high - low) * saturate(self.shape.of(v))
     }
 
     fn sample(&self, tables: &Tables, p: Vec3) -> f32 {
@@ -218,7 +218,7 @@ mod tests {
         let n = Noise::new(&stored(|_| ()));
         // The value at (1.25, 2.5, 3.75) is 0.350438; a scale of 10 counts as 1.
         close(n.particle(&s.now(), 0), 0.350438 * 0.5 + 0.5);
-        close(Noise { output: Between(10.0, 20.0), ..n.clone() }.particle(&s.now(), 0), 16.75219);
+        close(Noise { output: [10.0, 20.0], ..n.clone() }.particle(&s.now(), 0), 16.75219);
         s.time.current = 5.0;
         s.particles.set(Attribute::POSITION, 0, Cell::Vector([-0.75, 0.5, 1.75]));
         let drifting = Noise::new(&stored(|n| {
@@ -244,10 +244,18 @@ mod tests {
             })),
             0.0
         );
-        // 100 + 1.7234 is 157 times 0.6483 less 0.0597, so the cells stray by 0.75.
-        assert_eq!(Noise::new(&stored(|n| n.offset = 100.0)).jitter, 0.75);
-        // 1.7234 is 3 times 0.6483 less 0.2215; 2.0234 is 3 times 0.6483 and 0.0785.
-        close(Noise::new(&stored(|n| n.offset = 0.3)).jitter, 0.75 + 0.0785 * 0.2);
+    }
+
+    // 37938E
+    #[test]
+    fn how_far_cells_stray() {
+        let jitter = |offset| Noise::new(&stored(|n| n.offset = offset)).jitter;
+        // 101.7234 is 157 times 0.648326 less 0.0638, which counts as none.
+        assert_eq!(jitter(100.0), 0.75);
+        // 2.0234 is 3 times 0.648326 and 0.078422.
+        close(jitter(0.3), 0.765_684_4);
+        // 243.98162 is 376 times 0.648326 and 0.211052; a period of 0.6483 would leave 0.2208.
+        close(jitter(242.258_22), 0.75 + 0.211_052 * 0.2);
     }
 
     #[test]
@@ -255,6 +263,7 @@ mod tests {
         let at = |k: f32| value([1.25 * k, 2.5 * k, 3.75 * k]);
         assert_eq!(sample(&stored(|n| n.octaves = 2)), (at(1.0) + at(2.0)) / 1.5);
         let four = (at(1.0) + at(2.0) + at(4.0) + at(8.0)) / 1.875;
+        assert_eq!(sample(&stored(|n| n.octaves = 3)), (at(1.0) + at(2.0) + at(4.0)) / 1.75);
         assert_eq!([4, 9].map(|octaves| sample(&stored(|n| n.octaves = octaves))), [four; 2]);
     }
 
