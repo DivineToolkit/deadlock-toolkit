@@ -229,6 +229,8 @@ impl Sim {
         for (i, f) in program.list(List::PreEmission) {
             if let Some(strength) = f.gate.strength(&mut self.cx) {
                 self.operate(&program, i, strength);
+                // What an operator places at the start did not move there (`443E1`).
+                self.cx.points.end_frame();
             }
             self.cx.random.salt += SALT;
         }

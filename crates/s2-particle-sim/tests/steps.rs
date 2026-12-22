@@ -6,7 +6,9 @@ use common::*;
 use s2_kv3::Node;
 use s2_particle_sim::draw::DrawList;
 use s2_particle_sim::math::finite;
-use s2_particle_sim::Attribute;
+use s2_particle_sim::op::prelude::*;
+use s2_particle_sim::{Options, Program, Sim, Tables};
+use std::sync::Arc;
 
 fn empty(members: Vec<(&str, Node)>) -> s2_particle_sim::Sim {
     sim(&effect(members), 1)
@@ -163,4 +165,42 @@ fn a_clone_runs_on_the_same() {
         assert_eq!(lists[0], lists[1]);
         assert_eq!(lists[0], lists[2]);
     }
+}
+
+/// Moves control point 1 by 1 along x and puts 2 where 1 was at the end of the frame before.
+struct Follow;
+
+impl Operator for Follow {
+    type State = ();
+
+    fn access(&self) -> Access {
+        Access::default()
+    }
+
+    fn run(&self, _: &mut (), cx: &mut StepCx, _: f32) {
+        cx.set_point(2, cx.points.previous(1));
+        let [x, y, z] = cx.points.get(1).position;
+        assert!(cx.set_point(1, ControlPoint::at([x + 1.0, y, z])) && !cx.set_point(64, ControlPoint::default()));
+    }
+}
+
+static FOLLOW: ClassDef =
+    ClassDef { name: "C_OP_SetSingleControlPointPosition", list: List::PreEmission, engine: &[], notes: &[], build: |_| Ok(Built::operator(Follow)) };
+
+// 443E1, 47668
+#[test]
+fn control_points_are_remembered_after_each_operator_at_the_start_and_then_each_frame() {
+    let follow = || class(FOLLOW.name, vec![]);
+    let e = effect(vec![("m_PreEmissionOperators", arr(vec![follow(), follow()]))]);
+    let program = Arc::new(Program::build_with(&e, &[&FOLLOW]).unwrap());
+    let mut sim = Sim::new(program, Arc::new(Tables::substitute()), Options::seeded(1)).unwrap();
+    let mut now = |dt| {
+        sim.step(dt);
+        [sim.points().get(1), sim.points().previous(1), sim.points().get(2)].map(|p| p.position[0])
+    };
+    // The second operator already finds what the first did, and nothing counts as moved.
+    assert_eq!(now(0.0), [2.0, 2.0, 1.0]);
+    assert_eq!(now(0.05), [4.0, 4.0, 2.0]);
+    // Two steps in one frame see the same frame before.
+    assert_eq!(now(0.2), [8.0, 8.0, 4.0]);
 }

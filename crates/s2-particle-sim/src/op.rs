@@ -12,7 +12,7 @@ use s2_particle::List;
 use crate::attribute::{Attribute, AttributeKind, AttributeSet};
 use crate::draw::{DrawCx, RendererSettings, SpriteBatch};
 use crate::math::{finite, Reciprocal, Vec3};
-use crate::point::ControlPoints;
+use crate::point::{ControlPoint, ControlPoints};
 use crate::program::Definition;
 use crate::random::Random;
 use crate::report::Reason;
@@ -25,6 +25,7 @@ pub mod prelude {
     pub use super::{Access, Build, BuildError, Built, ClassDef, Emitter, Initializer, Note, Operator, Renderer, StepCx};
     pub use crate::attribute::{Attribute, AttributeKind, AttributeSet};
     pub use crate::math::{self, truncate, Reciprocal, Vec3};
+    pub use crate::point::ControlPoint;
     pub use crate::report::Reason;
     pub use crate::store::{Cell, MAX_PARTICLES};
     pub use crate::value::{FloatReader, FloatValue, Scope, TransformValue, VectorReader, VectorValue};
@@ -92,6 +93,11 @@ impl StepCx {
     /// Removes a particle once the current operator has ended.
     pub fn kill(&mut self, i: usize) {
         self.killed.push(i);
+    }
+
+    /// Moves a control point; false past the last one.
+    pub fn set_point(&mut self, index: usize, point: ControlPoint) -> bool {
+        self.points.set(index, point, self.time.current)
     }
 
     /// Whether an initializer still has to set the attribute of the new particles.
