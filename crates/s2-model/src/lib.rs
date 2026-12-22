@@ -2,6 +2,8 @@
 //! model, mesh and block-map documents, and lossless edits.
 
 #[cfg(feature = "mesh")]
+mod assemble;
+#[cfg(feature = "mesh")]
 mod attr;
 #[cfg(feature = "mesh")]
 mod buffer;
@@ -34,6 +36,8 @@ mod testutil;
 pub mod vbib;
 mod view;
 
+#[cfg(feature = "mesh")]
+pub use assemble::Part;
 #[cfg(feature = "mesh")]
 pub use attr::{unpack_tangent_frame, Attribute, Values, VertexData};
 #[cfg(feature = "mesh")]
