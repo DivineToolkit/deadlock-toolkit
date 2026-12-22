@@ -2,7 +2,8 @@
 
 use std::borrow::Cow;
 
-use s2_particle::typed::{Color, ObjectRef, Value};
+use s2_kv3::{Path, Seg};
+use s2_particle::typed::{Color, ObjectRef, Value, ValueError};
 use s2_particle::{Child, Entry, Format, Function as Stored, List, ParticleFile, System, LATEST};
 
 use crate::attribute::{Attribute, AttributeSet};
@@ -177,6 +178,27 @@ pub(crate) fn latest(file: &ParticleFile) -> Result<Cow<'_, ParticleFile>, SimEr
     let mut file = file.clone();
     file.upgrade()?;
     Ok(Cow::Owned(file))
+}
+
+/// The file with these functions turned off, by the paths the report gives them (`m_Operators[3]`), in the format the
+/// engine converts it to on load. It plays as the game plays it with their `m_bDisableOperator` set: from behavior
+/// version 5 on they are left out on load, and what comes after them draws other random numbers.
+pub fn without(file: &ParticleFile, off: &[Path]) -> Result<ParticleFile, SimError> {
+    let mut file = latest(file)?.into_owned();
+    for path in off {
+        let function = match path.segs() {
+            [Seg::Key(list), Seg::Index(i)] => List::ALL.into_iter().find(|l| l.key() == list).map(|l| (l, *i)),
+            _ => None,
+        };
+        let (list, index) = function.ok_or_else(|| SimError::NotAFunction(path.clone()))?;
+        match file.function_mut(list, index) {
+            Ok(mut f) => f.set("m_bDisableOperator", &Value::Bool(true))?,
+            // The engine drops it anyway.
+            Err(ValueError::UnknownClass(_)) => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(file)
 }
 
 impl Program {

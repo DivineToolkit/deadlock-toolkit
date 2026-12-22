@@ -40,7 +40,7 @@ pub use error::{Limits, SimError};
 pub use math::Reciprocal;
 pub use ops::REGISTRY;
 pub use point::{ControlPoint, ControlPoints, Transform, POINTS};
-pub use program::{Definition, Program};
+pub use program::{without, Definition, Program};
 pub use random::Random;
 pub use report::{ChildReport, FunctionReport, Reason, State, SystemReport};
 pub use start::{Anchor, Configuration, Driver, Origin, Start, StartPoint};
