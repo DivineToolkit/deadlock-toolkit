@@ -21,7 +21,7 @@ use crate::report::Reason;
 use crate::slots::Slots;
 use crate::step::{Emitted, Stop, Time};
 use crate::store::Particles;
-use crate::value::{FloatValue, Now, Scope, Setup, Span, TransformValue, VectorValue};
+use crate::value::{texels, FloatValue, Now, Scope, Setup, Span, TransformValue, VectorValue};
 
 /// Everything a class file needs.
 pub mod prelude {
@@ -765,6 +765,15 @@ impl<'a> Build<'a> {
             Some(Value::Resource(s)) => Ok(Some(s).filter(|s| !s.is_empty())),
             Some(_) => Err(self.shape(field)),
             None => Err(self.no_default(field)),
+        }
+    }
+
+    /// The texture a gradient stands for; one without colours is white.
+    pub fn gradient_texels(&mut self, field: &str) -> Result<[[u8; 4]; 64], BuildError> {
+        match self.value(field)? {
+            Some(Value::Gradient(g)) => Ok(texels(&g)),
+            Some(_) => Err(self.shape(field)),
+            None => Ok([[255; 4]; 64]),
         }
     }
 

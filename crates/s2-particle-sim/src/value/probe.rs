@@ -41,6 +41,11 @@ fn probe_object(object: ObjectRef<'_>, mut setup: Setup, stills: &[Still], out: 
                     t.position.iter().chain(&t.rotation).all(|v| v.is_finite())
                 })
             }),
+            Value::Gradient(_) => {
+                let mut named = Kinds::new();
+                kinds(v, &mut named);
+                return named.into_iter().for_each(|k| *out.kinds.entry(k).or_default() += 1);
+            }
             _ => return,
         };
         out.inputs += 1;

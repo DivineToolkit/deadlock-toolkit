@@ -137,12 +137,13 @@ fn texture(b: &mut Build<'_>) -> Result<Option<(SpriteTexture, TextureInputs)>, 
         b.ignore(&all);
         return Ok(None);
     }
-    b.expect_false("m_bReplaceTextureWithGradient")?;
-    b.ignore(&["m_Gradient"]);
+    let gradient = b.gradient_texels("m_Gradient")?;
+    let gradient = b.bool("m_bReplaceTextureWithGradient")?.then(|| Box::new(gradient));
     let kind = b.choice("m_nTextureType")?;
     b.expect("m_nTextureType", kind == 0);
     let mut entry = SpriteTexture {
-        name: b.resource("m_hTexture")?,
+        name: b.resource("m_hTexture")?.filter(|_| gradient.is_none()),
+        gradient,
         kind,
         channels: b.choice("m_nTextureChannels")?,
         blend_mode: b.choice("m_nTextureBlendMode")?,

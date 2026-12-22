@@ -13,6 +13,15 @@ pub(super) fn color(rgb: [u8; 3]) -> Vec3 {
     rgb.map(|c| f32::from(c) * (1.0 / 255.0))
 }
 
+/// The row of 64 texels the engine makes of a gradient that stands for a texture (`37A0B0`): the last is at 63/64.
+pub(crate) fn texels(stored: &typed::Gradient) -> [[u8; 4]; 64] {
+    let gradient = Gradient::new(stored);
+    std::array::from_fn(|i| {
+        let [r, g, b] = gradient.bytes(i as f32 / 64.0);
+        [r, g, b, 255]
+    })
+}
+
 impl Gradient {
     pub(super) fn new(stored: &typed::Gradient) -> Gradient {
         Gradient { stops: stored.stops.iter().map(|s| (finite(s.position), s.color.rgb)).collect() }
@@ -90,6 +99,17 @@ mod tests {
         // Stops less than 0.00001 apart are not blended.
         let joined = [(0.0, [0; 3]), (0.000_008, [200; 3])];
         assert_eq!(bytes(&joined, 0.000_004), [0; 3]);
+    }
+
+    #[test]
+    fn a_texture_of_a_gradient() {
+        let row = texels(&stored(&[(0.25, [0, 100, 9]), (0.75, [64, 0, 9])]));
+        assert_eq!([row[0], row[16], row[63]], [[0, 100, 9, 255], [0, 100, 9, 255], [64, 0, 9, 255]]);
+        // Texel 17 is 1/32 of the way: 2 and 100 - 3.125.
+        assert_eq!([row[17], row[32]], [[2, 96, 9, 255], [32, 50, 9, 255]]);
+        assert_eq!(texels(&stored(&[])), [[255; 4]; 64]);
+        // The last texel does not reach the end.
+        assert_eq!(texels(&stored(&[(0.0, [0; 3]), (1.0, [255; 3])]))[63], [251, 251, 251, 255]);
     }
 
     #[test]

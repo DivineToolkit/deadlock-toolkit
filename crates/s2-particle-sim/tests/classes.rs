@@ -242,6 +242,26 @@ fn a_renderer_that_is_gated_off_draws_nothing() {
     assert!(list.sprites.is_empty());
 }
 
+// 2CD270
+#[test]
+fn a_gradient_takes_the_place_of_a_texture() {
+    let stop = |at, rgb: &[i64]| obj(vec![("m_flPosition", num(at)), ("m_Color", ints(rgb))]);
+    let layer = |on: bool| {
+        let gradient = obj(vec![("m_Stops", arr(vec![stop(0.0, &[0, 0, 200]), stop(1.0, &[64, 0, 200])]))]);
+        let mut fields = vec![("m_hTexture", res("a.vtex")), ("m_Gradient", gradient)];
+        if on {
+            fields.push(("m_bReplaceTextureWithGradient", yes()));
+        }
+        obj(fields)
+    };
+    let p = program(&effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_vecTexturesInput", arr(vec![layer(true), layer(false)]))])]))]));
+    assert!(p.report().is_exact(), "{:?}", p.report());
+    let RendererSettings::Sprite(settings) = p.renderers().next().unwrap().1 else { panic!("no sprites") };
+    let [with, without] = &settings.textures[..] else { panic!("two layers") };
+    assert_eq!((&with.name, with.gradient.as_ref().unwrap()[32]), (&None, [32, 0, 200, 255]));
+    assert_eq!((without.name.as_deref(), &without.gradient), (Some("a.vtex"), &None));
+}
+
 #[test]
 fn what_a_class_cannot_do_is_named() {
     let field = |f: &str| Reason::Field { field: f.to_owned() };

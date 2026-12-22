@@ -52,8 +52,11 @@ pub enum Feathering {
 /// One enabled entry of `m_vecTexturesInput`. The first is the base, the others are layers over it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpriteTexture {
-    /// The texture's name, `None` for an empty handle.
+    /// The texture's name, `None` for an empty handle or a gradient.
     pub name: Option<String>,
+    /// Stands for the texture where the file replaces it by a gradient: 64 RGBA texels in one row, stored as sRGB,
+    /// without smaller sizes.
+    pub gradient: Option<Box<[[u8; 4]; 64]>>,
     /// `SpriteCardTextureType_t`; 0 is a plain sample.
     pub kind: i64,
     /// `SpriteCardTextureChannel_t`; 1 is RGBA.

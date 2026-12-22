@@ -53,6 +53,7 @@ pub const VALUE_KINDS: &[&str] = &[
     "PVEC_TYPE_PARTICLE_VELOCITY",
     "PVEC_TYPE_RANDOM_UNIFORM",
     "PVEC_TYPE_RANDOM_UNIFORM_OFFSET",
+    "gradient field",
 ];
 
 /// What one file needs.
