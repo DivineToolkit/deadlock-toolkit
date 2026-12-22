@@ -180,6 +180,19 @@ pub fn unit(v: Vec3) -> Vec3 {
     scale(v, 1.0 / length)
 }
 
+/// Left and up of a forward direction (`367190`).
+pub fn basis(forward: Vec3) -> (Vec3, Vec3) {
+    let [x, y, z] = forward;
+    let length = ((z * z + y * y) + x * x).sqrt();
+    let n = if length > 1e-5 { scale(forward, 1.0 / length) } else { forward };
+    if n[0].abs() < 0.001 && n[1].abs() < 0.001 {
+        return ([0.0, 1.0, 0.0], [-n[2], 0.0, 0.0]);
+    }
+    let nought = n[2] * 0.0;
+    let left = unit([nought - n[1], n[0] - nought, n[1] * 0.0 - n[0] * 0.0]);
+    (left, unit(cross(n, left)))
+}
+
 /// A rotation with length 1, the squares added in pairs as the engine does; none is no turn.
 pub fn unit_rotation(q: Quat) -> Quat {
     let length = ((q[0] * q[0] + q[1] * q[1]) + (q[2] * q[2] + q[3] * q[3])).sqrt();
