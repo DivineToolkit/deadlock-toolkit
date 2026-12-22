@@ -97,8 +97,7 @@ impl Model<'_> {
                     builds.last_mut().ok_or(Error::NoMeshes)?
                 }
             };
-            budget.charge(source.positions.len() as u64 * VERTEX_BYTES)?;
-            add(b, source, bones, &tris, at)?;
+            add(b, source, bones, &tris, at, &mut budget)?;
         }
         Ok(builds.into_iter().map(finish).collect())
     }
@@ -125,7 +124,7 @@ struct Source {
     skin: Vertices,
 }
 
-fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]], at: BufferAt) -> Result<()> {
+fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]], at: BufferAt, budget: &mut Budget) -> Result<()> {
     let Source { positions, normals, tangents, uv0, skin } = from;
     for (k, present) in [normals.is_some(), tangents.is_some(), uv0.is_some()].into_iter().enumerate() {
         b.has[k] &= present;
@@ -140,6 +139,7 @@ fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]],
             if out[k] != next {
                 continue;
             }
+            budget.charge(VERTEX_BYTES)?;
             let i = v as usize;
             let short = || Error::Vertex { at, semantic: "POSITION", reason: "an index past the decoded vertices" };
             p.positions.push(*positions.get(i).ok_or_else(short)?);

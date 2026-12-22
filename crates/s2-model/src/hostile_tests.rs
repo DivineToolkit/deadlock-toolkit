@@ -217,3 +217,13 @@ fn many_draws_decode_their_index_buffer_once() {
     let vertices = vec![buffer(0, 3, 12, (false, false), vec![field("POSITION", 6, 0)])];
     assert_quick(&one_mesh(vec![0; 36], zeros(n * 2, 2), vertices, buffer(1, n as u64, 2, (false, true), vec![]), &vec![(0, 0, 3); 2000]));
 }
+
+/// A 48 MB vertex buffer in a few KB: draw calls sharing it take only the vertices they add.
+#[cfg(feature = "mesh")]
+#[test]
+fn many_draws_share_their_vertex_buffer() {
+    use crate::testutil::{buffer, field, one_mesh};
+    let n = 4 << 20;
+    let vertices = vec![buffer(0, n as u64, 12, (false, true), vec![field("POSITION", 6, 0)])];
+    assert_quick(&one_mesh(zeros(n * 12, 12), vec![0, 0, 1, 0, 2, 0], vertices, buffer(1, 3, 2, (false, false), vec![]), &vec![(0, 0, 3); 2000]));
+}
