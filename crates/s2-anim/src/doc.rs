@@ -1,0 +1,206 @@
+//! The resource around a `DATA` document, and typed reads of its leaves.
+
+use s2_kv3::{DecodeOptions, Document, NodeRef, Path, Val, WireType};
+use s2_resource::{FourCC, Resource, ResourceBuf};
+
+use crate::transform::Transform;
+use crate::{Error, Result};
+
+/// Memory bounds for reading; build with [`Limits::new`] or `Limits::default()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Limits {
+    /// Heap the KV3 decoder may use for the `DATA` block.
+    pub max_kv3_heap: u64,
+}
+
+impl Limits {
+    pub const fn new(max_kv3_heap: u64) -> Self {
+        Limits { max_kv3_heap }
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits::new(s2_kv3::DEFAULT_MAX_HEAP)
+    }
+}
+
+/// The container with its `DATA` document; unchanged blocks keep their bytes.
+#[derive(Debug, Clone)]
+pub(crate) struct Data {
+    buf: ResourceBuf,
+    index: usize,
+    pub(crate) doc: Document,
+    parsed: Document,
+}
+
+impl Data {
+    pub(crate) fn parse(bytes: &[u8], limits: Limits) -> Result<Data> {
+        let res = Resource::parse(bytes)?;
+        let (index, block) = res.find(FourCC::DATA).ok_or(Error::MissingBlock(FourCC::DATA))?;
+        let options = DecodeOptions { max_heap_bytes: Some(limits.max_kv3_heap), ..Default::default() };
+        let doc = s2_kv3::decode_with(block, options)?;
+        Ok(Data { buf: res.to_buf(), index, parsed: doc.clone(), doc })
+    }
+
+    pub(crate) fn version(&self) -> u16 {
+        self.buf.version()
+    }
+
+    pub(crate) fn root(&self) -> NodeRef<'_> {
+        self.doc.get(&Path::root()).unwrap_or(NodeRef { ty: self.doc.root.ty, flag: self.doc.root.flag, value: &self.doc.root.value })
+    }
+
+    pub(crate) fn to_bytes(&self) -> Result<Vec<u8>> {
+        let mut buf = self.buf.clone();
+        if self.doc != self.parsed {
+            buf.replace(self.index, self.doc.encode()?)?;
+        }
+        Ok(buf.encode())
+    }
+}
+
+/// A node with the path that reached it, for errors.
+#[derive(Clone, Copy)]
+pub(crate) struct At<'a> {
+    pub(crate) node: NodeRef<'a>,
+    parent: Option<&'a At<'a>>,
+    seg: Seg<'a>,
+}
+
+#[derive(Clone, Copy)]
+enum Seg<'a> {
+    Root,
+    Key(&'a str),
+    Index(usize),
+}
+
+impl<'a> At<'a> {
+    pub(crate) fn root(node: NodeRef<'a>) -> Self {
+        At { node, parent: None, seg: Seg::Root }
+    }
+
+    pub(crate) fn path(&self) -> String {
+        let mut segs = Vec::new();
+        let mut at = Some(self);
+        while let Some(a) = at {
+            segs.push(a.seg);
+            at = a.parent;
+        }
+        let mut s = String::new();
+        for seg in segs.iter().rev() {
+            match seg {
+                Seg::Root => {}
+                Seg::Key(k) if s.is_empty() => s.push_str(k),
+                Seg::Key(k) => {
+                    s.push('.');
+                    s.push_str(k);
+                }
+                Seg::Index(i) => s.push_str(&format!("[{i}]")),
+            }
+        }
+        s
+    }
+
+    pub(crate) fn bad<T>(&self, want: &'static str) -> Result<T> {
+        Err(Error::Field { path: self.path(), want })
+    }
+
+    /// The first member with this name.
+    pub(crate) fn get<'b>(&'b self, key: &'b str) -> Result<At<'b>> {
+        match self.node.members().find(|(k, _)| *k == key) {
+            Some((_, node)) => Ok(At { node, parent: Some(self), seg: Seg::Key(key) }),
+            None => Err(Error::Missing(self.child_path(key))),
+        }
+    }
+
+    fn child_path(&self, key: &str) -> String {
+        let p = self.path();
+        if p.is_empty() {
+            key.to_string()
+        } else {
+            format!("{p}.{key}")
+        }
+    }
+
+    /// The items of an array, typed or not.
+    pub(crate) fn items<'b>(&'b self) -> Result<impl Iterator<Item = At<'b>> + 'b> {
+        if !matches!(self.node.value, Val::Array(_) | Val::Typed(_)) {
+            return self.bad("an array");
+        }
+        Ok(self.node.items().enumerate().map(move |(i, node)| At { node, parent: Some(self), seg: Seg::Index(i) }))
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.node.len()
+    }
+
+    pub(crate) fn str(&self) -> Result<&'a str> {
+        match self.node.value {
+            Val::String(s) => Ok(s),
+            _ => self.bad("a string"),
+        }
+    }
+
+    pub(crate) fn bool(&self) -> Result<bool> {
+        match self.node.as_bool() {
+            Some(b) => Ok(b),
+            None => self.bad("a bool"),
+        }
+    }
+
+    /// Any number, rounded to `f32` as the schema loader stores it.
+    pub(crate) fn f32(&self) -> Result<f32> {
+        match number(self.node) {
+            Some(v) => Ok(v as f32),
+            None => self.bad("a number"),
+        }
+    }
+
+    /// A whole number of any integer type.
+    pub(crate) fn int(&self) -> Result<i64> {
+        match integer(self.node) {
+            Some(v) => Ok(v),
+            None => self.bad("an integer"),
+        }
+    }
+
+    pub(crate) fn floats<const N: usize>(&self) -> Result<[f32; N]> {
+        let mut out = [0.0; N];
+        if !matches!(self.node.value, Val::Array(_) | Val::Typed(_)) || self.node.len() != N {
+            return self.bad(if N == 4 { "an array of 4 numbers" } else { "an array of 8 numbers" });
+        }
+        for (slot, item) in out.iter_mut().zip(self.items()?) {
+            *slot = item.f32()?;
+        }
+        Ok(out)
+    }
+
+    /// Translation, scale, then rotation: the 8 floats of a `CTransform`.
+    pub(crate) fn transform(&self) -> Result<Transform> {
+        Ok(Transform::from_floats(self.floats::<8>()?))
+    }
+}
+
+fn number(n: NodeRef<'_>) -> Option<f64> {
+    match (n.ty, n.value) {
+        (WireType::DoubleZero | WireType::Int64Zero | WireType::UInt32Zero, _) => Some(0.0),
+        (WireType::DoubleOne | WireType::Int64One | WireType::UInt32One, _) => Some(1.0),
+        (_, Val::Int(i)) => Some(*i as f64),
+        (_, Val::UInt(u)) => Some(*u as f64),
+        (_, Val::Float(f)) => Some(f64::from(*f)),
+        (_, Val::Double(d)) => Some(*d),
+        _ => None,
+    }
+}
+
+fn integer(n: NodeRef<'_>) -> Option<i64> {
+    match (n.ty, n.value) {
+        (WireType::Int64Zero | WireType::UInt32Zero, _) => Some(0),
+        (WireType::Int64One | WireType::UInt32One, _) => Some(1),
+        (_, Val::Int(i)) => Some(*i),
+        (_, Val::UInt(u)) => i64::try_from(*u).ok(),
+        _ => None,
+    }
+}

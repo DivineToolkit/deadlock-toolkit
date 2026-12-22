@@ -1,0 +1,18 @@
+[package]
+name = "s2-anim"
+description = "Reader for Source 2 compiled animation skeletons (vnmskel_c) and clips (vnmclip_c), decoding poses as the engine samples them"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[dependencies]
+s2-kv3.workspace = true
+s2-resource.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+s2-model.workspace = true
+s2-testkit.workspace = true
+
+[lints]
+workspace = true
