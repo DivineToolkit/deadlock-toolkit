@@ -193,6 +193,7 @@ fn the_flash_draws_one_sprite_with_its_settings() {
     assert_eq!((p.self_illum, p.diffuse, p.overbright, p.add_self), (1.0, 0.0, 20.0, 1.0));
     assert_eq!((p.min_size, p.max_size, p.start_fade_size, p.end_fade_size), (0.0, 0.35, 0.1, 0.35));
     assert_eq!((batch.textures[0].blend, batch.textures[0].scale), (1.0, [1.0, 1.0]));
+    assert!(!batch.lit);
     let r = batch.records[0];
     let c = sim.particles();
     assert_eq!((r.position, r.radius, r.roll), (c.vector(Attribute::POSITION, 0), c.float(Attribute::RADIUS, 0), c.float(Attribute::ROTATION, 0)));
@@ -412,4 +413,19 @@ fn records_carry_the_pitch_and_the_normal_where_it_is_used() {
     let with = ["PARTICLE_ORIENTATION_ALIGN_TO_PARTICLE_NORMAL", "PARTICLE_ORIENTATION_SCREENALIGN_TO_PARTICLE_NORMAL"];
     assert_eq!(with.map(|o| record(o).normal), [[0.0, 1.0, 0.0]; 2]);
     assert_eq!(record("PARTICLE_ORIENTATION_FULL_3AXIS_ROTATION").normal, [1.0; 3]);
+}
+
+// 2CB730: a sprite takes light unless its diffuse part is 0; the shader of MOD2X has none.
+#[test]
+fn a_sprite_is_lit_unless_it_says_otherwise() {
+    let lit = |members| {
+        let mut sim = sim(&effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(vec![class("C_OP_RenderSprites", members)]))]), 1);
+        sim.step(0.1);
+        let mut list = DrawList::default();
+        sim.draw(&mut list);
+        list.sprites[0].lit
+    };
+    assert!(lit(vec![]));
+    assert!(!lit(vec![("m_flDiffuseAmount", num(0.0))]));
+    assert!(!lit(vec![("m_nOutputBlendMode", s("PARTICLE_OUTPUT_BLEND_MODE_MOD2X"))]));
 }

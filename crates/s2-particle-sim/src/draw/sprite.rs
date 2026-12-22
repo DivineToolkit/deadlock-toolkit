@@ -57,7 +57,15 @@ pub struct SpriteTexture {
     /// Stands for the texture where the file replaces it by a gradient: 64 RGBA texels in one row, stored as sRGB,
     /// without smaller sizes.
     pub gradient: Option<Box<[[u8; 4]; 64]>>,
-    /// `SpriteCardTextureType_t`; 0 is a plain sample.
+    /// `SpriteCardTextureType_t`, how the texture is read; `uv` is the one [`TextureParams`] gives, `rgb` the colour of
+    /// the layers below.
+    /// - 0: a plain sample.
+    /// - 1: two samples that grow and fade over, by `zoom`.
+    /// - 2: a table of colours: `rgb` becomes the texel at u = (lum709(srgb(rgb)) + offset u) / scale u,
+    ///   v = offset v / scale v.
+    /// - 3: bends the base texture, which is sampled again at uv - d * 0.125 * `distortion` * a, where
+    ///   d = 2 * srgb(rg) - 1 of this one's sample.
+    /// - 4: the same with the sample of 1.
     pub kind: i64,
     /// `SpriteCardTextureChannel_t`; 1 is RGBA.
     pub channels: i64,
@@ -128,6 +136,8 @@ pub struct SpriteBatch {
     /// The renderer's position in `m_Renderers`; its settings come from [`crate::Program::renderers`].
     pub renderer: usize,
     pub params: SpriteParams,
+    /// Whether the light of the scene falls on it: times `diffuse`, before `self_illum` is added.
+    pub lit: bool,
     /// One per entry of [`SpriteSettings::textures`].
     pub textures: Vec<TextureParams>,
     /// In storage order: the page sorts by its own camera.
@@ -148,6 +158,7 @@ impl SpriteBatch {
     pub(crate) fn reset(&mut self, renderer: usize) {
         self.renderer = renderer;
         self.params = SpriteParams::default();
+        self.lit = false;
         self.textures.clear();
         self.records.clear();
     }

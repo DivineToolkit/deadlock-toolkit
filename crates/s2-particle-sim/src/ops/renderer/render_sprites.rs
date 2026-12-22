@@ -140,7 +140,8 @@ fn texture(b: &mut Build<'_>) -> Result<Option<(SpriteTexture, TextureInputs)>, 
     let gradient = b.gradient_texels("m_Gradient")?;
     let gradient = b.bool("m_bReplaceTextureWithGradient")?.then(|| Box::new(gradient));
     let kind = b.choice("m_nTextureType")?;
-    b.expect("m_nTextureType", kind == 0);
+    // Normal maps, motion vectors and light that was worked out before.
+    b.expect("m_nTextureType", kind < 5);
     let mut entry = SpriteTexture {
         name: b.resource("m_hTexture")?.filter(|_| gradient.is_none()),
         gradient,
@@ -265,6 +266,7 @@ impl Renderer for Sprites {
             alpha_to_zero: get(&v.alpha_to[0]),
             alpha_to_one: get(&v.alpha_to[1]),
         };
+        out.lit = out.params.diffuse != 0.0 && self.settings.blend != BlendMode::Mod2x;
         out.textures.extend(self.textures.iter().map(|t| TextureParams {
             blend: get(&t.blend),
             scale: t.scale.each_ref().map(&mut get),
