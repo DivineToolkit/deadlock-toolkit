@@ -86,7 +86,8 @@ pub struct EmbeddedAnimation {
     pub name: String,
     /// `fps`.
     pub fps: f32,
-    /// `m_pData.m_nFrames`.
+    /// `m_pData.m_nFrames`, as stored: a small file can name up to 2^32-1 frames of still bones, so bound a loop that
+    /// keeps every pose.
     pub frame_count: u32,
     /// `m_pData.m_nFramesPerBlock`: 0 when one block holds every frame.
     pub frames_per_block: u32,

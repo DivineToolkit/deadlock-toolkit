@@ -21,8 +21,14 @@ fn finite(x: f32) -> bool {
 }
 
 impl Clip {
-    /// Every frame decoded: `[frame][track]`.
+    /// Every frame decoded: `[frame][track]`. An error when they would hold more than the clip's limit
+    /// ([`crate::Limits`]): still tracks store nothing, so a small file can name any number of poses.
     pub fn frames(&self) -> Result<Vec<Vec<Transform>>> {
+        let pose = size_of::<Vec<Transform>>() + self.tracks.len() * size_of::<Transform>();
+        let (len, max) = (u64::from(self.frame_count).saturating_mul(pose as u64), self.data.limits.max_kv3_heap);
+        if len > max {
+            return Err(Error::TooLarge { what: "bytes of poses", len, max });
+        }
         (0..self.frame_count).map(|f| self.frame(f)).collect()
     }
 
@@ -184,7 +190,8 @@ fn check_root_motion(rm: &RootMotion, frames: u32) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::testutil::{clip_value, file, skeleton_value};
+    use crate::testutil::{clip_value, file, heap, skeleton_value, still_clip};
+    use crate::Limits;
 
     fn clip() -> (Vec<u8>, Clip) {
         // Valid rotations: a quarter and a half turn about z, then translation and scale words.
@@ -206,6 +213,24 @@ mod tests {
         c.set_poses_with(&frames, tracks).unwrap();
         c.check().unwrap();
         assert_eq!(c.to_bytes().unwrap(), f);
+    }
+
+    #[test]
+    fn frames_that_need_more_than_the_limit_are_refused() {
+        // Nothing but offsets is stored: 10,000 frames of 1,000 tracks are 320 MB of transforms.
+        let f = still_clip(10_000, 1_000);
+        assert!(f.len() < 3_000, "{} bytes", f.len());
+        let c = Clip::parse(&f).unwrap();
+        c.check().unwrap();
+        let (r, held) = heap::measure(|| c.frames().map(|f| f.len()));
+        assert!(matches!(r, Err(Error::TooLarge { .. })) && held < 1 << 20, "{r:?}, {held} bytes held for a {} byte file", f.len());
+        assert_eq!(c.frame(9_999).unwrap().len(), 1_000);
+        // Just what the poses hold is enough, one byte less is not.
+        let f = still_clip(2_000, 500);
+        let at = |max| Clip::parse_with(&f, Limits::new(max)).unwrap().frames();
+        let poses = 2_000 * (500 * 32 + 24);
+        assert_eq!(at(poses).unwrap().len(), 2_000);
+        assert!(matches!(at(poses - 1), Err(Error::TooLarge { len, max, .. }) if len == poses && max == poses - 1));
     }
 
     #[test]

@@ -11,7 +11,8 @@ use crate::{Error, Result};
 #[non_exhaustive]
 pub struct Limits {
     /// Heap one file's KV3 blocks, and the copies made of them, may use together. A block never gets more than
-    /// 4096 bytes per byte of it plus 1 MiB, whatever this says.
+    /// 4096 bytes per byte of it plus 1 MiB, whatever this says. The poses [`crate::Clip::frames`] returns may not
+    /// take more either; the largest of the game's clips needs 3.6 MB.
     pub max_kv3_heap: u64,
 }
 
@@ -89,6 +90,8 @@ pub(crate) struct Data {
     pub(crate) header: Header,
     /// The saver that wrote the file stored unsigned 0 and 1 as signed constants (`RED2` user data `Int64Zero`).
     pub(crate) old_saver: bool,
+    /// The limits the file was read with.
+    pub(crate) limits: Limits,
 }
 
 impl Data {
@@ -103,7 +106,7 @@ impl Data {
             .and_then(|r| r.get(&OLD_SAVER_MARK.parse().ok()?).map(|n| n.ty == WireType::Int64Zero))
             .unwrap_or(false);
         let doc = Budget::new(limits).decode(block, false)?;
-        Ok((Data { buf: res.to_buf(), index, header: doc.header, old_saver }, doc))
+        Ok((Data { buf: res.to_buf(), index, header: doc.header, old_saver, limits }, doc))
     }
 
     pub(crate) fn version(&self) -> u16 {

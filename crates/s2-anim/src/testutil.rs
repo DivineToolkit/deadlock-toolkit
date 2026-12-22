@@ -118,6 +118,12 @@ pub(crate) fn track(rs: bool, ts: bool, ss: bool, base: f64, read_offset: i64) -
     ])
 }
 
+/// A clip of static tracks only: its frames store no words, so it stays small whatever the counts.
+pub(crate) fn still_clip(frames: u32, tracks: usize) -> Vec<u8> {
+    let v = with(&clip_value(&[], frames), "m_compressedPoseOffsets", arr(vec![Value::UInt(0); frames as usize]));
+    file(&with(&v, "m_trackCompressionSettings", arr(vec![track(true, true, true, 0.0, 0); tracks])))
+}
+
 /// Three tracks (static; animated rotation; animated translation and scale), 7 words per frame.
 pub(crate) fn clip_value(words: &[u16], frames: u32) -> Value {
     let blob: Vec<u8> = words.iter().flat_map(|w| w.to_le_bytes()).collect();
@@ -149,4 +155,48 @@ pub(crate) fn clip_value(words: &[u16], frames: u32) -> Value {
         ("m_modelSpaceBoneSamplingIndices", arr(vec![])),
         ("m_events", arr(vec![foot])),
     ])
+}
+
+/// Counts what the current thread allocates.
+pub(crate) mod heap {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local!(static HELD: Cell<(isize, isize)> = const { Cell::new((0, 0)) });
+
+    struct Counting;
+
+    fn add(n: isize) {
+        let _ = HELD.try_with(|h| {
+            let (now, peak) = h.get();
+            h.set((now + n, peak.max(now + n)));
+        });
+    }
+
+    // SAFETY: every call goes to the system allocator unchanged.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            add(l.size() as isize);
+            System.alloc(l)
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            add(-(l.size() as isize));
+            System.dealloc(p, l)
+        }
+    }
+
+    #[global_allocator]
+    static COUNTING: Counting = Counting;
+
+    /// What `f` returns and the most bytes it held at once.
+    pub(crate) fn measure<T>(f: impl FnOnce() -> T) -> (T, usize) {
+        let base = HELD.with(|h| {
+            let (now, _) = h.get();
+            h.set((now, now));
+            now
+        });
+        let out = f();
+        let (_, peak) = HELD.with(Cell::get);
+        (out, usize::try_from(peak - base).unwrap())
+    }
 }
