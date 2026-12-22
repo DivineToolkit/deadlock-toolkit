@@ -51,6 +51,7 @@ mod operator {
     pub mod color_interpolate;
     pub mod dampen_to_cp;
     pub mod decay;
+    pub mod distance_to_transform;
     pub mod end_cap_timed_decay;
     pub mod fade_and_kill;
     pub mod fade_in;
@@ -147,6 +148,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::color_interpolate::CLASS,
     &operator::dampen_to_cp::CLASS,
     &operator::decay::CLASS,
+    &operator::distance_to_transform::CLASS,
     &operator::end_cap_timed_decay::CLASS,
     &operator::fade_and_kill::CLASS,
     &operator::fade_in::CLASS,
