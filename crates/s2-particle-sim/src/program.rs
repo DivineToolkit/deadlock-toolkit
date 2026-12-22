@@ -11,8 +11,9 @@ use crate::math::{finite, Vec3};
 use crate::op::{Access, Build, BuildError, Built, ClassDef, Note, Role};
 use crate::ops::REGISTRY;
 use crate::report::{FunctionReport, Reason, State, SystemReport};
+use crate::slots::Slots;
 use crate::store::{Cell, Masks, MAX_PARTICLES};
-use crate::value::{constant_random_inputs, input_reads, Setup};
+use crate::value::{input_reads, Setup};
 
 /// The system's own fields.
 #[derive(Debug, Clone, PartialEq)]
@@ -221,8 +222,9 @@ fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&C
     if gated || !class.is_function() || class.list != Some(stored.list) {
         return (None, State::Missing(Reason::Dropped), Access::default());
     }
-    let first_slot = *slots;
-    let mut b = Build::new(object, definition, Setup::new(stored.list, version, first_slot));
+    let mut next = *slots;
+    let own = Slots::assign(object, &mut next);
+    let mut b = Build::new(object, definition, Setup::new(stored.list, version, next), own);
     let gate = Gate::read(&mut b);
     let (emitter, run_once) = common(&mut b, stored.list);
     let def = registry.iter().find(|d| d.name == class.name);
@@ -255,7 +257,7 @@ fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&C
     if gate.is_disabled() && version >= 5 {
         return (None, state, Access::default());
     }
-    *slots = b.setup.slot.max(first_slot + constant_random_inputs(object));
+    *slots = next;
     let function =
         Function { list: stored.list, index: stored.index, gate, built, reads: access.reads, writes: access.writes, emitter, run_once, slots: *slots };
     (Some(function), state, access)

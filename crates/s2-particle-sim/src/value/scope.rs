@@ -36,7 +36,7 @@ pub struct Birth {
 pub(crate) struct Setup {
     pub(crate) list: List,
     pub(crate) behavior_version: i64,
-    /// The next free random integer; an input that needs one takes it.
+    /// The next random integer of the input being read; one that needs it takes it.
     pub(crate) slot: usize,
     pub(crate) reads: AttributeSet,
     /// Read as the value at creation.

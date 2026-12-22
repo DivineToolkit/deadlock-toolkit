@@ -35,7 +35,6 @@ impl Gate {
     }
 
     pub(crate) fn read(b: &mut Build<'_>) -> Result<Gate, BuildError> {
-        // The engine registers the strength before the class's own inputs.
         let strength = b.float_input("m_flOpStrength")?;
         let names: Vec<&str> = schema().class("CParticleFunction").into_iter().flat_map(|c| c.fields).map(|f| f.name).collect();
         let gate = Gate {

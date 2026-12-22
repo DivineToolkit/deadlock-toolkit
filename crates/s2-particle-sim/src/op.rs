@@ -4,6 +4,7 @@
 use std::any::Any;
 use std::collections::BTreeSet;
 use std::ops::Range;
+use std::rc::Rc;
 use std::sync::Arc;
 
 use s2_particle::schema::Type;
@@ -17,6 +18,7 @@ use crate::point::{ControlPoint, ControlPoints};
 use crate::program::{Definition, Program};
 use crate::random::Random;
 use crate::report::Reason;
+use crate::slots::Slots;
 use crate::step::{Emitted, Time};
 use crate::store::Particles;
 use crate::value::{Birth, FloatValue, Now, Scope, Setup, TransformValue, VectorValue};
@@ -473,6 +475,9 @@ impl From<s2_particle::typed::ValueError> for BuildError {
 pub struct Build<'a> {
     object: ObjectRef<'a>,
     definition: &'a Definition,
+    /// Where this object is in the function, as a prefix of its fields' paths.
+    at: String,
+    slots: Rc<Slots>,
     read: BTreeSet<String>,
     pub(crate) setup: Setup,
     pub(crate) reasons: Vec<Reason>,
@@ -501,8 +506,8 @@ macro_rules! plain {
 }
 
 impl<'a> Build<'a> {
-    pub(crate) fn new(object: ObjectRef<'a>, definition: &'a Definition, setup: Setup) -> Self {
-        Build { object, definition, read: BTreeSet::new(), setup, reasons: Vec::new() }
+    pub(crate) fn new(object: ObjectRef<'a>, definition: &'a Definition, setup: Setup, slots: Slots) -> Self {
+        Build { object, definition, at: String::new(), slots: Rc::new(slots), read: BTreeSet::new(), setup, reasons: Vec::new() }
     }
 
     /// The system the function is in.
@@ -555,11 +560,17 @@ impl<'a> Build<'a> {
         }
     }
 
-    /// Inputs must be read in the order the class registers them: it decides which random integer each one gets.
     pub fn float_input(&mut self, field: &str) -> Result<FloatValue, BuildError> {
         match self.float_or_kind(field)? {
             Some(v) => v.map_err(BuildError),
             None => Err(self.no_default(field)),
+        }
+    }
+
+    /// Points the setup at the random integers of an input.
+    fn at_input(&mut self, field: &str) {
+        if let Some(slot) = self.slots.of(&format!("{}{field}", self.at)) {
+            self.setup.slot = slot;
         }
     }
 
@@ -572,6 +583,7 @@ impl<'a> Build<'a> {
     fn float_or_kind(&mut self, field: &str) -> Result<Option<Result<FloatValue, Reason>>, BuildError> {
         match self.value(field)? {
             Some(Value::FloatInput(input)) => {
+                self.at_input(field);
                 let v = FloatValue::new(&input, &mut self.setup);
                 Ok(Some(self.checked(field, v)))
             }
@@ -602,6 +614,7 @@ impl<'a> Build<'a> {
     fn vector_or_kind(&mut self, field: &str) -> Result<Option<Result<VectorValue, Reason>>, BuildError> {
         match self.value(field)? {
             Some(Value::VecInput(input)) => {
+                self.at_input(field);
                 let v = VectorValue::new(&input, &mut self.setup);
                 Ok(Some(self.checked(field, v)))
             }
@@ -657,7 +670,15 @@ impl<'a> Build<'a> {
     }
 
     fn nested<T>(&mut self, object: ObjectRef<'a>, at: &str, f: &mut impl FnMut(&mut Build<'a>) -> Result<T, BuildError>) -> Result<T, BuildError> {
-        let mut inner = Build::new(object, self.definition, self.setup.clone());
+        let mut inner = Build {
+            object,
+            definition: self.definition,
+            at: format!("{}{at}.", self.at),
+            slots: Rc::clone(&self.slots),
+            read: BTreeSet::new(),
+            setup: self.setup.clone(),
+            reasons: Vec::new(),
+        };
         let out = f(&mut inner).map_err(|e| BuildError(e.0.inside(at)));
         inner.check_unread();
         self.setup = inner.setup;

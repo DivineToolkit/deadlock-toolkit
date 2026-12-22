@@ -23,6 +23,7 @@ mod point;
 mod program;
 mod random;
 mod report;
+mod slots;
 mod step;
 mod store;
 pub mod tables;

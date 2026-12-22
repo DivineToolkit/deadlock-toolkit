@@ -244,19 +244,19 @@ static DRAWING: ClassDef = ClassDef {
 // 38B80, 3FCF0
 #[test]
 fn a_function_draws_after_its_own_integers_and_before_the_next_ones() {
-    // The strength is read by the gate and once more by the class: two integers each.
+    // The gate and the class read the same strength, which has one integer.
     let e = effect(vec![("m_PreEmissionOperators", arr(vec![class(DRAWING.name, vec![("m_flOpStrength", uniform(1.0, 2.0))]); 2]))]);
     let program = Arc::new(Program::build_with(&e, &[&DRAWING]).unwrap());
     let mut sim = Sim::new(program, Arc::new(Tables::substitute()), Options::seeded(1)).unwrap();
     let r = |i| sim.random().at(1 + i);
     let own = |slot: i32, salt: i32| r((r(slot) * -2_147_483_648.0) as i32 + salt) + 1.0;
-    let first = [[r(2), own(1, 0), 0.0], [r(5), own(4, 17), 0.0]];
+    let first = [[r(1), own(0, 0), 0.0], [r(3), own(2, 17), 0.0]];
     // The integers are drawn anew on a restart, what the functions drew themselves is not.
-    let second = [[r(2), own(7, 0), 1.0], [r(5), own(9, 17), 1.0]];
+    let second = [[r(1), own(4, 0), 1.0], [r(3), own(5, 17), 1.0]];
     let now = |sim: &Sim| [3, 4].map(|i| sim.points().get(i).position);
     sim.step(0.0);
-    assert_eq!((now(&sim), sim.random().queries()), (first, 6));
+    assert_eq!((now(&sim), sim.random().queries()), (first, 4));
     sim.restart();
     sim.step(0.0);
-    assert_eq!((now(&sim), sim.random().queries()), (second, 10));
+    assert_eq!((now(&sim), sim.random().queries()), (second, 6));
 }

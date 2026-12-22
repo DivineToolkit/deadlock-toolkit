@@ -17,7 +17,7 @@ mod transform;
 mod vector;
 
 pub use float::{FloatReader, FloatValue};
-pub(crate) use kinds::{constant_random_inputs, input_reads, walk_kinds, Kinds};
+pub(crate) use kinds::{constant_draws, input_reads, walk_kinds, Kinds};
 pub(crate) use probe::probe_values;
 pub(crate) use scope::Setup;
 pub use scope::{Birth, Now, Scope};

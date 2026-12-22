@@ -156,16 +156,10 @@ pub(crate) fn walk_kinds(object: ObjectRef<'_>, out: &mut Kinds) {
     walk(object, &mut |v| kinds(v, out));
 }
 
-/// How many integers the engine draws for a function at creation: one per random input in constant mode.
-pub(crate) fn constant_random_inputs(object: ObjectRef<'_>) -> usize {
-    let mut n = 0;
-    walk(object, &mut |v| {
-        n += floats(v)
-            .iter()
-            .filter(|f| matches!(f.source, FloatSource::Random { mode, .. } | FloatSource::RandomBiased { mode, .. } if mode.value == 0))
-            .count();
-    });
-    n
+/// How many integers the engine draws for an input at creation: one per random number in constant mode.
+pub(crate) fn constant_draws(v: &Value) -> usize {
+    let constant = |f: &&&FloatInput| matches!(f.source, FloatSource::Random { mode, .. } | FloatSource::RandomBiased { mode, .. } if mode.value == 0);
+    floats(v).iter().filter(constant).count()
 }
 
 /// The attributes a function's inputs read now and as created (`38CC90`, `3962C0`).

@@ -3,7 +3,8 @@
 mod common;
 
 use common::*;
-use s2_kv3::Node;
+use s2_kv3::{Node, Val, WireType};
+use s2_particle_sim::draw::DrawList;
 use s2_particle_sim::op::prelude::*;
 use s2_particle_sim::{Options, Program, Sim, Tables};
 use std::sync::Arc;
@@ -403,4 +404,27 @@ fn a_large_sphere_follows_its_point_through_the_step() {
         })
         .collect();
     assert_eq!(sides, [-2, 2].into());
+}
+
+// 38B80, 358FD0: a diffuse clamp this crate does not use takes an integer too, a texture that is off takes none.
+#[test]
+fn inputs_take_their_integers_in_the_order_the_class_registers_them() {
+    let r = || uniform(0.0, 1.0);
+    let off = obj(vec![("m_bEnabled", Node::new(WireType::False, Val::None)), ("m_hTexture", res("materials/a.vtex")), ("m_flTextureBlend", r())]);
+    let on = obj(vec![("m_hTexture", res("materials/a.vtex")), ("m_flTextureBlend", r())]);
+    let fields = vec![
+        ("m_flMinSize", r()),
+        ("m_flAddSelfAmount", r()),
+        ("m_vecTexturesInput", arr(vec![off, on])),
+        ("m_flDiffuseClamp", r()),
+        ("m_flDiffuseAmount", r()),
+    ];
+    let e = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(vec![class("C_OP_RenderSprites", fields)]))]);
+    let mut sim = sim(&e, 100);
+    sim.step(FRAME);
+    let mut list = DrawList::default();
+    sim.draw(&mut list);
+    let batch = &list.sprites[0];
+    let p = &batch.params;
+    assert_eq!([p.diffuse, p.add_self, batch.textures[0].blend, p.min_size], [0, 2, 3, 4].map(|slot| draw(100, slot, 0, 0)));
 }
