@@ -6,12 +6,12 @@ use common::*;
 use s2_kv3::Node;
 use s2_particle_sim::{Attribute, ControlPoint, Sim};
 
-const OUTPUT: usize = 17;
+const OUTPUT: Attribute = Attribute::NORMAL;
 
 fn direction() -> Node {
     class(
         "C_INIT_RemapInitialDirectionToTransformToVector",
-        vec![("m_TransformInput", obj(vec![("m_nControlPoint", int(1))])), ("m_nFieldOutput", int(OUTPUT as i64))],
+        vec![("m_TransformInput", obj(vec![("m_nControlPoint", int(1))])), ("m_nFieldOutput", int(OUTPUT.index() as i64))],
     )
 }
 
@@ -20,7 +20,7 @@ fn burst_at(count: f64, start: f64) -> Node {
 }
 
 fn output(sim: &Sim, i: usize) -> [f32; 3] {
-    sim.particles().vector(Attribute::new(OUTPUT as i64).unwrap(), i)
+    sim.particles().vector(OUTPUT, i)
 }
 
 fn near(a: [f32; 3], b: [f32; 3]) {
