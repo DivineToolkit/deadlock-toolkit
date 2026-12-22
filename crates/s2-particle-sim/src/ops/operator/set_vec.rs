@@ -5,7 +5,7 @@ pub static CLASS: ClassDef = ClassDef {
     name: "C_OP_SetVec",
     list: List::Operators,
     engine: &[0x2122C0, 0x20AFC0],
-    notes: &[Note::Rounding("the game makes vectors unit length with an approximate root")],
+    notes: &[Note::Rounding("the game makes vectors unit length with the processor's approximate root")],
     build,
 };
 
@@ -31,7 +31,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
 
 impl SetVec {
     /// The new value; `None` for a method the engine does not have.
-    fn result(&self, input: Vec3, t: f32, current: Vec3, initial: Vec3, dt: f32) -> Option<Vec3> {
+    fn result(&self, input: Vec3, t: f32, current: Vec3, initial: Vec3, dt: f32, r: Reciprocal) -> Option<Vec3> {
         let target: Vec3 = match self.method {
             0 => input,
             1 => std::array::from_fn(|k| input[k] * initial[k]),
@@ -52,7 +52,7 @@ impl SetVec {
         if squared.abs() < f32::MIN_POSITIVE {
             squared = f32::from_bits(squared.to_bits() | f32::EPSILON.to_bits());
         }
-        let scale = 1.0 / squared.sqrt();
+        let scale = r.root(squared);
         Some(out.map(|v| v * scale))
     }
 }
@@ -75,7 +75,7 @@ impl Operator for SetVec {
             let t = math::saturate(strength * lerp.at(cx, i));
             let initial = if matches!(self.method, 1 | 2) { cx.particles.initial_vector(self.field, i) } else { [0.0; 3] };
             let current = cx.particles.vector(self.field, i);
-            if let Some(v) = self.result(input, t, current, initial, cx.time.dt) {
+            if let Some(v) = self.result(input, t, current, initial, cx.time.dt, cx.reciprocal) {
                 cx.particles.set_vector(self.field, i, v);
             }
         }
@@ -97,7 +97,7 @@ mod tests {
     // 2122C0
     #[test]
     fn each_method() {
-        let run = |m| set(Attribute::POSITION, m, false).result(INPUT, 1.0, CURRENT, INITIAL, 0.25);
+        let run = |m| set(Attribute::POSITION, m, false).result(INPUT, 1.0, CURRENT, INITIAL, 0.25, Reciprocal::Exact);
         assert_eq!(run(0), Some(INPUT));
         assert_eq!(run(1), Some([6.0, -5.0, 4.0]));
         assert_eq!(run(2), Some([5.0, 4.0, 8.5]));
@@ -110,16 +110,20 @@ mod tests {
     #[test]
     fn a_colour_is_limited_before_the_mix() {
         // The target 2, -1, 0.5 becomes 1, 0, 0.5; halfway from 1, 2, 4.
-        assert_eq!(set(Attribute::TINT, 0, false).result(INPUT, 0.5, CURRENT, INITIAL, 0.0), Some([1.0, 1.0, 2.25]));
+        assert_eq!(set(Attribute::TINT, 0, false).result(INPUT, 0.5, CURRENT, INITIAL, 0.0, Reciprocal::Exact), Some([1.0, 1.0, 2.25]));
     }
 
     #[test]
     fn unit_length_is_taken_after_the_mix() {
-        assert_eq!(set(Attribute::NORMAL, 0, true).result([5.0, 6.0, -4.0], 0.5, [1.0, 2.0, 4.0], INITIAL, 0.0), Some([0.6, 0.8, 0.0]));
+        let run = |r| set(Attribute::NORMAL, 0, true).result([1.0, 2.0, -4.0], 0.5, [1.0, 2.0, 4.0], INITIAL, 0.0, r);
+        let root = 1.0 / 5.0_f32.sqrt();
+        assert_eq!(run(Reciprocal::Exact), Some([root, 2.0 * root, 0.0]));
+        let root = Reciprocal::Approximate.root(5.0);
+        assert_eq!(run(Reciprocal::Approximate), Some([root, 2.0 * root, 0.0]));
     }
 
     #[test]
     fn a_vector_of_no_length_stays_one() {
-        assert_eq!(set(Attribute::NORMAL, 0, true).result([0.0; 3], 1.0, CURRENT, INITIAL, 0.0), Some([0.0; 3]));
+        assert_eq!(set(Attribute::NORMAL, 0, true).result([0.0; 3], 1.0, CURRENT, INITIAL, 0.0, Reciprocal::Approximate), Some([0.0; 3]));
     }
 }

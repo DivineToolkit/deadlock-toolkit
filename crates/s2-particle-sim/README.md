@@ -54,13 +54,14 @@ and checks the hashes; a file without them is an error. `random_source()` and `n
   particles in groups of four, where many classes draw other numbers.
 - `Seed::Explicit(seed)` is how the engine runs a system that was created with a seed: one particle at a time.
 
-In groups, `C_INIT_RandomColor` and `C_INIT_CreateWithinSphereTransform` draw from a second generator, which the engine
-keeps per thread for all effects together. Its rule and its start are the engine's; how far it has got when an effect
-begins depends on everything the thread played before, so here each system has its own, started from `number`.
+In groups, `C_INIT_RandomColor` and `C_INIT_CreateWithinSphereTransform` draw from a second generator.
+`C_OP_PositionLock` draws from it every step the times it lets go at. The engine keeps it per thread for all effects
+together. Its rule and its start are the engine's; how far it has got when an effect begins depends on everything the
+thread played before, so here each system has its own, started from the number of its seed.
 
-`C_OP_InterpolateRadius` and `C_OP_FadeOutSimple` divide with the processor's approximate reciprocal in the game. The
-default, `Reciprocal::Exact`, divides exactly and differs by less than 0.1 %. `Reciprocal::Approximate` computes the
-instruction's result as one processor maker defines it, bit for bit, on every machine.
+Many classes divide by a lifetime or make a vector unit length with the processor's approximate instructions. The
+default, `Reciprocal::Exact`, computes the true value and differs by less than 0.1 %. `Reciprocal::Approximate` computes
+what the instructions give on one maker's processors, bit for bit, on every machine.
 
 ## Limits
 

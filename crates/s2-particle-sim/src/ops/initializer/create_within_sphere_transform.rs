@@ -7,7 +7,7 @@ pub static CLASS: ClassDef = ClassDef {
     engine: &[0x1312F0, 0x132420, 0x131090, 0x1310C0],
     notes: &[
         Note::Rounding("the cube root and the speed exponent come from another maths library than the game's"),
-        Note::Rounding("in groups of four the game makes directions unit length with an approximate root"),
+        Note::Rounding("in groups of four the game makes directions unit length with the processor's approximate root"),
     ],
     build,
 };
@@ -174,7 +174,9 @@ impl Initializer for Sphere {
                 let p = points[k];
                 let length = ((p[2] * p[2] + p[1] * p[1]) + p[0] * p[0]).sqrt();
                 let turned = std::array::from_fn(|a| if self.bias_abs[a] > 0.0 { p[a].abs() } else { p[a] });
-                let d = math::unit(math::mul(turned, biases[k]));
+                let d = math::mul(turned, biases[k]);
+                // A bias of nothing leaves no direction and gives no number, as in the game.
+                let d = math::scale(d, cx.reciprocal.root(d[2] * d[2] + (d[1] * d[1] + d[0] * d[0])));
                 let d = if self.local { math::turn(&rotations[k], d) } else { d };
                 let [min, max] = radius.each_ref().map(|r| r.at(cx, i));
                 let distance = length * (max - min) + min;

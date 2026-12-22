@@ -7,7 +7,7 @@ pub static CLASS: ClassDef = ClassDef {
     engine: &[0x162F70, 0x1631F0, 0x365540],
     notes: &[
         Note::Rounding("the sine and cosine of the turn come from another maths library than the game's"),
-        Note::Rounding("in groups of four the game makes directions unit length with an approximate root"),
+        Note::Rounding("in groups of four the game makes directions unit length with the processor's approximate root"),
     ],
     build,
 };
@@ -62,15 +62,13 @@ impl Direction {
     }
 
     /// Without normalizing, a group divides by the step before.
-    fn in_group(&self, d: Vec3, previous_dt: f32) -> Vec3 {
+    fn in_group(&self, d: Vec3, previous_dt: f32, r: Reciprocal) -> Vec3 {
         let mut v = turned(&self.turn, d);
         if !self.normalize {
             return math::scale(v, self.scale / previous_dt.max(1e-20));
         }
         v[2] += f32::EPSILON;
-        let square = (v[0] * v[0] + v[1] * v[1]) + v[2] * v[2];
-        let guess = 1.0 / square.sqrt();
-        let inverse = (guess * (3.0 - (guess * guess) * square)) * 0.5;
+        let inverse = r.refined_root((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2]);
         v.map(|c| (c * inverse) * self.scale)
     }
 
@@ -99,7 +97,7 @@ impl Initializer for Direction {
         let origin = self.centre(cx);
         for i in 0..cx.particles.len() {
             let d = math::sub(cx.particles.vector(Attribute::POSITION, i), origin);
-            cx.particles.set_vector(self.field, i, self.in_group(d, cx.time.previous_dt));
+            cx.particles.set_vector(self.field, i, self.in_group(d, cx.time.previous_dt, cx.reciprocal));
         }
     }
 }
@@ -132,12 +130,12 @@ mod tests {
         let still = turn([0.0; 3], 0.0);
         let plain = direction(2.0, still, false);
         assert_eq!(plain.alone([3.0, 4.0, 0.0]), [6.0, 8.0, 0.0]);
-        near(plain.in_group([3.0, 4.0, 0.0], 0.05), [120.0, 160.0, 0.0]);
+        near(plain.in_group([3.0, 4.0, 0.0], 0.05, Reciprocal::Exact), [120.0, 160.0, 0.0]);
         let unit = direction(10.0, still, true);
         near(unit.alone([3.0, 4.0, 0.0]), [6.0, 8.0, 0.0]);
-        near(unit.in_group([3.0, 4.0, 0.0], 0.05), [6.0, 8.0, 0.0]);
+        near(unit.in_group([3.0, 4.0, 0.0], 0.05, Reciprocal::Approximate), [6.0, 8.0, 0.0]);
         // No direction stays none alone, and points up in a group.
         assert_eq!(unit.alone([0.0; 3]), [0.0; 3]);
-        near(unit.in_group([0.0; 3], 0.05), [0.0, 0.0, 10.0]);
+        near(unit.in_group([0.0; 3], 0.05, Reciprocal::Exact), [0.0, 0.0, 10.0]);
     }
 }

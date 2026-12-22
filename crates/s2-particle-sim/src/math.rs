@@ -264,10 +264,10 @@ pub fn round(v: f32) -> i32 {
     truncate(v.round_ties_even())
 }
 
-/// How `1/x` is computed where the engine uses the processor's approximate reciprocal.
+/// How `1/x` and `1/sqrt(x)` are computed where the engine uses the processor's approximate instructions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Reciprocal {
-    /// A true division: off by at most 1 part in 2,700 from what the game computes, on any processor.
+    /// The true value: off by at most 1 part in 2,700 from what the game computes, on any processor.
     #[default]
     Exact,
     /// The 12-bit result one maker's processors give; others differ in the last bits.
@@ -280,6 +280,20 @@ impl Reciprocal {
             Reciprocal::Exact => 1.0 / x,
             Reciprocal::Approximate => approximate(x),
         }
+    }
+
+    /// `1/sqrt(x)`.
+    pub fn root(self, x: f32) -> f32 {
+        match self {
+            Reciprocal::Exact => 1.0 / x.sqrt(),
+            Reciprocal::Approximate => approximate_root(x),
+        }
+    }
+
+    /// `1/sqrt(x)` with one step of refinement; 0 gives no number.
+    pub fn refined_root(self, x: f32) -> f32 {
+        let r = self.root(x);
+        (r * (3.0 - (r * r) * x)) * 0.5
     }
 }
 
@@ -298,6 +312,27 @@ fn approximate(x: f32) -> f32 {
     }
     let middle = 1.0 + (f64::from(bits >> 12 & 0x7FF) + 0.5) / 2048.0;
     ((8192.0 / middle).round() / 8192.0 * 2.0_f64.powi(127 - exponent)) as f32 * sign
+}
+
+// As above, x taken at the middle of its 1/1024 step.
+fn approximate_root(x: f32) -> f32 {
+    let bits = x.to_bits();
+    let exponent = (bits >> 23 & 0xFF) as i32;
+    if x.is_nan() {
+        return x;
+    }
+    if exponent == 0 {
+        return f32::INFINITY.copysign(x);
+    }
+    if x < 0.0 {
+        return f32::NAN;
+    }
+    if exponent == 255 {
+        return 0.0;
+    }
+    let odd = (exponent - 127) & 1;
+    let middle = (1.0 + (f64::from(bits >> 13 & 0x3FF) + 0.5) / 1024.0) * f64::from(1 + odd);
+    ((8192.0 / middle.sqrt()).round() / 8192.0 * 2.0_f64.powi((127 + odd - exponent) / 2)) as f32
 }
 
 #[cfg(test)]
@@ -341,10 +376,22 @@ mod tests {
     }
 
     #[test]
+    fn approximate_root_gives_the_instruction_s_bits() {
+        let r = |x| Reciprocal::Approximate.root(x);
+        assert_eq!([1.0, 2.0, 3.0, 4.0, 0.25].map(r), [0.99975586, 0.7069092, 0.5772705, 0.49987793, 1.9995117]);
+        assert_eq!([123.456, 7e-20, 1e30].map(r), [0.08999634, 3.779068e9, 1.0000681e-15]);
+        assert_eq!([0.0, -0.0, 1e-39, f32::INFINITY].map(r), [f32::INFINITY, f32::NEG_INFINITY, f32::INFINITY, 0.0]);
+        assert!(r(-1.0).is_nan() && r(f32::NAN).is_nan() && Reciprocal::Exact.refined_root(0.0).is_nan());
+        assert_eq!(Reciprocal::Exact.refined_root(4.0), 0.5);
+    }
+
+    #[test]
     fn approximate_stays_near_exact() {
         for k in 0..20_000_u32 {
             let x = f32::from_bits(0x3F80_0000 + k * 419);
             let (a, e) = (Reciprocal::Approximate.of(x), Reciprocal::Exact.of(x));
+            assert!(((a - e) / e).abs() < 1.0 / 2700.0, "{x}");
+            let (a, e) = (Reciprocal::Approximate.root(x), Reciprocal::Exact.root(x));
             assert!(((a - e) / e).abs() < 1.0 / 2700.0, "{x}");
         }
     }

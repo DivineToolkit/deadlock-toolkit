@@ -5,7 +5,7 @@ pub static CLASS: ClassDef = ClassDef {
     name: "C_INIT_InitVec",
     list: List::Initializers,
     engine: &[0x173520, 0x173D30],
-    notes: &[Note::Rounding("in groups of four the game makes vectors unit length with an approximate root")],
+    notes: &[Note::Rounding("in groups of four the game makes vectors unit length with the processor's approximate root")],
     build,
 };
 
@@ -52,7 +52,7 @@ impl InitVec {
         }
     }
 
-    fn set(&self, cx: &mut StepCx, i: usize, value: Vec3, unit: fn(Vec3) -> Vec3) {
+    fn set(&self, cx: &mut StepCx, i: usize, value: Vec3, unit: impl Fn(Vec3) -> Vec3) {
         let mut out = self.combined(value, cx.particles.vector(self.field, i), cx.time.dt);
         if self.unit {
             out = unit(out);
@@ -65,10 +65,8 @@ impl InitVec {
 }
 
 /// One step of the root's refinement and no guard: no length gives no number (`173FF4`).
-fn unit_in_group([x, y, z]: Vec3) -> Vec3 {
-    let square = z * z + (y * y + x * x);
-    let root = 1.0 / square.sqrt();
-    let root = (root * (3.0 - (root * root) * square)) * 0.5;
+fn unit_in_group([x, y, z]: Vec3, r: Reciprocal) -> Vec3 {
+    let root = r.refined_root(z * z + (y * y + x * x));
     [x * root, y * root, z * root]
 }
 
@@ -93,9 +91,10 @@ impl Initializer for InitVec {
 
     fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
         let mut value = self.value.reader(cx);
+        let r = cx.reciprocal;
         for i in groups.start * 4..groups.end * 4 {
             let v = value.at(cx, i);
-            self.set(cx, i, v, unit_in_group);
+            self.set(cx, i, v, |v| unit_in_group(v, r));
         }
     }
 }
@@ -108,8 +107,10 @@ mod tests {
     #[test]
     fn only_the_form_for_one_guards_against_no_length() {
         assert_eq!(math::unit([0.0; 3]), [0.0; 3]);
-        assert!(unit_in_group([0.0; 3]).iter().all(|v| v.is_nan()));
+        assert!(unit_in_group([0.0; 3], Reciprocal::Exact).iter().all(|v| v.is_nan()));
         // One refinement leaves the last bit open, as the engine's does.
-        assert!(unit_in_group([0.0, 3.0, 4.0]).iter().zip([0.0, 0.6, 0.8]).all(|(a, b)| (a - b).abs() < 1e-6));
+        for r in [Reciprocal::Exact, Reciprocal::Approximate] {
+            assert!(unit_in_group([0.0, 3.0, 4.0], r).iter().zip([0.0, 0.6, 0.8]).all(|(a, b)| (a - b).abs() < 1e-6));
+        }
     }
 }
