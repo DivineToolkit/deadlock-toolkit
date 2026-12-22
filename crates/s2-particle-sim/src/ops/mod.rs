@@ -34,6 +34,7 @@ mod operator {
     pub mod clamp_scalar;
     pub mod color_interpolate;
     pub mod decay;
+    pub mod end_cap_timed_decay;
     pub mod fade_and_kill;
     pub mod fade_in_simple;
     pub mod fade_out;
@@ -83,6 +84,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::clamp_scalar::CLASS,
     &operator::color_interpolate::CLASS,
     &operator::decay::CLASS,
+    &operator::end_cap_timed_decay::CLASS,
     &operator::fade_and_kill::CLASS,
     &operator::fade_in_simple::CLASS,
     &operator::fade_out::CLASS,
