@@ -50,3 +50,19 @@ fn a_clamp_reads_its_bounds_for_each_particle() {
     assert!(radius.iter().all(|r| (3.0..=4.0).contains(r)), "{radius:?}");
     assert!(radius.windows(2).any(|w| w[0] != w[1]), "{radius:?}");
 }
+
+// 1D3030
+#[test]
+fn each_particle_ramps_at_its_own_rate() {
+    let ramp = class("C_OP_RampScalarLinear", vec![("m_RateMin", num(60.0)), ("m_RateMax", num(120.0)), ("m_nField", int(3))]);
+    let start = system(10.0, 1.0, vec![]).floats(Attribute::RADIUS)[0];
+    let mut s = system(10.0, 8.0, vec![ramp]);
+    let first = s.floats(Attribute::RADIUS);
+    assert!(first.iter().all(|r| (start + 0.999..=start + 2.001).contains(r)), "{first:?}");
+    assert!(first.windows(2).any(|w| w[0] != w[1]), "{first:?}");
+    // The number follows the id and the salt, so every step adds the same.
+    s.step(FRAME);
+    for (second, first) in s.floats(Attribute::RADIUS).iter().zip(&first) {
+        assert!((second - first - (first - start)).abs() < 1e-4);
+    }
+}
