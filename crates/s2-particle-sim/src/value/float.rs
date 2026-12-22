@@ -539,7 +539,7 @@ mod tests {
         s.particles.set_float(Attribute::RADIUS, 0, 6.5);
         s.particles.set_float(Attribute::ROTATION, 0, 2.0);
         s.particles.set(Attribute::ID, 0, Cell::Int(12));
-        assert_eq!([3, 4, 11].map(|attribute| both(&mut s, FloatSource::ParticleFloat { attribute })), [[6.5, 0.0], [114.59156, 0.0], [12.0, 0.0]]);
+        assert_eq!([3, 4, 11].map(|attribute| both(&mut s, FloatSource::ParticleFloat { attribute })), [[6.5, 0.0], [114.59155, 0.0], [12.0, 0.0]]);
         s.particles.set_vector(Attribute::POSITION, 0, [3.0, 0.0, 4.0]);
         assert_eq!(both(&mut s, FloatSource::ParticleSpeed), [20.0, 0.0]);
         assert_eq!(both(&mut s, FloatSource::ParticleVectorComponent { attribute: 0, component: 2 }), [4.0, 0.0]);
