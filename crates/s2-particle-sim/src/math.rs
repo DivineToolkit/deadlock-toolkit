@@ -172,6 +172,32 @@ pub fn finite(v: f64) -> f32 {
     }
 }
 
+/// The engine's natural logarithm (`369700`); nothing below or at 0 has one.
+pub fn ln(x: f32) -> f32 {
+    let m = f32::from_bits(x.to_bits() & 0x007F_FFFF | 0x3F80_0000);
+    let [a, b, c, d, e] = [0x3CFE_CDDA, 0xBE93_D5B9, 0x3F90_B85C, 0xC01D_84AA, 0x4061_E022].map(f32::from_bits);
+    let base = if x > 0.0 { f32::from_bits(0xC2B3_F107) } else { f32::INFINITY };
+    let whole = f32::from_bits(0x3F31_7218) * (x.to_bits() as i32 >> 23) as f32 + base;
+    ((((a * m + b) * m + c) * m + d) * m + e) * m + whole
+}
+
+/// The engine's exponential (`369490`).
+pub fn exp(x: f32) -> f32 {
+    let x = f32::from_bits(0x3FB8_AA3B) * x;
+    let whole = truncate(x);
+    let part = x - whole as f32;
+    let [a, b, c] = [0x3B58_9CE5, 0x3D56_5DA5, 0x3EB7_96E1].map(f32::from_bits);
+    let [d, e, f] = [0xBB19_2B35, 0x3D34_4C6E, 0xBEAB_4D49].map(f32::from_bits);
+    let over = ((a * part + b) * part + c) * part + 1.0;
+    let under = ((d * part + e) * part + f) * part + 1.0;
+    (over / under) * f32::from_bits((whole.max(-127).wrapping_add(127) as u32) << 23)
+}
+
+/// `x` to the power `k` as the engine puts it together from [`ln`] and [`exp`], good to about 1 in 4,000.
+pub fn pow(x: f32, k: f32) -> f32 {
+    exp(ln(x) * k)
+}
+
 /// A float to an int as the engine's instruction does it: out of range is the smallest int.
 pub fn truncate(v: f32) -> i32 {
     if (-2_147_483_648.0..2_147_483_648.0).contains(&v) {
@@ -229,6 +255,17 @@ mod tests {
     #[test]
     fn saturating() {
         assert_eq!([-1.0, 0.25, 7.0, f32::NAN].map(saturate), [0.0, 0.25, 1.0, 0.0]);
+    }
+
+    // Results of the game's own code, bit by bit.
+    #[test]
+    fn logarithm_and_exponential() {
+        assert_eq!([0.25, 0.5, 0.75, 3.0, 1e-20].map(|x| ln(x).to_bits()), [0xBFB1_71EB, 0xBF31_7156, 0xBE93_4BD0, 0x3F8C_9F0C, 0xC238_34F4]);
+        assert_eq!([-0.5, 1.0, -20.0, 7.25, -100.0].map(|x| exp(x).to_bits()), [0x3F1B_4582, 0x402D_F853, 0x310D_A404, 0x44B0_0355, 0]);
+        assert_eq!([0.0, -2.0].map(ln), [f32::INFINITY; 2]);
+        for x in [f32::NAN, f32::INFINITY, f32::MIN, 1e30] {
+            let _ = (ln(x), exp(x), pow(x, x));
+        }
     }
 
     // 52270
