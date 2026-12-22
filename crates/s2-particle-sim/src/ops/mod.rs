@@ -59,6 +59,7 @@ mod operator {
     pub mod ramp_scalar_linear_simple;
     pub mod remap_transform_orientation_to_rotations;
     pub mod remap_velocity_to_vector;
+    pub mod set_attribute_to_scalar_expression;
     pub mod set_float;
     pub mod set_vec;
     pub mod set_vector_attribute_to_vector_expression;
@@ -130,6 +131,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::ramp_scalar_linear_simple::CLASS,
     &operator::remap_transform_orientation_to_rotations::CLASS,
     &operator::remap_velocity_to_vector::CLASS,
+    &operator::set_attribute_to_scalar_expression::CLASS,
     &operator::set_float::CLASS,
     &operator::set_vec::CLASS,
     &operator::set_vector_attribute_to_vector_expression::CLASS,
