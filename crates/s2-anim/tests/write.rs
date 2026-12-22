@@ -69,7 +69,10 @@ fn conj(q: [f32; 4]) -> [f32; 4] {
 
 // (a): pure encoder words against the file, and the rotations where they differ.
 fn gate_a(c: &Clip, frames: &[Vec<Transform>], census: &mut Census) -> bool {
-    let (data, _) = encode_frames(frames, c.tracks(), |_, _| None);
+    let Ok((data, _)) = encode_frames(frames, c.tracks(), |_, _| None) else {
+        census.add("(a) the encoder refuses the clip's own poses", 1);
+        return false;
+    };
     let (mine, file) = (words(&data), words(c.pose_data()));
     if mine == file {
         return true;
@@ -160,7 +163,7 @@ fn every_clip_re_encodes_from_its_poses() {
             Err(e) => a.fail("file through set_poses_with", item.path, &e.to_string()),
         }
         // (b) the crate's settings.
-        let mine = compress(&frames);
+        let mine = compress(&frames).unwrap();
         let same_settings = mine == clip.tracks();
         if same_settings {
             b.pass("settings");
@@ -168,7 +171,7 @@ fn every_clip_re_encodes_from_its_poses() {
             b.fail("settings", item.path, "settings differ");
             setting_diffs(&mine, clip.tracks(), &mut census);
         }
-        let (data, _) = encode_frames(&frames, &mine, |_, _| None);
+        let (data, _) = encode_frames(&frames, &mine, |_, _| None).unwrap();
         if data == clip.pose_data() {
             b.pass("words, fresh encode");
         } else {

@@ -2,7 +2,7 @@
 
 use crate::clip::{Clip, Event, RootMotion, SyncEvent, SyncTrack, Track};
 use crate::decode::decode_rotation;
-use crate::encode::{check_frames, check_tracks, compress, encode_frames};
+use crate::encode::{check_frames, check_tracks, encode_frames, settings};
 use crate::skeleton::Skeleton;
 use crate::transform::Transform;
 use crate::{Error, Result};
@@ -40,7 +40,7 @@ impl Clip {
     /// same frame and track keeps its words. Frame count and root motion frame count follow.
     pub fn set_poses(&mut self, frames: &[Vec<Transform>]) -> Result<()> {
         check_frames(frames, self.tracks.len())?;
-        let tracks = compress(frames);
+        let tracks = settings(frames);
         self.put_poses(frames, tracks)
     }
 
@@ -60,7 +60,7 @@ impl Clip {
                 return Err(Error::Pose { frame: 0, track: t, reason: "the rotation moves but the channel is static" });
             }
         }
-        let (data, offsets) = encode_frames(frames, &tracks, |f, t| self.rotation_words(f, t).filter(|w| decode_rotation(*w).iter().all(|c| c.is_finite())));
+        let (data, offsets) = encode_frames(frames, &tracks, |f, t| self.rotation_words(f, t).filter(|w| decode_rotation(*w).iter().all(|c| c.is_finite())))?;
         self.frame_count = frames.len() as u32;
         self.root_motion.frame_count = i64::from(self.frame_count);
         self.tracks = tracks;
@@ -169,7 +169,7 @@ impl Clip {
         if c.unread_counts() != [0; 4] {
             return Err(Error::Unsupported("a template with secondary animations, float channels or a sampling chain"));
         }
-        let tracks = compress(frames);
+        let tracks = settings(frames);
         c.put_poses(frames, tracks)?;
         c.set_duration(duration)?;
         Ok(c)

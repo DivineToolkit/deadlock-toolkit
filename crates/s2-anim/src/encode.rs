@@ -119,6 +119,23 @@ pub fn check_frames(frames: &[Vec<Transform>], tracks: usize) -> Result<()> {
     Ok(())
 }
 
+// Every frame must hold `n` transforms.
+fn check_widths(frames: &[Vec<Transform>], n: usize, other: &'static str) -> Result<()> {
+    match frames.iter().find(|f| f.len() != n) {
+        Some(f) => Err(Error::Count { what: "transforms in a frame", len: f.len(), other, expected: n }),
+        None => Ok(()),
+    }
+}
+
+// Offsets count words in a `u32`.
+fn check_words(words: usize, frames: usize) -> Result<()> {
+    let len = (words as u64).saturating_mul(frames as u64);
+    if len > u64::from(u32::MAX) {
+        return Err(Error::TooLarge { what: "pose words", len, max: u64::from(u32::MAX) });
+    }
+    Ok(())
+}
+
 // Smallest and largest value, as the compiler keeps them (`fminf`, `fmaxf`).
 fn span(values: impl Iterator<Item = f32>) -> (f32, f32) {
     let mut lo_hi: Option<(f32, f32)> = None;
@@ -134,8 +151,16 @@ fn span(values: impl Iterator<Item = f32>) -> (f32, f32) {
 /// Per-track settings chosen as the compiler chooses them: a rotation within 0.01 degrees of frame 0 in every frame
 /// is static (constant = frame 0); translation and scale are static when they move less than 1e-4 (start = frame 0,
 /// length 0.1), else start at the smallest value with length largest minus smallest (0.1 for an axis that moves less).
-/// `frames` must have passed [`check_frames`]. Read offsets are the running sums.
-pub fn compress(frames: &[Vec<Transform>]) -> Vec<Track> {
+/// Read offsets are the running sums. Frames of different widths, or that [`check_frames`] refuses, are an error.
+pub fn compress(frames: &[Vec<Transform>]) -> Result<Vec<Track>> {
+    let tracks = frames.first().map_or(0, Vec::len);
+    check_widths(frames, tracks, "the first frame")?;
+    check_frames(frames, tracks)?;
+    Ok(settings(frames))
+}
+
+// `compress` for frames that passed `check_frames`.
+pub(crate) fn settings(frames: &[Vec<Transform>]) -> Vec<Track> {
     let tracks = frames.first().map_or(0, Vec::len);
     let mut out = Vec::with_capacity(tracks);
     let mut offset = 0i32;
@@ -174,13 +199,14 @@ pub fn compress(frames: &[Vec<Transform>]) -> Vec<Track> {
     out
 }
 
-/// Checks settings against poses: one per track, finite ranges, non-zero lengths where animated, read offsets
+/// Checks settings against poses: every frame as wide as the first, one setting per track, finite ranges, non-zero lengths where animated, read offsets
 /// the running sums, and every animated value inside its range.
 pub fn check_tracks(frames: &[Vec<Transform>], tracks: &[Track]) -> Result<()> {
     let n = frames.first().map_or(0, Vec::len);
     if tracks.len() != n {
         return Err(Error::Count { what: "tracks", len: tracks.len(), other: "transforms in a frame", expected: n });
     }
+    check_widths(frames, n, "the first frame")?;
     let mut offset: i64 = 0;
     for (t, k) in tracks.iter().enumerate() {
         let bad = |frame, reason| Error::Pose { frame, track: t, reason };
@@ -203,17 +229,17 @@ pub fn check_tracks(frames: &[Vec<Transform>], tracks: &[Track]) -> Result<()> {
             }
         }
     }
-    if offset.saturating_mul(frames.len() as i64) > i64::from(u32::MAX) {
-        return Err(Error::TooLarge { what: "pose words", len: offset as u64 * frames.len() as u64, max: u64::from(u32::MAX) });
-    }
-    Ok(())
+    check_words(tracks.iter().map(Track::words).sum(), frames.len())
 }
 
 /// Encodes every frame back to back (rotation, translation, scale per animated channel, track after track).
 /// `keep(frame, track)` may give the words a rotation had before: they are kept when they decode to exactly the
-/// rotation given, so an unchanged sample keeps its bytes. Returns the pose data and the frame offsets.
-pub fn encode_frames(frames: &[Vec<Transform>], tracks: &[Track], keep: impl Fn(usize, usize) -> Option<[u16; 3]>) -> (Vec<u8>, Vec<u32>) {
+/// rotation given, so an unchanged sample keeps its bytes. Returns the pose data and the frame offsets; a frame
+/// without one transform per track, or more words than a `u32` offset counts, is an error.
+pub fn encode_frames(frames: &[Vec<Transform>], tracks: &[Track], keep: impl Fn(usize, usize) -> Option<[u16; 3]>) -> Result<(Vec<u8>, Vec<u32>)> {
+    check_widths(frames, tracks.len(), "the settings")?;
     let words: usize = tracks.iter().map(Track::words).sum();
+    check_words(words, frames.len())?;
     let mut data = Vec::with_capacity(words * frames.len() * 2);
     let mut offsets = Vec::with_capacity(frames.len());
     for (f, pose) in frames.iter().enumerate() {
@@ -236,7 +262,7 @@ pub fn encode_frames(frames: &[Vec<Transform>], tracks: &[Track], keep: impl Fn(
             }
         }
     }
-    (data, offsets)
+    Ok((data, offsets))
 }
 
 /// The additive pose of `pose` over `reference`, as the engine adds it back (`sub_18043A540`: rotation
@@ -316,7 +342,7 @@ mod tests {
     fn settings_follow_the_compilers_rules() {
         let frames = vec![pose(0.0, 0.0, 1.0), pose(5.0, 0.5, 1.0), pose(2.0, 0.00001, 1.0)];
         check_frames(&frames, 2).unwrap();
-        let t = compress(&frames);
+        let t = compress(&frames).unwrap();
         assert!(t[0].rotation_static && t[0].translation_static && t[0].scale_static);
         assert_eq!(t[0].translation[0], Range { start: 0.0, length: FLAT_LENGTH });
         let m = &t[1];
@@ -326,11 +352,11 @@ mod tests {
         assert_eq!(m.translation[2], Range { start: 0.0, length: 5.0 });
         assert_eq!((m.read_offset, m.words()), (0, 6));
         check_tracks(&frames, &t).unwrap();
-        let (data, offsets) = encode_frames(&frames, &t, |_, _| None);
+        let (data, offsets) = encode_frames(&frames, &t, |_, _| None).unwrap();
         assert_eq!((data.len(), offsets), (36, vec![0, 6, 12]));
         // A rotation within 0.01 degrees of frame 0 is static.
         let still = vec![pose(0.0, 0.0001, 1.0), pose(0.0, 0.0001 + 1e-4, 1.0)];
-        assert!(compress(&still)[1].rotation_static);
+        assert!(compress(&still).unwrap()[1].rotation_static);
     }
 
     #[test]
@@ -340,10 +366,10 @@ mod tests {
         let old = encode_rotation_dropping([0.001, 0.0, h, h], 2);
         let q = decode_rotation(old);
         let frames = vec![vec![Transform { rotation: q, ..Transform::IDENTITY }], vec![Transform::IDENTITY]];
-        let t = compress(&frames);
-        let (data, _) = encode_frames(&frames, &t, |f, _| (f == 0).then_some(old));
+        let t = compress(&frames).unwrap();
+        let (data, _) = encode_frames(&frames, &t, |f, _| (f == 0).then_some(old)).unwrap();
         assert_eq!(data[..6], old.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>()[..]);
-        let (fresh, _) = encode_frames(&frames, &t, |_, _| None);
+        let (fresh, _) = encode_frames(&frames, &t, |_, _| None).unwrap();
         assert_eq!(fresh[..6], encode_rotation(q).iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>()[..]);
     }
 
@@ -361,13 +387,36 @@ mod tests {
         p[0][1].rotation = [0.0, 0.0, 0.0, 1.1];
         assert!(check_frames(&p, 2).is_err());
         let frames = vec![pose(0.0, 0.0, 1.0), pose(5.0, 0.5, 1.0)];
-        let mut t = compress(&frames);
+        let mut t = compress(&frames).unwrap();
         t[1].translation[2].length = 1.0;
         assert!(check_tracks(&frames, &t).is_err(), "5 lies outside 0..1");
-        let mut t = compress(&frames);
+        let mut t = compress(&frames).unwrap();
         t[1].read_offset = 3;
         assert!(check_tracks(&frames, &t).is_err());
-        assert!(check_tracks(&frames, &compress(&frames)[..1]).is_err());
+        assert!(check_tracks(&frames, &compress(&frames).unwrap()[..1]).is_err());
+    }
+
+    #[test]
+    fn ragged_frames_are_an_error_everywhere() {
+        let even = vec![pose(0.0, 0.0, 1.0), pose(5.0, 0.5, 1.0)];
+        let tracks = compress(&even).unwrap();
+        let wide = [even[0].clone(), even[0].clone()].concat();
+        for (odd, len) in [(even[1][..1].to_vec(), 1), (Vec::new(), 0), (wide, 4)] {
+            let ragged = vec![even[0].clone(), odd];
+            let is_count = |e: Error| matches!(e, Error::Count { len: l, expected: 2, .. } if l == len);
+            assert!(is_count(compress(&ragged).unwrap_err()));
+            assert!(is_count(check_tracks(&ragged, &tracks).unwrap_err()));
+            assert!(is_count(encode_frames(&ragged, &tracks, |_, _| None).unwrap_err()));
+        }
+        assert!(compress(&[]).is_err());
+        assert!(compress(&[vec![Transform { scale: f32::NAN, ..Transform::IDENTITY }]]).is_err());
+    }
+
+    #[test]
+    fn more_words_than_an_offset_counts_are_an_error() {
+        check_words(3, 0x5555_5555).unwrap();
+        assert!(matches!(check_words(3, 0x5555_5556), Err(Error::TooLarge { len: 0x1_0000_0002, .. })));
+        assert!(check_words(usize::MAX, usize::MAX).is_err());
     }
 
     #[test]
