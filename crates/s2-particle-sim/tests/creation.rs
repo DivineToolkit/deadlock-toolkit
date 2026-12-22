@@ -347,3 +347,41 @@ fn the_integers_of_a_missing_class_are_drawn() {
     assert_eq!(sim.random().queries(), 3);
     stored(&sim, SCRATCH[0], 0, draw(100, 2, 104, 0));
 }
+
+// 13323C: in groups the point is read once, and a birth before the step counts backwards.
+#[test]
+fn a_large_sphere_follows_its_point_through_the_step() {
+    let turned = ControlPoint { position: [10.0, 0.0, 0.0], forward: [0.0, 1.0, 0.0], left: [-1.0, 0.0, 0.0], up: [0.0, 0.0, 1.0] };
+    let second_batch = |start: f64, fields: Vec<(&str, Node)>| {
+        let emitter =
+            class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(32.0)), ("m_flStartTime", num(start)), ("m_nMaxEmittedPerFrame", int(16))]);
+        let e = effect(vec![("m_Emitters", arr(vec![emitter])), ("m_Initializers", arr(vec![class("C_INIT_CreateWithinSphereTransform", fields)]))]);
+        let mut sim = unseeded(&e, 1);
+        sim.step(0.05);
+        sim.set_point(0, turned);
+        sim.step(0.05);
+        sim.particles().vector(Attribute::POSITION, sim.count() - 1).map(|v| (v * 1000.0).round() / 1000.0)
+    };
+    assert_eq!(second_batch(0.075, vec![]), [5.0, 0.0, 0.0]);
+    assert_eq!(second_batch(0.0, vec![]), [-10.0, 0.0, 0.0]);
+    let along = |abs: f64| {
+        vec![
+            ("m_fRadiusMin", num(2.0)),
+            ("m_fRadiusMax", num(2.0)),
+            ("m_vecDistanceBias", nums(&[1.0, 0.0, 0.0])),
+            ("m_vecDistanceBiasAbs", nums(&[abs, 0.0, 0.0])),
+            ("m_bLocalCoords", yes()),
+        ]
+    };
+    // Born at the end of the step, where the point looks along y.
+    assert_eq!(second_batch(0.1, along(1.0)), [10.0, 2.0, 0.0]);
+    let sides: std::collections::BTreeSet<i32> = (1..=8)
+        .flat_map(|number| {
+            let e = effect(vec![("m_Emitters", arr(vec![burst(16.0)])), ("m_Initializers", arr(vec![class("C_INIT_CreateWithinSphereTransform", along(0.0))]))]);
+            let mut sim = unseeded(&e, number);
+            sim.step(0.05);
+            (0..16).map(|i| sim.particles().vector(Attribute::POSITION, i)[0].round() as i32).collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(sides, [-2, 2].into());
+}
