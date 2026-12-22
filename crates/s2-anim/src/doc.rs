@@ -228,7 +228,11 @@ impl<'a> At<'a> {
     pub(crate) fn floats<const N: usize>(&self) -> Result<[f32; N]> {
         let mut out = [0.0; N];
         if !matches!(self.node.value, Val::Array(_) | Val::Typed(_)) || self.node.len() != N {
-            return self.bad(if N == 4 { "an array of 4 numbers" } else { "an array of 8 numbers" });
+            return self.bad(match N {
+                3 => "an array of 3 numbers",
+                4 => "an array of 4 numbers",
+                _ => "an array of 8 numbers",
+            });
         }
         for (slot, item) in out.iter_mut().zip(self.items()?) {
             *slot = item.f32()?;

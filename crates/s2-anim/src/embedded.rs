@@ -1,0 +1,636 @@
+//! The older animations embedded in models (`ANIM` and `AGRP` blocks of a `vmdl_c`), decoded as
+//! `animationsystem.dll` decodes their segments (decoder classes `CCompressed*`, build 27334807).
+
+use s2_kv3::DecodeOptions;
+use s2_resource::{FourCC, Resource};
+
+use crate::doc::{root, At, Limits};
+use crate::transform::Transform;
+use crate::{Error, Result};
+
+/// A bone of the animation group's decode key (`AGRP.m_decodeKey.m_boneArray`): name, parent and reference pose.
+#[derive(Debug, Clone, PartialEq)]
+pub struct KeyBone {
+    /// `m_name`.
+    pub name: String,
+    /// `m_parent`: `None` for a root.
+    pub parent: Option<usize>,
+    /// `m_pos`, `m_scale`, `m_quat`: the pose a bone takes when an animation has no data for it.
+    pub pose: Transform,
+}
+
+/// What a data channel animates (`m_dataChannelArray`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ChannelKind {
+    /// `BoneChannel` `Position`.
+    Position,
+    /// `BoneChannel` `Angle`.
+    Rotation,
+    /// `BoneChannel` `Scale`.
+    Scale,
+    /// Any other channel (morphs, user values); its samples are not decoded.
+    Other,
+}
+
+/// One data channel: its kind and the element (bone) names its element ids index.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Channel {
+    /// `m_szChannelClass`.
+    pub class: String,
+    /// `m_szVariableName`.
+    pub variable: String,
+    /// From class and variable.
+    pub kind: ChannelKind,
+    /// `m_szElementNameArray`.
+    pub elements: Vec<String>,
+    /// `m_nElementIndexArray`: each element's id in the decode key's element space, the id segments store.
+    pub element_ids: Vec<i64>,
+}
+
+impl Channel {
+    /// The element a segment's element id names.
+    pub fn element(&self, id: u16) -> Option<&str> {
+        let i = self.element_ids.iter().position(|&x| x == i64::from(id))?;
+        self.elements.get(i).map(String::as_str)
+    }
+}
+
+/// A run of frames and the segments that hold them (`m_frameblockArray`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct FrameBlock {
+    /// `m_nStartFrame`.
+    pub start: u32,
+    /// `m_nEndFrame`, inclusive.
+    pub end: u32,
+    /// `m_segmentIndexArray`: indices into the segment list.
+    pub segments: Vec<usize>,
+}
+
+/// One root movement key (`m_movementArray`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Movement {
+    /// `endframe`.
+    pub end_frame: i64,
+    /// `position`.
+    pub position: [f32; 3],
+    /// `angle`, degrees.
+    pub angle: f32,
+}
+
+/// One embedded animation (`m_animArray`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct EmbeddedAnimation {
+    /// `m_name`.
+    pub name: String,
+    /// `fps`.
+    pub fps: f32,
+    /// `m_pData.m_nFrames`.
+    pub frame_count: u32,
+    /// `m_flags.m_bLooping`.
+    pub looping: bool,
+    /// `m_flags.m_bDelta`.
+    pub delta: bool,
+    /// `m_flags.m_bHidden`.
+    pub hidden: bool,
+    /// `m_pData.m_frameblockArray`.
+    pub blocks: Vec<FrameBlock>,
+    /// `m_movementArray`.
+    pub movement: Vec<Movement>,
+}
+
+/// One bone's samples at a frame; `None` where no segment of the frame has data for it.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct BoneSample {
+    /// From the `Position` channel.
+    pub position: Option<[f32; 3]>,
+    /// From the `Angle` channel, quaternion x, y, z, w.
+    pub rotation: Option<[f32; 4]>,
+    /// From the `Scale` channel.
+    pub scale: Option<f32>,
+}
+
+/// The decoder classes the engine knows, by the name `m_decoderArray` gives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Decoder {
+    StaticFloat,
+    FullFloat,
+    StaticVector3,
+    StaticFullVector3,
+    AnimVector3,
+    DeltaVector3,
+    FullVector3,
+    StaticQuaternion,
+    AnimQuaternion,
+    FullQuaternion,
+    // A class whose samples this crate does not decode.
+    Unknown,
+}
+
+impl Decoder {
+    fn from_name(name: &str) -> Decoder {
+        match name {
+            "CCompressedStaticFloat" => Decoder::StaticFloat,
+            "CCompressedFullFloat" => Decoder::FullFloat,
+            "CCompressedStaticVector3" => Decoder::StaticVector3,
+            "CCompressedStaticFullVector3" => Decoder::StaticFullVector3,
+            "CCompressedAnimVector3" => Decoder::AnimVector3,
+            "CCompressedDeltaVector3" => Decoder::DeltaVector3,
+            "CCompressedFullVector3" => Decoder::FullVector3,
+            "CCompressedStaticQuaternion" => Decoder::StaticQuaternion,
+            "CCompressedAnimQuaternion" => Decoder::AnimQuaternion,
+            "CCompressedFullQuaternion" => Decoder::FullQuaternion,
+            _ => Decoder::Unknown,
+        }
+    }
+
+    // Bytes before the frames, then bytes per element per frame (0 for a static decoder).
+    fn layout(self) -> (usize, usize) {
+        match self {
+            Decoder::StaticFloat => (4, 0),
+            Decoder::FullFloat => (0, 4),
+            Decoder::StaticVector3 => (6, 0),
+            Decoder::StaticFullVector3 => (12, 0),
+            Decoder::AnimVector3 => (0, 6),
+            Decoder::DeltaVector3 => (12, 6),
+            Decoder::FullVector3 => (0, 12),
+            Decoder::StaticQuaternion => (6, 0),
+            Decoder::AnimQuaternion => (0, 6),
+            Decoder::FullQuaternion => (0, 16),
+            Decoder::Unknown => (0, 0),
+        }
+    }
+}
+
+/// A segment (`m_segmentArray`): one channel's data for some elements over the frames of a block.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Segment {
+    /// `m_nLocalChannel`: index into the channels.
+    pub channel: usize,
+    /// The decoder class name, from the container's first word.
+    pub decoder: String,
+    /// Element ids, as the channel's `m_nElementIndexArray` numbers its elements.
+    pub elements: Vec<u16>,
+    // The decoder, and the container's data after its element ids.
+    kind: Decoder,
+    data: Vec<u8>,
+}
+
+/// The embedded animations of a model: decode key, channels, animations and segments.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EmbeddedAnimations {
+    bones: Vec<KeyBone>,
+    channels: Vec<Channel>,
+    animations: Vec<EmbeddedAnimation>,
+    segments: Vec<Segment>,
+}
+
+/// Half to float as the engine converts it (`sub_180494A50`): the 15 low bits shifted into place times 2^112,
+/// infinity or NaN when that reaches 65536, the sign from bit 15.
+pub fn half_to_f32(h: u16) -> f32 {
+    let mut v = f32::from_bits(u32::from(h & 0x7fff) << 13) * f32::from_bits(0x7780_0000);
+    if v >= 65536.0 {
+        v = f32::from_bits(v.to_bits() | 0x7f80_0000);
+    }
+    f32::from_bits(v.to_bits() | ((u32::from(h) << 16) & 0x8000_0000))
+}
+
+/// A 48-bit quaternion as the engine decodes it (`sub_180494D10`): three 15-bit values `(w & 0x7fff) - 16384`
+/// times `4.3162985e-5`, the fourth `sqrt(1 - sum of squares)` negated when bit 15 of the third word is set;
+/// bit 15 of the first two words place it (00 w, 01 x, 10 y, 11 z).
+pub fn decode_quaternion48(words: [u16; 3]) -> [f32; 4] {
+    let scale = f32::from_bits(0x3835_09E7);
+    let v = words.map(|w| (f32::from(w & 0x7fff) - 16384.0) * scale);
+    let mut d = (1.0 - ((v[0] * v[0] + v[1] * v[1]) + v[2] * v[2])).sqrt();
+    if words[2] & 0x8000 != 0 {
+        d = -d;
+    }
+    let q = [v[0], v[1], v[2], d];
+    // Shuffle 78 for the first flag, then 147 for the second, as the engine applies them.
+    let q = if words[0] & 0x8000 != 0 { [q[2], q[3], q[0], q[1]] } else { q };
+    if words[1] & 0x8000 != 0 {
+        [q[3], q[0], q[1], q[2]]
+    } else {
+        q
+    }
+}
+
+fn u16_at(b: &[u8], i: usize) -> Option<u16> {
+    Some(u16::from_le_bytes([*b.get(i)?, *b.get(i + 1)?]))
+}
+
+fn f32_at(b: &[u8], i: usize) -> Option<f32> {
+    Some(f32::from_le_bytes(b.get(i..i.checked_add(4)?)?.try_into().ok()?))
+}
+
+fn vector(b: &[u8], i: usize, half: bool) -> Option<[f32; 3]> {
+    Some(if half {
+        [half_to_f32(u16_at(b, i)?), half_to_f32(u16_at(b, i + 2)?), half_to_f32(u16_at(b, i + 4)?)]
+    } else {
+        [f32_at(b, i)?, f32_at(b, i + 4)?, f32_at(b, i + 8)?]
+    })
+}
+
+/// One element's decoded value.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Value {
+    Float(f32),
+    Vector([f32; 3]),
+    Quaternion([f32; 4]),
+}
+
+impl Segment {
+    // Element `e`'s value at local frame `f`; `None` when the container is too short.
+    fn value(&self, e: usize, f: usize) -> Option<Value> {
+        let n = self.elements.len();
+        let (head, per) = self.kind.layout();
+        let d = &self.data;
+        let frame = |size: usize| f.checked_mul(n)?.checked_add(e)?.checked_mul(size);
+        Some(match self.kind {
+            Decoder::StaticFloat => Value::Float(f32_at(d, e * 4)?),
+            Decoder::FullFloat => Value::Float(f32_at(d, frame(per)?)?),
+            Decoder::StaticVector3 => Value::Vector(vector(d, e * 6, true)?),
+            Decoder::StaticFullVector3 => Value::Vector(vector(d, e * 12, false)?),
+            Decoder::AnimVector3 => Value::Vector(vector(d, frame(per)?, true)?),
+            Decoder::FullVector3 => Value::Vector(vector(d, frame(per)?, false)?),
+            Decoder::DeltaVector3 => {
+                let base = vector(d, e * 12, false)?;
+                let delta = vector(d, (n * head).checked_add(frame(per)?)?, true)?;
+                Value::Vector([0, 1, 2].map(|i| delta[i] + base[i]))
+            }
+            Decoder::StaticQuaternion => Value::Quaternion(decode_quaternion48([u16_at(d, e * 6)?, u16_at(d, e * 6 + 2)?, u16_at(d, e * 6 + 4)?])),
+            Decoder::AnimQuaternion => {
+                let i = frame(per)?;
+                Value::Quaternion(decode_quaternion48([u16_at(d, i)?, u16_at(d, i + 2)?, u16_at(d, i + 4)?]))
+            }
+            Decoder::FullQuaternion => {
+                let i = frame(per)?;
+                Value::Quaternion([f32_at(d, i)?, f32_at(d, i + 4)?, f32_at(d, i + 8)?, f32_at(d, i + 12)?])
+            }
+            Decoder::Unknown => return None,
+        })
+    }
+
+    /// Whether the container holds every frame of a block of `frames` frames for every element.
+    fn holds(&self, frames: usize) -> bool {
+        let (head, per) = self.kind.layout();
+        let n = self.elements.len();
+        let need = n.checked_mul(head).and_then(|h| n.checked_mul(per)?.checked_mul(frames)?.checked_add(h));
+        self.kind != Decoder::Unknown && need.is_some_and(|need| self.data.len() >= need)
+    }
+}
+
+fn channel_kind(class: &str, variable: &str) -> ChannelKind {
+    match (class, variable) {
+        ("BoneChannel", "Position") => ChannelKind::Position,
+        ("BoneChannel", "Angle") => ChannelKind::Rotation,
+        ("BoneChannel", "Scale") => ChannelKind::Scale,
+        _ => ChannelKind::Other,
+    }
+}
+
+fn count(at: &At<'_>, what: &'static str) -> Result<u32> {
+    match u32::try_from(at.int()?) {
+        Ok(v) => Ok(v),
+        Err(_) => at.bad(what),
+    }
+}
+
+impl EmbeddedAnimations {
+    /// The embedded animations of a `vmdl_c`; `None` when it has no `ANIM` block.
+    pub fn parse(vmdl_c: &[u8]) -> Result<Option<EmbeddedAnimations>> {
+        Self::parse_with(vmdl_c, Limits::default())
+    }
+
+    /// [`EmbeddedAnimations::parse`] within `limits` (each KV3 block decodes within the heap budget).
+    pub fn parse_with(vmdl_c: &[u8], limits: Limits) -> Result<Option<EmbeddedAnimations>> {
+        let res = Resource::parse(vmdl_c)?;
+        let Some((_, anim)) = res.find(FourCC::ANIM) else { return Ok(None) };
+        let (_, group) = res.find(FourCC::AGRP).ok_or(Error::MissingBlock(FourCC::AGRP))?;
+        let options = DecodeOptions { max_heap_bytes: Some(limits.max_kv3_heap), keep_empty_typed: true };
+        let (adoc, gdoc) = (s2_kv3::decode_with(anim, options)?, s2_kv3::decode_with(group, options)?);
+        let (a, g) = (At::root(root(&adoc)), At::root(root(&gdoc)));
+        let key = g.get("m_decodeKey")?;
+        let bones_at = key.get("m_boneArray")?;
+        let n = bones_at.len();
+        let mut bones = Vec::with_capacity(n);
+        for (i, b) in bones_at.items()?.enumerate() {
+            let parent = match b.get("m_parent")?.int()? {
+                -1 => None,
+                p if (0..i as i64).contains(&p) => Some(p as usize),
+                p => return Err(Error::Parent { bone: i, parent: p }),
+            };
+            let [x, y, z] = b.get("m_pos")?.floats::<3>()?;
+            let pose = Transform { translation: [x, y, z], scale: b.get("m_scale")?.f32()?, rotation: b.get("m_quat")?.floats::<4>()? };
+            bones.push(KeyBone { name: b.get("m_name")?.str()?.to_string(), parent, pose });
+        }
+        let channels_at = key.get("m_dataChannelArray")?;
+        let channels = channels_at
+            .items()?
+            .map(|c| {
+                let class = c.get("m_szChannelClass")?.str()?.to_string();
+                let variable = c.get("m_szVariableName")?.str()?.to_string();
+                let names = c.get("m_szElementNameArray")?;
+                let elements = names.items()?.map(|e| Ok(e.str()?.to_string())).collect::<Result<Vec<_>>>()?;
+                let ids = c.get("m_nElementIndexArray")?;
+                let element_ids = ids.items()?.map(|e| e.int()).collect::<Result<Vec<_>>>()?;
+                if element_ids.len() != elements.len() {
+                    return Err(Error::Count { what: "m_nElementIndexArray", len: element_ids.len(), other: "m_szElementNameArray", expected: elements.len() });
+                }
+                Ok(Channel { kind: channel_kind(&class, &variable), class, variable, elements, element_ids })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let decoders_at = a.get("m_decoderArray")?;
+        let decoders = decoders_at.items()?.map(|d| Ok(d.get("m_szName")?.str()?.to_string())).collect::<Result<Vec<_>>>()?;
+        let segments_at = a.get("m_segmentArray")?;
+        let mut segments = Vec::with_capacity(segments_at.len());
+        for s in segments_at.items()? {
+            let container = s.get("m_container")?;
+            let b = container.blob()?;
+            let bad = || container.bad("a segment container: decoder, cardinality, element count, size, element ids");
+            // The fourth word, the container size in 16 bits, is not read by the decoders.
+            let (Some(dec), Some(n)) = (u16_at(b, 0), u16_at(b, 4)) else { return bad() };
+            let ids_end = 8 + 2 * usize::from(n);
+            if b.len() < ids_end {
+                return bad();
+            }
+            let elements = (0..usize::from(n)).filter_map(|i| u16_at(b, 8 + 2 * i)).collect();
+            let decoder =
+                decoders.get(usize::from(dec)).cloned().ok_or_else(|| Error::Field { path: container.path(), want: "a decoder index in m_decoderArray" })?;
+            let ch = s.get("m_nLocalChannel")?;
+            let channel =
+                usize::try_from(ch.int()?).ok().filter(|&c| c < channels.len()).ok_or_else(|| Error::Field { path: ch.path(), want: "a channel index" })?;
+            segments.push(Segment { channel, kind: Decoder::from_name(&decoder), decoder, elements, data: b[ids_end..].to_vec() });
+        }
+        let anims_at = a.get("m_animArray")?;
+        let mut animations = Vec::with_capacity(anims_at.len());
+        for x in anims_at.items()? {
+            let data = x.get("m_pData")?;
+            let flags = x.get("m_flags")?;
+            let blocks_at = data.get("m_frameblockArray")?;
+            let mut blocks = Vec::with_capacity(blocks_at.len());
+            for fb in blocks_at.items()? {
+                let list = fb.get("m_segmentIndexArray")?;
+                let segs = list
+                    .items()?
+                    .map(|i| {
+                        usize::try_from(i.int()?).ok().filter(|&i| i < segments.len()).ok_or_else(|| Error::Field { path: i.path(), want: "a segment index" })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let (start, end) = (count(&fb.get("m_nStartFrame")?, "a frame")?, count(&fb.get("m_nEndFrame")?, "a frame")?);
+                if end < start {
+                    return fb.bad("a block that ends at or after its start");
+                }
+                blocks.push(FrameBlock { start, end, segments: segs });
+            }
+            let moves = x.get("m_movementArray")?;
+            let movement = moves
+                .items()?
+                .map(|m| Ok(Movement { end_frame: m.get("endframe")?.int()?, position: m.get("position")?.floats::<3>()?, angle: m.get("angle")?.f32()? }))
+                .collect::<Result<Vec<_>>>()?;
+            animations.push(EmbeddedAnimation {
+                name: x.get("m_name")?.str()?.to_string(),
+                fps: x.get("fps")?.f32()?,
+                frame_count: count(&data.get("m_nFrames")?, "a frame count")?,
+                looping: flags.get("m_bLooping")?.bool()?,
+                delta: flags.get("m_bDelta")?.bool()?,
+                hidden: flags.get("m_bHidden")?.bool()?,
+                blocks,
+                movement,
+            });
+        }
+        Ok(Some(EmbeddedAnimations { bones, channels, animations, segments }))
+    }
+
+    /// The decode key's bones: names, parents and reference poses.
+    pub fn bones(&self) -> &[KeyBone] {
+        &self.bones
+    }
+
+    /// The data channels.
+    pub fn channels(&self) -> &[Channel] {
+        &self.channels
+    }
+
+    /// The animations, in stored order.
+    pub fn animations(&self) -> &[EmbeddedAnimation] {
+        &self.animations
+    }
+
+    /// The segments the frame blocks point at.
+    pub fn segments(&self) -> &[Segment] {
+        &self.segments
+    }
+
+    /// The animation with this name (exact).
+    pub fn find(&self, name: &str) -> Option<usize> {
+        self.animations.iter().position(|a| a.name == name)
+    }
+
+    /// Every decode-key bone's samples at `frame` of animation `anim`: the block holding the frame, each of its
+    /// segments decoded at the frame's place in the block, elements put on bones by name.
+    pub fn frame(&self, anim: usize, frame: u32) -> Result<Vec<BoneSample>> {
+        let a = self.animations.get(anim).ok_or(Error::Track { track: anim, tracks: self.animations.len() })?;
+        if frame >= a.frame_count {
+            return Err(Error::Frame { frame, frames: a.frame_count });
+        }
+        let block = a.blocks.iter().find(|b| b.start <= frame && frame <= b.end).ok_or(Error::NoOffset { frame, offsets: a.blocks.len() })?;
+        let local = (frame - block.start) as usize;
+        let frames = (block.end - block.start) as usize + 1;
+        let mut out = vec![BoneSample::default(); self.bones.len()];
+        let bone_of = |name: &str| self.bones.iter().position(|b| b.name == name);
+        for &si in &block.segments {
+            let s = &self.segments[si];
+            let ch = &self.channels[s.channel];
+            if ch.kind == ChannelKind::Other {
+                continue;
+            }
+            if !s.holds(frames) {
+                return Err(Error::Truncated { track: si, frame });
+            }
+            for (e, &id) in s.elements.iter().enumerate() {
+                let Some(name) = ch.element(id) else { return Err(Error::Track { track: usize::from(id), tracks: ch.elements.len() }) };
+                let Some(bone) = bone_of(name) else { continue };
+                let v = s.value(e, local).ok_or(Error::Truncated { track: si, frame })?;
+                let slot = &mut out[bone];
+                match (ch.kind, v) {
+                    (ChannelKind::Position, Value::Vector(p)) => slot.position = Some(p),
+                    (ChannelKind::Rotation, Value::Quaternion(q)) => slot.rotation = Some(q),
+                    (ChannelKind::Scale, Value::Float(x)) => slot.scale = Some(x),
+                    _ => return Err(Error::Unsupported("a decoder whose values do not fit their channel")),
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// [`EmbeddedAnimations::frame`] with every missing sample taken from the decode key's reference pose.
+    pub fn pose(&self, anim: usize, frame: u32) -> Result<Vec<Transform>> {
+        Ok(self
+            .frame(anim, frame)?
+            .into_iter()
+            .zip(&self.bones)
+            .map(|(s, b)| Transform {
+                translation: s.position.unwrap_or(b.pose.translation),
+                scale: s.scale.unwrap_or(b.pose.scale),
+                rotation: s.rotation.unwrap_or(b.pose.rotation),
+            })
+            .collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn halves_convert_as_the_engine_converts_them() {
+        assert_eq!(half_to_f32(0x3c00), 1.0);
+        assert_eq!(half_to_f32(0xc000), -2.0);
+        assert_eq!(half_to_f32(0x0001), 2f32.powi(-24));
+        assert_eq!(half_to_f32(0x7bff), 65504.0);
+        assert!(half_to_f32(0x7c00).is_infinite() && half_to_f32(0x7e00).is_nan());
+        assert_eq!(half_to_f32(0x8000).to_bits(), 0x8000_0000);
+    }
+
+    #[test]
+    fn a_48_bit_quaternion_puts_the_rebuilt_component_where_the_flags_say() {
+        // All three stored values 0 (16384): the rebuilt component is 1.
+        let z = 16384u16;
+        assert_eq!(decode_quaternion48([z, z, z]), [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(decode_quaternion48([z, 0x8000 | z, z]), [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(decode_quaternion48([0x8000 | z, z, z]), [0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(decode_quaternion48([0x8000 | z, 0x8000 | z, z]), [0.0, 0.0, 1.0, 0.0]);
+        assert_eq!(decode_quaternion48([z, z, 0x8000 | z]), [0.0, 0.0, 0.0, -1.0]);
+        // Stored values come first in order: a = (w0 - 16384) * scale.
+        let q = decode_quaternion48([z + 1000, z, z]);
+        assert!((q[0] - 1000.0 * f32::from_bits(0x3835_09E7)).abs() < 1e-9 && q[3] > 0.99);
+    }
+
+    use crate::testutil::{arr, d, kv3, obj, s};
+    use s2_kv3::Value as V;
+
+    // Two bones; positions in a full vector segment, rotations in a 48-bit segment; two frames.
+    fn model() -> Vec<u8> {
+        let bone = |name: &str, parent: i64| {
+            obj(vec![
+                ("m_name", s(name)),
+                ("m_parent", V::Int(parent)),
+                ("m_pos", arr(vec![d(0.0), d(0.0), d(1.0)])),
+                ("m_quat", arr(vec![d(0.0), d(0.0), d(0.0), d(1.0)])),
+                ("m_scale", d(1.0)),
+            ])
+        };
+        let channel = |var: &str, first: i64| {
+            obj(vec![
+                ("m_szChannelClass", s("BoneChannel")),
+                ("m_szVariableName", s(var)),
+                ("m_szElementNameArray", arr(vec![s("root"), s("spine")])),
+                ("m_nElementIndexArray", arr(vec![V::Int(first), V::Int(first + 1)])),
+            ])
+        };
+        let group = obj(vec![(
+            "m_decodeKey",
+            obj(vec![
+                ("m_boneArray", arr(vec![bone("root", -1), bone("spine", 0)])),
+                ("m_dataChannelArray", arr(vec![channel("Position", 0), channel("Angle", 2)])),
+            ]),
+        )]);
+        let mut pos = vec![1u8, 0, 3, 0, 2, 0, 0, 0, 0, 0, 1, 0];
+        for v in [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0] {
+            pos.extend(v.to_le_bytes());
+        }
+        let z = 16384u16;
+        let mut rot = vec![0u8, 0, 4, 0, 2, 0, 0, 0, 2, 0, 3, 0];
+        for w in [z, z, z, z, 0x8000 | z, z, z, z, z, z, z, 0x8000 | z] {
+            rot.extend(w.to_le_bytes());
+        }
+        let seg = |ch: i64, b: Vec<u8>| obj(vec![("m_nLocalChannel", V::Int(ch)), ("m_container", V::Blob(b))]);
+        let dec = |n: &str| obj(vec![("m_szName", s(n))]);
+        let anim = obj(vec![
+            ("m_name", s("run")),
+            ("m_flags", obj(vec![("m_bLooping", V::Bool(true)), ("m_bDelta", V::Bool(false)), ("m_bHidden", V::Bool(false))])),
+            ("fps", d(30.0)),
+            (
+                "m_pData",
+                obj(vec![
+                    ("m_nFrames", V::Int(2)),
+                    (
+                        "m_frameblockArray",
+                        arr(vec![obj(vec![
+                            ("m_nStartFrame", V::Int(0)),
+                            ("m_nEndFrame", V::Int(1)),
+                            ("m_segmentIndexArray", arr(vec![V::Int(0), V::Int(1)])),
+                        ])]),
+                    ),
+                ]),
+            ),
+            ("m_movementArray", arr(vec![])),
+        ]);
+        let anims = obj(vec![
+            ("m_animArray", arr(vec![anim])),
+            ("m_decoderArray", arr(vec![dec("CCompressedAnimQuaternion"), dec("CCompressedFullVector3")])),
+            ("m_segmentArray", arr(vec![seg(0, pos), seg(1, rot)])),
+        ]);
+        let mut buf = s2_resource::ResourceBuf::new(0);
+        buf.push(FourCC::ANIM, kv3(&anims)).unwrap();
+        buf.push(FourCC::AGRP, kv3(&group)).unwrap();
+        buf.encode()
+    }
+
+    #[test]
+    fn a_model_decodes_frame_by_frame_and_hostile_bytes_do_not_panic() {
+        let f = model();
+        let e = EmbeddedAnimations::parse(&f).unwrap().unwrap();
+        assert_eq!((e.find("run"), e.animations()[0].frame_count, e.animations()[0].looping), (Some(0), 2, true));
+        let s1 = e.frame(0, 1).unwrap();
+        assert_eq!(s1[1].position, Some([10.0, 11.0, 12.0]));
+        assert_eq!(s1[1].rotation, Some([0.0, 0.0, 0.0, -1.0]));
+        assert_eq!(e.frame(0, 0).unwrap()[1].rotation, Some([1.0, 0.0, 0.0, 0.0]));
+        assert_eq!(e.pose(0, 0).unwrap()[0].scale, 1.0);
+        assert!(matches!(e.frame(0, 2), Err(Error::Frame { .. })));
+        assert!(e.frame(1, 0).is_err());
+        let mut g = f.clone();
+        for i in 0..g.len() {
+            for x in [0x01, 0x80, 0xff] {
+                g[i] ^= x;
+                if let Ok(Some(e)) = EmbeddedAnimations::parse(&g) {
+                    for a in 0..e.animations().len() {
+                        for fr in [0, 1, 2, u32::MAX] {
+                            let _ = e.pose(a, fr);
+                        }
+                    }
+                }
+                g[i] ^= x;
+            }
+        }
+    }
+
+    fn seg(kind: Decoder, n: usize, data: Vec<u8>) -> Segment {
+        Segment { channel: 0, decoder: String::new(), elements: (0..n as u16).collect(), kind, data }
+    }
+
+    fn f32s(v: &[f32]) -> Vec<u8> {
+        v.iter().flat_map(|x| x.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn segment_layouts_follow_the_decoders() {
+        // Two elements, two frames of full vectors: frame-major, element after element.
+        let s = seg(Decoder::FullVector3, 2, f32s(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0]));
+        assert!(s.holds(2) && !s.holds(3));
+        assert_eq!(s.value(1, 1), Some(Value::Vector([10.0, 11.0, 12.0])));
+        // Delta: float bases for every element, then half deltas per frame.
+        let mut d = f32s(&[1.0, 1.0, 1.0, 2.0, 2.0, 2.0]);
+        d.extend([0x3c00u16, 0, 0, 0, 0x3c00, 0, 0, 0, 0xc000, 0, 0, 0].iter().flat_map(|h| h.to_le_bytes()));
+        let s = seg(Decoder::DeltaVector3, 2, d);
+        assert!(s.holds(2));
+        assert_eq!(s.value(0, 0), Some(Value::Vector([2.0, 1.0, 1.0])));
+        assert_eq!(s.value(1, 0), Some(Value::Vector([2.0, 3.0, 2.0])));
+        assert_eq!(s.value(0, 1), Some(Value::Vector([1.0, 1.0, -1.0])));
+        assert_eq!(s.value(1, 1), Some(Value::Vector([2.0, 2.0, 2.0])));
+        let s = seg(Decoder::StaticFloat, 2, f32s(&[0.5, 0.25]));
+        assert_eq!((s.value(1, 7), s.holds(9)), (Some(Value::Float(0.25)), true));
+        assert_eq!(seg(Decoder::FullFloat, 2, f32s(&[0.5])).value(1, 0), None);
+    }
+}
