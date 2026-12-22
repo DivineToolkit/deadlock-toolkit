@@ -1,0 +1,191 @@
+//! Checks against the installed game. The engine's table and files are read at run time and never stored here.
+//! cargo test -p s2-particle-sim --release --test game -- --ignored --nocapture
+
+mod common;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use common::*;
+use s2_particle::ParticleFile;
+use s2_particle_sim::coverage::{coverage, file_name, FileCoverage, Share};
+use s2_particle_sim::draw::DrawList;
+use s2_particle_sim::tables::{find_random, RANDOM_FILE_OFFSET};
+use s2_particle_sim::{Attribute, Options, Program, Reciprocal, Sim, Source, State, Tables};
+use s2_testkit::{Corpus, Filter, Report};
+
+/// `S2_PARTICLES_DLL` names another copy of the library.
+fn library(corpus: &Corpus) -> Vec<u8> {
+    let path = std::env::var_os("S2_PARTICLES_DLL").map_or_else(|| corpus.install().root().join("game/bin/win64/particles.dll"), Into::into);
+    std::fs::read(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+fn effects(corpus: &Corpus, mut f: impl FnMut(&str, ParticleFile)) {
+    let filter = Filter { extensions: vec!["vpcf_c".into()], every_nth: 1, max_per_extension: None };
+    corpus.for_each(&filter, |item| f(item.path, ParticleFile::read(item.bytes).unwrap_or_else(|e| panic!("{}: {e}", item.path))));
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn the_random_table_is_found_by_its_shape() {
+    let Some(corpus) = Corpus::open() else { return };
+    let image = library(&corpus);
+    let t = Tables::from_particles_dll(&image);
+    println!("found at {:x?}, {:?}", find_random(&image), t.random_source());
+    assert_eq!(find_random(&image), Some(RANDOM_FILE_OFFSET), "another build: check the classes again, then move the offset and hash on");
+    assert_eq!(t.random_source(), Source::Verified);
+    assert_eq!([0, 1, 2, 3].map(|i| t.random(i)), [0.336914, 0.671387, 0.539307, 0.165039]);
+    // Entries the id vectors for seed 100 lead to.
+    let at = |first: i32| (first..first + 6).map(|i| t.random(i)).collect::<Vec<_>>();
+    assert_eq!(at(200), [0.880615, 0.553955, 0.961182, 0.360352, 0.489990, 0.175781]);
+    assert_eq!(at(208), [0.346436, 0.250732, 0.094482, 0.900146, 0.185547, 0.317139]);
+    assert_eq!(at(217), [0.774902, 0.978027, 0.819580, 0.967773, 0.811523, 0.038574]);
+    assert_eq!(at(225), [0.543701, 0.705566, 0.586426, 0.585449, 0.016846, 0.413086]);
+}
+
+fn game_effect(corpus: &Corpus, name: &str) -> ParticleFile {
+    let mut found = None;
+    effects(corpus, |path, file| {
+        if file_name(path) == name {
+            found = Some(file);
+        }
+    });
+    found.unwrap_or_else(|| panic!("{name} is not in the game"))
+}
+
+fn bits(v: &[f32]) -> Vec<u32> {
+    v.iter().map(|v| v.to_bits()).collect()
+}
+
+// Worked by hand from the engine's code for seed 1234 and frames of 1/60 s.
+#[test]
+#[ignore = "reads the installed game"]
+fn the_impact_flash_plays_as_worked_out() {
+    let Some(corpus) = Corpus::open() else { return };
+    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)));
+    let file = game_effect(&corpus, "particles/abilities/astro/astro_marksman_projectile_impact_flash.vpcf");
+    let program = Arc::new(Program::build(&file).unwrap());
+    assert!(program.report().is_exact(), "{:#?}", program.report());
+    let radii = [16.518276, 27.531893, 35.39947, 41.300533, 45.89048, 49.562576, 52.56712, 55.070965];
+    let alphas = [1.0, 1.0, 1.0, 1.0, 0.8443674, 0.50106174, 0.1572259, 0.0000030994415];
+    for reciprocal in [Reciprocal::Approximate, Reciprocal::Exact] {
+        let mut sim = Sim::new(program.clone(), tables.clone(), Options { reciprocal, ..Options::seeded(1234) }).unwrap();
+        for (k, (radius, alpha)) in radii.into_iter().zip(alphas).enumerate() {
+            sim.step(FRAME);
+            let p = sim.particles();
+            let got = [p.float(Attribute::RADIUS, 0), p.float(Attribute::ALPHA, 0)];
+            println!("{reciprocal:?} {}: radius {} alpha {}", k + 1, got[0], got[1]);
+            if reciprocal == Reciprocal::Approximate {
+                assert_eq!(bits(&got), bits(&[radius, alpha]), "step {}", k + 1);
+            } else {
+                assert!((got[0] / radius - 1.0).abs() < 1e-3 && (got[1] - alpha).abs() < 1e-3, "step {}: {got:?}", k + 1);
+            }
+            assert_eq!(p.float(Attribute::LIFETIME, 0).to_bits(), 0x3E08_9998);
+            assert_eq!(p.initial(Attribute::RADIUS, 0), s2_particle_sim::Cell::Float(f32::from_bits(0x4212_E003)));
+            assert_eq!(bits(&p.vector(Attribute::TINT, 0)), [0x3F63_EE2E, 0x3EED_7C7B, 0x3E5D_FBF8]);
+            assert_eq!(p.float(Attribute::ROTATION, 0).to_bits(), 0xC02D_1508);
+            let position = p.vector(Attribute::POSITION, 0);
+            for (a, b) in position.into_iter().zip([0xBF19_004F, 0xC013_9129, 0x3EBD_F147].map(f32::from_bits)) {
+                assert!((a - b).abs() <= b.abs() * 1e-6, "{position:?}");
+            }
+            assert_eq!((ids(&sim), sim.random().queries()), (vec![1246], 11));
+        }
+        sim.step(FRAME);
+        assert_eq!((sim.count(), sim.finished()), (0, true));
+    }
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn the_second_effect_falls_and_is_lit() {
+    let Some(corpus) = Corpus::open() else { return };
+    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)));
+    let file = game_effect(&corpus, "particles/abilities/disarm_projectile_impact_flash.vpcf");
+    let program = Arc::new(Program::build(&file).unwrap());
+    assert!(program.report().is_exact(), "{:#?}", program.report());
+    let mut sim = Sim::new(program, tables, Options::seeded(1234)).unwrap();
+    let mut list = DrawList::default();
+    sim.step(FRAME);
+    // Three integers, then seven draws for each of the six particles.
+    assert_eq!((sim.count(), sim.random().queries(), sim.random().id_counter()), (6, 45, 32));
+    assert_eq!(ids(&sim), (1258..1264).collect::<Vec<_>>());
+    sim.draw(&mut list);
+    let first = list.clone();
+    sim.step(FRAME);
+    sim.draw(&mut list);
+    let (a, b) = (&first.sprites[0], &list.sprites[0]);
+    assert_eq!((b.params.self_illum, b.params.diffuse, b.params.overbright, b.params.max_size), (0.0, 1.0, 15.0, 0.7));
+    for (a, b) in a.records.iter().zip(&b.records) {
+        let speed = (a.position[2] - b.position[2]) / FRAME;
+        assert!((99.9..=200.1).contains(&speed), "{speed}");
+        assert_eq!((b.color, b.position[0]), ([99, 141, 255, 100], a.position[0]));
+    }
+    println!("{:?}", b.records[0]);
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn every_effect_builds_and_runs() {
+    let Some(corpus) = Corpus::open() else { return };
+    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)));
+    let mut report = Report::default();
+    let (mut states, mut files, mut runs, mut odd) = ([0_usize; 3], 0, 0, BTreeMap::<String, usize>::new());
+    let mut covered = Vec::new();
+    effects(&corpus, |path, file| {
+        files += 1;
+        let program = match Program::build(&file) {
+            Ok(p) => Arc::new(p),
+            Err(e) => return report.fail("build", path, &e.to_string()),
+        };
+        for f in &program.report().functions {
+            let state = match &f.state {
+                State::Implemented => 0,
+                State::Approximate(_) => 1,
+                State::Missing(_) => 2,
+            };
+            states[state] += 1;
+        }
+        report.pass("build");
+        runs += usize::from(program.report().missing().count() == 0);
+        let run = |copied: bool| {
+            let mut sim = Sim::new(program.clone(), tables.clone(), Options::seeded(1)).unwrap();
+            let (mut list, mut bytes) = (DrawList::default(), Vec::new());
+            for k in 0..120 {
+                if copied && k == 60 {
+                    sim = sim.clone();
+                }
+                sim.step(FRAME);
+                if k % 10 == 0 {
+                    sim.draw(&mut list);
+                    list.sprites.iter().for_each(|b| b.write(&mut bytes));
+                }
+            }
+            sim.draw(&mut list);
+            (bytes, list)
+        };
+        let (bytes, list) = run(false);
+        // The second run goes on from a copy half way.
+        let finite = list.sprites.iter().flat_map(|b| &b.records).all(|r| r.position.iter().chain([&r.radius, &r.roll]).all(|v| v.is_finite()));
+        if !finite {
+            *odd.entry(file_name(path)).or_default() += 1;
+        }
+        if run(true).0 == bytes && finite {
+            report.pass("run");
+        } else {
+            report.fail("run", path, "not finite, or two runs differ");
+        }
+        covered.push(FileCoverage::read(path, &file).unwrap());
+    });
+    println!("{files} files; functions: {} implemented, {} approximate, {} missing; {runs} files without a missing function", states[0], states[1], states[2]);
+    println!("not finite: {odd:?}");
+    let hero = |f: &FileCoverage| f.name.starts_with("particles/abilities/") || f.name.starts_with("particles/heroes/");
+    let c = coverage(&covered, hero);
+    println!("hero files {:?}\nhero effects {:?}", c.files, c.effects);
+    report.print();
+    report.assert_all_pass();
+    // Coverage may only grow.
+    let at_least = |s: Share, percent: f64| assert!(s.percent() >= percent, "{s:?} is below {percent} %");
+    at_least(c.files.by_class, 8.5);
+    at_least(c.files.with_kinds, 8.4);
+    at_least(c.effects.with_kinds, 0.6);
+}
