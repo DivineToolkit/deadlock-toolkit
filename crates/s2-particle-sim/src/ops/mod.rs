@@ -71,6 +71,7 @@ mod operator {
     pub mod position_lock;
     pub mod ramp_scalar_linear;
     pub mod ramp_scalar_linear_simple;
+    pub mod remap_cross_product_of_two_vectors_to_vector;
     pub mod remap_direction_to_cp_to_vector;
     pub mod remap_speed;
     pub mod remap_transform_orientation_to_rotations;
@@ -165,6 +166,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::position_lock::CLASS,
     &operator::ramp_scalar_linear::CLASS,
     &operator::ramp_scalar_linear_simple::CLASS,
+    &operator::remap_cross_product_of_two_vectors_to_vector::CLASS,
     &operator::remap_direction_to_cp_to_vector::CLASS,
     &operator::remap_speed::CLASS,
     &operator::remap_transform_orientation_to_rotations::CLASS,
