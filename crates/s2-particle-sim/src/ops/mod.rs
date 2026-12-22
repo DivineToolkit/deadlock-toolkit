@@ -22,6 +22,7 @@ mod initializer {
     pub mod normal_align_to_cp;
     pub mod normal_offset;
     pub mod position_offset;
+    pub mod position_warp_scalar;
     pub mod random_color;
     pub mod random_sequence;
     pub mod random_yaw_flip;
@@ -83,6 +84,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::normal_align_to_cp::CLASS,
     &initializer::normal_offset::CLASS,
     &initializer::position_offset::CLASS,
+    &initializer::position_warp_scalar::CLASS,
     &initializer::random_color::CLASS,
     &initializer::random_sequence::CLASS,
     &initializer::random_yaw_flip::CLASS,
