@@ -16,21 +16,27 @@ Plays Source 2 particle systems (`vpcf_c`, read by `s2-particle`) by the rules o
 
 One system at a time: children are named in the report and are left to the caller. Classes so far: `C_OP_InstantaneousEmitter`,
 `C_INIT_InitFloat`, `C_INIT_CreateWithinSphereTransform`, `C_INIT_RandomColor`, `C_OP_Decay`, `C_OP_BasicMovement`,
-`C_OP_InterpolateRadius`, `C_OP_FadeOutSimple`, `C_OP_RenderSprites`. Value kinds: literals, even random draws, vectors of
-three float inputs, control point transforms.
+`C_OP_InterpolateRadius`, `C_OP_FadeOutSimple`, `C_OP_RenderSprites`.
 
-## The random table
+## Inputs
 
-Every draw in the engine is an entry of one table of 4096 floats in `particles.dll`. It is not part of this crate. Read the
-user's own `game/bin/win64/particles.dll` and pass its bytes to `Tables::from_particles_dll`, which looks at the known
-offset, checks the hash, and otherwise searches the file for the table's shape (each multiple of 1/4096 once).
-`random_source()` tells the result:
+Every float source and map, vector kind and gradient the game's files use is evaluated; `coverage::VALUE_KINDS` lists
+them. A few follow a rule that is not proven; the report then says `UnprovenInput`: the invalid type (0), a control
+point's fourth component, and rope segments. Not evaluated: a transform from a range of control points or a named value,
+which five inputs in the game ask for.
+
+## The engine's tables
+
+Every draw in the engine is an entry of one table of 4096 floats in `particles.dll`, and one of its noise functions reads
+256 vectors and three orders of 256 numbers there. They are not part of this crate. Read the user's own
+`game/bin/win64/particles.dll` and pass its bytes to `Tables::from_particles_dll`, which searches the file for their shapes
+and checks the hashes. `random_source()` and `noise_source()` tell the result:
 
 | `Source` | Meaning |
 |---|---|
 | `Verified` | the table this crate was checked with |
-| `NewBuild` | a table of the right shape that moved or changed: draws are the game's, the classes may have changed |
-| `Substitute` | none found: this crate's own table with the same spread; the effect looks right, its draws are not the game's |
+| `NewBuild` | a table of the right shape with other numbers: they are the game's, the classes may have changed |
+| `Substitute` | none found: this crate's own table with the same spread; the effect looks right, its numbers are not the game's |
 
 ## Seeds and rounding
 
@@ -46,13 +52,17 @@ instruction's result as one processor maker defines it, bit for bit, on every ma
 ## Adding a class
 
 1. Write `src/ops/<list>/<class>.rs` with a `pub static CLASS: ClassDef`, importing only `s2_particle_sim::op::prelude`.
-   Every stored field the builder does not read is reported by itself.
+   Every stored field the builder does not read is reported by itself. Read an input by its field
+   (`b.float_input_or("m_flRadius", 5.0)?`) and evaluate it with the `cx` the function gets: `v.collection(cx)` once for
+   the system, or `v.reader(cx, range)` before the loop and `.at(cx, i)` in it. Whether it is a number, a draw, a curve or
+   the particle's age is not the class's business. Make the readers in the order the engine sets its inputs up, and ask
+   them before writing what they may read.
 2. Test it alone: `S2_SIM_CLASS=<absolute path> cargo test -p s2-particle-sim --features one-class --test one_class`.
 3. `cargo run -p s2-particle-sim --example gen-registry` rewrites `src/ops/mod.rs`.
 
 ## Checks against the game
 
-- `cargo test -p s2-particle-sim --release --test game -- --ignored --nocapture`: the table, two effects worked by hand, and
-  every effect of the game built and run for two seconds twice. `S2_PARTICLES_DLL` names another copy of the library.
+- `cargo test -p s2-particle-sim --release --test game -- --ignored --nocapture`: the tables, two effects worked by hand, every
+  input of every effect evaluated at four ages, and every effect built and run for two seconds twice. `S2_PARTICLES_DLL` names another copy of the library.
 - `cargo run -p s2-particle-sim --release --example coverage`: how many files and whole effects are covered, and what is
   missing most. With part of a name, what one file lacks.
