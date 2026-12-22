@@ -62,6 +62,7 @@ mod operator {
     pub mod remap_velocity_to_vector;
     pub mod set_attribute_to_scalar_expression;
     pub mod set_float;
+    pub mod set_float_attribute_to_vector_expression;
     pub mod set_vec;
     pub mod set_vector_attribute_to_vector_expression;
     pub mod spin;
@@ -135,6 +136,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::remap_velocity_to_vector::CLASS,
     &operator::set_attribute_to_scalar_expression::CLASS,
     &operator::set_float::CLASS,
+    &operator::set_float_attribute_to_vector_expression::CLASS,
     &operator::set_vec::CLASS,
     &operator::set_vector_attribute_to_vector_expression::CLASS,
     &operator::spin::CLASS,
