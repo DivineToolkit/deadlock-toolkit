@@ -256,6 +256,27 @@ fn duration(r: &mut Rng) -> f32 {
     }
 }
 
+/// How far decoded poses are from the input: translation and scale beyond their channel's step, in steps, and the
+/// largest difference of a rotation component, the sign of the whole rotation aside.
+fn distance(got: &[Vec<Transform>], want: &[Vec<Transform>]) -> (f64, f64) {
+    let (mut steps, mut turn) = (0.0f64, 0.0f64);
+    for t in 0..want[0].len() {
+        for c in 0..4 {
+            let of = |x: &Transform| f64::from(if c < 3 { x.translation[c] } else { x.scale });
+            let (lo, hi) = want.iter().map(|f| of(&f[t])).fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+            // A channel that moves less than 1e-4 is stored as still; the rest is 16 bits of its span, in `f32`.
+            let step = ((hi - lo) / 65535.0).max(1e-4).max(lo.abs().max(hi.abs()) * f64::from(f32::EPSILON));
+            steps = got.iter().zip(want).map(|(g, w)| (of(&g[t]) - of(&w[t])).abs() / step).fold(steps, f64::max);
+        }
+        for (g, w) in got.iter().zip(want) {
+            let (g, w) = (g[t].rotation.map(f64::from), w[t].rotation.map(f64::from));
+            let sign = if g.iter().zip(w).map(|(a, b)| a * b).sum::<f64>() < 0.0 { -1.0 } else { 1.0 };
+            turn = g.iter().zip(w).map(|(a, b)| (a * sign - b).abs()).fold(turn, f64::max);
+        }
+    }
+    (steps, turn)
+}
+
 /// Builds and, when the builder accepts, holds the result to what a clip must be. Says whether it was accepted.
 fn run(case: &str, t: &Clip, sk: &Skeleton, frames: &[Vec<Transform>], duration: f32, additive: bool) -> bool {
     let size: usize = frames.iter().map(|f| 1 + f.len()).sum::<usize>() + sk.bones().len();
@@ -274,6 +295,9 @@ fn run(case: &str, t: &Clip, sk: &Skeleton, frames: &[Vec<Transform>], duration:
         assert_eq!(c.tracks().len(), sk.bones().len());
         c.check().unwrap();
         let poses = c.frames().unwrap();
+        let (steps, turn) = distance(&poses, frames);
+        // Measured at most 1 step and 5.5e-5; a rotation the compiler takes for still (0.01 degrees) may be 8.7e-5 off.
+        assert!(steps <= 1.001 && turn < 9e-5, "poses off by {steps} steps, a rotation by {turn}");
         assert!(poses.iter().flatten().all(|x| x.to_floats().iter().all(|v| v.is_finite())), "a pose decodes to a number that is not finite");
         let back = Clip::parse_with(&c.to_bytes().unwrap(), Limits::new(1 << 30)).unwrap();
         // By value: a written zero may lose its sign.
