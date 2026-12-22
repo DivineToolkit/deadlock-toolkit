@@ -5,7 +5,12 @@ Plays Source 2 particle systems (`vpcf_c`, read by `s2-particle`) by the rules o
 - `Program::build(&file)` compiles one system. It never fails because of a class or value kind it does not know:
   `program.report()` names each of them, per function, as `Implemented`, `Approximate` (runs, with the fields it ignores)
   or `Missing`, and `report().system` names what the system itself asks for and does not get (children, snapshot, fallback,
-  pre-simulation). A missing function keeps its turn, so the ids, salts and random integers of the others stay in place.
+  pre-simulation).
+- What a missing function leaves out changes the others. It keeps its turn for the salts, for the ids that are filled in
+  before an initializer with a random input, and for the random integers of its stored constant inputs; adding its class
+  later does not move those. It does not advance the query counter, which later varying inputs and initializers draw from,
+  and its particles, ids, kills, written attributes and control points are absent. So draws are the game's only when
+  `missing()` is empty; `is_exact()` is false otherwise.
 - `Sim::new(program, tables, options)` runs it. `step(dt)` simulates one frame as the engine does: in steps of at most the
   system's maximum time step, at most ten of them, or one longer step when it has a minimum. The result depends on the
   frame length, as in the game; feed a fixed `dt` for a repeatable picture. `Sim` is `Clone`: a copy is a saved state.
@@ -27,7 +32,8 @@ which five inputs in the game ask for.
 
 ## The engine's tables
 
-Every draw in the engine is an entry of one table of 4096 floats in `particles.dll`, and one of its noise functions reads
+Nearly every draw in the engine is an entry of one table of 4096 floats in `particles.dll` (the exception is the second
+generator, see below), and one of its noise functions reads
 256 vectors and three orders of 256 numbers there. They are not part of this crate. Read the user's own
 `game/bin/win64/particles.dll` and pass its bytes to `Tables::from_particles_dll`, which searches the file for their shapes
 and checks the hashes; a file without them is an error. `random_source()` and `noise_source()` tell what was found:
