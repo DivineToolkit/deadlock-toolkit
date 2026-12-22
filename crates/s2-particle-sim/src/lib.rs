@@ -29,6 +29,7 @@ mod step;
 mod store;
 pub mod tables;
 mod tree;
+mod usage;
 pub mod value;
 
 pub use attribute::{Attribute, AttributeKind, AttributeSet, ATTRIBUTES};
@@ -44,3 +45,4 @@ pub use step::{Options, Seed, Sim, Stop, Time};
 pub use store::{Cell, Particles, MAX_PARTICLES};
 pub use tables::{Source, Tables};
 pub use tree::{Events, Parent};
+pub use usage::{PointKind, PointUse};

@@ -5,6 +5,7 @@ use std::fmt;
 use s2_kv3::Path;
 
 use crate::attribute::Attribute;
+use crate::usage::PointUse;
 
 /// One thing that is not run as in the game.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +87,8 @@ pub struct FunctionReport {
     pub disabled: bool,
     /// Set to run only once the system is stopped. Classes that wait for the stop by themselves are not marked.
     pub endcap_only: bool,
+    /// The control points it reads and sets, also when it does not run here.
+    pub points: Vec<PointUse>,
 }
 
 /// A system the file names as a child. Only an [`Effect`](crate::Effect) plays it with its parent.
@@ -104,6 +107,8 @@ pub struct SystemReport {
     /// What the system itself asks for beyond its functions.
     pub system: Vec<Reason>,
     pub children: Vec<ChildReport>,
+    /// The control points the system itself names, beyond its functions.
+    pub points: Vec<PointUse>,
 }
 
 impl SystemReport {
@@ -121,6 +126,11 @@ impl SystemReport {
     /// The functions the engine would run and this program does not.
     pub fn missing(&self) -> impl Iterator<Item = &FunctionReport> {
         self.active().filter(|f| matches!(f.state, State::Missing(_)))
+    }
+
+    /// Every use of a control point by the system and the functions the engine would run.
+    pub fn points(&self) -> impl Iterator<Item = &PointUse> {
+        self.points.iter().chain(self.active().flat_map(|f| &f.points))
     }
 
     fn active(&self) -> impl Iterator<Item = &FunctionReport> {

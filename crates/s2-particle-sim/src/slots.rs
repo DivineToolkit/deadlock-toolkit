@@ -32,38 +32,57 @@ impl Slots {
     /// Gives the inputs of a function their integers from `next` on.
     pub(crate) fn assign(object: ObjectRef<'_>, next: &mut usize) -> Slots {
         let mut slots = Slots::default();
-        slots.add(object, "", &order(object.class().name).collect::<Vec<_>>(), next);
+        each_input(object, &mut |input| match input {
+            Input::Hidden { random } => {
+                slots.hidden |= random;
+                *next += usize::from(random);
+            }
+            Input::Field { path, object, name } => {
+                slots.first.insert(path, *next);
+                *next += object.effective(name).ok().and_then(|v| v.value().map(constant_draws)).unwrap_or(0);
+            }
+        });
         slots
     }
 
     pub(crate) fn of(&self, path: &str) -> Option<usize> {
         self.first.get(path).copied()
     }
+}
 
-    fn add(&mut self, object: ObjectRef<'_>, at: &str, fields: &[&str], next: &mut usize) {
-        let head = |f: &str| f.split_once('.').map_or(String::new(), |(h, _)| h.to_owned());
-        for group in fields.chunk_by(|a, b| a.contains('.') && head(a) == head(b)) {
-            let Some(first) = group.first() else { continue };
-            if let Some(ends) = first.strip_prefix('~') {
-                let random = is_random(object, ends);
-                self.hidden |= random;
-                *next += usize::from(random);
-                continue;
+/// An input as its class registers it.
+pub(crate) enum Input<'a> {
+    /// One no file can set.
+    Hidden { random: bool },
+    /// The field `name` of `object`; `path` starts at the function.
+    Field { path: String, object: ObjectRef<'a>, name: &'static str },
+}
+
+/// The inputs of a function in the engine's order, those of the objects inside it included.
+pub(crate) fn each_input<'a>(object: ObjectRef<'a>, visit: &mut dyn FnMut(Input<'a>)) {
+    inputs(object, "", &order(object.class().name).collect::<Vec<_>>(), visit);
+}
+
+fn inputs<'a>(object: ObjectRef<'a>, at: &str, fields: &[&'static str], visit: &mut dyn FnMut(Input<'a>)) {
+    let head = |f: &str| f.split_once('.').map_or(String::new(), |(h, _)| h.to_owned());
+    for group in fields.chunk_by(|a, b| a.contains('.') && head(a) == head(b)) {
+        let Some(first) = group.first() else { continue };
+        if let Some(ends) = first.strip_prefix('~') {
+            visit(Input::Hidden { random: is_random(object, ends) });
+            continue;
+        }
+        let Some((name, _)) = first.split_once('.') else {
+            visit(Input::Field { path: format!("{at}{first}"), object, name: first });
+            continue;
+        };
+        let inner: Vec<&'static str> = group.iter().filter_map(|f| f.split_once('.')).map(|(_, f)| f).collect();
+        if let Some(list) = name.strip_suffix("[]") {
+            let most = if list == "m_vecTexturesInput" { 5 } else { usize::MAX };
+            for (i, o) in object.objects(list).into_iter().flatten().enumerate().filter(|(_, o)| is_used(*o)).take(most) {
+                inputs(o, &format!("{at}{list}[{i}]."), &inner, visit);
             }
-            let Some((name, _)) = first.split_once('.') else {
-                self.first.insert(format!("{at}{first}"), *next);
-                *next += object.effective(first).ok().and_then(|v| v.value().map(constant_draws)).unwrap_or(0);
-                continue;
-            };
-            let inner: Vec<&str> = group.iter().filter_map(|f| f.split_once('.')).map(|(_, f)| f).collect();
-            if let Some(list) = name.strip_suffix("[]") {
-                let most = if list == "m_vecTexturesInput" { 5 } else { usize::MAX };
-                for (i, o) in object.objects(list).into_iter().flatten().enumerate().filter(|(_, o)| is_used(*o)).take(most) {
-                    self.add(o, &format!("{at}{list}[{i}]."), &inner, next);
-                }
-            } else if let Ok(o) = object.object(name) {
-                self.add(o, &format!("{at}{name}."), &inner, next);
-            }
+        } else if let Ok(o) = object.object(name) {
+            inputs(o, &format!("{at}{name}."), &inner, visit);
         }
     }
 }
@@ -99,12 +118,12 @@ mod tests {
     use super::*;
 
     /// The inputs a class has, by path.
-    fn inputs(class: &str, at: &str, out: &mut BTreeSet<String>) {
+    fn stored(class: &str, at: &str, out: &mut BTreeSet<String>) {
         for (_, f) in schema().fields(class) {
             match f.ty {
                 Type::FloatInput(_) | Type::VecInput(_) => drop(out.insert(format!("{at}{}", f.name))),
-                Type::Class(c) if schema().class(c).is_some() => inputs(c, &format!("{at}{}.", f.name), out),
-                Type::Vec(Type::Class(c)) if schema().class(c).is_some() => inputs(c, &format!("{at}{}[].", f.name), out),
+                Type::Class(c) if schema().class(c).is_some() => stored(c, &format!("{at}{}.", f.name), out),
+                Type::Vec(Type::Class(c)) if schema().class(c).is_some() => stored(c, &format!("{at}{}[].", f.name), out),
                 _ => {}
             }
         }
@@ -116,7 +135,7 @@ mod tests {
         // The base classes are never in a file.
         for class in schema().classes.iter().filter(|c| c.name.starts_with("C_") || c.name.starts_with("CGeneral")) {
             let mut has = BTreeSet::new();
-            inputs(class.name, "", &mut has);
+            stored(class.name, "", &mut has);
             let is_input = |f: &&str| !matches!(schema().field(class.name, f), Some((_, f)) if matches!(f.ty, Type::TransformInput | Type::ModelInput));
             let order: Vec<&str> = order(class.name).filter(|f| !f.starts_with('~')).filter(is_input).collect();
             assert_eq!(order.len(), has.len(), "{}: {order:?} {has:?}", class.name);
