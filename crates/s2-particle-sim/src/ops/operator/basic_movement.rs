@@ -57,9 +57,10 @@ impl Operator for Movement {
             let before = cx.particles.vector(Attribute::PREVIOUS_POSITION, i);
             let force = cx.particles.float(Attribute::FORCE_SCALE, i);
             let to = std::array::from_fn(|k| from[k] + ((from[k] - before[k]) * damp + force * pull[k]));
-            cx.particles.set_vector(Attribute::PREVIOUS_POSITION, i, from);
-            cx.particles.set_vector(Attribute::POSITION, i, to);
+            cx.particles.set_vector(Attribute::PREVIOUS_POSITION, i, to);
         }
+        // 1C5810
+        cx.particles.swap(Attribute::POSITION, Attribute::PREVIOUS_POSITION);
     }
 }
 

@@ -244,6 +244,13 @@ impl Particles {
         }
     }
 
+    /// Exchanges two attributes of one kind, and with them what is left in the places after the last block.
+    pub fn swap(&mut self, a: Attribute, b: Attribute) {
+        if a.kind() == b.kind() && self.is_stored(a) && self.is_stored(b) {
+            self.current.swap(a.index(), b.index());
+        }
+    }
+
     /// Replaces the value the initializers left, of an attribute read as such. When none of them sets it, the engine
     /// keeps one for each lane of four instead, and new particles start with that of the first (`3D770`).
     pub fn set_initial(&mut self, a: Attribute, i: usize, cell: Cell) {
