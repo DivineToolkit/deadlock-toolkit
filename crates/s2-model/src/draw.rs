@@ -1,13 +1,16 @@
 //! Draw calls resolved against their buffers, with what decides whether the game draws them.
 //!
 //! A mesh is drawn at LOD `n` when bit `n` of its `m_refLODGroupMasks` entry is set and its `m_refMeshGroupMasks`
-//! entry shares a bit with the body group mask: a test `scenesystem.dll` makes when it gathers meshes by material
-//! attribute (`sub_18017C700`); the main render path was not read. The masks are taken by
-//! the mesh's place in `CTRL`, which equals `m_nMeshIndex` in every game file.
+//! entry shares a bit with the body group mask: `scenesystem.dll` `sub_18007EFA0` (`GeneratePrimitives`) tests both for
+//! the main view, at 0x18007F3BE and 0x18007F3A8. The masks are taken by the mesh's place in `CTRL`, which equals
+//! `m_nMeshIndex` in every game file.
+
+use s2_kv3::NodeRef;
 
 use crate::budget::Budget;
 use crate::buffer::bound;
 use crate::error::{Error, Result};
+use crate::kv;
 use crate::model::{BufferAt, Model};
 
 /// One draw call with its buffers and visibility masks.
@@ -31,9 +34,13 @@ pub struct Draw {
     pub vertex_count: u32,
     pub start_index: u32,
     pub index_count: u32,
-    /// `m_bUseCompressedNormalTangent`: set on every draw call of a buffer whose `NORMAL` is the packed frame.
+    /// `m_bUseCompressedNormalTangent`: set on every draw call of a buffer whose `NORMAL` is the packed frame. A draw
+    /// call with `m_nFlags` (none in the game's files) takes all its flags from that member and none from the `m_b...`
+    /// ones, as `meshsystem.dll` `sub_180049660` does.
     pub compressed_normal_tangent: bool,
-    /// `m_bOnlyShadow`: drawn into shadows only. No game file sets it.
+    /// `m_bOnlyShadow`: drawn into shadows only. No game file sets it, and `m_nFlags` cannot. The loader makes it flag
+    /// 0x100, which `scenesystem.dll` excludes from every view but a shadow view (`sub_1800370F0` sets the excluded
+    /// flags, `sub_180040FF0` skips the draw call; `sub_18007EFA0` does both for the main view).
     pub only_shadow: bool,
     /// The mesh's `m_refLODGroupMasks` entry: bit `n` for LOD `n`.
     pub lod_mask: u64,
@@ -88,7 +95,12 @@ impl Model<'_> {
                         return Err(bad("its index range runs past its index buffer"));
                     }
                     let at = s2_kv3::Path::root().key("m_sceneObjects").index(object).key("m_drawCalls").index(draw);
-                    let flag = |key: &str| doc.get(&at.clone().key(key)).and_then(|n| n.as_bool()).unwrap_or(false);
+                    let member = |key: &str| doc.get(&at.clone().key(key));
+                    let flag = |key: &str| member(key).and_then(|n| n.as_bool()).unwrap_or(false);
+                    let (compressed_normal_tangent, only_shadow) = match member("m_nFlags") {
+                        Some(n) => (compressed_flag(n), false),
+                        None => (flag("m_bUseCompressedNormalTangent"), flag("m_bOnlyShadow")),
+                    };
                     out.push(Draw {
                         mesh,
                         object,
@@ -102,8 +114,8 @@ impl Model<'_> {
                         vertex_count: u(dc.vertex_count)?,
                         start_index,
                         index_count,
-                        compressed_normal_tangent: flag("m_bUseCompressedNormalTangent"),
-                        only_shadow: flag("m_bOnlyShadow"),
+                        compressed_normal_tangent,
+                        only_shadow,
                         lod_mask,
                         mesh_group_mask,
                     });
@@ -132,6 +144,15 @@ impl Model<'_> {
         }
         d.triangles_in(&self.decode_buffer(d.index_buffer)?, vertices)
     }
+}
+
+// Whether `m_nFlags` sets the compressed frame, as `sub_180078C90` reads it: one flag's name, or a number's bit 1.
+fn compressed_flag(n: NodeRef<'_>) -> bool {
+    if let Some(name) = kv::str_of(n) {
+        return name == "MESH_DRAW_FLAGS_USE_COMPRESSED_NORMAL_TANGENT";
+    }
+    let whole = || n.as_f64().filter(|d| d.abs() < 2_147_483_648.0).map(|d| d as i64 as u64);
+    n.as_u64().or_else(|| kv::int(n).map(|i| i as u64)).or_else(whole).is_some_and(|v| v & 2 != 0)
 }
 
 impl Draw {
@@ -186,7 +207,7 @@ impl Draw {
 
 #[cfg(test)]
 mod tests {
-    use s2_kv3::{Number, Path, Version};
+    use s2_kv3::{Number, Path, Value, Version};
 
     use super::*;
     use crate::model::BufferList;
@@ -222,6 +243,35 @@ mod tests {
         let d = m.draws().unwrap();
         assert_eq!((d[0].only_shadow, d[1].only_shadow), (false, true));
         assert_eq!(m.default_draws().unwrap(), d[..1]);
+    }
+
+    #[test]
+    fn a_flags_member_replaces_the_bool_members() {
+        let f = two_meshes(Version::V5);
+        // `MESH_DRAW_FLAGS_*` numbers: bit 1 is the compressed frame. None gives the shadow-only flag, 0x100 included.
+        let name = |s: &str| Value::String(s.into());
+        let cases = [
+            (Value::Int(2), true),
+            (Value::UInt(0x103), true),
+            (Value::Int(-1), true),
+            (Value::Double(6.0), true),
+            (name("MESH_DRAW_FLAGS_USE_COMPRESSED_NORMAL_TANGENT"), true),
+            (Value::Int(1), false),
+            (Value::UInt(0x100), false),
+            (Value::Bool(true), false),
+            (Value::Null, false),
+            (name("MESH_DRAW_FLAGS_NONE"), false),
+            (name("mesh_draw_flags_use_compressed_normal_tangent"), false),
+        ];
+        for (value, compressed) in cases {
+            let mut m = Model::parse(&f).unwrap();
+            for (key, v) in [("m_bOnlyShadow", &Value::Bool(true)), ("m_bUseCompressedNormalTangent", &Value::Bool(!compressed)), ("m_nFlags", &value)] {
+                let node = s2_kv3::Node::from_value(v, Version::V5).unwrap();
+                m.mdats[0].doc_mut().insert_member(&"m_sceneObjects[0].m_drawCalls[0]".parse().unwrap(), key, node).unwrap();
+            }
+            let d = &m.draws().unwrap()[0];
+            assert_eq!((d.compressed_normal_tangent, d.only_shadow), (compressed, false), "{value:?}");
+        }
     }
 
     #[test]
