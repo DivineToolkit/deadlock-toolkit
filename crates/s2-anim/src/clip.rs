@@ -252,7 +252,8 @@ impl Clip {
         self.duration
     }
 
-    /// `m_bIsAdditive`: the poses are offsets to add onto another pose.
+    /// `m_bIsAdditive`: the poses are offsets the engine puts on a base pose: rotation `base * delta`,
+    /// translation and scale `base + delta` (`sub_18043A540`), so an unscaled bone stores scale 0.
     pub fn is_additive(&self) -> bool {
         self.additive
     }

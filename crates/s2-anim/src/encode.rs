@@ -44,7 +44,7 @@ pub fn dropped_component(words: [u16; 3]) -> usize {
 }
 
 /// A unit quaternion as the compiler stores it: drop the largest component, negate the rest when it is negative,
-/// store `roundf((c + 1/sqrt(2)) * 23170.268)` ORed into the flag bits.
+/// store `roundf((c + 1/sqrt(2)) * 23169.768)` ORed into the flag bits (at most 32767 for a unit quaternion).
 pub fn encode_rotation(q: [f32; 4]) -> [u16; 3] {
     encode_rotation_dropping(q, largest_component(q))
 }
@@ -267,7 +267,7 @@ mod tests {
             let dot: f32 = (0..4).map(|i| q[i] * back[i]).sum();
             assert!(dot.abs() > 0.99999, "{q:?} -> {w:x?} -> {back:?}");
         }
-        // Identity drops w (both flags); 0 maps to (1/sqrt(2)) * 23170.268, rounded down to 16383.
+        // Identity drops w (both flags); 0 maps to (1/sqrt(2)) * 23169.768 = 16383.5 less a little: 16383.
         assert_eq!(encode_rotation([0.0, 0.0, 0.0, 1.0]), [0x8000 | 16383, 0x8000 | 16383, 16383]);
         // A negative largest component negates the others.
         assert_eq!(encode_rotation([0.0, 0.0, 0.0, -1.0]), encode_rotation([0.0, 0.0, 0.0, 1.0]));
@@ -280,6 +280,8 @@ mod tests {
         assert_eq!(largest_component([0.0, 0.0, h, h]), 2);
         // A NaN first component is never beaten: comparisons with NaN are false.
         assert_eq!(largest_component([f32::NAN, 0.5, 0.0, 0.0]), 0);
+        // At an exact tie the kept component reaches 32766.998: the flag bit is never touched.
+        assert_eq!(encode_rotation([0.0, 0.0, h, h]), [0x8000 | 16383, 16383, 32767]);
         let w = encode_rotation_dropping([0.0, 0.0, h, h], 3);
         assert_eq!(dropped_component(w), 3);
         assert_eq!(decode_rotation(w)[3], decode_rotation(w)[3].abs());
