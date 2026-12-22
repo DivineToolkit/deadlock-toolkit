@@ -1,6 +1,7 @@
 //! Tests one class file before it is in the registry:
 //! S2_SIM_CLASS=<absolute path> cargo test -p s2-particle-sim --features one-class --test one_class
-#![cfg(feature = "one-class")]
+//! Without `S2_SIM_CLASS` it is empty.
+#![cfg(one_class)]
 
 mod class {
     include!(env!("S2_SIM_CLASS"));
