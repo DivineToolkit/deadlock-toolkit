@@ -12,6 +12,7 @@ mod initializer {
     pub mod create_within_sphere_transform;
     pub mod init_float;
     pub mod init_vec;
+    pub mod initial_velocity_noise;
     pub mod normal_align_to_cp;
     pub mod position_offset;
     pub mod random_color;
@@ -55,6 +56,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::create_within_sphere_transform::CLASS,
     &initializer::init_float::CLASS,
     &initializer::init_vec::CLASS,
+    &initializer::initial_velocity_noise::CLASS,
     &initializer::normal_align_to_cp::CLASS,
     &initializer::position_offset::CLASS,
     &initializer::random_color::CLASS,
