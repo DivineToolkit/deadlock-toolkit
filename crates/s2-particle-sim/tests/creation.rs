@@ -319,3 +319,31 @@ fn a_whole_number_counts_as_its_bits_before_it_is_set() {
     sim.step(FRAME);
     assert_eq!(sim.particles().int(Attribute::PARENT_INDEX, 0), 3);
 }
+
+// 5AE40, 16FD70: each input takes all its draws before the next one.
+#[test]
+fn two_varying_inputs_do_not_share_their_draws_by_turns() {
+    let e = effect(vec![
+        ("m_Emitters", arr(vec![burst(8.0)])),
+        ("m_Initializers", arr(vec![class("C_INIT_InitFloat", vec![("m_InputValue", varying(0.0, 1.0)), ("m_InputStrength", varying(0.0, 1.0))])])),
+    ]);
+    let mut sim = unseeded(&e, 100);
+    sim.step(FRAME);
+    let t = Tables::substitute();
+    for (i, r) in sim.floats(Attribute::RADIUS).into_iter().enumerate() {
+        let (value, strength) = (t.random(100 + i as i32 / 4), t.random(102 + i as i32 / 4));
+        assert!((r - ((value - 5.0) * strength + 5.0)).abs() < 1e-5, "{i}: {r}");
+    }
+    assert_eq!(sim.random().queries(), 4);
+}
+
+// Stored inputs that keep a random integer count even in a class this crate does not have.
+#[test]
+fn the_integers_of_a_missing_class_are_drawn() {
+    let wave = class("C_INIT_RingWave", vec![("m_flInitialRadius", uniform(1.0, 2.0)), ("m_flRoll", uniform(1.0, 2.0)), ("m_flPitch", num(1.0))]);
+    let e = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", arr(vec![wave, init(SCRATCH[0], uniform(0.0, 1.0))]))]);
+    let mut sim = sim(&e, 100);
+    sim.step(FRAME);
+    assert_eq!(sim.random().queries(), 3);
+    stored(&sim, SCRATCH[0], 0, draw(100, 2, 104, 0));
+}

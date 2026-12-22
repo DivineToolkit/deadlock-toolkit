@@ -61,6 +61,8 @@ fn a_disabled_function_does_not_count_against_the_system() {
 fn what_the_system_asks_for_is_named() {
     let child = obj(vec![("m_ChildRef", res("particles/child.vpcf"))]);
     let e = effect(vec![("m_Children", arr(vec![child])), ("m_flPreSimulationTime", num(2.0)), ("m_hFallback", res("particles/less.vpcf"))]);
+    // No function is missing, and still it is not all there.
+    assert!(!program(&e).report().is_exact() && program(&e).report().missing().count() == 0);
     let names: Vec<String> = program(&e).report().system.iter().map(ToString::to_string).collect();
     assert_eq!(names, ["m_Children is set and not run", "m_hFallback is set and not run", "m_flPreSimulationTime is set and not run"]);
 }

@@ -251,3 +251,114 @@ fn what_a_class_cannot_do_is_named() {
         [field("m_vecTexturesInput[0].m_TextureControls.m_nPerParticleBlend")]
     );
 }
+
+// 4821A
+#[test]
+fn operators_run_in_the_order_of_the_file() {
+    let grow = |scale: f64| class("C_OP_InterpolateRadius", vec![("m_flStartScale", num(scale)), ("m_flEndScale", num(scale))]);
+    let radius = |scales: &[f64]| {
+        let operators = scales.iter().map(|s| grow(*s)).collect();
+        run(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Operators", arr(operators))], 1).floats(Attribute::RADIUS)[0]
+    };
+    // Each starts from the initial radius, so the last one stays.
+    assert_eq!([radius(&[2.0, 3.0]), radius(&[3.0, 2.0]), radius(&[4.0, 3.0, 2.0])], [15.0, 10.0, 10.0]);
+}
+
+// 1C51F0
+#[test]
+fn gravity_goes_by_the_force_scale() {
+    let fall = |scale: f64| {
+        let system = vec![
+            ("m_Emitters", arr(vec![burst(1.0)])),
+            ("m_Initializers", arr(vec![init(Attribute::FORCE_SCALE, num(scale))])),
+            ("m_Operators", arr(vec![class("C_OP_BasicMovement", vec![("m_Gravity", nums(&[0.0, 0.0, -3600.0]))])])),
+        ];
+        run(system, 2).particles().vector(Attribute::POSITION, 0)[2]
+    };
+    let whole = fall(1.0);
+    assert!(whole < -1.0);
+    assert!((fall(0.5) - whole * 0.5).abs() < 1e-4 && fall(0.0) == 0.0, "{whole}");
+}
+
+fn sphere_at(fields: Vec<(&str, Node)>, start: f64, per_frame: i64) -> Sim {
+    let emitter =
+        class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(2.0)), ("m_flStartTime", num(start)), ("m_nMaxEmittedPerFrame", int(per_frame))]);
+    let e = effect(vec![("m_Emitters", arr(vec![emitter])), ("m_Initializers", arr(vec![class("C_INIT_CreateWithinSphereTransform", fields)]))]);
+    let mut sim = sim(&e, 5);
+    sim.step(0.05);
+    sim.set_point(0, ControlPoint::at([10.0, 0.0, 0.0]));
+    sim.step(0.05);
+    sim
+}
+
+// 13195B, 131992
+#[test]
+fn a_sphere_lies_where_its_point_was_at_the_birth() {
+    let x = |sim: &Sim, i| sim.particles().vector(Attribute::POSITION, i)[0];
+    // Born in the middle of the second step; the point is read there too, so it counts twice.
+    let sim = sphere_at(vec![], 0.075, 2);
+    assert!((x(&sim, 0) - 2.5).abs() < 1e-4, "{}", x(&sim, 0));
+    // The second one is made a step after its time and starts no earlier than that step.
+    let sim = sphere_at(vec![], 0.0, 1);
+    assert_eq!([x(&sim, 0), x(&sim, 1)], [0.0, 0.0]);
+}
+
+// 131840, 131A5E
+#[test]
+fn a_sphere_turns_with_its_point_when_it_is_local() {
+    let turned = ControlPoint { position: [0.0; 3], forward: [0.0, 1.0, 0.0], left: [-1.0, 0.0, 0.0], up: [0.0, 0.0, 1.0] };
+    let along = |local: bool, abs: f64| {
+        let mut fields = vec![
+            ("m_fRadiusMin", num(2.0)),
+            ("m_fRadiusMax", num(2.0)),
+            ("m_vecDistanceBias", nums(&[1.0, 0.0, 0.0])),
+            ("m_vecDistanceBiasAbs", nums(&[abs, 0.0, 0.0])),
+        ];
+        if local {
+            fields.push(("m_bLocalCoords", yes()));
+        }
+        let e = effect(vec![("m_Emitters", arr(vec![burst(12.0)])), ("m_Initializers", arr(vec![class("C_INIT_CreateWithinSphereTransform", fields)]))]);
+        let mut sim = sim(&e, 5);
+        sim.set_point(0, turned);
+        sim.step(FRAME);
+        (0..12).map(|i| sim.particles().vector(Attribute::POSITION, i).map(|v| v.round() as i32)).collect::<Vec<_>>()
+    };
+    assert_eq!(along(false, 1.0), [[2, 0, 0]; 12]);
+    assert_eq!(along(true, 1.0), [[0, 2, 0]; 12]);
+    let both = along(false, 0.0);
+    assert!(both.contains(&[2, 0, 0]) && both.contains(&[-2, 0, 0]), "{both:?}");
+}
+
+// 1D5600
+#[test]
+fn a_rope_point_stays_for_the_next_two() {
+    let left = |lives: &[f64]| {
+        let (emitters, inits) = lives
+            .iter()
+            .enumerate()
+            .map(|(k, l)| {
+                let e = class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(1.0)), ("m_nEmitterIndex", int(k as i64))]);
+                let i = class("C_INIT_InitFloat", vec![("m_nOutputField", int(1)), ("m_InputValue", num(*l)), ("m_nAssociatedEmitterIndex", int(k as i64))]);
+                (e, i)
+            })
+            .unzip();
+        let rope = class("C_OP_Decay", vec![("m_bRopeDecay", yes()), ("m_bForcePreserveParticleOrder", yes())]);
+        run(vec![("m_Emitters", arr(emitters)), ("m_Initializers", arr(inits)), ("m_Operators", arr(vec![rope]))], 1)
+            .floats(Attribute::LIFETIME)
+            .iter()
+            .map(|l| (l * 1000.0).round())
+            .collect::<Vec<_>>()
+    };
+    // 0.001 is dead after a frame. Only the first has three dead ones in a row.
+    assert_eq!(left(&[0.001, 0.002, 0.003, 5.0, 6.0]), [2.0, 3.0, 5000.0, 6000.0]);
+    // At the end the last point stands for those missing.
+    assert_eq!(left(&[5.0, 0.001, 0.002]), [5000.0]);
+}
+
+// 144F50
+#[test]
+fn a_colour_takes_one_draw_per_particle() {
+    let colour = class("C_INIT_RandomColor", vec![("m_ColorMin", ints(&[0, 0, 0])), ("m_ColorMax", ints(&[255, 255, 255]))]);
+    let sim = run(vec![("m_Emitters", arr(vec![burst(3.0)])), ("m_Initializers", arr(vec![colour]))], 1);
+    assert_eq!(sim.random().queries(), 3);
+}
