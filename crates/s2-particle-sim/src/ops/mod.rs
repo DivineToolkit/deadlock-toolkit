@@ -2,7 +2,37 @@
 
 use crate::op::ClassDef;
 
+mod emitter {
+    pub mod instantaneous_emitter;
+}
+
+mod initializer {
+    pub mod create_within_sphere_transform;
+    pub mod init_float;
+    pub mod random_color;
+}
+
+mod operator {
+    pub mod basic_movement;
+    pub mod decay;
+    pub mod fade_out_simple;
+    pub mod interpolate_radius;
+}
+
+mod renderer {
+    pub mod render_sprites;
+}
+
 /// Every class this crate runs.
 #[rustfmt::skip]
 pub static REGISTRY: &[&ClassDef] = &[
+    &emitter::instantaneous_emitter::CLASS,
+    &initializer::create_within_sphere_transform::CLASS,
+    &initializer::init_float::CLASS,
+    &initializer::random_color::CLASS,
+    &operator::basic_movement::CLASS,
+    &operator::decay::CLASS,
+    &operator::fade_out_simple::CLASS,
+    &operator::interpolate_radius::CLASS,
+    &renderer::render_sprites::CLASS,
 ];
