@@ -2,7 +2,7 @@ use s2_particle::typed::VecInput;
 
 use super::gradient::{color, Gradient};
 use super::kinds::vector_kind_name;
-use super::scope::{Now, Scope, Setup};
+use super::scope::{Now, Scope, Setup, Span};
 use super::{FloatReader, FloatValue};
 use crate::attribute::Attribute;
 use crate::math::{add, finite, mul, saturate, scale, sub, Vec3};
@@ -172,56 +172,79 @@ impl VectorValue {
         .map(number)
     }
 
-    /// Starts reading at particle `first`. The engine always sets vectors up to the last particle (`BFFF0`).
-    pub fn reader(&self, cx: &mut impl Scope, first: usize) -> VectorReader<'_> {
-        VectorReader(match &self.kind {
+    /// Starts reading for the particles the function was called for, always up to the last one there is. The engine starts
+    /// at the group of four the first is in (`BFFF0`).
+    pub fn reader(&self, cx: &mut impl Scope) -> VectorReader<'_> {
+        let span = cx.now().span;
+        self.over(cx, Span { first: span.first & !3, end: usize::MAX, ..span }, 0)
+    }
+
+    /// The same as if the first of the particles were number 0 of the system, as some initializers read.
+    pub fn reader_from_zero(&self, cx: &mut impl Scope) -> VectorReader<'_> {
+        let span = cx.now().span;
+        self.over(cx, Span { first: 0, end: usize::MAX, ..span }, span.first)
+    }
+
+    fn over(&self, cx: &mut impl Scope, span: Span, back: usize) -> VectorReader<'_> {
+        let reading = match &self.kind {
             Kind::Literal(v) => Reading::Same(*v),
-            Kind::Components(c) => Reading::Components(c.each_ref().map(|f| f.reader(cx, first..usize::MAX))),
-            Kind::Along { input, from, to, path } => Reading::Along { input: input.reader(cx, first..usize::MAX), from: *from, to: *to, path },
+            Kind::Components(c) => Reading::Components(c.each_ref().map(|f| f.over(cx, span, 0))),
+            Kind::Along { input, from, to, path } => Reading::Along { input: input.over(cx, span, 0), from: *from, to: *to, path },
             Kind::Point(p) => Reading::Same(p.at(&cx.now()).map(number)),
             Kind::Particle(p) => Reading::Particle(*p),
-            Kind::Random(d) => Reading::Random { draw: d, group: None, four: [[0.0; 3]; 4] },
-        })
+            Kind::Random(d) => Reading::Random(d),
+        };
+        VectorReader { reading, back, group: None, four: [[0.0; 3]; 4] }
     }
 }
 
-/// Reads a vector input for one particle after another, in index order: some kinds draw on the way.
+/// Reads a vector input for one particle after another, in index order. The first question in a group of four evaluates
+/// all four (`BF660`), and some kinds draw then.
 #[derive(Debug, Clone)]
-pub struct VectorReader<'v>(Reading<'v>);
+pub struct VectorReader<'v> {
+    reading: Reading<'v>,
+    back: usize,
+    /// The group of four read last.
+    group: Option<usize>,
+    four: [Vec3; 4],
+}
 
 #[derive(Debug, Clone)]
 enum Reading<'v> {
     Same(Vec3),
     Components([FloatReader<'v>; 3]),
-    Along {
-        input: FloatReader<'v>,
-        from: f32,
-        to: f32,
-        path: &'v Path,
-    },
+    Along { input: FloatReader<'v>, from: f32, to: f32, path: &'v Path },
     Particle(OfParticle),
-    /// The draws of the four neighbours read last.
-    Random {
-        draw: &'v Draw,
-        group: Option<usize>,
-        four: [Vec3; 4],
-    },
+    Random(&'v Draw),
 }
 
 impl VectorReader<'_> {
     pub fn at(&mut self, cx: &mut impl Scope, i: usize) -> Vec3 {
-        match &mut self.0 {
-            Reading::Same(v) => *v,
-            Reading::Components(c) => c.each_ref().map(|f| f.at(cx, i)),
-            Reading::Along { input, from, to, path } => path.at((input.at(cx, i) - *from) / (*to - *from)).map(number),
-            Reading::Particle(p) => p.at(&cx.now(), i).map(number),
-            Reading::Random { draw, group, four } => {
-                if *group != Some(i / 4) {
-                    (*group, *four) = (Some(i / 4), draw.four(cx.random()));
-                }
-                draw.moved(&cx.now(), i, four[i % 4]).map(number)
-            }
+        if let Reading::Same(v) = self.reading {
+            return v;
         }
+        let i = i.saturating_sub(self.back);
+        if self.group != Some(i / 4) {
+            (self.group, self.four) = (Some(i / 4), self.reading.four(cx, i & !3));
+        }
+        self.four[i % 4]
+    }
+}
+
+impl Reading<'_> {
+    fn four(&self, cx: &mut impl Scope, first: usize) -> [Vec3; 4] {
+        let drawn = if let Reading::Random(d) = self { d.four(cx.random()) } else { [[0.0; 3]; 4] };
+        let cx = &*cx;
+        std::array::from_fn(|k| {
+            let i = first + k;
+            match self {
+                Reading::Same(v) => *v,
+                Reading::Components(c) => c.each_ref().map(|f| f.at(cx, i)),
+                Reading::Along { input, from, to, path } => path.at((input.at(cx, i) - from) / (to - from)).map(number),
+                Reading::Particle(p) => p.at(&cx.now(), i).map(number),
+                Reading::Random(d) => d.moved(&cx.now(), i, drawn[k]).map(number),
+            }
+        })
     }
 }
 
@@ -319,7 +342,7 @@ mod tests {
     /// The value for particle 0, and for the system.
     fn both(s: &mut Still, input: &VecInput) -> [Vec3; 2] {
         let v = read(input);
-        let mut reader = v.reader(s, 0);
+        let mut reader = v.reader(s);
         [reader.at(s, 0), v.collection(s)]
     }
 
@@ -364,7 +387,7 @@ mod tests {
         assert_eq!(both(&mut s, &initial), [[1.0, 3.0, 8.0], [0.0; 3]]);
         let mut setup = Setup::new(List::Initializers, 14, 0);
         let v = VectorValue::new(&initial, &mut setup).unwrap();
-        assert_eq!(v.reader(&mut s, 0).at(&mut s, 0), [8.0, 15.0, 24.0]);
+        assert_eq!(v.reader(&mut s).at(&mut s, 0), [8.0, 15.0, 24.0]);
         assert_eq!((setup.reads, setup.initial), (AttributeSet::EMPTY, AttributeSet::EMPTY));
         s.particles.set_vector(Attribute::POSITION, 0, [1.0, 2.0, 3.0]);
         s.particles.set_vector(Attribute::PREVIOUS_POSITION, 0, [0.0, 0.0, 1.0]);
@@ -394,7 +417,7 @@ mod tests {
     fn random_vectors_take_twelve_numbers_for_four_neighbours() {
         let mut s = Still::new(6);
         let v = read(&VecInput::Random { min: [0.0; 3], max: [1.0, 2.0, 4.0] });
-        let mut reader = v.reader(&mut s, 0);
+        let mut reader = v.reader(&mut s);
         assert_eq!(s.random.queries(), 0);
         let got: Vec<Vec3> = (0..6).map(|i| reader.at(&mut s, i)).collect();
         assert_eq!(s.random.queries(), 24);
@@ -417,9 +440,28 @@ mod tests {
         s.particles.set_vector(Attribute::TINT, 0, [1.0; 3]);
         s.particles.set_vector(Attribute::TINT, 1, [2.0; 3]);
         let v = read(&VecInput::RandomOffset { min: [5.0; 3], max: [5.0; 3], attribute: 6, scale: [1.0, 10.0, 100.0] });
-        let mut reader = v.reader(&mut s, 0);
+        let mut reader = v.reader(&mut s);
         assert_eq!([reader.at(&mut s, 0), reader.at(&mut s, 1)], [[6.0, 15.0, 105.0], [7.0, 25.0, 205.0]]);
         assert_eq!(v.collection(&mut s), [6.0, 15.0, 105.0]);
+    }
+
+    // BFFF0, BF660
+    #[test]
+    fn four_neighbours_are_evaluated_at_once_from_the_start_of_their_group() {
+        let mut s = Still::new(8);
+        s.span = Span { first: 6, end: 7, number: 100 };
+        let number = FloatInput { source: FloatSource::ParticleNumber { reverse: false }, map: FloatMap::Direct };
+        let parts = VecInput::Components(Box::new([number.clone(), number.clone(), number]));
+        let v = VectorValue::new(&parts, &mut Setup::new(List::Initializers, 14, 0)).unwrap();
+        assert_eq!(v.reader(&mut s).at(&mut s, 6), [102.0; 3]);
+        assert_eq!(v.reader_from_zero(&mut s).at(&mut s, 6), [100.0; 3]);
+        s.span = Span::default();
+        let tint = read(&VecInput::ParticleVector { attribute: 6, scale: [1.0; 3] });
+        let mut reader = tint.reader(&mut s);
+        (0..8).for_each(|i| s.particles.set_vector(Attribute::TINT, i, [1.0; 3]));
+        reader.at(&mut s, 0);
+        (0..8).for_each(|i| s.particles.set_vector(Attribute::TINT, i, [2.0; 3]));
+        assert_eq!([3, 4].map(|i| reader.at(&mut s, i)), [[1.0; 3], [2.0; 3]]);
     }
 
     #[test]

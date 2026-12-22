@@ -74,8 +74,8 @@ impl Initializer for InitFloat {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, new: Range<usize>) {
-        let value = self.value.reader(cx, new.clone());
-        let strength = self.strength.reader(cx, new.clone());
+        let value = self.value.reader(cx);
+        let strength = self.strength.reader(cx);
         for i in new {
             let v = value.at(cx, i);
             let s = strength.at(cx, i);
@@ -84,8 +84,7 @@ impl Initializer for InitFloat {
     }
 
     fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
-        // Set up to the last particle, past the groups.
-        let [value, strength] = [&self.value, &self.strength].map(|v| v.reader(cx, groups.start * 4..usize::MAX));
+        let [value, strength] = [&self.value, &self.strength].map(|v| v.reader(cx));
         for i in groups.start * 4..groups.end * 4 {
             let v = value.at(cx, i);
             let s = strength.at(cx, i);

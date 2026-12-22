@@ -84,7 +84,7 @@ impl Initializer for InitVec {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, new: Range<usize>) {
-        let mut value = self.value.reader(cx, new.start);
+        let mut value = self.value.reader(cx);
         for i in new {
             let v = value.at(cx, i);
             self.set(cx, i, v, math::unit);
@@ -92,7 +92,7 @@ impl Initializer for InitVec {
     }
 
     fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
-        let mut value = self.value.reader(cx, groups.start * 4);
+        let mut value = self.value.reader(cx);
         for i in groups.start * 4..groups.end * 4 {
             let v = value.at(cx, i);
             self.set(cx, i, v, unit_in_group);

@@ -26,8 +26,6 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let even = b.object("m_randomnessParameters", |b| {
         let even = b.bool_or("m_bDistributeEvenly", false)?;
         let seed = b.int_or("m_nSeed", -1)?;
-        // Their count leaves out what earlier emitters made in the same step; this crate's does not.
-        b.expect("m_bDistributeEvenly", !even);
         Ok(even.then_some(seed))
     })?;
     Ok(Built::initializer(PositionOffset { min, max, transform, proportional, even }))
@@ -48,7 +46,7 @@ fn mirrored(mut n: i32, base: i32) -> f32 {
 }
 
 impl PositionOffset {
-    /// Three numbers from 0 to 1 for one particle, which is number `count` of the system.
+    /// Three numbers from 0 to 1 for one particle, which the driver counts as `count`.
     fn draws(&self, cx: &mut StepCx, count: i32) -> [f32; 3] {
         let seed = cx.random.seed();
         match self.even {
@@ -95,12 +93,6 @@ impl PositionOffset {
     }
 }
 
-/// The number the system counts particle `i` of this batch as.
-fn count_of(cx: &StepCx, i: usize) -> i32 {
-    let birth = cx.now().birth;
-    birth.emitted.wrapping_add(i.wrapping_sub(birth.first) as i32)
-}
-
 impl Initializer for PositionOffset {
     type State = ();
 
@@ -110,14 +102,11 @@ impl Initializer for PositionOffset {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, new: Range<usize>) {
-        // The engine reads the bounds from the first particle of the system on, not from the first new one (`13A683`):
-        // what differs between particles comes from the old ones.
-        let first = new.start;
-        let mut min = self.min.reader(cx, 0);
-        let mut max = self.max.reader(cx, 0);
-        for i in new {
-            let (lo, hi) = (min.at(cx, i - first), max.at(cx, i - first));
-            let count = count_of(cx, i);
+        // `13A683`
+        let mut min = self.min.reader_from_zero(cx);
+        let mut max = self.max.reader_from_zero(cx);
+        for (count, i) in (cx.batch_number()..).zip(new) {
+            let (lo, hi) = (min.at(cx, i), max.at(cx, i));
             let t = self.draws(cx, count);
             let offset = self.turned(cx, self.offset(cx, i, lo, hi, t));
             Self::shift(cx, i, offset);
@@ -126,15 +115,14 @@ impl Initializer for PositionOffset {
 
     // `13AED0`: the four neighbours draw from the last to the first.
     fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
-        let first = groups.start * 4;
-        // As one by one (`13B1C4`).
-        let mut min = self.min.reader(cx, 0);
-        let mut max = self.max.reader(cx, 0);
-        let mut count = count_of(cx, first);
+        // `13B1C4`
+        let mut min = self.min.reader_from_zero(cx);
+        let mut max = self.max.reader_from_zero(cx);
+        let mut count = cx.batch_number();
         for group in groups {
             let lanes: [usize; 4] = std::array::from_fn(|k| group * 4 + k);
-            let lo = lanes.map(|i| min.at(cx, i - first));
-            let hi = lanes.map(|i| max.at(cx, i - first));
+            let lo = lanes.map(|i| min.at(cx, i));
+            let hi = lanes.map(|i| max.at(cx, i));
             for k in (0..4).rev() {
                 let i = lanes[k];
                 let t = self.draws(cx, count);

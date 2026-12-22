@@ -59,14 +59,14 @@ fn probe_object(object: ObjectRef<'_>, mut setup: Setup, stills: &[Still], out: 
 
 fn float_is_finite(v: &FloatValue, still: &Still, setup: &Setup) -> bool {
     let mut s = still.ready(setup);
-    let reader = v.reader(&mut s, 0..PARTICLES);
+    let reader = v.reader(&mut s);
     let each = (0..PARTICLES).all(|i| reader.at(&s, i).is_finite());
     each && v.collection(&mut s).is_finite()
 }
 
 fn vector_is_finite(v: &VectorValue, still: &Still, setup: &Setup) -> bool {
     let mut s = still.ready(setup);
-    let mut reader = v.reader(&mut s, 0);
+    let mut reader = v.reader(&mut s);
     let each = (0..PARTICLES).all(|i| reader.at(&mut s, i).iter().all(|v| v.is_finite()));
     each && v.collection(&mut s).iter().all(|v| v.is_finite())
 }

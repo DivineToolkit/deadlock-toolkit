@@ -1,13 +1,11 @@
-use std::ops::Range;
-
 use s2_particle::typed::{EnumValue, FloatInput, FloatSource};
 
 use super::bias::Bias;
 use super::kinds::float_source_name;
 use super::map::{Between, Map};
 use super::noise::Noise;
-use super::scope::{Now, Scope, Setup};
-use crate::attribute::Attribute;
+use super::scope::{Now, Scope, Setup, Span};
+use crate::attribute::{Attribute, AttributeKind};
 use crate::math::{finite, sub, Vec3};
 use crate::random::Random;
 use crate::store::Cell;
@@ -166,66 +164,90 @@ impl FloatValue {
                 match source {
                     Source::Noise(n) => map.apply(n.collection(&now)),
                     Source::Particle(_) => 0.0,
-                    s => map.apply(s.at(&now, 0, 0)),
+                    s => map.apply(s.at(&now, 0, &now.span)),
                 }
             }
         }
     }
 
-    /// Starts reading for the particles of a range. Make every reader before the loop, in the order the engine sets its
-    /// inputs up: a varying input takes all its draws here (`5AE40`).
-    pub fn reader(&self, cx: &mut impl Scope, particles: Range<usize>) -> FloatReader<'_> {
-        let end = particles.end.min(cx.now().particles.len());
-        FloatReader(match &self.kind {
-            Kind::Literal(v) => Reading::Same(*v),
-            Kind::Random(d) if d.mode == Mode::Varying => {
-                let blocks = if particles.start < end { (end - 1) / 4 - particles.start / 4 + 1 } else { 0 };
-                Reading::Varying { draw: d, block: particles.start / 4, query: cx.random().reserve(blocks * d.queries()) }
-            }
-            Kind::Mapped(m) if !matches!(m.0, Source::Noise(_) | Source::Particle(_)) => Reading::Same(m.1.apply(m.0.at(&cx.now(), 0, 0))),
-            _ => Reading::Each { value: self, first: particles.start },
-        })
+    /// Starts reading for the particles the function was called for. Make every reader before the loop, in the order the
+    /// engine sets its inputs up: here a varying input takes its draws, and all but a particle's own plain attribute is
+    /// evaluated (`5AE40`).
+    pub fn reader(&self, cx: &mut impl Scope) -> FloatReader<'_> {
+        let span = cx.now().span;
+        self.over(cx, span, 0)
     }
 
-    fn particle(&self, now: &Now<'_>, i: usize, first: usize) -> f32 {
-        match &self.kind {
-            Kind::Literal(v) => *v,
-            Kind::Random(d) => d.constant(now.random, now.particles.int(Attribute::ID, i)),
-            Kind::Mapped(m) => m.1.apply(m.0.at(now, i, first)),
-        }
+    /// The same as if the first of the particles were number 0 of the system, as some initializers read: what differs
+    /// between particles then comes from the oldest ones.
+    pub fn reader_from_zero(&self, cx: &mut impl Scope) -> FloatReader<'_> {
+        let span = cx.now().span;
+        self.over(cx, span.at_zero(), span.first)
+    }
+
+    /// `back` is taken off every index the reader is asked for.
+    pub(super) fn over(&self, cx: &mut impl Scope, span: Span, back: usize) -> FloatReader<'_> {
+        let now = cx.now();
+        let end = span.end.min(now.particles.len());
+        let reading = match &self.kind {
+            Kind::Literal(v) => Reading::Same(*v),
+            Kind::Random(d) if d.mode == Mode::Varying => {
+                let blocks = if span.first < end { (end - 1) / 4 - span.first / 4 + 1 } else { 0 };
+                Reading::Varying { draw: d, block: span.first / 4, query: cx.random().reserve(blocks * d.queries()) }
+            }
+            Kind::Random(d) => Reading::Constant(d),
+            Kind::Mapped(m) => match m.as_ref() {
+                (Source::Particle(OfParticle::Float(Some(a))), Map::Direct) if a.kind() == AttributeKind::Float && !a.is_angle() => Reading::Live(*a),
+                (source @ (Source::Noise(_) | Source::Particle(_)), map) => {
+                    Reading::Taken { first: span.first, values: (span.first..end).map(|i| map.apply(source.at(&now, i, &span))).collect() }
+                }
+                (source, map) => Reading::Same(map.apply(source.at(&now, 0, &span))),
+            },
+        };
+        FloatReader { reading, back }
     }
 }
 
-/// Reads a float input for one particle after another. It sees attributes as they are when it is asked, so ask before
-/// writing what the input may read.
+/// Reads a float input for one particle after another.
 #[derive(Debug, Clone)]
-pub struct FloatReader<'v>(Reading<'v>);
+pub struct FloatReader<'v> {
+    reading: Reading<'v>,
+    back: usize,
+}
 
 #[derive(Debug, Clone)]
 enum Reading<'v> {
     Same(f32),
-    Each {
-        value: &'v FloatValue,
-        /// The first particle of the range.
-        first: usize,
-    },
+    /// By the particle's id, which no function changes.
+    Constant(&'v Draw),
     /// One draw for each four neighbours from `block` on.
     Varying {
         draw: &'v Draw,
         block: usize,
         query: i32,
     },
+    /// The attribute as it is when asked: the engine points into the column.
+    Live(Attribute),
+    /// Evaluated at the start.
+    Taken {
+        first: usize,
+        values: Vec<f32>,
+    },
 }
 
 impl FloatReader<'_> {
     pub fn at(&self, cx: &impl Scope, i: usize) -> f32 {
-        match &self.0 {
+        let i = i.saturating_sub(self.back);
+        let now = cx.now();
+        match &self.reading {
             Reading::Same(v) => *v,
-            Reading::Each { value, first } => value.particle(&cx.now(), i, *first),
+            Reading::Constant(draw) => draw.constant(now.random, now.particles.int(Attribute::ID, i)),
             Reading::Varying { draw, block, query } => {
                 let past = (i / 4).saturating_sub(*block) * draw.queries();
-                draw.varying(cx.now().random, query.wrapping_add(past as i32))
+                draw.varying(now.random, query.wrapping_add(past as i32))
             }
+            Reading::Live(a) => now.particles.float(*a, i),
+            Reading::Taken { first, values } => i.checked_sub(*first).and_then(|i| values.get(i)).copied().unwrap_or(0.0),
         }
     }
 }
@@ -241,7 +263,7 @@ fn per_second(dt: f32) -> f32 {
 }
 
 impl Source {
-    fn at(&self, now: &Now<'_>, i: usize, first: usize) -> f32 {
+    fn at(&self, now: &Now<'_>, i: usize, span: &Span) -> f32 {
         let (points, time) = (now.points, now.time);
         match self {
             Source::Age => time.current,
@@ -253,13 +275,13 @@ impl Source {
             Source::PointChangeAge(point) => time.current - points.changed(*point),
             Source::PointSpeed(point) => length(sub(points.get(*point).position, points.previous(*point).position)) * per_second(time.dt),
             Source::Noise(n) => n.particle(now, i),
-            Source::Particle(p) => p.at(now, i, first),
+            Source::Particle(p) => p.at(now, i, span),
         }
     }
 }
 
 impl OfParticle {
-    fn at(self, now: &Now<'_>, i: usize, first: usize) -> f32 {
+    fn at(self, now: &Now<'_>, i: usize, span: &Span) -> f32 {
         let (particles, time) = (now.particles, now.time);
         // Files and maps have degrees, particles radians.
         let number = |a: Option<Attribute>, get: &dyn Fn(Attribute) -> Cell| {
@@ -283,11 +305,9 @@ impl OfParticle {
             OfParticle::InitialFloat(a) => number(a, &|a| particles.initial(a, i)),
             OfParticle::Component { attribute, component } => attribute.map_or(0.0, |a| position(a)[component]),
             OfParticle::Speed => length(sub(position(Attribute::POSITION), position(Attribute::PREVIOUS_POSITION))) * per_second(time.dt),
-            OfParticle::Number { reverse: false, initializing: true } => now.birth.emitted.wrapping_add(i as i32 - now.birth.first as i32) as f32,
-            // Backwards it counts from the first particle read, for an operator from the four neighbours that one is in.
-            OfParticle::Number { reverse: true, initializing } => {
-                particles.len() as f32 - i.saturating_sub(if initializing { first } else { first & !3 }) as f32
-            }
+            // Both ways it counts from the first particle read.
+            OfParticle::Number { reverse: true, .. } => particles.len() as f32 - i.saturating_sub(span.first) as f32,
+            OfParticle::Number { initializing: true, .. } => span.number.wrapping_add(i.saturating_sub(span.first) as i32) as f32,
             OfParticle::Number { .. } => i as f32,
             OfParticle::NumberNormalized { below_one } => i as f32 * (1.0 / (particles.len() - usize::from(!below_one && !particles.is_empty())).max(1) as f32),
             OfParticle::RopeSegment => position(Attribute::ROPE_SEGMENT)[1],
@@ -363,7 +383,6 @@ impl Draw {
 
 #[cfg(test)]
 mod tests {
-    use super::super::scope::Birth;
     use super::super::still::Still;
     use super::*;
     use crate::attribute::AttributeSet;
@@ -371,9 +390,15 @@ mod tests {
     use crate::step::Time;
     use s2_particle::typed::FloatMap;
     use s2_particle::List;
+    use std::ops::Range;
 
     fn uniform(min: f32, max: f32, sign_flip: bool, mode: Mode) -> FloatValue {
         FloatValue { kind: Kind::Random(Draw { between: Between(min, max), bias: None, sign_flip, mode }) }
+    }
+
+    fn over<'v>(v: &'v FloatValue, s: &mut Still, range: Range<usize>) -> FloatReader<'v> {
+        s.span = Span { first: range.start, end: range.end, ..s.span };
+        v.reader(s)
     }
 
     #[test]
@@ -385,7 +410,7 @@ mod tests {
         let v = uniform(2.0, 6.0, false, Mode::Constant { slot: 0 });
         s.particles.set(Attribute::ID, 0, Cell::Int(5));
         s.particles.set(Attribute::ID, 1, Cell::Int(900));
-        let reader = v.reader(&mut s, 0..2);
+        let reader = v.reader(&mut s);
         for (i, id) in [5, 900].into_iter().enumerate() {
             let expected = s.random.at(slot.wrapping_add(id + 17 + 7)) * 4.0 + 2.0;
             assert_eq!([reader.at(&s, i), reader.at(&s, i)], [expected; 2]);
@@ -399,7 +424,7 @@ mod tests {
     fn varying_draws_once_for_four_neighbours_all_at_set_up() {
         let mut s = Still::new(10);
         let [a, b] = [uniform(0.0, 1.0, false, Mode::Varying), uniform(0.0, 1.0, true, Mode::Varying)];
-        let (first, second) = (a.reader(&mut s, 2..10), b.reader(&mut s, 0..5));
+        let (first, second) = (over(&a, &mut s, 2..10), over(&b, &mut s, 0..5));
         assert_eq!(s.random.queries(), 3 + 2 * 2);
         let r = |i: i32| s.random.at(7 + i);
         let got: Vec<f32> = (2..10).map(|i| first.at(&s, i)).collect();
@@ -407,8 +432,8 @@ mod tests {
         let flipped = |i: i32| if r(i + 1) < 0.5 { 0.0 - r(i) } else { r(i) };
         assert_eq!([second.at(&s, 0), second.at(&s, 3), second.at(&s, 4)], [flipped(3), flipped(3), flipped(5)]);
         // A range that reaches past the last particle ends there.
-        a.reader(&mut s, 9..usize::MAX);
-        a.reader(&mut s, 10..20);
+        over(&a, &mut s, 9..usize::MAX);
+        over(&a, &mut s, 10..20);
         assert_eq!(s.random.queries(), 8);
     }
 
@@ -446,7 +471,7 @@ mod tests {
     /// The value for particle 0, and for the system.
     fn both(s: &mut Still, source: FloatSource) -> [f32; 2] {
         let v = read(source);
-        let reader = v.reader(s, 0..1);
+        let reader = v.reader(s);
         [reader.at(s, 0), v.collection(s)]
     }
 
@@ -515,7 +540,7 @@ mod tests {
         // An initializer reads the particle as it is.
         let mut initializer = setup(List::Initializers);
         let v = FloatValue::new(&FloatInput { source: source.clone(), map: FloatMap::Direct }, &mut initializer).unwrap();
-        let reader = v.reader(&mut s, 0..1);
+        let reader = v.reader(&mut s);
         assert_eq!(reader.at(&s, 0), 8.0);
         assert_eq!((initializer.reads, initializer.initial), (AttributeSet::EMPTY, AttributeSet::EMPTY));
         let mut operator = setup(List::Operators);
@@ -529,19 +554,57 @@ mod tests {
         let numbers = |s: &mut Still, list, reverse, first: usize| {
             let input = FloatInput { source: FloatSource::ParticleNumber { reverse }, map: FloatMap::Direct };
             let v = FloatValue::new(&input, &mut setup(list)).unwrap();
-            let reader = v.reader(s, first..10);
+            let reader = over(&v, s, first..10);
             [first, 9].map(|i| reader.at(s, i))
         };
         assert_eq!(numbers(&mut s, List::Operators, false, 0), [0.0, 9.0]);
         assert_eq!(numbers(&mut s, List::Operators, true, 0), [10.0, 1.0]);
-        assert_eq!(numbers(&mut s, List::Operators, true, 6), [8.0, 5.0]);
-        s.birth = Birth { first: 8, emitted: 100 };
+        // An initializer counts on from the number of its call's first particle, wherever in a group of four that is.
+        s.span.number = 100;
         assert_eq!(numbers(&mut s, List::Initializers, false, 8), [100.0, 101.0]);
         assert_eq!(numbers(&mut s, List::Initializers, true, 8), [10.0, 9.0]);
-        // Where the call starts inside a group of four does not matter, nor for a later call of the same batch.
-        s.birth.first = 5;
-        assert_eq!(numbers(&mut s, List::Initializers, false, 7), [102.0, 104.0]);
+        assert_eq!(numbers(&mut s, List::Initializers, false, 7), [100.0, 102.0]);
         assert_eq!(numbers(&mut s, List::Initializers, true, 7), [10.0, 8.0]);
+    }
+
+    // 5AE40
+    #[test]
+    fn only_a_plain_attribute_is_read_when_asked() {
+        let mut s = Still::new(2);
+        s.particles.set_float(Attribute::RADIUS, 0, 3.0);
+        s.particles.set_float(Attribute::ROTATION, 0, 0.0);
+        let float = |a: Attribute, map| {
+            let input = FloatInput { source: FloatSource::ParticleFloat { attribute: a.index() as i64 }, map };
+            FloatValue::new(&input, &mut setup(List::Operators)).unwrap()
+        };
+        let values = [
+            float(Attribute::RADIUS, FloatMap::Direct),
+            float(Attribute::RADIUS, FloatMap::Mult { factor: 10.0 }),
+            float(Attribute::ROTATION, FloatMap::Direct),
+        ];
+        let readers = values.each_ref().map(|v| v.reader(&mut s));
+        s.particles.set_float(Attribute::RADIUS, 0, 4.0);
+        s.particles.set_float(Attribute::ROTATION, 0, 1.0);
+        assert_eq!(readers.each_ref().map(|r| r.at(&s, 0)), [4.0, 30.0, 0.0]);
+    }
+
+    #[test]
+    fn a_reader_from_zero_reads_the_oldest_particles() {
+        let mut s = Still::new(10);
+        (0..10).for_each(|i| s.particles.set_float(Attribute::RADIUS, i, i as f32));
+        s.span = Span { first: 6, end: 8, number: 100 };
+        let read_at = |s: &mut Still, v: &FloatValue| {
+            let reader = v.reader_from_zero(s);
+            [6, 7].map(|i| reader.at(s, i))
+        };
+        let input = |source| FloatInput { source, map: FloatMap::Mult { factor: 1.0 } };
+        let radius = FloatValue::new(&input(FloatSource::ParticleFloat { attribute: 3 }), &mut setup(List::Initializers)).unwrap();
+        let number = FloatValue::new(&input(FloatSource::ParticleNumber { reverse: false }), &mut setup(List::Initializers)).unwrap();
+        assert_eq!(read_at(&mut s, &radius), [0.0, 1.0]);
+        assert_eq!(read_at(&mut s, &number), [100.0, 101.0]);
+        // Two particles are one block of four, though 6 and 7 lie in the second.
+        uniform(0.0, 1.0, false, Mode::Varying).reader_from_zero(&mut s);
+        assert_eq!(s.random.queries(), 1);
     }
 
     #[test]
@@ -550,7 +613,7 @@ mod tests {
             let mut s = Still::new(count);
             let input = FloatInput { source: FloatSource::ParticleNumberNormalized, map: FloatMap::Direct };
             let v = FloatValue::new(&input, &mut Setup::new(List::Operators, version, 0)).unwrap();
-            let reader = v.reader(&mut s, 0..count);
+            let reader = v.reader(&mut s);
             reader.at(&s, count - 1)
         };
         assert_eq!([last(12, 5), last(11, 5), last(12, 1), last(11, 1)], [1.0, 0.8, 0.0, 0.0]);

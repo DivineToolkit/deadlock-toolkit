@@ -13,7 +13,7 @@ use crate::point::ControlPoints;
 use crate::random::Random;
 use crate::step::Time;
 use crate::store::{Cell, Particles};
-use crate::value::{Birth, Now, Scope};
+use crate::value::{Now, Scope, Span};
 
 /// What does not change while an effect plays.
 #[derive(Debug, Clone, PartialEq)]
@@ -86,7 +86,7 @@ impl<'a> DrawCx<'a> {
 
 impl Scope for DrawCx<'_> {
     fn now(&self) -> Now<'_> {
-        Now { particles: self.particles, points: self.points, time: &self.time, random: self.random, birth: Birth::default() }
+        Now { particles: self.particles, points: self.points, time: &self.time, random: self.random, span: Span::default() }
     }
 
     fn random(&mut self) -> &mut Random {

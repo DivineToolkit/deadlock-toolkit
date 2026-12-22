@@ -102,11 +102,21 @@ pub fn gradient(p: Vec3) -> f32 {
     v
 }
 
-/// The squared distance to the nearest of the points strewn over the cells, 0 to 1 stretched to -1 to 1 (`370310`).
-/// `jitter` is how far a point strays from its cell's corner.
+/// The way from the point to the nearest of the points strewn over the cells, neither shortened nor stretched
+/// (`36FCA0`). `jitter` is how far a point strays from its cell's corner.
+pub fn nearest_cell(p: Vec3, jitter: f32, seed: f32) -> Vec3 {
+    nearest(p, jitter, seed).0
+}
+
+/// The squared distance to that point, 0 to 1 stretched to -1 to 1 (`370310`).
 pub fn cells(p: Vec3, jitter: f32, seed: f32) -> f32 {
+    nearest(p, jitter, seed).1.clamp(0.0, 1.0) * 2.0 - 1.0
+}
+
+/// The way to the nearest strewn point and its square. The first of equals wins, and what is no number finds none.
+fn nearest(p: Vec3, jitter: f32, seed: f32) -> (Vec3, f32) {
     let cell = Cell::of(p);
-    let mut nearest = f32::MAX;
+    let mut nearest = (p, f32::MAX);
     for i in 0..27_u32 {
         let c = [i / 9, i / 3 % 3, i % 3].map(|c| c.wrapping_sub(1));
         let h = finish(mix(cell.key(c), seed.to_bits()));
@@ -114,9 +124,12 @@ pub fn cells(p: Vec3, jitter: f32, seed: f32) -> f32 {
             let stray = (h >> (8 * i) & 0xFF) as f32 * (1.0 / 255.0) * jitter;
             stray + (c[i] as i32 as f32 - cell.within[i])
         });
-        nearest = nearest.min((z * z + y * y) + x * x);
+        let square = (z * z + y * y) + x * x;
+        if square < nearest.1 {
+            nearest = ([x, y, z], square);
+        }
     }
-    nearest.clamp(0.0, 1.0) * 2.0 - 1.0
+    nearest
 }
 
 /// The engine's sine (`369C80`).
@@ -162,6 +175,24 @@ mod tests {
     fn cell_noise() {
         close(&POINTS.map(|p| cells(p, 0.9, 132.0)), &[-0.8768, -0.969_123_9, -0.694_384_75, -0.663_815_56, -0.337_744_36]);
         close(&POINTS.map(|p| cells(p, 0.97, -22.0)), &[0.026_238_203, -0.073_044_66, -0.473_761_68, -0.181_560_22, -0.652_388_2]);
+    }
+
+    // The engine's own code, run outside the game on these points.
+    #[test]
+    fn the_way_to_the_nearest_cell_point() {
+        for ((p, [jitter, seed]), want) in POINTS.into_iter().zip([[1.0, 0.0], [1.0, 0.0], [0.5, 0.0], [1.0, 7.0], [0.0, -22.0]]).zip([
+            [0.0; 3],
+            [0.150980413, -0.511764646, -0.245098025],
+            [-0.200980395, -0.194117635, -0.514705896],
+            [0.429411769, -0.0882350802, -0.0921553373],
+            [-0.456001282, -0.110000134, -0.00100000005],
+        ]) {
+            assert_eq!(nearest_cell(p, jitter, seed), want, "{p:?}");
+            let square: f32 = want.iter().map(|v| v * v).sum();
+            close(&[cells(p, jitter, seed)], &[square * 2.0 - 1.0]);
+        }
+        let lost = nearest_cell([f32::NAN, 0.5, 2.0], 1.0, 0.0);
+        assert!(lost[0].is_nan() && lost[1..] == [0.5, 2.0]);
     }
 
     #[test]

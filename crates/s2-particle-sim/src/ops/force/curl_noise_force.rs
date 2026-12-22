@@ -48,13 +48,12 @@ impl Force for CurlNoise {
     }
 
     fn add(&self, _: &mut (), cx: &mut StepCx, strength: f32, total: &mut [Vec3]) {
-        let count = total.len();
-        let mut frequency = self.frequency.reader(cx, 0);
-        let mut scale = self.scale.reader(cx, 0);
-        let mut offset = self.offset.reader(cx, 0);
-        let mut offset_rate = self.offset_rate.reader(cx, 0);
+        let mut frequency = self.frequency.reader(cx);
+        let mut scale = self.scale.reader(cx);
+        let mut offset = self.offset.reader(cx);
+        let mut offset_rate = self.offset_rate.reader(cx);
         for v in &self.worley {
-            v.reader(cx, 0..count);
+            v.reader(cx);
         }
         let time = cx.time.current;
         for (i, total) in total.iter_mut().enumerate() {

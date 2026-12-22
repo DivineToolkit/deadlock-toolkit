@@ -16,7 +16,7 @@ use crate::program::{Function, Program};
 use crate::random::Random;
 use crate::store::Particles;
 use crate::tables::Tables;
-use crate::value::{Birth, Scope};
+use crate::value::{Scope, Span};
 
 /// Added to the salt after each function that ran.
 const SALT: i32 = 17;
@@ -120,7 +120,8 @@ impl Sim {
             time: Time::default(),
             random,
             reciprocal: options.reciprocal,
-            birth: Birth::default(),
+            span: Span::default(),
+            batch_number: 0,
             emitted: Emitted::default(),
             pending: AttributeSet::EMPTY,
             killed: Vec::new(),
@@ -262,7 +263,7 @@ impl Sim {
         }
         if program.definition.initial_particles > 0 {
             let new = self.cx.particles.create(program.definition.initial_particles);
-            self.cx.birth.emitted = 0;
+            self.cx.span.number = 0;
             self.initialize(&program, new, AttributeSet::EMPTY, -1);
         }
     }
@@ -295,7 +296,7 @@ impl Sim {
             let new = e.emit_with(state, &mut self.cx, strength);
             if !new.is_empty() {
                 let count = new.len() as i32;
-                self.cx.birth.emitted = self.cx.emitted.before.wrapping_add(self.cx.emitted.step);
+                self.cx.span.number = self.cx.emitted.before.wrapping_add(self.cx.emitted.step);
                 self.initialize(program, new, f.writes, f.emitter);
                 self.cx.emitted.step = self.cx.emitted.step.wrapping_add(count);
                 self.cx.emitted.frame = self.cx.emitted.frame.wrapping_add(count);
@@ -344,7 +345,6 @@ impl Sim {
     // `1A2C0`
     fn initialize(&mut self, program: &Program, new: Range<usize>, emitter_written: AttributeSet, emitter: i32) {
         let live = program.masks.live;
-        self.cx.birth.first = new.start;
         self.cx.pending = !emitter_written & (live | program.masks.written);
         for (i, f) in program.list(List::Initializers) {
             let gated = f.gate.strength(&mut self.cx).is_none();
@@ -360,6 +360,7 @@ impl Sim {
         }
         self.fill(self.cx.pending, &new);
         self.cx.pending = AttributeSet::EMPTY;
+        self.cx.span = Span::default();
         self.cx.particles.keep_initial(new);
     }
 

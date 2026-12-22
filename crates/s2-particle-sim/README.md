@@ -71,10 +71,11 @@ instruction's result as one processor maker defines it, bit for bit, on every ma
 1. Write `src/ops/<list>/<class>.rs` with a `pub static CLASS: ClassDef`, importing only `s2_particle_sim::op::prelude`.
    Every stored field the builder does not read is reported by itself. Read an input by its field
    (`b.float_input_or("m_flRadius", 5.0)?`) and evaluate it with the `cx` the function gets: `v.collection(cx)` once for
-   the system, or `v.reader(cx, range)` before the loop and `.at(cx, i)` in it. Whether it is a number, a draw, a curve or
-   the particle's age is not the class's business. Make the readers in the order the engine sets its inputs up, and ask
-   them before writing what they may read. An initializer with its own code in slot 35 also states that form, in
-   `run_groups`; compare the draws, the reader ranges and the rounding, as they often differ from slot 34 (`run`). One that
+   the system, or `v.reader(cx)` before the loop and `.at(cx, i)` in it. Whether it is a number, a draw, a curve or the
+   particle's age is not the class's business. Make the readers in the order the engine sets its inputs up: that is when
+   numbers are evaluated, for the particles the function was called for. An initializer that passes the engine a first
+   particle of 0 instead of its own uses `v.reader_from_zero(cx)`. One with its own code in slot 35 also states that form,
+   in `run_groups`; compare the draws, the readers and the rounding, as they often differ from slot 34 (`run`). One that
    answers yes in slot 23 returns true from `stays_whole`.
 2. Test it alone: `S2_SIM_CLASS=<absolute path> cargo test -p s2-particle-sim --features one-class --test one_class`.
 3. `cargo run -p s2-particle-sim --example gen-registry` rewrites `src/ops/mod.rs`.

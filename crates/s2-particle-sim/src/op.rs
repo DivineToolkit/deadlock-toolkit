@@ -21,7 +21,7 @@ use crate::report::Reason;
 use crate::slots::Slots;
 use crate::step::{Emitted, Time};
 use crate::store::Particles;
-use crate::value::{Birth, FloatValue, Now, Scope, Setup, TransformValue, VectorValue};
+use crate::value::{FloatValue, Now, Scope, Setup, Span, TransformValue, VectorValue};
 
 /// Everything a class file needs.
 pub mod prelude {
@@ -82,7 +82,8 @@ pub struct StepCx {
     pub time: Time,
     pub random: Random,
     pub reciprocal: Reciprocal,
-    pub(crate) birth: Birth,
+    pub(crate) span: Span,
+    pub(crate) batch_number: i32,
     pub(crate) emitted: Emitted,
     pub(crate) pending: AttributeSet,
     pub(crate) killed: Vec<usize>,
@@ -110,9 +111,11 @@ impl StepCx {
         self.points.set(index, point, self.time.current)
     }
 
-    /// How many particles the system emitted in the frames before this one.
-    pub fn emitted_before(&self) -> i32 {
-        self.emitted.before
+    /// The number an initializer counts the first particle it is called for as, where it asks for one: those of earlier
+    /// frames, and within a batch the ones before it. What other emitters made this frame is left out, and one by one
+    /// every particle gets the same (`A0F50`).
+    pub fn batch_number(&self) -> i32 {
+        self.batch_number
     }
 
     /// Whether an initializer still has to set the attribute of the new particles.
@@ -148,7 +151,7 @@ impl StepCx {
 
 impl Scope for StepCx {
     fn now(&self) -> Now<'_> {
-        Now { particles: &self.particles, points: &self.points, time: &self.time, random: &self.random, birth: self.birth }
+        Now { particles: &self.particles, points: &self.points, time: &self.time, random: &self.random, span: self.span }
     }
 
     fn random(&mut self) -> &mut Random {
@@ -181,7 +184,9 @@ pub trait Initializer: Send + Sync + 'static {
     /// The class's slot 35, for the particles from `4 * groups.start` to `4 * groups.end`. Classes without their own go
     /// through [`run`](Initializer::run) (`123B00`).
     fn run_groups(&self, state: &mut Self::State, cx: &mut StepCx, groups: Range<usize>) {
-        self.run(state, cx, groups.start * 4..groups.end * 4);
+        let all = groups.start * 4..groups.end * 4;
+        cx.span.end = all.end;
+        self.run(state, cx, all);
     }
 
     /// The class's slot 23: whether a batch stays whole even with an explicit seed.
@@ -325,23 +330,33 @@ impl<T: Initializer> AnyInitializer for T {
     // `1A551`, `A0F50`
     fn run_with(&self, state: &mut State, cx: &mut StepCx, new: Range<usize>, single: bool) {
         let Some(s) = state.get_mut() else { return };
+        let number = cx.span.number;
+        let enter = |cx: &mut StepCx, first: usize, end: usize| {
+            let past = (first - new.start) as i32;
+            cx.span = Span { first, end, number: number.wrapping_add(past) };
+            cx.batch_number = cx.emitted.before.wrapping_add(if single { 0 } else { past });
+        };
+        let some = |s: &mut T::State, cx: &mut StepCx, some: Range<usize>| {
+            enter(cx, some.start, some.end);
+            self.run(s, cx, some);
+        };
         if single && !self.stays_whole() {
-            new.for_each(|i| self.run(s, cx, i..i + 1));
-            return;
+            new.clone().for_each(|i| some(s, cx, i..i + 1));
+        } else if new.len() < GROUPED {
+            some(s, cx, new.clone());
+        } else {
+            let groups = new.start.div_ceil(4)..new.end / 4;
+            let (first, last) = (groups.start * 4, groups.end * 4);
+            if new.start < first {
+                some(s, cx, new.start..first);
+            }
+            enter(cx, first, usize::MAX);
+            self.run_groups(s, cx, groups);
+            if last < new.end {
+                some(s, cx, last..new.end);
+            }
         }
-        if new.len() < GROUPED {
-            self.run(s, cx, new);
-            return;
-        }
-        let groups = new.start.div_ceil(4)..new.end / 4;
-        let (first, last) = (groups.start * 4, groups.end * 4);
-        if new.start < first {
-            self.run(s, cx, new.start..first);
-        }
-        self.run_groups(s, cx, groups);
-        if last < new.end {
-            self.run(s, cx, last..new.end);
-        }
+        cx.span = Span { number, ..Span::default() };
     }
 }
 

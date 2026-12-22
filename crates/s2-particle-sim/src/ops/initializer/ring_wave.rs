@@ -87,7 +87,7 @@ impl Initializer for Ring {
         }
         let mut per_orbit = self.per_orbit.collection(cx);
         let [radius, thickness, speed_min, speed_max, pitch, yaw, roll] =
-            [&self.radius, &self.thickness, &self.speed[0], &self.speed[1], &self.pitch, &self.yaw, &self.roll].map(|v| v.reader(cx, new.clone()));
+            [&self.radius, &self.thickness, &self.speed[0], &self.speed[1], &self.pitch, &self.yaw, &self.roll].map(|v| v.reader(cx));
         if !self.even || per_orbit == -1.0 {
             per_orbit = cx.particles.len() as f32;
         }

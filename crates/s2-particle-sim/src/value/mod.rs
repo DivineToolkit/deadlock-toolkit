@@ -20,6 +20,6 @@ pub use float::{FloatReader, FloatValue};
 pub(crate) use kinds::{constant_draws, input_reads, walk_kinds, Kinds};
 pub(crate) use probe::probe_values;
 pub(crate) use scope::Setup;
-pub use scope::{Birth, Now, Scope};
+pub use scope::{Now, Scope, Span};
 pub use transform::TransformValue;
 pub use vector::{VectorReader, VectorValue};

@@ -155,11 +155,10 @@ impl Initializer for Sphere {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, new: Range<usize>) {
-        // The engine sets these up to the last particle, however few are new.
-        let radius = self.radius.each_ref().map(|v| v.reader(cx, new.start..usize::MAX));
-        let speed = self.speed.each_ref().map(|v| v.reader(cx, new.start..usize::MAX));
-        let mut bias = self.bias.reader(cx, new.start);
-        let mut local_speed = self.local_speed.each_ref().map(|v| v.reader(cx, new.start));
+        let radius = self.radius.each_ref().map(|v| v.reader(cx));
+        let speed = self.speed.each_ref().map(|v| v.reader(cx));
+        let mut bias = self.bias.reader(cx);
+        let mut local_speed = self.local_speed.each_ref().map(|v| v.reader(cx));
         let time = cx.time;
         let start = time.current - time.dt;
         let per_second = if time.dt > 0.0 { 1.0 / time.dt } else { 0.0 };
@@ -201,11 +200,11 @@ impl Initializer for Sphere {
 
     // Other draws than one by one, and another direction and distance made of them.
     fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
-        let first = groups.start * 4;
-        let radius = self.radius.each_ref().map(|v| v.reader(cx, first..usize::MAX));
-        let speed = self.speed.each_ref().map(|v| v.reader(cx, first..usize::MAX));
-        let mut bias = self.bias.reader(cx, first);
-        let mut local_speed = self.local_speed.each_ref().map(|v| v.reader(cx, first));
+        let radius = self.radius.each_ref().map(|v| v.reader(cx));
+        let speed = self.speed.each_ref().map(|v| v.reader(cx));
+        // The vectors are read from another place than the numbers (`BF050`).
+        let mut bias = self.bias.reader_from_zero(cx);
+        let mut local_speed = self.local_speed.each_ref().map(|v| v.reader_from_zero(cx));
         let time = cx.time;
         let start = time.current - time.dt;
         let per_second = if time.dt > 0.0 { 1.0 / time.dt } else { 0.0 };

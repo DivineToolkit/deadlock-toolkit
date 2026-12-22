@@ -109,19 +109,34 @@ fn close(a: [f32; 3], b: [f32; 3]) {
 fn evenly_spread_offsets_take_no_draws() {
     let mut fields = up_to([1.0, 1.0, 1.0]);
     fields.push(even(5));
-    let sim = run(4.0, fields);
+    let file = system(4.0, 1.0, fields);
+    assert!(reasons(&file).is_empty());
+    let mut sim = unseeded(&file, SEED);
+    sim.step(FRAME);
     for (i, expected) in EVEN.into_iter().enumerate() {
         close(at(&sim, i), expected);
     }
     assert_eq!(sim.random().queries(), 0);
 }
 
+// A0F50
 #[test]
-fn evenly_spread_offsets_are_reported() {
+fn evenly_spread_offsets_count_the_frames_before_and_the_own_batch() {
     let mut fields = up_to([1.0, 1.0, 1.0]);
-    assert!(reasons(&system(1.0, 1.0, fields.clone())).is_empty());
     fields.push(even(5));
-    assert_eq!(reasons(&system(1.0, 1.0, fields)).len(), 1);
+    let late = class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(1.0)), ("m_flStartTime", num(0.09))]);
+    let emitters = arr(vec![burst(2.0), burst(1.0), late]);
+    let file = effect(vec![("m_Emitters", emitters), ("m_Initializers", arr(vec![class("C_INIT_PositionOffset", fields)]))]);
+    let offsets = |mut sim: Sim| {
+        sim.step(0.05);
+        sim.step(0.05);
+        [0, 1, 2, 3].map(|i| at(&sim, i))
+    };
+    // The second emitter's first is 5 again; a frame later three were there before.
+    let batches = offsets(unseeded(&file, SEED));
+    batches.into_iter().zip([EVEN[0], EVEN[1], EVEN[0], EVEN[3]]).for_each(|(a, b)| close(a, b));
+    let single = offsets(sim(&file, SEED));
+    single.into_iter().zip([EVEN[0], EVEN[0], EVEN[0], EVEN[3]]).for_each(|(a, b)| close(a, b));
 }
 
 // 13A67C: one at a time, every particle is the first neighbour of new random bounds.

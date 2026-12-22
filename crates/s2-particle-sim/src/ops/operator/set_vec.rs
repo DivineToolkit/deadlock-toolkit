@@ -67,8 +67,8 @@ impl Operator for SetVec {
 
     fn run(&self, _: &mut (), cx: &mut StepCx, strength: f32) {
         let count = cx.particles.len();
-        let mut value = self.value.reader(cx, 0);
-        let lerp = self.lerp.reader(cx, 0..count);
+        let mut value = self.value.reader(cx);
+        let lerp = self.lerp.reader(cx);
         for i in 0..count {
             let input = value.at(cx, i);
             // The strength joins the lerp before the limit.

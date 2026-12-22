@@ -173,13 +173,11 @@ impl Initializer for Path {
                 }
             }
         }
-        // The engine reads the distance as if the first new particle were number 0.
-        let spread = self.spread.reader(cx, 0..new.len());
+        let spread = self.spread.reader_from_zero(cx);
         let open = self.open(cx);
         let mut curve: Option<([i32; 2], [Vec3; 3])> = None;
-        let first = new.start;
         for i in new {
-            let far = spread.at(cx, i - first);
+            let far = spread.at(cx, i);
             let mut t = progress.at;
             let [mut from, mut to] = [self.start, self.end];
             if self.pairs {

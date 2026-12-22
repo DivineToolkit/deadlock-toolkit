@@ -188,13 +188,8 @@ impl Operator for PositionLock {
         let delta = math::sub(now.position, seen.position);
         let squared = (delta[1] * delta[1] + delta[0] * delta[0]) + delta[2] * delta[2];
         let jumped = self.jump_squared != 0.0 && squared > self.jump_squared;
-        let step = Step {
-            now: now.position,
-            shift: math::scale(delta, strength),
-            scale: self.scale.reader(cx, 0).at(cx, 0),
-            bias: self.range_bias.reader(cx, 0..1).at(cx, 0),
-            strength,
-        };
+        let step =
+            Step { now: now.position, shift: math::scale(delta, strength), scale: self.scale.collection(cx), bias: self.range_bias.collection(cx), strength };
         let previous = (self.previous_scale != 0.0 && self.previous_field != Attribute::UNUSED).then_some(self.previous_field);
         for first in (0..count).step_by(4) {
             let group = first..count.min(first + 4);

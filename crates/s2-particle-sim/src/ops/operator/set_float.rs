@@ -68,8 +68,8 @@ impl Operator for SetFloat {
 
     fn run(&self, _: &mut (), cx: &mut StepCx, strength: f32) {
         let count = cx.particles.len();
-        let lerp = self.lerp.reader(cx, 0..count);
-        let value = self.value.reader(cx, 0..count);
+        let lerp = self.lerp.reader(cx);
+        let value = self.value.reader(cx);
         for i in 0..count {
             let initial = if matches!(self.method, 1 | 2) { cx.particles.initial_float(self.field, i) } else { 0.0 };
             let current = cx.particles.float(self.field, i);

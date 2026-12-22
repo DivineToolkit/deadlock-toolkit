@@ -19,16 +19,31 @@ pub struct Now<'a> {
     pub points: &'a ControlPoints,
     pub time: &'a Time,
     pub random: &'a Random,
-    pub birth: Birth,
+    pub span: Span,
 }
 
-/// Which particles are being initialized.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct Birth {
+/// The particles the running function was called for; the readers of its inputs start there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Span {
     /// The first of them.
     pub first: usize,
-    /// How many the system emitted before them.
-    pub emitted: i32,
+    /// Where float inputs end; past the last particle for all there are. Vector inputs always reach the last one.
+    pub end: usize,
+    /// For an initializer, the number of the first among all the system emitted (`79792`).
+    pub number: i32,
+}
+
+impl Default for Span {
+    fn default() -> Self {
+        Span { first: 0, end: usize::MAX, number: 0 }
+    }
+}
+
+impl Span {
+    /// The same number of particles from particle 0 on.
+    pub(super) fn at_zero(self) -> Span {
+        Span { first: 0, end: self.end - self.first.min(self.end), number: self.number }
+    }
 }
 
 /// What reading a function's inputs needs and finds out.

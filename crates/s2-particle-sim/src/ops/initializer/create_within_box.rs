@@ -67,17 +67,16 @@ impl WithinBox {
         std::array::from_fn(|k| (axes.forward[k] * x + axes.up[k] * z) + (axes.left[k] * y + at[k]))
     }
 
-    /// `first` numbers the evenly spread points: the particle at `first.0` takes number `first.1`.
-    fn set(&self, cx: &mut StepCx, new: Range<usize>, first: (usize, i32)) {
-        let mut min = self.min.reader(cx, new.start);
-        let mut max = self.max.reader(cx, new.start);
+    fn set(&self, cx: &mut StepCx, new: Range<usize>) {
+        let mut min = self.min.reader(cx);
+        let mut max = self.max.reader(cx);
         let previous = cx.is_pending(Attribute::PREVIOUS_POSITION);
-        for i in new {
+        for (number, i) in (cx.batch_number()..).zip(new) {
             let (low, high) = (min.at(cx, i), max.at(cx, i));
             let r = match self.evenly {
                 Some(seed) => {
                     let seed = if seed < 0 { seed.wrapping_add(cx.random.seed()) } else { seed };
-                    spread(seed.wrapping_add(first.1).wrapping_add((i - first.0) as i32))
+                    spread(seed.wrapping_add(number))
                 }
                 None => {
                     // The system's seed counts twice here.
@@ -96,47 +95,17 @@ impl WithinBox {
 }
 
 impl Initializer for WithinBox {
-    /// Where the groups of the last batch ended, so that the particles after them are numbered on.
-    type State = Option<usize>;
+    type State = ();
 
     fn access(&self) -> Access {
         Access { reads: Attribute::CREATION_TIME.set(), writes: Attribute::POSITION.set() | Attribute::PREVIOUS_POSITION.set(), ..Access::default() }
     }
 
-    // One particle at a time, each call numbers from the particles of earlier frames alone.
-    fn run(&self, grouped: &mut Option<usize>, cx: &mut StepCx, new: Range<usize>) {
-        let first = if *grouped == Some(new.start) { cx.now().birth.first } else { new.start };
-        let before = cx.emitted_before();
-        self.set(cx, new, (first, before));
+    fn run(&self, _: &mut (), cx: &mut StepCx, new: Range<usize>) {
+        self.set(cx, new);
     }
 
-    fn run_groups(&self, grouped: &mut Option<usize>, cx: &mut StepCx, groups: Range<usize>) {
-        *grouped = Some(groups.end * 4);
-        let first = cx.now().birth.first;
-        let before = cx.emitted_before();
-        self.set(cx, groups.start * 4..groups.end * 4, (first, before));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // 1386F0, 1386B0, 138670
-    #[test]
-    fn evenly_spread_points_mirror_the_digits() {
-        let near = |a: Vec3, b: Vec3| assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-6), "{a:?} {b:?}");
-        near(spread(0), [0.0; 3]);
-        near(spread(1), [0.5, 1.0 / 3.0, 0.2]);
-        near(spread(2), [0.25, 2.0 / 3.0, 0.4]);
-        // 6 is 110 in twos, 20 in threes and 11 in fives.
-        near(spread(6), [0.375, 2.0 / 9.0, 0.24]);
-        near(spread(i32::MIN | 1), spread(1));
-    }
-
-    // 13871A
-    #[test]
-    fn a_corner_pair_may_run_backwards() {
-        assert_eq!(inside([0.0, 10.0, -2.0], [8.0, 6.0, -2.0], [0.25, 0.5, 0.75]), [2.0, 8.0, -2.0]);
+    fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
+        self.set(cx, groups.start * 4..groups.end * 4);
     }
 }

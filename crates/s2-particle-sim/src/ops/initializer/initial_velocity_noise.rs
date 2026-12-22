@@ -82,9 +82,9 @@ impl Initializer for VelocityNoise {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, new: Range<usize>) {
-        let mut at = self.at.reader(cx, new.start);
-        let [mut min, mut max] = self.range.each_ref().map(|v| v.reader(cx, new.start));
-        let [offset, scale, scale_at] = [&self.offset, &self.scale, &self.scale_at].map(|v| v.reader(cx, new.clone()));
+        let mut at = self.at.reader(cx);
+        let [mut min, mut max] = self.range.each_ref().map(|v| v.reader(cx));
+        let [offset, scale, scale_at] = [&self.offset, &self.scale, &self.scale_at].map(|v| v.reader(cx));
         let inverts = self.invert != [0.0; 3];
         for i in new {
             let (min, max, at) = (min.at(cx, i), max.at(cx, i), at.at(cx, i));
@@ -102,24 +102,22 @@ impl Initializer for VelocityNoise {
         }
     }
 
-    // Inputs are read from the first particle on, one rotation serves the batch and inverting is one minus.
+    // One rotation serves the batch and inverting is one minus.
     fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
         let first = groups.start * 4;
-        let count = groups.len() * 4;
-        let mut at = self.at.reader(cx, 0);
-        let [mut min, mut max] = self.range.each_ref().map(|v| v.reader(cx, 0));
-        let [offset, scale, scale_at] = [&self.offset, &self.scale, &self.scale_at].map(|v| v.reader(cx, 0..count));
+        let mut at = self.at.reader_from_zero(cx);
+        let [mut min, mut max] = self.range.each_ref().map(|v| v.reader_from_zero(cx));
+        let [offset, scale, scale_at] = [&self.offset, &self.scale, &self.scale_at].map(|v| v.reader_from_zero(cx));
         let born = cx.particles.float(Attribute::CREATION_TIME, first);
         let rotation = self.transform.at(&cx.points, &cx.time, born).rotation;
         let [x, y, z] = math::to_axes(rotation);
         for group in groups {
             let lanes: [usize; 4] = std::array::from_fn(|k| group * 4 + k);
-            let at = lanes.map(|i| at.at(cx, i - first));
-            let min = lanes.map(|i| min.at(cx, i - first));
-            let max = lanes.map(|i| max.at(cx, i - first));
+            let at = lanes.map(|i| at.at(cx, i));
+            let min = lanes.map(|i| min.at(cx, i));
+            let max = lanes.map(|i| max.at(cx, i));
             for (lane, i) in lanes.into_iter().enumerate() {
-                let j = i - first;
-                let n = self.noise(cx, i, at[lane], [offset.at(cx, j), scale.at(cx, j), scale_at.at(cx, j)]);
+                let n = self.noise(cx, i, at[lane], [offset.at(cx, i), scale.at(cx, i), scale_at.at(cx, i)]);
                 let n: Vec3 = std::array::from_fn(|k| if self.invert[k] == 0.0 { n[k] } else { 1.0 - n[k] });
                 let mut v: Vec3 = std::array::from_fn(|k| self.speed(cx, k, n[k], min[lane][k], max[lane][k]));
                 if self.transform != TransformValue::Identity {

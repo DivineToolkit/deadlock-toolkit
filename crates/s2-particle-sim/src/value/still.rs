@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use super::scope::{Birth, Now, Scope, Setup};
+use super::scope::{Now, Scope, Setup, Span};
 use crate::attribute::{Attribute, AttributeSet};
 use crate::point::ControlPoints;
 use crate::random::Random;
@@ -15,7 +15,7 @@ pub(super) struct Still {
     pub(super) points: ControlPoints,
     pub(super) time: Time,
     pub(super) random: Random,
-    pub(super) birth: Birth,
+    pub(super) span: Span,
 }
 
 impl Still {
@@ -26,7 +26,7 @@ impl Still {
         for i in particles.create(count) {
             particles.set(Attribute::ID, i, Cell::Int(i as i32));
         }
-        Still { particles, points: ControlPoints::default(), time: Time::default(), random: Random::new(tables, 7), birth: Birth::default() }
+        Still { particles, points: ControlPoints::default(), time: Time::default(), random: Random::new(tables, 7), span: Span::default() }
     }
 
     /// A copy that has drawn the integers of the inputs read so far.
@@ -44,7 +44,7 @@ impl Still {
 
 impl Scope for Still {
     fn now(&self) -> Now<'_> {
-        Now { particles: &self.particles, points: &self.points, time: &self.time, random: &self.random, birth: self.birth }
+        Now { particles: &self.particles, points: &self.points, time: &self.time, random: &self.random, span: self.span }
     }
 
     fn random(&mut self) -> &mut Random {

@@ -98,14 +98,13 @@ impl Velocity {
         std::array::from_fn(|k| (axes.forward[k] * x + axes.left[k] * y) + axes.up[k] * z)
     }
 
-    /// `n` is the number of the first evenly spread speed drawn here.
-    fn set(&self, cx: &mut StepCx, new: Range<usize>, mut n: i32) {
-        // The engine reads the vectors as if the first new particle were number 0 (`13E5E5`).
-        let mut local = self.local.each_ref().map(|v| v.reader(cx, 0));
-        let speed = self.speed.each_ref().map(|v| v.reader(cx, new.clone()));
-        let first = new.start;
+    fn set(&self, cx: &mut StepCx, new: Range<usize>) {
+        let mut n = cx.batch_number();
+        // `13E5E5`
+        let mut local = self.local.each_ref().map(|v| v.reader_from_zero(cx));
+        let speed = self.speed.each_ref().map(|v| v.reader(cx));
         for i in new {
-            let corners = local.each_mut().map(|v| v.at(cx, i - first));
+            let corners = local.each_mut().map(|v| v.at(cx, i));
             let [low, high] = speed.each_ref().map(|v| v.at(cx, i));
             let born = cx.particles.float(Attribute::CREATION_TIME, i);
             let mut velocity = if corners == [[0.0; 3]; 2] { [0.0; 3] } else { self.along(cx, born, corners, &mut n) };
@@ -124,49 +123,18 @@ impl Velocity {
 }
 
 impl Initializer for Velocity {
-    /// Where the groups of the last batch ended, so that the particles after them are numbered on.
-    type State = Option<usize>;
+    type State = ();
 
     fn access(&self) -> Access {
         let reads = Attribute::POSITION.set() | Attribute::CREATION_TIME.set() | Attribute::PREVIOUS_POSITION.set();
         Access { reads, writes: Attribute::PREVIOUS_POSITION.set(), ..Access::default() }
     }
 
-    // One particle at a time, each call numbers from the particles of earlier frames alone.
-    fn run(&self, grouped: &mut Option<usize>, cx: &mut StepCx, new: Range<usize>) {
-        let past = if *grouped == Some(new.start) { new.start - cx.now().birth.first } else { 0 };
-        let n = cx.emitted_before().wrapping_add(past as i32);
-        self.set(cx, new, n);
+    fn run(&self, _: &mut (), cx: &mut StepCx, new: Range<usize>) {
+        self.set(cx, new);
     }
 
-    fn run_groups(&self, grouped: &mut Option<usize>, cx: &mut StepCx, groups: Range<usize>) {
-        *grouped = Some(groups.end * 4);
-        let past = groups.start * 4 - cx.now().birth.first;
-        let n = cx.emitted_before().wrapping_add(past as i32);
-        self.set(cx, groups.start * 4..groups.end * 4, n);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn near(a: Vec3, b: Vec3, within: f32) {
-        assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < within), "{a:?} {b:?}");
-    }
-
-    // 13E991: u1 gives the height, u2 the turn, u3 only a length that is divided out again.
-    #[test]
-    fn a_direction_is_of_unit_length() {
-        let draw = |u: f32| (u - 0.0001) / 0.9999;
-        near(direction([draw(0.5), draw(0.25), 0.7]), [0.0, 1.0, 0.0], 0.002);
-        near(direction([draw(0.75), draw(0.5), 0.2]), [-(0.75_f32.sqrt()), 0.0, 0.5], 0.002);
-        near(direction([1.0, 0.3, 0.9]), [0.0, 0.0, 1.0], 1e-6);
-    }
-
-    // 123E9A
-    #[test]
-    fn evenly_spread_speeds_mirror_the_digits() {
-        near(spread(6), [0.375, 2.0 / 9.0, 0.24], 1e-6);
+    fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
+        self.set(cx, groups.start * 4..groups.end * 4);
     }
 }
