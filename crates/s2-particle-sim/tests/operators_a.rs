@@ -89,18 +89,54 @@ fn sets_run_in_the_order_listed() {
     assert_eq!(after(vec![radius(2.0, add), radius(4.0, replace), tint([0.25, 0.25, 0.25], add), tint([0.5, 0.25, 0.0], replace)]), (4.0, [0.5, 0.25, 0.0]));
 }
 
+/// One particle at 0 with a lock, before the first step.
+fn locked(fields: Vec<(&str, Node)>) -> Sim {
+    sim(&effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Operators", arr(vec![class("C_OP_PositionLock", fields)]))]), 100)
+}
+
+fn places(s: &Sim) -> [[f32; 3]; 2] {
+    [Attribute::POSITION, Attribute::PREVIOUS_POSITION].map(|a| s.particles().vector(a, 0))
+}
+
 // 1DD520: a particle as old as the step takes the whole move, one not yet moved nothing.
 #[test]
 fn particles_stay_with_a_moving_control_point() {
-    let lock = class("C_OP_PositionLock", vec![]);
-    let mut s = system(1.0, 1.0, vec![lock]);
-    let at = |s: &Sim, a| s.particles().vector(a, 0);
-    assert_eq!(at(&s, Attribute::POSITION), [0.0; 3]);
+    let mut s = locked(vec![]);
+    assert!(s.set_point(0, ControlPoint::at([0.0; 3])));
+    s.step(FRAME);
+    assert_eq!(places(&s), [[0.0; 3]; 2]);
     assert!(s.set_point(0, ControlPoint::at([10.0, 0.0, -4.0])));
     s.step(FRAME);
-    assert_eq!([at(&s, Attribute::POSITION), at(&s, Attribute::PREVIOUS_POSITION)], [[10.0, 0.0, -4.0]; 2]);
+    assert_eq!(places(&s), [[10.0, 0.0, -4.0]; 2]);
     s.step(FRAME);
-    assert_eq!(at(&s, Attribute::POSITION), [10.0, 0.0, -4.0]);
+    assert_eq!(places(&s), [[10.0, 0.0, -4.0]; 2]);
+}
+
+// 1DD5D0
+#[test]
+fn a_lock_waits_until_its_control_point_is_given() {
+    let mut s = locked(vec![]);
+    s.step(FRAME);
+    // The first place it is given is where it starts, not a move from 0.
+    assert!(s.set_point(0, ControlPoint::at([10.0, 0.0, 0.0])));
+    s.step(FRAME);
+    assert_eq!(places(&s), [[0.0; 3]; 2]);
+    assert!(s.set_point(0, ControlPoint::at([11.0, 0.0, 0.0])));
+    s.step(FRAME);
+    assert_eq!(places(&s), [[1.0, 0.0, 0.0]; 2]);
+}
+
+// 35480, 3656C0
+#[test]
+fn a_turning_lock_grows_with_the_axes() {
+    let mut s = locked(vec![("m_bLockRot", yes())]);
+    let long = |v: f32| ControlPoint { forward: [v, 0.0, 0.0], left: [0.0, v, 0.0], up: [0.0, 0.0, v], ..ControlPoint::at([1.0, 0.0, 0.0]) };
+    assert!(s.set_point(0, long(2.0)));
+    s.step(FRAME);
+    assert!(s.set_point(0, long(6.0)));
+    s.step(FRAME);
+    // One behind the point, now three times as far.
+    assert_eq!(places(&s), [[-2.0, 0.0, 0.0]; 2]);
 }
 
 // The game draws these times from a generator nothing else can repeat.

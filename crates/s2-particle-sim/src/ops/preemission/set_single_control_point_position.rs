@@ -34,6 +34,6 @@ impl Operator for Place {
         }
         let Some(point) = self.point else { return };
         let position = self.relative_to.place(&cx.points, position);
-        cx.set_point(point, ControlPoint { position, ..cx.points.get(point) });
+        cx.place_point(point, position);
     }
 }

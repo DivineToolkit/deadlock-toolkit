@@ -82,9 +82,9 @@ impl Initializer for Ring {
             let step = if self.even { step } else { cx.random.query() * 6.2831855 };
             let (sin, cos) = (*placed as f32 * step).sin_cos();
             let ring = [radius * cos, radius * sin, radius * 0.0];
-            let turned = rows(angles).map(|r| r[0] * ring[0] + r[1] * ring[1] + r[2] * ring[2]);
+            let turned = math::turn(&rows(angles), ring);
             let local = std::array::from_fn(|k| turned[k] + jitter[k] * thickness);
-            let position = math::add(math::rotate(at.rotation, local), at.position);
+            let position = at.place(local);
             cx.particles.set_vector(Attribute::POSITION, i, position);
             let outwards = math::unit(math::sub(position, at.position));
             let speed = ((speed_max - speed_min) * cx.random.query() + speed_min) * time.previous_dt;

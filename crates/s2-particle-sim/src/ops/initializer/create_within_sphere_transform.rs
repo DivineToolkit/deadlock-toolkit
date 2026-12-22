@@ -167,7 +167,7 @@ impl Initializer for Sphere {
             let biases = lanes.map(|i| bias.at(cx, i));
             let points = inside(cx);
             let born = lanes.map(|i| cx.particles.float(Attribute::CREATION_TIME, i));
-            let rotations = born.map(|t| self.transform.at(&cx.points, &time, t).rotation);
+            let rotations = born.map(|t| math::to_rows(self.transform.at(&cx.points, &time, t).rotation));
             let mut directions = [[0.0; 3]; 4];
             let mut positions = [[0.0; 3]; 4];
             for (k, i) in lanes.into_iter().enumerate() {
@@ -175,7 +175,7 @@ impl Initializer for Sphere {
                 let length = ((p[2] * p[2] + p[1] * p[1]) + p[0] * p[0]).sqrt();
                 let turned = std::array::from_fn(|a| if self.bias_abs[a] > 0.0 { p[a].abs() } else { p[a] });
                 let d = math::unit(math::mul(turned, biases[k]));
-                let d = if self.local { math::rotate(rotations[k], d) } else { d };
+                let d = if self.local { math::turn(&rotations[k], d) } else { d };
                 let [min, max] = radius.each_ref().map(|r| r.at(cx, i));
                 let distance = length * (max - min) + min;
                 // Not held inside the step, unlike one by one.
@@ -194,7 +194,7 @@ impl Initializer for Sphere {
                 let [slow, fast] = speed.each_ref().map(|s| s.at(cx, i));
                 let outward = math::quarter_power(r[k], quarters, cx.reciprocal) * (fast - slow) + slow;
                 let along = std::array::from_fn(|a| (max[k][a] - min[k][a]) * along[a][k] + min[k][a]);
-                let velocity = math::add(math::scale(directions[k], outward), math::rotate(rotations[k], along));
+                let velocity = math::add(math::scale(directions[k], outward), math::turn(&rotations[k], along));
                 self.set_velocity(cx, i, positions[k], math::scale(velocity, -1.0));
             }
         }

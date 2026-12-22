@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use s2_kv3::{Node, Val, WireType};
-use s2_particle_sim::{Attribute, Sim, Tables};
+use s2_particle_sim::{Attribute, ControlPoint, Sim, Tables};
 
 const SEED: u32 = 100;
 
@@ -73,6 +73,17 @@ fn a_restart_goes_on_round_the_ring() {
     sim.restart();
     sim.step(FRAME);
     near(at(&sim, 0), [-10.0, 0.0, 0.0]);
+}
+
+// 126600
+#[test]
+fn long_axes_widen_the_ring() {
+    let file = effect(vec![("m_Emitters", arr(vec![burst(4.0)])), ("m_Initializers", arr(vec![class("C_INIT_RingWave", ring(10.0, vec![]))]))]);
+    let mut sim = sim(&file, SEED);
+    let long = ControlPoint { up: [0.0, 0.0, 3.0], ..ControlPoint::at([1.0, 0.0, 0.0]) };
+    assert!(sim.set_point(0, long));
+    sim.step(FRAME);
+    near(at(&sim, 0), [1.0, 30.0, 0.0]);
 }
 
 #[test]

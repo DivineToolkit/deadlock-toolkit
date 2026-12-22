@@ -39,6 +39,21 @@ pub fn to_axes(q: Quat) -> [Vec3; 3] {
     [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|axis| rotate(q, axis))
 }
 
+/// The rows of a rotation's matrix (`369280`).
+pub fn to_rows(q: Quat) -> [Vec3; 3] {
+    let [x, y, z, w] = q;
+    let [x2, y2, z2, _] = q.map(|c| c + c);
+    let (xx, yy, zz) = (x * x2, y * y2, z * z2);
+    let (xy, yz, zx) = (y2 * x, z2 * y, z2 * x);
+    let (zw, xw, yw) = (z2 * w, x2 * w, y2 * w);
+    [[1.0 - yy - zz, xy - zw, yw + zx], [zw + xy, 1.0 - xx - zz, yz - xw], [zx - yw, xw + yz, 1.0 - xx - yy]]
+}
+
+/// A vector turned by the rows of a matrix (`367100`).
+pub fn turn(rows: &[Vec3; 3], v: Vec3) -> Vec3 {
+    rows.map(|r| v[2] * r[2] + (v[1] * r[1] + v[0] * r[0]))
+}
+
 /// The rotation `b` followed by `a` (`368FA0`).
 pub fn product(a: Quat, b: Quat) -> Quat {
     let by_x = [b[3], -b[2], b[1], -b[0]];
@@ -85,21 +100,6 @@ pub fn from_scaled_axes(x: Vec3, y: Vec3, z: Vec3) -> (Quat, f32) {
     }
 }
 
-/// The rotation that turns +X, +Y and +Z into three perpendicular unit axes.
-pub fn from_axes(x: Vec3, y: Vec3, z: Vec3) -> Quat {
-    let trace = x[0] + y[1] + z[2];
-    let q = if trace > 0.0 {
-        [y[2] - z[1], z[0] - x[2], x[1] - y[0], trace + 1.0]
-    } else if x[0] >= y[1] && x[0] >= z[2] {
-        [x[0] - y[1] - z[2] + 1.0, y[0] + x[1], z[0] + x[2], y[2] - z[1]]
-    } else if y[1] >= z[2] {
-        [y[0] + x[1], y[1] - x[0] - z[2] + 1.0, z[1] + y[2], z[0] - x[2]]
-    } else {
-        [z[0] + x[2], z[1] + y[2], z[2] - x[0] - y[1] + 1.0, x[1] - y[0]]
-    };
-    normalize(q)
-}
-
 /// Between 0 and 1; what is no number is 0.
 pub fn saturate(v: f32) -> f32 {
     if v > 0.0 {
@@ -123,14 +123,6 @@ pub fn unit(v: Vec3) -> Vec3 {
     scale(v, 1.0 / length)
 }
 
-fn normalize(q: Quat) -> Quat {
-    let length = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).sqrt();
-    if length == 0.0 || !length.is_finite() {
-        return IDENTITY;
-    }
-    q.map(|c| c / length)
-}
-
 /// A rotation with length 1, the squares added in pairs as the engine does; none is no turn.
 pub fn unit_rotation(q: Quat) -> Quat {
     let length = ((q[0] * q[0] + q[1] * q[1]) + (q[2] * q[2] + q[3] * q[3])).sqrt();
@@ -140,17 +132,8 @@ pub fn unit_rotation(q: Quat) -> Quat {
     q.map(|c| c / length)
 }
 
-/// The engine's polynomial blend between two rotations (`BBA20`).
+/// The engine's polynomial blend between two rotations (`BBA20`, `285170`).
 pub fn blend(from: Quat, to: Quat, t: f32) -> Quat {
-    normalize(mix(from, to, t))
-}
-
-/// The same with the length of [`unit_rotation`] (`285170`).
-pub fn turn_towards(from: Quat, to: Quat, t: f32) -> Quat {
-    unit_rotation(mix(from, to, t))
-}
-
-fn mix(from: Quat, to: Quat, t: f32) -> Quat {
     let dot = (from[1] * to[1] + from[0] * to[0]) + (from[3] * to[3] + from[2] * to[2]);
     let d = dot.abs();
     let a = ((3.55645 - d * 1.43519) * d - 3.2452) * d + 1.0904;
@@ -159,7 +142,7 @@ fn mix(from: Quat, to: Quat, t: f32) -> Quat {
     let near = k * ((t - 0.5) * t * (t - 1.0)) + t;
     let far = 1.0 - near;
     let near = if dot <= 0.0 { -near } else { near };
-    std::array::from_fn(|i| to[i] * near + from[i] * far)
+    unit_rotation(std::array::from_fn(|i| to[i] * near + from[i] * far))
 }
 
 /// Seconds, factors and distances from a file: always finite.
@@ -370,22 +353,14 @@ mod tests {
         assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5), "{a:?} {b:?}");
     }
 
+    // 369280, 367100
     #[test]
-    fn rotations_match_their_axes() {
-        let axes = [
-            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-            [[0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
-            [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]],
-            [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]],
-            [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]],
-        ];
-        for [x, y, z] in axes {
-            let q = from_axes(x, y, z);
-            close(&rotate(q, [1.0, 0.0, 0.0]), &x);
-            close(&rotate(q, [0.0, 1.0, 0.0]), &y);
-            close(&rotate(q, [0.0, 0.0, 1.0]), &z);
+    fn rows_turn_as_the_rotation_does() {
+        let q = from_angles([20.0, 30.0, 40.0]);
+        for v in [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, -2.0, 3.0]] {
+            close(&turn(&to_rows(q), v), &rotate(q, v));
         }
-        assert_eq!(from_axes([0.0; 3], [0.0; 3], [f32::NAN; 3]), IDENTITY);
+        assert_eq!(to_rows([0.0, 0.0, 1.0, 0.0]), [[-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]]);
     }
 
     const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
@@ -408,10 +383,8 @@ mod tests {
             let q = from_angles(a);
             let [x, y, z] = to_axes(q);
             let (back, _) = from_scaled_axes(x, y, z);
-            for other in [q, from_axes(x, y, z)] {
-                let dot: f32 = back.iter().zip(other).map(|(a, b)| a * b).sum();
-                assert!((dot.abs() - 1.0).abs() < 1e-5, "{a:?} {back:?} {other:?}");
-            }
+            let dot: f32 = back.iter().zip(q).map(|(a, b)| a * b).sum();
+            assert!((dot.abs() - 1.0).abs() < 1e-5, "{a:?} {back:?} {q:?}");
         }
     }
 
@@ -437,7 +410,7 @@ mod tests {
 
     #[test]
     fn blend_meets_both_ends_and_the_middle() {
-        let quarter = from_axes([0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]);
+        let quarter = from_angles([0.0, 90.0, 0.0]);
         close(&blend(IDENTITY, quarter, 0.0), &IDENTITY);
         close(&blend(IDENTITY, quarter, 1.0), &quarter);
         let half = std::f32::consts::FRAC_PI_8;

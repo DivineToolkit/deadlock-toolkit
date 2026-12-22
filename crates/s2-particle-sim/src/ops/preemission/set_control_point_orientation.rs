@@ -70,7 +70,7 @@ impl Operator for Turn {
         let rotation = if self.world {
             let to = math::from_angles(turned.angles);
             if part {
-                math::turn_towards(math::unit_rotation(point.rotation().0), to, amount)
+                math::blend(math::unit_rotation(point.rotation().0), to, amount)
             } else {
                 to
             }
@@ -88,12 +88,12 @@ impl Operator for Turn {
                 let near = (head[1] * turn[1] + head[0] * turn[0]) + (head[3] * turn[3] + head[2] * turn[2]);
                 let to = math::product(head, if near.is_sign_negative() { turn.map(|c| -c) } else { turn });
                 if part {
-                    math::turn_towards(point.rotation().0, to, amount)
+                    math::blend(point.rotation().0, to, amount)
                 } else {
                     to
                 }
             }
         };
-        cx.set_point(self.point, point.turned(rotation));
+        cx.turn_point(self.point, rotation);
     }
 }

@@ -35,7 +35,7 @@ struct Time {
     quarters: i32,
 }
 
-/// Where the transform was when the operator last ran.
+/// Where the transform was when the operator last moved anything.
 #[derive(Clone, Copy)]
 pub struct Seen {
     position: Vec3,
@@ -73,17 +73,24 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     Ok(Built::operator(lock))
 }
 
+// `35480`
 fn matrix(t: Transform) -> Matrix {
-    let [f, l, u] = math::to_axes(t.rotation);
-    std::array::from_fn(|r| [f[r], l[r], u[r], t.position[r]])
+    let rows = math::to_rows(t.rotation);
+    std::array::from_fn(|r| {
+        let [x, y, z] = math::scale(rows[r], t.scale);
+        [x, y, z, t.position[r]]
+    })
 }
 
 /// What takes a point from where `before` had it to where `now` has it (`3656C0`, `364E20`).
 fn between(now: &Matrix, before: &Matrix) -> Matrix {
+    let square = (before[1][0] * before[1][0] + before[0][0] * before[0][0]) + before[2][0] * before[2][0];
+    // The square of the scale is taken back out, unless it is near 1.
+    let part = if (square - 1.0).abs() < 0.001 || square == 0.0 { 1.0 } else { 1.0 / square };
     let back: Matrix = std::array::from_fn(|r| {
         let row = [before[0][r], before[1][r], before[2][r]];
         let moved = -((before[2][3] * row[2] + before[1][3] * row[1]) + before[0][3] * row[0]);
-        [row[0], row[1], row[2], moved]
+        [row[0] * part, row[1] * part, row[2] * part, moved * part]
     });
     std::array::from_fn(|r| {
         let mut row: [f32; 4] = std::array::from_fn(|k| (now[r][2] * back[2][k] + now[r][1] * back[1][k]) + now[r][0] * back[0][k]);
@@ -175,12 +182,17 @@ impl Operator for PositionLock {
     }
 
     fn run(&self, state: &mut Option<Seen>, cx: &mut StepCx, strength: f32) {
+        let point = self.transform.point();
+        if point.is_some_and(|p| !cx.points.is_given(p)) {
+            return;
+        }
         let count = cx.particles.len();
         let time = cx.time;
         let now = self.transform.at(&cx.points, &time, time.current);
         let seen = *state.get_or_insert_with(|| {
             let before = matrix(self.transform.at(&cx.points, &time, time.current - time.dt));
-            Seen { position: now.position, matrix: before }
+            let placed = point.filter(|p| cx.points.was_placed(*p));
+            Seen { position: placed.map_or(now.position, |p| cx.points.previous(p).position), matrix: before }
         });
         let current = matrix(now);
         let turn = between(&current, &seen.matrix);

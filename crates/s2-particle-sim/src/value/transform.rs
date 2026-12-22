@@ -1,6 +1,6 @@
 use s2_particle::typed::TransformInput;
 
-use crate::math::{self, Vec3, IDENTITY};
+use crate::math::{Vec3, IDENTITY};
 use crate::point::{ControlPoints, Transform};
 use crate::step::Time;
 
@@ -31,11 +31,15 @@ impl TransformValue {
 
     /// Where a position relative to the transform is now, sized by the point's axes too (`282FF0`).
     pub fn place(&self, points: &ControlPoints, v: Vec3) -> Vec3 {
-        let TransformValue::Point { index, use_orientation } = *self else { return v };
-        let point = points.get(index);
-        let (rotation, size) = point.rotation();
-        let rotation = if use_orientation { rotation } else { IDENTITY };
-        math::add(math::scale(math::rotate(rotation, v), size), point.position)
+        self.resolve(|index| points.get(index).transform()).place(v)
+    }
+
+    /// The control point behind the transform.
+    pub fn point(&self) -> Option<usize> {
+        match *self {
+            TransformValue::Identity => None,
+            TransformValue::Point { index, .. } => Some(index),
+        }
     }
 
     /// The transform at the end of the frame before.
