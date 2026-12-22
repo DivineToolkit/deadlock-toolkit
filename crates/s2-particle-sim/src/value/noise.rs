@@ -187,22 +187,13 @@ mod tests {
     use crate::store::Cell;
     use s2_particle::typed::EnumValue;
 
-    fn stored() -> Stored {
-        let zero = EnumValue { value: 0, name: None };
-        Stored {
-            position_attribute: 0,
-            control_point: 3,
-            output: [0.0, 1.0],
-            scale: 10.0,
-            offset_rate: [0.0; 3],
-            offset: 0.0,
-            octaves: 1,
-            turbulence: zero,
-            turbulence_scale: 1.0,
-            turbulence_mix: 0.5,
-            noise_type: zero,
-            modifier: zero,
-        }
+    /// The game's plainest noise, with a change.
+    fn stored(change: impl FnOnce(&mut Stored)) -> Stored {
+        let mut n = Stored::new().unwrap();
+        (n.position_attribute, n.control_point, n.output, n.scale, n.octaves) = (0, 3, [0.0, 1.0], 10.0, 1);
+        (n.turbulence_scale, n.turbulence_mix) = (1.0, 0.5);
+        change(&mut n);
+        n
     }
 
     fn of(value: i64) -> EnumValue {
@@ -224,44 +215,58 @@ mod tests {
     fn the_place_is_scaled_and_drifts() {
         let mut s = Still::new(1);
         s.particles.set(Attribute::POSITION, 0, Cell::Vector(PLACE));
-        let n = Noise::new(&stored());
+        let n = Noise::new(&stored(|_| ()));
         // The value at (1.25, 2.5, 3.75) is 0.350438; a scale of 10 counts as 1.
         close(n.particle(&s.now(), 0), 0.350438 * 0.5 + 0.5);
         close(Noise { output: Between(10.0, 20.0), ..n.clone() }.particle(&s.now(), 0), 16.75219);
         s.time.current = 5.0;
         s.particles.set(Attribute::POSITION, 0, Cell::Vector([-0.75, 0.5, 1.75]));
-        let drifting = Noise::new(&Stored { offset_rate: [1.0; 3], offset: 0.5, ..stored() });
+        let drifting = Noise::new(&stored(|n| {
+            n.offset_rate = [1.0; 3];
+            n.offset = 0.5;
+        }));
         close(drifting.particle(&s.now(), 0), 0.350438 * 0.5 + 0.5);
         // The system as a whole is where the control point is.
         s.points.set(3, crate::ControlPoint::at(PLACE), 0.0);
         close(n.collection(&s.now()), 0.350438 * 0.5 + 0.5);
-        let nowhere = Noise::new(&Stored { control_point: -1, ..stored() });
+        let nowhere = Noise::new(&stored(|n| n.control_point = -1));
         assert_eq!(nowhere.collection(&s.now()), value([1.0; 3]) * 0.5 + 0.5);
     }
 
     #[test]
     fn bases() {
-        close(sample(&Stored { noise_type: of(1), ..stored() }), -0.110_721_11);
-        assert_eq!(sample(&Stored { noise_type: of(3), ..stored() }), curl(&Tables::substitute(), [1.25, 2.5, 3.75])[0]);
-        assert_eq!(sample(&Stored { noise_type: of(4), octaves: 4, ..stored() }), 0.0);
+        close(sample(&stored(|n| n.noise_type = of(1))), -0.110_721_11);
+        assert_eq!(sample(&stored(|n| n.noise_type = of(3))), curl(&Tables::substitute(), [1.25, 2.5, 3.75])[0]);
+        assert_eq!(
+            sample(&stored(|n| {
+                n.noise_type = of(4);
+                n.octaves = 4;
+            })),
+            0.0
+        );
         // 100 + 1.7234 is 157 times 0.6483 less 0.0597, so the cells stray by 0.75.
-        assert_eq!(Noise::new(&Stored { offset: 100.0, ..stored() }).jitter, 0.75);
+        assert_eq!(Noise::new(&stored(|n| n.offset = 100.0)).jitter, 0.75);
         // 1.7234 is 3 times 0.6483 less 0.2215; 2.0234 is 3 times 0.6483 and 0.0785.
-        close(Noise::new(&Stored { offset: 0.3, ..stored() }).jitter, 0.75 + 0.0785 * 0.2);
+        close(Noise::new(&stored(|n| n.offset = 0.3)).jitter, 0.75 + 0.0785 * 0.2);
     }
 
     #[test]
     fn octaves_add_up() {
         let at = |k: f32| value([1.25 * k, 2.5 * k, 3.75 * k]);
-        assert_eq!(sample(&Stored { octaves: 2, ..stored() }), (at(1.0) + at(2.0)) / 1.5);
+        assert_eq!(sample(&stored(|n| n.octaves = 2)), (at(1.0) + at(2.0)) / 1.5);
         let four = (at(1.0) + at(2.0) + at(4.0) + at(8.0)) / 1.875;
-        assert_eq!([4, 9].map(|octaves| sample(&Stored { octaves, ..stored() })), [four; 2]);
+        assert_eq!([4, 9].map(|octaves| sample(&stored(|n| n.octaves = octaves))), [four; 2]);
     }
 
     #[test]
     fn layers() {
         let base = value([1.25, 2.5, 3.75]);
-        let layered = |kind: i64, layer_scale: f64| sample(&Stored { turbulence: of(kind), turbulence_scale: layer_scale, ..stored() });
+        let layered = |kind: i64, layer_scale: f64| {
+            sample(&stored(|n| {
+                n.turbulence = of(kind);
+                n.turbulence_scale = layer_scale;
+            }))
+        };
         // Mixed half and half; a layer scale of 0 leaves only what the first noise moves.
         close(layered(1, 1.0), (1.0 - value([4.054, 4.48, 6.18]).abs() * 2.0 + base) / 2.0);
         close(layered(2, 0.0), (value([1.804, 2.98, 1.43].map(|c| c * base)) + base) / 2.0);

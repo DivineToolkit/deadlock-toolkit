@@ -50,7 +50,7 @@ impl Bias {
 
 #[cfg(test)]
 pub(super) fn stored(kind: i64, parameter: f64) -> Stored {
-    Stored { kind: s2_particle::typed::EnumValue { value: kind, name: None }, parameter }
+    Stored::new(s2_particle::typed::EnumValue { value: kind, name: None }, parameter)
 }
 
 #[cfg(test)]

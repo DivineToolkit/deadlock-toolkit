@@ -78,7 +78,7 @@ fn every_float_source_the_game_uses_is_typed() {
             mode: en("ParticleFloatRandomMode_t", "PF_RANDOM_MODE_CONSTANT"),
             seed: 5,
             sign_flip: true,
-            bias: Bias { kind: en("ParticleFloatBiasType_t", "PF_BIAS_TYPE_STANDARD"), parameter: 0.5 },
+            bias: Bias::new(en("ParticleFloatBiasType_t", "PF_BIAS_TYPE_STANDARD"), 0.5),
         }
     );
     // Modes no game file uses keep their name only.
@@ -103,20 +103,20 @@ fn noise_reads_its_parameters() {
         ("m_nNoiseType", s("PF_NOISE_TYPE_WORLEY")),
         ("m_nNoiseModifier", s("PF_NOISE_MODIFIER_RINGS")),
     ];
-    let want = Noise {
-        position_attribute: 2,
-        control_point: 1,
-        output: [-1.0, 3.0],
-        scale: 0.25,
-        offset_rate: [1.0, 2.0, 3.0],
-        offset: 4.0,
-        octaves: 3,
-        turbulence: en("PFNoiseTurbulence_t", "PF_NOISE_TURB_LOOPY"),
-        turbulence_scale: 2.0,
-        turbulence_mix: 0.75,
-        noise_type: en("PFNoiseType_t", "PF_NOISE_TYPE_WORLEY"),
-        modifier: en("PFNoiseModifier_t", "PF_NOISE_MODIFIER_RINGS"),
-    };
+    let mut want = Noise::new().unwrap();
+    assert_eq!(float(vec![("m_nType", s("PF_TYPE_PARTICLE_NOISE"))]).source, FloatSource::Noise(Box::new(want.clone())));
+    want.position_attribute = 2;
+    want.control_point = 1;
+    want.output = [-1.0, 3.0];
+    want.scale = 0.25;
+    want.offset_rate = [1.0, 2.0, 3.0];
+    want.offset = 4.0;
+    want.octaves = 3;
+    want.turbulence = en("PFNoiseTurbulence_t", "PF_NOISE_TURB_LOOPY");
+    want.turbulence_scale = 2.0;
+    want.turbulence_mix = 0.75;
+    want.noise_type = en("PFNoiseType_t", "PF_NOISE_TYPE_WORLEY");
+    want.modifier = en("PFNoiseModifier_t", "PF_NOISE_MODIFIER_RINGS");
     assert_eq!(float(members).source, FloatSource::Noise(Box::new(want)));
 }
 
@@ -140,7 +140,7 @@ fn every_float_map_the_game_uses_is_typed() {
     assert_eq!(map("PF_MAP_TYPE_DIRECT", vec![]), M::Direct);
     assert_eq!(map("PF_MAP_TYPE_MULT", vec![("m_flMultFactor", dbl(2.5))]), M::Mult { factor: 2.5 });
     assert_eq!(map("PF_MAP_TYPE_REMAP", remap()), M::Remap { input: [1.0, 2.0], output: [3.0, 4.0], mode: looped });
-    let bias = Bias { kind: en("ParticleFloatBiasType_t", "PF_BIAS_TYPE_STANDARD"), parameter: -0.5 };
+    let bias = Bias::new(en("ParticleFloatBiasType_t", "PF_BIAS_TYPE_STANDARD"), -0.5);
     let mut biased = remap();
     biased.push(("m_flBiasParameter", dbl(-0.5)));
     assert_eq!(map("PF_MAP_TYPE_REMAP_BIASED", biased), M::RemapBiased { input: [1.0, 2.0], output: [3.0, 4.0], mode: looped, bias });

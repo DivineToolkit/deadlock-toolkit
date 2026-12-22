@@ -53,6 +53,7 @@ impl Sheet {
 
 /// Two frames to blend and where to take them from.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct FrameBlend {
     pub first: usize,
     pub second: usize,

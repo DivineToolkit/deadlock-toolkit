@@ -10,13 +10,21 @@ use crate::schema::schema;
 
 /// A bias curve applied to a 0..1 value (`m_nBiasType`, `m_flBiasParameter`).
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Bias {
     pub kind: EnumValue,
     pub parameter: f64,
 }
 
-/// The fields of `PF_TYPE_PARTICLE_NOISE`.
+impl Bias {
+    pub fn new(kind: EnumValue, parameter: f64) -> Bias {
+        Bias { kind, parameter }
+    }
+}
+
+/// The fields of `PF_TYPE_PARTICLE_NOISE`. [`Noise::new`] makes one to change.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Noise {
     /// The per-particle vector the noise is sampled at.
     pub position_attribute: i64,
@@ -33,6 +41,33 @@ pub struct Noise {
     pub turbulence_mix: f64,
     pub noise_type: EnumValue,
     pub modifier: EnumValue,
+}
+
+impl Noise {
+    /// What the engine reads when only the type is stored.
+    pub fn new() -> Result<Noise, ValueError> {
+        Noise::read(kv::node_ref(&Node::new(WireType::Object, s2_kv3::Val::Object(Members::new()))))
+    }
+
+    fn read(n: NodeRef<'_>) -> Result<Noise, ValueError> {
+        let number = |k: &str| float_member(n, FLOAT, k);
+        let int = |k: &str| int_member(n, FLOAT, k);
+        let choice = |k: &str| enum_member(n, FLOAT, k);
+        Ok(Noise {
+            position_attribute: int("m_nNoiseInputVectorAttribute")?,
+            control_point: int("m_nControlPoint")?,
+            output: [number("m_flNoiseOutputMin")?, number("m_flNoiseOutputMax")?],
+            scale: number("m_flNoiseScale")?,
+            offset_rate: vector_member(n, FLOAT, "m_vecNoiseOffsetRate")?,
+            offset: number("m_flNoiseOffset")?,
+            octaves: int("m_nNoiseOctaves")?,
+            turbulence: choice("m_nNoiseTurbulence")?,
+            turbulence_scale: number("m_flNoiseTurbulenceScale")?,
+            turbulence_mix: number("m_flNoiseTurbulenceMix")?,
+            noise_type: choice("m_nNoiseType")?,
+            modifier: choice("m_nNoiseModifier")?,
+        })
+    }
 }
 
 /// Where a float input's value comes from (`m_nType`).
@@ -180,20 +215,7 @@ impl FloatInput {
             7 => FloatSource::ControlPointChangeAge { control_point: int("m_nControlPoint")? },
             8 => FloatSource::ControlPointSpeed { control_point: int("m_nControlPoint")? },
             9 => FloatSource::ControlPointDistance { control_point: int("m_nControlPoint")? },
-            18 => FloatSource::Noise(Box::new(Noise {
-                position_attribute: int("m_nNoiseInputVectorAttribute")?,
-                control_point: int("m_nControlPoint")?,
-                output: pair("m_flNoiseOutputMin", "m_flNoiseOutputMax")?,
-                scale: number("m_flNoiseScale")?,
-                offset_rate: vector_member(n, FLOAT, "m_vecNoiseOffsetRate")?,
-                offset: number("m_flNoiseOffset")?,
-                octaves: int("m_nNoiseOctaves")?,
-                turbulence: choice("m_nNoiseTurbulence")?,
-                turbulence_scale: number("m_flNoiseTurbulenceScale")?,
-                turbulence_mix: number("m_flNoiseTurbulenceMix")?,
-                noise_type: choice("m_nNoiseType")?,
-                modifier: choice("m_nNoiseModifier")?,
-            })),
+            18 => FloatSource::Noise(Box::new(Noise::read(n)?)),
             19 => FloatSource::ParticleAge,
             20 => FloatSource::ParticleAgeNormalized,
             21 => FloatSource::ParticleFloat { attribute: int("m_nScalarAttribute")? },
@@ -588,8 +610,10 @@ impl VecInput {
     }
 }
 
-/// A transform input: nearly always a control point's position and orientation.
+/// A transform input: nearly always a control point's position and orientation. [`TransformInput::control_point`] makes
+/// one to change.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct TransformInput {
     /// `m_nType`; `PT_TYPE_CONTROL_POINT` when absent.
     pub kind: EnumValue,
