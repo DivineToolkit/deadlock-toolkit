@@ -2,6 +2,8 @@
 //! model, mesh and block-map documents, and lossless edits.
 
 #[cfg(feature = "mesh")]
+mod attr;
+#[cfg(feature = "mesh")]
 mod buffer;
 mod ctrl;
 mod diff;
@@ -30,6 +32,8 @@ mod testutil;
 pub mod vbib;
 mod view;
 
+#[cfg(feature = "mesh")]
+pub use attr::{unpack_tangent_frame, Attribute, Values, VertexData};
 #[cfg(feature = "mesh")]
 pub use buffer::{decode_stored, encode_stored, BufferInfo, Codec};
 pub use ctrl::{BufferDesc, Ctrl, EmbeddedAnimation, LayoutField, MeshEntry, MeshForm};

@@ -53,14 +53,14 @@ impl Vertices {
 
 /// How a blend index element stores its slots.
 #[derive(Clone, Copy)]
-struct Indices {
-    slots: usize,
-    wide: bool,
+pub(crate) struct Indices {
+    pub(crate) slots: usize,
+    pub(crate) wide: bool,
     // Weights per vertex the packer chose this format for: up to 4 or up to 8.
-    group: usize,
+    pub(crate) group: usize,
 }
 
-fn indices(format: u32) -> Option<Indices> {
+pub(crate) fn indices(format: u32) -> Option<Indices> {
     Some(match format {
         30 => Indices { slots: 4, wide: false, group: 4 },
         12 => Indices { slots: 8, wide: false, group: 8 },
@@ -72,7 +72,7 @@ fn indices(format: u32) -> Option<Indices> {
 }
 
 // Whether the weight element holds one byte or two per weight, for the index element's group.
-fn wide_weights(format: u32, group: usize) -> Option<bool> {
+pub(crate) fn wide_weights(format: u32, group: usize) -> Option<bool> {
     match (format, group) {
         (28, 4) | (11, 8) => Some(false),
         (11, 4) | (3, 8) => Some(true),
@@ -182,60 +182,8 @@ impl Model<'_> {
 
 #[cfg(test)]
 mod tests {
-    use s2_kv3::{Value, Version};
-    use s2_resource::FourCC;
-
     use super::*;
-    use crate::testutil::{ctrl, data, file, mdat, refs, MAT};
-
-    fn obj(m: Vec<(&str, Value)>) -> Value {
-        Value::Object(m.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
-    }
-
-    fn field(name: &str, format: u64, offset: i64) -> Value {
-        obj(vec![
-            ("m_pSemanticName", Value::String(name.into())),
-            ("m_nSemanticIndex", Value::Int(0)),
-            ("m_Format", Value::UInt(format)),
-            ("m_nOffset", Value::Int(offset)),
-            ("m_nSlot", Value::Int(0)),
-            ("m_nSlotType", Value::String("RENDER_SLOT_PER_VERTEX".into())),
-            ("m_szShaderSemantic", Value::String(String::new())),
-        ])
-    }
-
-    // One mesh whose two vertices are `vertices` (raw), laid out by `fields` at `stride`.
-    fn skinned(stride: u64, fields: Vec<Value>, vertices: Vec<u8>) -> Vec<u8> {
-        let v = Version::V5;
-        let buf = |block: i64, count: u64, size: u64, layout: Vec<Value>| {
-            obj(vec![
-                ("m_nBlockIndex", Value::Int(block)),
-                ("m_nElementCount", Value::UInt(count)),
-                ("m_nElementSizeInBytes", Value::UInt(size)),
-                ("m_bMeshoptCompressed", Value::Bool(false)),
-                ("m_bMeshoptIndexSequence", Value::Bool(false)),
-                ("m_bCompressedZSTD", Value::Bool(false)),
-                ("m_inputLayoutFields", Value::Array(layout)),
-            ])
-        };
-        let entry = obj(vec![
-            ("m_Name", Value::String("mesh0".into())),
-            ("m_nMeshIndex", Value::Int(0)),
-            ("m_nDataBlock", Value::Int(2)),
-            ("m_nMorphBlock", Value::Int(-1)),
-            ("m_vertexBuffers", Value::Array(vec![buf(0, 2, stride, fields)])),
-            ("m_indexBuffers", Value::Array(vec![buf(1, 3, 2, vec![])])),
-            ("m_toolsBuffers", Value::Array(vec![])),
-        ]);
-        file(vec![
-            (FourCC::MVTX, vertices),
-            (FourCC::MIDX, vec![0, 0, 1, 0, 1, 0]),
-            (FourCC::MDAT, mdat(v, MAT, &[])),
-            (FourCC::CTRL, ctrl(v, vec![entry], vec![])),
-            (FourCC::RERL, refs()),
-            (FourCC::DATA, data(v, 1)),
-        ])
-    }
+    use crate::testutil::{field, skinned};
 
     fn vertex(p: [f32; 3], rest: &[u8]) -> Vec<u8> {
         let mut out: Vec<u8> = p.iter().flat_map(|x| x.to_le_bytes()).collect();

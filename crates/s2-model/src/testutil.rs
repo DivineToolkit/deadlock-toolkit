@@ -252,3 +252,57 @@ pub(crate) fn old_form(version: Version) -> Vec<u8> {
         (FourCC::DATA, data(version, 1)),
     ])
 }
+
+/// A layout field of semantic index 0.
+#[cfg(feature = "mesh")]
+pub(crate) fn field(name: &str, format: u64, offset: i64) -> Value {
+    field_at(name, 0, format, offset)
+}
+
+/// A layout field.
+#[cfg(feature = "mesh")]
+pub(crate) fn field_at(name: &str, index: i64, format: u64, offset: i64) -> Value {
+    obj(vec![
+        ("m_pSemanticName", Value::String(name.into())),
+        ("m_nSemanticIndex", Value::Int(index)),
+        ("m_Format", Value::UInt(format)),
+        ("m_nOffset", Value::Int(offset)),
+        ("m_nSlot", Value::Int(0)),
+        ("m_nSlotType", Value::String("RENDER_SLOT_PER_VERTEX".into())),
+        ("m_szShaderSemantic", Value::String(String::new())),
+    ])
+}
+
+#[cfg(feature = "mesh")]
+/// One mesh whose two vertices are `vertices` (raw), laid out by `fields` at `stride`.
+pub(crate) fn skinned(stride: u64, fields: Vec<Value>, vertices: Vec<u8>) -> Vec<u8> {
+    let v = Version::V5;
+    let buf = |block: i64, count: u64, size: u64, layout: Vec<Value>| {
+        obj(vec![
+            ("m_nBlockIndex", Value::Int(block)),
+            ("m_nElementCount", Value::UInt(count)),
+            ("m_nElementSizeInBytes", Value::UInt(size)),
+            ("m_bMeshoptCompressed", Value::Bool(false)),
+            ("m_bMeshoptIndexSequence", Value::Bool(false)),
+            ("m_bCompressedZSTD", Value::Bool(false)),
+            ("m_inputLayoutFields", Value::Array(layout)),
+        ])
+    };
+    let entry = obj(vec![
+        ("m_Name", Value::String("mesh0".into())),
+        ("m_nMeshIndex", Value::Int(0)),
+        ("m_nDataBlock", Value::Int(2)),
+        ("m_nMorphBlock", Value::Int(-1)),
+        ("m_vertexBuffers", Value::Array(vec![buf(0, 2, stride, fields)])),
+        ("m_indexBuffers", Value::Array(vec![buf(1, 3, 2, vec![])])),
+        ("m_toolsBuffers", Value::Array(vec![])),
+    ]);
+    file(vec![
+        (FourCC::MVTX, vertices),
+        (FourCC::MIDX, vec![0, 0, 1, 0, 1, 0]),
+        (FourCC::MDAT, mdat(v, MAT, &[])),
+        (FourCC::CTRL, ctrl(v, vec![entry], vec![])),
+        (FourCC::RERL, refs()),
+        (FourCC::DATA, data(v, 1)),
+    ])
+}
