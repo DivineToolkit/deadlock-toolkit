@@ -453,6 +453,25 @@ fn clips_read_decode_and_rebuild() {
             }
         ));
         c.add(format!("unread lists {:?}", clip.unread_counts()));
+        let rm = clip.root_motion();
+        if let Some(t0) = clip.tracks().first() {
+            let id = t0.rotation_static && t0.translation_static && t0.constant() == Transform::IDENTITY;
+            c.add(format!(
+                "root track {} with {} root-motion transforms",
+                if id { "static identity" } else { "not identity" },
+                if rm.transforms.len() == 1 { "1" } else { "per-frame" }
+            ));
+        }
+        if rm.transforms.len() == n && n > 0 {
+            let (a, b) = (rm.transforms[0], rm.transforms[n - 1]);
+            let first_identity = a.translation == [0.0; 3] && qdist(a.rotation, [0.0, 0.0, 0.0, 1.0]) < 1e-6;
+            let delta = vdist(b.translation, rm.total_delta.translation).max(qdist(b.rotation, rm.total_delta.rotation));
+            c.add(format!(
+                "per-frame root motion: first {}, total delta {} last",
+                if first_identity { "identity" } else { "not identity" },
+                if delta < 1e-3 { "=" } else { "!=" }
+            ));
+        }
         for e in clip.events() {
             c.add(format!("event {}", e.class));
             if !(0.0..=1.0).contains(&e.start) {
