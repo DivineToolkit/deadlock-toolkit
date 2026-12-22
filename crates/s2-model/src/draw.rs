@@ -1,8 +1,8 @@
 //! Draw calls resolved against their buffers, with what decides whether the game draws them.
 //!
 //! A mesh is drawn at LOD `n` when bit `n` of its `m_refLODGroupMasks` entry is set and its `m_refMeshGroupMasks`
-//! entry shares a bit with the body group mask, as `scenesystem.dll` tests both (`sub_18017C700`). The masks are
-//! taken by the mesh's place in `CTRL`, which equals `m_nMeshIndex` in every game file.
+//! entry shares a bit with the body group mask: a test `scenesystem.dll` makes when it gathers meshes by material
+//! attribute (`sub_18017C700`); the main render path was not read. The masks are taken by the mesh's place in `CTRL`, which equals `m_nMeshIndex` in every game file.
 
 use crate::budget::Budget;
 use crate::buffer::bound;
@@ -32,6 +32,8 @@ pub struct Draw {
     pub index_count: u32,
     /// `m_bUseCompressedNormalTangent`: set on every draw call of a buffer whose `NORMAL` is the packed frame.
     pub compressed_normal_tangent: bool,
+    /// `m_bOnlyShadow`: drawn into shadows only. No game file sets it.
+    pub only_shadow: bool,
     /// The mesh's `m_refLODGroupMasks` entry: bit `n` for LOD `n`.
     pub lod_mask: u64,
     /// The mesh's `m_refMeshGroupMasks` entry.
@@ -84,8 +86,8 @@ impl Model<'_> {
                     if u64::from(start_index) + u64::from(index_count) > u64::from(ib.count) {
                         return Err(bad("its index range runs past its index buffer"));
                     }
-                    let flag: s2_kv3::Path =
-                        format!("m_sceneObjects[{object}].m_drawCalls[{draw}].m_bUseCompressedNormalTangent").parse().map_err(|_| bad("no path"))?;
+                    let at = s2_kv3::Path::root().key("m_sceneObjects").index(object).key("m_drawCalls").index(draw);
+                    let flag = |key: &str| doc.get(&at.clone().key(key)).and_then(|n| n.as_bool()).unwrap_or(false);
                     out.push(Draw {
                         mesh,
                         object,
@@ -99,7 +101,8 @@ impl Model<'_> {
                         vertex_count: u(dc.vertex_count)?,
                         start_index,
                         index_count,
-                        compressed_normal_tangent: doc.get(&flag).and_then(|n| n.as_bool()).unwrap_or(false),
+                        compressed_normal_tangent: flag("m_bUseCompressedNormalTangent"),
+                        only_shadow: flag("m_bOnlyShadow"),
                         lod_mask,
                         mesh_group_mask,
                     });
@@ -109,10 +112,10 @@ impl Model<'_> {
         Ok(out)
     }
 
-    /// The draws the game shows at LOD 0 with the default body groups.
+    /// The draws the game shows at LOD 0 with the default body groups, those for shadows only left out.
     pub fn default_draws(&self) -> Result<Vec<Draw>> {
         let groups = self.default_mesh_groups()?;
-        Ok(self.draws()?.into_iter().filter(|d| d.drawn(0, groups)).collect())
+        Ok(self.draws()?.into_iter().filter(|d| d.drawn(0, groups) && !d.only_shadow).collect())
     }
 
     /// A triangle-list draw call's triangles as vertex indices into its vertex buffers, base vertex added; every
@@ -207,6 +210,17 @@ mod tests {
         assert_eq!(m.default_mesh_groups().unwrap(), u64::MAX);
         assert_eq!(m.default_draws().unwrap().len(), 2);
         assert_eq!(m.triangles(&d[0]).unwrap(), [[0, 1, 2]]);
+    }
+
+    #[test]
+    fn a_shadow_only_draw_is_marked_and_not_shown() {
+        let f = two_meshes(Version::V5);
+        let mut m = Model::parse(&f).unwrap();
+        let on = s2_kv3::Node::from_value(&s2_kv3::Value::Bool(true), Version::V5).unwrap();
+        m.mdats[1].doc_mut().insert_member(&"m_sceneObjects[0].m_drawCalls[0]".parse().unwrap(), "m_bOnlyShadow", on).unwrap();
+        let d = m.draws().unwrap();
+        assert_eq!((d[0].only_shadow, d[1].only_shadow), (false, true));
+        assert_eq!(m.default_draws().unwrap(), d[..1]);
     }
 
     #[test]
