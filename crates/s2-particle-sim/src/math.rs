@@ -429,6 +429,12 @@ impl Reciprocal {
         }
     }
 
+    /// `1/x` with one step of refinement, which moves the last bit of the true value too.
+    pub fn refined(self, x: f32) -> f32 {
+        let r = self.of(x);
+        (r + r) - (r * r) * x
+    }
+
     /// `1/sqrt(x)`.
     pub fn root(self, x: f32) -> f32 {
         match self {

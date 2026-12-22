@@ -53,14 +53,8 @@ impl InterpolateRadius {
         if !(0.0 < life && start <= t && t <= last) {
             return None;
         }
-        let per_range = match r {
-            Reciprocal::Exact => r.of(end - start),
-            Reciprocal::Approximate => {
-                let a = r.of(end - start);
-                (a + a) - a * a * (end - start)
-            }
-        };
-        let x = (t - start) * per_range;
+        // 1DB920
+        let x = (t - start) * r.refined(end - start);
         let y = match self.curve {
             Curve::Ease => (x * x) * (x * -2.0 + 3.0),
             Curve::Bias(k) => x / ((1.0 - x) * k + 1.0),
@@ -111,6 +105,15 @@ mod tests {
         assert_eq!([curve(0.5), curve(0.0), curve(0.25)], [Curve::Bias(0.0), Curve::Bias(0.0), Curve::Bias(2.0)]);
         assert_eq!([curve(-1.0), curve(1.0), curve(7.0)], [Curve::Constant(0.0), Curve::Constant(1.0), Curve::Constant(1.0)]);
         assert!(matches!(curve(0.75), Curve::Bias(k) if k.to_bits() == 0xBF2A_AAAA));
+    }
+
+    // 1DB920: the refinement moves the last bit of the true 1/0.7 too.
+    #[test]
+    fn the_range_is_divided_by_refined() {
+        let r = Reciprocal::Exact;
+        let scale = op([0.0, 0.7], [0.0, 1.0], Curve::Bias(0.0)).at(0.35, 1.0, 0.1, r);
+        assert_eq!(scale, Some(0.35 * r.refined(0.7)));
+        assert_ne!(r.refined(0.7), r.of(0.7));
     }
 
     // 1DB92D
