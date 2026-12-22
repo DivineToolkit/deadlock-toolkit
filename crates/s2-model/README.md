@@ -8,6 +8,9 @@ Compiled Source 2 models (`vmdl_c`), read and written the way the game's files h
 - Edits that change only their leaves: an attachment's bone, offset or rotation in every `MDAT` at once (added where missing, in the saver's wire shape), a material in every draw call and material group with the reference list following, model and bone flags.
 - More edits: attachments removed, weights, root-transform and ignore-rotation flags; a mesh that lacks an attachment gets all of it, so every `MDAT` stays identical. Material names are checked (a `.vmat` path, no `_c`). The key-value text can be replaced.
 - `Model::camera_attachments`: the attachments `client.dll` reads for its cameras (pivots, pose sets up to the first gap, `portrait_camera`) plus the names the model's key-value text gives its scene cameras (`CitadelModelSceneData_t`) and tool cameras (`AttachmentCameraData`); a text that does not read leaves only those names out and is reported.
+- `Model::fe_model`: the cloth simulation model (`PHYS.m_pFeModel`, `PhysFeModelDesc_t`) as typed, read-only fields named after the schema: nodes (names, hashes, rest pose, parents, inverse masses, integrator), rods, stray radii, reverse offsets, node bases, control offsets, capsule and sphere colliders, wind bases, the collision tree and the solver settings. `FeModel::check` tests what every game file agrees on; `node_bones` maps nodes to skeleton bones by name without regard to case; `dynamic_slot`, `collision_radius`, `friction` and `collision_mask` read the per-dynamic-node arrays.
+- `Model::bind_pose`: every bone's model-space bind pose (`BonePose`, with a 3x4 matrix in the layout of `m_invBindPose`).
+- `Model::put_attachment`: writes a whole attachment into every mesh, in place where a mesh has it, appended where it does not, also when the meshes disagreed.
 - Physics as a block: `set_physics` replaces the `PHYS` block or adds one just before `CTRL` and points `CTRL.embedded_physics` at it; `remove_physics` takes it out. Out and back gives the same bytes.
 - `Limits`: one heap budget for every decoded document of the model (buffer listings count against what is left); a lenient mode that reads `DATA`, `CTRL` and `MDAT` blocks with empty typed arrays and writes them mended. That is a repair: the engine refuses such a block and the model does not load.
 - `Model::to_bytes` keeps the bytes of every block that did not change; a changed KV3 block is written in its own version and compression with its strings in the saver's order.
@@ -15,11 +18,17 @@ Compiled Source 2 models (`vmdl_c`), read and written the way the game's files h
 
 Feature `mesh`: buffers decoded as `meshsystem.dll` decodes them (vertex stream versions 0 and 1, index stream, ZSTD, the full-size rule) to exactly `count * size` bytes, and written back so the engine decodes them to the given bytes (`Model::buffers`, `decode_buffer`, `set_buffer`; `stream` has the codecs). An unchanged buffer keeps Valve's bytes. The encoders reproduce Valve's streams: vertices at the compiler's version 1, level 3 (or at a stream's own version), indices as version 1; every stream of the game re-encodes to its own bytes, and the corpus test checks both directions against the reference codec. A new element count is written to the buffer's description and to the draw calls that draw the whole buffer, and refused when a draw call draws only part of it; `check_draw_calls` checks index ranges and indices against the buffers.
 
-Vertex attribute decoding, mesh import and physics generation are not in this version.
+Also with `mesh`: `Model::vertices` decodes a vertex buffer's positions, blend indices and blend weights in every packing the engine's mesh packer writes (4 or 8 indices of 8 or 16 bits, 8- or 16-bit weights, no weights for one bone per vertex); joints stay mesh-local and `Vertices::bones` maps them through the mesh's run of the remapping table.
+
+Normals, tangents, texture coordinates and colours are not decoded; mesh import and physics generation are not in this version.
 
 Corpus test (reads the installed game):
 
 ```
 cargo test -p s2-model --release --test corpus -- --ignored --nocapture
 cargo test -p s2-model --features mesh --release --test buffers -- --ignored --nocapture
+cargo test -p s2-model --release --test fe -- --ignored --nocapture
+cargo test -p s2-model --release --test pose -- --ignored --nocapture
+cargo test -p s2-model --features mesh --release --test skin -- --ignored --nocapture
+cargo test -p s2-model --release --test attach -- --ignored --nocapture
 ```
