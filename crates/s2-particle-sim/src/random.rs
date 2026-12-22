@@ -69,8 +69,7 @@ impl Random {
         self.at(self.seed.wrapping_add(query))
     }
 
-    /// The next number for each of four neighbours from the engine's second generator. Only
-    /// [`Initializer::run_groups`](crate::op::Initializer::run_groups) draws from it.
+    /// The next number for each of four neighbours from the engine's second generator, for code that runs in groups of four.
     pub fn four(&mut self) -> [f32; 4] {
         self.fours.next()
     }

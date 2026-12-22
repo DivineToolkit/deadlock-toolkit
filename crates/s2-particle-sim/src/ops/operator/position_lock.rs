@@ -53,11 +53,6 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let start = time("m_flStartTime_min", "m_flStartTime_max", "m_flStartTime_exp")?;
     let end = time("m_flEndTime_min", "m_flEndTime_max", "m_flEndTime_exp")?;
     let fade = (start.min < 1.0).then_some([start, end]);
-    // The game draws these anew every step from a generator of the running thread.
-    if fade.is_some() {
-        b.expect("m_flStartTime_max", start.min == start.max);
-        b.expect("m_flEndTime_max", end.min == end.max);
-    }
     let range = b.float("m_flRange")?;
     let jump = b.float("m_flJumpThreshold")?;
     let previous_scale = b.float("m_flPrevPosScale")?;
@@ -206,16 +201,11 @@ impl Operator for PositionLock {
             let group = first..count.min(first + 4);
             let mut holds = [0.0; 4];
             if let Some(times) = &self.fade {
-                for (w, i) in holds.iter_mut().zip(group.clone()) {
-                    // A stand-in: it changes each step, as the game's does, and repeats from run to run.
-                    let step = (time.current.to_bits().wrapping_mul(0x9E37_79B1) >> 20) as i32;
-                    let key = cx.particles.int(Attribute::ID, i).wrapping_add(cx.random.seed()).wrapping_add(cx.random.salt()).wrapping_add(step);
-                    let [start, end] = std::array::from_fn(|k| {
-                        let t = times[k];
-                        math::quarter_power(cx.random.at(key.wrapping_add(k as i32 * 2048)), t.quarters, cx.reciprocal) * (t.max - t.min) + t.min
-                    });
+                // Drawn anew every step, used or not (`1DE0AB`).
+                let [starts, ends] = times.map(|t| cx.random.four().map(|r| math::quarter_power(r, t.quarters, cx.reciprocal) * (t.max - t.min) + t.min));
+                for (k, i) in group.clone().enumerate() {
                     // A jump carries every particle along whole.
-                    *w = if jumped { 1.0 } else { hold(cx.age(i), cx.particles.float(Attribute::LIFETIME, i), start, end, cx.reciprocal) };
+                    holds[k] = if jumped { 1.0 } else { hold(cx.age(i), cx.particles.float(Attribute::LIFETIME, i), starts[k], ends[k], cx.reciprocal) };
                 }
                 // With no hold left in a group of four the whole group stays.
                 if !holds.iter().any(|w| *w > 0.0) {

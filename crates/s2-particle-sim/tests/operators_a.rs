@@ -139,11 +139,11 @@ fn a_turning_lock_grows_with_the_axes() {
     assert_eq!(places(&s), [[-2.0, 0.0, 0.0]; 2]);
 }
 
-// The game draws these times from a generator nothing else can repeat.
+// 1DE0AB
 #[test]
-fn a_lock_with_drawn_times_repeats_and_is_told_apart() {
+fn a_lock_draws_its_times_anew_each_step() {
     let lock = || class("C_OP_PositionLock", vec![("m_flStartTime_min", num(0.0)), ("m_flStartTime_max", num(0.5))]);
-    assert_eq!(reasons(&effect(vec![("m_Operators", arr(vec![lock()]))])).len(), 1);
+    assert_eq!(reasons(&effect(vec![("m_Operators", arr(vec![lock()]))])), []);
     let run = || {
         let mut s = system(1.0, 8.0, vec![lock()]);
         assert!(s.set_point(0, ControlPoint::at([10.0, 0.0, 0.0])));
