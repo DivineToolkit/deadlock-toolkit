@@ -1,11 +1,17 @@
 //! The value inputs functions read: floats, vectors and transforms that may differ per particle and per step.
+//!
+//! A class reads an input by its field's name when it is built and evaluates it while it runs, either once for the system
+//! (`collection`) or through a reader for a range of particles. It never asks where the value comes from.
 
 mod float;
 mod kinds;
+mod scope;
 mod transform;
 mod vector;
 
-pub use float::{FloatReader, FloatValue, RandomMode};
+pub use float::{FloatReader, FloatValue};
 pub(crate) use kinds::{constant_random_inputs, reads_random, walk_kinds, Kinds};
+pub(crate) use scope::Setup;
+pub use scope::{Birth, Now, Scope};
 pub use transform::TransformValue;
 pub use vector::{VectorReader, VectorValue};

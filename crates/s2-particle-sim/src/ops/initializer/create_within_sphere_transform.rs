@@ -94,10 +94,11 @@ impl Initializer for Sphere {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, new: Range<usize>) {
-        let mut radius = self.radius.each_ref().map(|v| v.reader(&mut cx.random, new.start));
-        let mut speed = self.speed.each_ref().map(|v| v.reader(&mut cx.random, new.start));
-        let mut bias = self.bias.reader(&mut cx.random, new.start);
-        let mut local_speed = self.local_speed.each_ref().map(|v| v.reader(&mut cx.random, new.start));
+        // The engine sets these up to the last particle, however few are new.
+        let radius = self.radius.each_ref().map(|v| v.reader(cx, new.start..usize::MAX));
+        let speed = self.speed.each_ref().map(|v| v.reader(cx, new.start..usize::MAX));
+        let mut bias = self.bias.reader(cx, new.start);
+        let mut local_speed = self.local_speed.each_ref().map(|v| v.reader(cx, new.start));
         let time = cx.time;
         let start = time.current - time.dt;
         let per_second = if time.dt > 0.0 { 1.0 / time.dt } else { 0.0 };
@@ -109,7 +110,7 @@ impl Initializer for Sphere {
                     *d = d.abs();
                 }
             }
-            let bias = bias.at(&mut cx.random, &cx.particles, i);
+            let bias = bias.at(cx, i);
             d = math::unit(math::mul(d, bias));
             let now = self.transform.at(&cx.points, &time, born);
             let before = self.transform.previous(&cx.points).position;
@@ -117,7 +118,7 @@ impl Initializer for Sphere {
             if self.local && (bias != [1.0; 3] || self.bias_abs != [0.0; 3]) {
                 d = math::rotate(now.rotation, d);
             }
-            let [min, max] = radius.each_mut().map(|r| r.at(&mut cx.random, &cx.particles, i));
+            let [min, max] = radius.each_ref().map(|r| r.at(cx, i));
             let distance = (max - min) * p + min;
             let moved = (born - start) * per_second;
             let from = now.position;
@@ -127,9 +128,9 @@ impl Initializer for Sphere {
             if self.velocity == Attribute::UNUSED || !cx.is_pending(self.velocity) {
                 continue;
             }
-            let [min, max] = speed.each_mut().map(|s| s.at(&mut cx.random, &cx.particles, i));
+            let [min, max] = speed.each_ref().map(|s| s.at(cx, i));
             let outward = cx.random.query().powf(self.speed_exponent) * (max - min) + min;
-            let [min, max] = local_speed.each_mut().map(|s| s.at(&mut cx.random, &cx.particles, i));
+            let [min, max] = local_speed.each_mut().map(|s| s.at(cx, i));
             let along: Vec3 = std::array::from_fn(|k| (max[k] - min[k]) * cx.random.query() + min[k]);
             let [x, y, z] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|axis| math::rotate(now.rotation, axis));
             let mut back: Vec3 = std::array::from_fn(|k| 0.0 - d[k] * outward - x[k] * along[0] - y[k] * along[1] - z[k] * along[2]);

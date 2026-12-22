@@ -18,6 +18,8 @@ pub enum Reason {
     Kind { field: String, kind: String },
     /// Not proven from the engine's code.
     Unproven(&'static str),
+    /// The value of the field is evaluated by an unproven rule.
+    UnprovenInput { field: String, why: &'static str },
     /// The field cannot be read.
     Unreadable(String),
 }
@@ -27,6 +29,7 @@ impl Reason {
         match self {
             Reason::Field { field } => Reason::Field { field: format!("{at}.{field}") },
             Reason::Kind { field, kind } => Reason::Kind { field: format!("{at}.{field}"), kind },
+            Reason::UnprovenInput { field, why } => Reason::UnprovenInput { field: format!("{at}.{field}"), why },
             other => other,
         }
     }
@@ -40,6 +43,7 @@ impl fmt::Display for Reason {
             Reason::Field { field } => write!(f, "{field} is set and not run"),
             Reason::Kind { field, kind } => write!(f, "{field} is a {kind}, which is not evaluated"),
             Reason::Unproven(what) => write!(f, "not proven: {what}"),
+            Reason::UnprovenInput { field, why } => write!(f, "{field} is not proven: {why}"),
             Reason::Unreadable(why) => f.write_str(why),
         }
     }

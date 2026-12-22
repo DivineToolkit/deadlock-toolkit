@@ -8,9 +8,12 @@ pub use sprite::{Animation, BlendMode, Feathering, Orientation, Sort, SpriteBatc
 
 use crate::attribute::Attribute;
 use crate::math::Vec3;
+use crate::op::StepCx;
+use crate::point::ControlPoints;
 use crate::random::Random;
 use crate::step::Time;
 use crate::store::{Cell, Particles};
+use crate::value::{Birth, Now, Scope};
 
 /// What does not change while an effect plays.
 #[derive(Debug, Clone, PartialEq)]
@@ -28,6 +31,7 @@ pub struct DrawList {
 /// What a renderer reads.
 pub struct DrawCx<'a> {
     particles: &'a Particles,
+    points: &'a ControlPoints,
     time: Time,
     pub random: &'a mut Random,
     /// How far the frame is into a last step that ran past it.
@@ -35,10 +39,11 @@ pub struct DrawCx<'a> {
 }
 
 impl<'a> DrawCx<'a> {
-    pub(crate) fn new(particles: &'a Particles, time: Time, random: &'a mut Random) -> Self {
+    pub(crate) fn new(cx: &'a StepCx, random: &'a mut Random) -> Self {
+        let (particles, time) = (&cx.particles, cx.time);
         let ran_past = particles.before(Attribute::POSITION, 0).is_some() && time.current > time.target && time.target >= time.previous;
         let between = ran_past.then(|| (time.target - time.previous) / (time.current - time.previous));
-        DrawCx { particles, time, random, between }
+        DrawCx { particles, points: &cx.points, time, random, between }
     }
 
     pub fn particles(&self) -> &Particles {
@@ -76,5 +81,15 @@ impl<'a> DrawCx<'a> {
             (Some(t), Some(Cell::Vector(old))) => std::array::from_fn(|k| (now[k] - old[k]) * t + old[k]),
             _ => now,
         }
+    }
+}
+
+impl Scope for DrawCx<'_> {
+    fn now(&self) -> Now<'_> {
+        Now { particles: self.particles, points: self.points, time: &self.time, random: self.random, birth: Birth::default() }
+    }
+
+    fn random(&mut self) -> &mut Random {
+        self.random
     }
 }

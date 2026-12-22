@@ -12,7 +12,7 @@ use crate::op::{Access, Build, BuildError, Built, ClassDef, Note, Role};
 use crate::ops::REGISTRY;
 use crate::report::{FunctionReport, Reason, State, SystemReport};
 use crate::store::{Cell, Masks, MAX_PARTICLES};
-use crate::value::{constant_random_inputs, reads_random};
+use crate::value::{constant_random_inputs, reads_random, Setup};
 
 /// The system's own fields.
 #[derive(Debug, Clone, PartialEq)]
@@ -219,7 +219,7 @@ fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&C
         return (None, State::Missing(Reason::Dropped), Access::default());
     }
     let first_slot = *slots;
-    let mut b = Build::new(object, definition, first_slot);
+    let mut b = Build::new(object, definition, Setup::new(stored.list, version, first_slot));
     let gate = Gate::read(&mut b);
     let (emitter, run_once) = common(&mut b, stored.list);
     let def = registry.iter().find(|d| d.name == class.name);
@@ -239,7 +239,8 @@ fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&C
             });
             let reasons: Vec<Reason> = std::mem::take(&mut b.reasons).into_iter().chain(unproven).collect();
             let mut access = f.access;
-            access.reads |= b.inputs;
+            access.reads |= b.setup.reads;
+            access.initial |= b.setup.initial;
             (Some(f), if reasons.is_empty() { State::Implemented } else { State::Approximate(reasons) }, access)
         }
         Err(e) => {
@@ -251,9 +252,8 @@ fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&C
     if gate.is_disabled() && version >= 5 {
         return (None, state, Access::default());
     }
-    *slots = b.slot.max(first_slot + constant_random_inputs(object));
-    let function =
-        Function { list: stored.list, index: stored.index, gate, built, reads: access.reads | access.initial, writes: access.writes, emitter, run_once };
+    *slots = b.setup.slot.max(first_slot + constant_random_inputs(object));
+    let function = Function { list: stored.list, index: stored.index, gate, built, reads: access.reads, writes: access.writes, emitter, run_once };
     (Some(function), state, access)
 }
 

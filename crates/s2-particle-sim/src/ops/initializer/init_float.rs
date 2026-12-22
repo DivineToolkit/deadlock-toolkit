@@ -56,11 +56,11 @@ impl Initializer for InitFloat {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, new: Range<usize>) {
-        let mut value = self.value.reader(&mut cx.random, new.start);
-        let mut strength = self.strength.reader(&mut cx.random, new.start);
+        let value = self.value.reader(cx, new.clone());
+        let strength = self.strength.reader(cx, new.clone());
         for i in new {
-            let v = value.at(&mut cx.random, &cx.particles, i);
-            let s = strength.at(&mut cx.random, &cx.particles, i);
+            let v = value.at(cx, i);
+            let s = strength.at(cx, i);
             let out = self.result(v, s, cx.particles.float(self.field, i), cx.time.dt);
             let cell = if self.field.kind() == AttributeKind::Int { Cell::Int(truncate(out)) } else { Cell::Float(out) };
             cx.particles.set(self.field, i, cell);
@@ -73,7 +73,7 @@ mod tests {
     use super::*;
 
     fn run(field: Attribute, method: Method, scale: f32) -> f32 {
-        let f = InitFloat { value: FloatValue::Literal(90.0), strength: FloatValue::Literal(0.5), field, method, scale };
+        let f = InitFloat { value: 90.0.into(), strength: 0.5.into(), field, method, scale };
         f.result(90.0, 0.5, 10.0, 0.25)
     }
 
@@ -90,8 +90,7 @@ mod tests {
     // The lifetime of the worked example: the detour over the default moves the last bit.
     #[test]
     fn replacing_goes_through_the_default() {
-        let f =
-            InitFloat { value: FloatValue::Literal(0.0), strength: FloatValue::Literal(1.0), field: Attribute::LIFETIME, method: Method::Replace, scale: 1.0 };
+        let f = InitFloat { value: 0.0.into(), strength: 1.0.into(), field: Attribute::LIFETIME, method: Method::Replace, scale: 1.0 };
         assert_eq!(f.result(f32::from_bits(0x3E08_9997), 1.0, 1.0, 0.0).to_bits(), 0x3E08_9998);
     }
 }

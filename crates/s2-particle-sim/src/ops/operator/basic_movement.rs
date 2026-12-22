@@ -41,8 +41,8 @@ impl Operator for Movement {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, _: f32) {
-        let gravity = self.gravity.collection(&mut cx.random);
-        let damp = damping(self.drag.collection(&mut cx.random), cx.time.dt, cx.time.previous_dt);
+        let gravity = self.gravity.collection(cx);
+        let damp = damping(self.drag.collection(cx), cx.time.dt, cx.time.previous_dt);
         let pull = math::scale(gravity, cx.time.dt * cx.time.dt);
         for i in 0..cx.particles.len() {
             let from = cx.particles.vector(Attribute::POSITION, i);

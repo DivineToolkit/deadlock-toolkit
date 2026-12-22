@@ -3,9 +3,7 @@
 use s2_particle::schema::schema;
 
 use crate::op::{Build, BuildError};
-use crate::random::Random;
-use crate::step::Time;
-use crate::value::FloatValue;
+use crate::value::{FloatValue, Now, Scope};
 
 /// The fields every function has (`3F560`, `3F420`).
 #[derive(Debug, Clone)]
@@ -25,7 +23,7 @@ impl Gate {
     /// Of a function whose own fields cannot be read.
     pub(crate) fn open(disabled: bool) -> Gate {
         Gate {
-            strength: FloatValue::Literal(1.0),
+            strength: 1.0.into(),
             disabled,
             never: false,
             fade_in: [0.0; 2],
@@ -60,15 +58,15 @@ impl Gate {
     }
 
     /// The strength to run with; `None` when the function does not run now.
-    pub(crate) fn strength(&self, time: &Time, random: &mut Random) -> Option<f32> {
+    pub(crate) fn strength(&self, cx: &mut impl Scope) -> Option<f32> {
         if self.disabled || self.never {
             return None;
         }
-        let strength = self.strength.collection(random).max(0.0) * self.fade(self.clock(time, random));
+        let strength = self.strength.collection(cx).max(0.0) * self.fade(self.clock(cx.now()));
         (strength > 0.0).then_some(strength)
     }
 
-    fn clock(&self, time: &Time, random: &Random) -> f32 {
+    fn clock(&self, Now { time, random, .. }: Now<'_>) -> f32 {
         if self.oscillate > 0.0 {
             return (time.current / self.oscillate) % 1.0;
         }

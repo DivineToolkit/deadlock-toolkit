@@ -18,7 +18,7 @@ use crate::random::Random;
 use crate::report::Reason;
 use crate::step::Time;
 use crate::store::Particles;
-use crate::value::{FloatValue, TransformValue, VectorValue};
+use crate::value::{Birth, FloatValue, Now, Scope, Setup, TransformValue, VectorValue};
 
 /// Everything a class file needs.
 pub mod prelude {
@@ -27,7 +27,7 @@ pub mod prelude {
     pub use crate::math::{self, truncate, Reciprocal, Vec3};
     pub use crate::report::Reason;
     pub use crate::store::{Cell, MAX_PARTICLES};
-    pub use crate::value::{FloatValue, TransformValue, VectorValue};
+    pub use crate::value::{FloatReader, FloatValue, Scope, TransformValue, VectorReader, VectorValue};
     pub use s2_particle::List;
     pub use std::ops::Range;
 }
@@ -73,6 +73,7 @@ pub struct StepCx {
     pub time: Time,
     pub random: Random,
     pub reciprocal: Reciprocal,
+    pub(crate) birth: Birth,
     pub(crate) pending: AttributeSet,
     pub(crate) killed: Vec<usize>,
 }
@@ -100,6 +101,16 @@ impl StepCx {
     /// Seconds since a particle's birth.
     pub fn age(&self, i: usize) -> f32 {
         self.time.current - self.particles.float(Attribute::CREATION_TIME, i)
+    }
+}
+
+impl Scope for StepCx {
+    fn now(&self) -> Now<'_> {
+        Now { particles: &self.particles, points: &self.points, time: &self.time, random: &self.random, birth: self.birth }
+    }
+
+    fn random(&mut self) -> &mut Random {
+        &mut self.random
     }
 }
 
@@ -310,8 +321,7 @@ pub struct Build<'a> {
     object: ObjectRef<'a>,
     definition: &'a Definition,
     read: BTreeSet<String>,
-    pub(crate) slot: usize,
-    pub(crate) inputs: AttributeSet,
+    pub(crate) setup: Setup,
     pub(crate) reasons: Vec<Reason>,
 }
 
@@ -338,8 +348,8 @@ macro_rules! plain {
 }
 
 impl<'a> Build<'a> {
-    pub(crate) fn new(object: ObjectRef<'a>, definition: &'a Definition, slot: usize) -> Self {
-        Build { object, definition, read: BTreeSet::new(), slot, inputs: AttributeSet::EMPTY, reasons: Vec::new() }
+    pub(crate) fn new(object: ObjectRef<'a>, definition: &'a Definition, setup: Setup) -> Self {
+        Build { object, definition, read: BTreeSet::new(), setup, reasons: Vec::new() }
     }
 
     /// The system the function is in.
@@ -400,14 +410,18 @@ impl<'a> Build<'a> {
         }
     }
 
+    fn checked<T>(&mut self, field: &str, value: Result<T, String>) -> Result<T, Reason> {
+        if let Some(why) = self.setup.unproven.take() {
+            self.reasons.push(Reason::UnprovenInput { field: field.to_owned(), why });
+        }
+        value.map_err(|kind| Reason::Kind { field: field.to_owned(), kind })
+    }
+
     fn float_or_kind(&mut self, field: &str) -> Result<Option<Result<FloatValue, Reason>>, BuildError> {
         match self.value(field)? {
             Some(Value::FloatInput(input)) => {
-                let v = FloatValue::new(&input, &mut self.slot).map_err(|kind| Reason::Kind { field: field.to_owned(), kind });
-                if let Ok(v) = &v {
-                    self.inputs |= v.reads();
-                }
-                Ok(Some(v))
+                let v = FloatValue::new(&input, &mut self.setup);
+                Ok(Some(self.checked(field, v)))
             }
             Some(_) => Err(self.shape(field)),
             None => Ok(None),
@@ -420,9 +434,9 @@ impl<'a> Build<'a> {
             Some(Ok(v)) => v,
             Some(Err(reason)) => {
                 self.reasons.push(reason);
-                FloatValue::Literal(default)
+                default.into()
             }
-            None => FloatValue::Literal(default),
+            None => default.into(),
         })
     }
 
@@ -436,11 +450,8 @@ impl<'a> Build<'a> {
     fn vector_or_kind(&mut self, field: &str) -> Result<Option<Result<VectorValue, Reason>>, BuildError> {
         match self.value(field)? {
             Some(Value::VecInput(input)) => {
-                let v = VectorValue::new(&input, &mut self.slot).map_err(|kind| Reason::Kind { field: field.to_owned(), kind });
-                if let Ok(v) = &v {
-                    self.inputs |= v.reads();
-                }
-                Ok(Some(v))
+                let v = VectorValue::new(&input, &mut self.setup);
+                Ok(Some(self.checked(field, v)))
             }
             Some(_) => Err(self.shape(field)),
             None => Ok(None),
@@ -452,15 +463,15 @@ impl<'a> Build<'a> {
             Some(Ok(v)) => v,
             Some(Err(reason)) => {
                 self.reasons.push(reason);
-                VectorValue::Literal(default)
+                default.into()
             }
-            None => VectorValue::Literal(default),
+            None => default.into(),
         })
     }
 
     pub fn transform(&mut self, field: &str) -> Result<TransformValue, BuildError> {
         match self.value(field)? {
-            Some(Value::Transform(t)) => TransformValue::new(&t).map_err(|kind| BuildError(Reason::Kind { field: field.to_owned(), kind })),
+            Some(Value::Transform(t)) => self.checked(field, TransformValue::new(&t)).map_err(BuildError),
             Some(_) => Err(self.shape(field)),
             None => Err(self.no_default(field)),
         }
@@ -481,11 +492,10 @@ impl<'a> Build<'a> {
     }
 
     fn nested<T>(&mut self, object: ObjectRef<'a>, at: &str, f: &mut impl FnMut(&mut Build<'a>) -> Result<T, BuildError>) -> Result<T, BuildError> {
-        let mut inner = Build::new(object, self.definition, self.slot);
+        let mut inner = Build::new(object, self.definition, self.setup.clone());
         let out = f(&mut inner).map_err(|e| BuildError(e.0.inside(at)));
         inner.check_unread();
-        self.slot = inner.slot;
-        self.inputs |= inner.inputs;
+        self.setup = inner.setup;
         self.reasons.extend(inner.reasons.into_iter().map(|r| r.inside(at)));
         out
     }

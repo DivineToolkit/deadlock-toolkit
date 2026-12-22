@@ -46,9 +46,20 @@ impl Random {
 
     /// The next number of the query counter.
     pub fn query(&mut self) -> f32 {
-        let r = self.at(self.seed.wrapping_add(self.query));
-        self.query = self.query.wrapping_add(1);
-        r
+        let query = self.reserve(1);
+        self.drawn(query)
+    }
+
+    /// Moves the query counter on by `n` and returns where it was, for [`Random::drawn`].
+    pub fn reserve(&mut self, n: usize) -> i32 {
+        let first = self.query;
+        self.query = self.query.wrapping_add(n as i32);
+        first
+    }
+
+    /// The number the query counter gives at `query`.
+    pub fn drawn(&self, query: i32) -> f32 {
+        self.at(self.seed.wrapping_add(query))
     }
 
     /// The next particle id.

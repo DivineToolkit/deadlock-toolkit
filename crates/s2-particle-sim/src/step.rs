@@ -16,6 +16,7 @@ use crate::program::Program;
 use crate::random::Random;
 use crate::store::Particles;
 use crate::tables::Tables;
+use crate::value::Birth;
 
 /// Added to the salt after each function that ran.
 const SALT: i32 = 17;
@@ -98,6 +99,7 @@ impl Sim {
             time: Time::default(),
             random,
             reciprocal: options.reciprocal,
+            birth: Birth::default(),
             pending: AttributeSet::EMPTY,
             killed: Vec::new(),
         };
@@ -212,7 +214,7 @@ impl Sim {
         self.cx.points.end_frame();
         self.cx.random.salt = 0;
         for (i, f) in program.list(List::PreEmission) {
-            if let Some(strength) = f.gate.strength(&self.cx.time, &mut self.cx.random) {
+            if let Some(strength) = f.gate.strength(&mut self.cx) {
                 self.operate(&program, i, strength);
             }
             self.cx.random.salt += SALT;
@@ -239,13 +241,13 @@ impl Sim {
 
         self.cx.random.salt = 0;
         for (i, f) in program.list(List::PreEmission) {
-            if let Some(strength) = f.gate.strength(&self.cx.time, &mut self.cx.random).filter(|_| !f.run_once) {
+            if let Some(strength) = f.gate.strength(&mut self.cx).filter(|_| !f.run_once) {
                 self.operate(program, i, strength);
                 self.cx.random.salt += SALT;
             }
         }
         for (i, f) in program.list(List::Emitters) {
-            let Some(strength) = f.gate.strength(&self.cx.time, &mut self.cx.random) else { continue };
+            let Some(strength) = f.gate.strength(&mut self.cx) else { continue };
             let (Some(Role::Emitter(e)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) else { continue };
             let new = e.emit_with(state, &mut self.cx, strength);
             if !new.is_empty() {
@@ -257,7 +259,7 @@ impl Sim {
             if self.cx.particles.is_empty() {
                 break;
             }
-            if let Some(strength) = f.gate.strength(&self.cx.time, &mut self.cx.random) {
+            if let Some(strength) = f.gate.strength(&mut self.cx) {
                 self.operate(program, i, strength);
                 if self.cx.particles.is_empty() {
                     break;
@@ -286,7 +288,7 @@ impl Sim {
         let live = program.masks.live;
         self.cx.pending = !emitter_written & (live | program.masks.written);
         for (i, f) in program.list(List::Initializers) {
-            let gated = f.gate.strength(&self.cx.time, &mut self.cx.random).is_none();
+            let gated = f.gate.strength(&mut self.cx).is_none();
             if gated || (f.emitter != -1 && f.emitter != emitter) || program.is_overridden(f, self.cx.pending) {
                 continue;
             }
@@ -316,12 +318,13 @@ impl Sim {
         let mut random = self.cx.random.clone();
         for (_, f) in self.program.list(List::Renderers) {
             let Some(Role::Renderer(r)) = f.built.as_ref().map(|b| &b.role) else { continue };
-            if f.gate.strength(&self.cx.time, &mut random).is_none() {
+            let mut cx = DrawCx::new(&self.cx, &mut random);
+            if f.gate.strength(&mut cx).is_none() {
                 continue;
             }
             let mut batch = spare.pop().unwrap_or_default();
             batch.reset(f.index);
-            r.draw(&mut DrawCx::new(&self.cx.particles, self.cx.time, &mut random), &mut batch);
+            r.draw(&mut cx, &mut batch);
             out.sprites.push(batch);
         }
     }

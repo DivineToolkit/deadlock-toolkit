@@ -42,12 +42,12 @@ impl Emitter for Burst {
 
     fn emit(&self, left: &mut Left, cx: &mut StepCx, strength: f32) -> Range<usize> {
         let none = cx.particles.len()..cx.particles.len();
-        let start = self.start.collection(&mut cx.random);
+        let start = self.start.collection(cx);
         if start > cx.time.current {
             return none;
         }
         if !left.counted {
-            *left = Left { counted: true, remaining: truncate(self.count.collection(&mut cx.random)) };
+            *left = Left { counted: true, remaining: truncate(self.count.collection(cx)) };
         }
         if left.remaining == 0 {
             return none;

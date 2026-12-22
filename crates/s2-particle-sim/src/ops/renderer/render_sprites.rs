@@ -236,7 +236,7 @@ impl Renderer for Sprites {
 
     fn draw(&self, cx: &mut DrawCx<'_>, out: &mut SpriteBatch) {
         let v = &self.inputs;
-        let mut get = |f: &FloatValue| f.collection(cx.random);
+        let mut get = |f: &FloatValue| f.collection(cx);
         let override_ = truncate(get(&v.sequence));
         out.params = SpriteParams {
             self_illum: get(&v.self_illum),
@@ -268,7 +268,7 @@ impl Renderer for Sprites {
             alpha: get(&v.alpha_scale),
             radius: get(&v.radius_scale),
             roll: get(&v.roll_scale),
-            color: v.color_scale.collection(cx.random),
+            color: v.color_scale.collection(cx),
             sequence: Some(override_).filter(|n| *n != -1),
             alpha2: v.alpha2,
         };
