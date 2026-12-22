@@ -1,7 +1,7 @@
 // Gives each new particle a colour between two.
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef = ClassDef { name: "C_INIT_RandomColor", list: List::Initializers, engine: &[0x144F50, 0x144AF0], notes: &[], build };
+pub static CLASS: ClassDef = ClassDef { name: "C_INIT_RandomColor", list: List::Initializers, engine: &[0x144F50, 0x145160, 0x144AF0], notes: &[], build };
 
 struct RandomColor {
     min: Vec3,
@@ -40,6 +40,15 @@ impl Initializer for RandomColor {
             // One draw for all three channels.
             let t = cx.random.query();
             cx.particles.set_vector(self.field, i, self.pick(t));
+        }
+    }
+
+    // `145160`
+    fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
+        for group in groups {
+            for (lane, t) in cx.random.four().into_iter().enumerate() {
+                cx.particles.set_vector(self.field, group * 4 + lane, self.pick(t));
+            }
         }
     }
 }

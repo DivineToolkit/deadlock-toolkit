@@ -1,7 +1,7 @@
 // Sets one number of each new particle.
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef = ClassDef { name: "C_INIT_InitFloat", list: List::Initializers, engine: &[0x16FD70, 0x16FC70], notes: &[], build };
+pub static CLASS: ClassDef = ClassDef { name: "C_INIT_InitFloat", list: List::Initializers, engine: &[0x16FD70, 0x171790, 0x16FC70], notes: &[], build };
 
 struct InitFloat {
     value: FloatValue,
@@ -46,6 +46,24 @@ impl InitFloat {
         };
         (to - cur) * s + cur
     }
+
+    // `171790`
+    fn result_in_group(&self, v: f32, s: f32, cur: f32, dt: f32) -> f32 {
+        let to = match self.method {
+            Method::Multiply => (self.scale * v) * cur,
+            Method::Ramp => (self.scale * v) * dt + cur,
+            _ => return self.result(v, s, cur, dt),
+        };
+        (to - cur) * s + cur
+    }
+
+    fn set(&self, cx: &mut StepCx, i: usize, whole: fn(f32) -> i32, result: impl Fn(f32, f32) -> f32) {
+        let whole_number = self.field.kind() == AttributeKind::Int;
+        // The engine takes a whole number's bits for a float here.
+        let cur = if whole_number { f32::from_bits(cx.particles.int(self.field, i) as u32) } else { cx.particles.float(self.field, i) };
+        let out = result(cur, cx.time.dt);
+        cx.particles.set(self.field, i, if whole_number { Cell::Int(whole(out)) } else { Cell::Float(out) });
+    }
 }
 
 impl Initializer for InitFloat {
@@ -61,9 +79,17 @@ impl Initializer for InitFloat {
         for i in new {
             let v = value.at(cx, i);
             let s = strength.at(cx, i);
-            let out = self.result(v, s, cx.particles.float(self.field, i), cx.time.dt);
-            let cell = if self.field.kind() == AttributeKind::Int { Cell::Int(truncate(out)) } else { Cell::Float(out) };
-            cx.particles.set(self.field, i, cell);
+            self.set(cx, i, truncate, |cur, dt| self.result(v, s, cur, dt));
+        }
+    }
+
+    fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
+        // Set up to the last particle, past the groups.
+        let [value, strength] = [&self.value, &self.strength].map(|v| v.reader(cx, groups.start * 4..usize::MAX));
+        for i in groups.start * 4..groups.end * 4 {
+            let v = value.at(cx, i);
+            let s = strength.at(cx, i);
+            self.set(cx, i, round, |cur, dt| self.result_in_group(v, s, cur, dt));
         }
     }
 }

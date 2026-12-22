@@ -4,7 +4,9 @@ mod common;
 
 use common::*;
 use s2_kv3::Node;
-use s2_particle_sim::{Attribute, Sim, Tables};
+use s2_particle_sim::op::prelude::*;
+use s2_particle_sim::{Options, Program, Sim, Tables};
+use std::sync::Arc;
 
 const SCRATCH: [Attribute; 3] = [Attribute::ROTATION_SPEED, Attribute::TRAIL_LENGTH, Attribute::GLOW_ALPHA];
 
@@ -167,4 +169,153 @@ fn particle_numbers_count_on_from_group_to_group() {
     sim.restart();
     sim.step(0.05);
     assert_eq!(sim.floats(Attribute::RADIUS)[..2], [0.0, 1.0]);
+}
+
+/// Writes how each particle was reached: by a range of so many, or below 0 by so many groups.
+struct Reached {
+    whole: bool,
+}
+
+impl Initializer for Reached {
+    type State = ();
+
+    fn access(&self) -> Access {
+        Access { writes: Attribute::RADIUS.set(), ..Access::default() }
+    }
+
+    fn run(&self, _: &mut (), cx: &mut StepCx, new: Range<usize>) {
+        new.clone().for_each(|i| cx.particles.set_float(Attribute::RADIUS, i, new.len() as f32));
+    }
+
+    fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
+        (groups.start * 4..groups.end * 4).for_each(|i| cx.particles.set_float(Attribute::RADIUS, i, -(groups.len() as f32)));
+    }
+
+    fn stays_whole(&self) -> bool {
+        self.whole
+    }
+}
+
+static ONE_BY_ONE: ClassDef =
+    ClassDef { name: "C_INIT_PositionOffset", list: List::Initializers, engine: &[], notes: &[], build: |_| Ok(Built::initializer(Reached { whole: false })) };
+static WHOLE: ClassDef = ClassDef { build: |_| Ok(Built::initializer(Reached { whole: true })), ..ONE_BY_ONE };
+
+// 1A551, A0F50
+#[test]
+fn large_batches_go_in_groups_of_four_unless_the_seed_is_explicit() {
+    let reached = |class_def: &'static ClassDef, bursts: &[f64], options| {
+        let emitter = s2_particle_sim::REGISTRY.iter().find(|d| d.name == "C_OP_InstantaneousEmitter").unwrap();
+        let e = effect(vec![("m_Emitters", arr(bursts.iter().map(|n| burst(*n)).collect())), ("m_Initializers", arr(vec![class(class_def.name, vec![])]))]);
+        let program = Arc::new(Program::build_with(&e, &[emitter, class_def]).unwrap());
+        let mut sim = Sim::new(program, Arc::new(Tables::substitute()), options).unwrap();
+        sim.step(FRAME);
+        sim.floats(Attribute::RADIUS)
+    };
+    let split = [vec![3.0; 3], vec![1.0], vec![-5.0; 20], vec![2.0; 2]].concat();
+    assert_eq!(reached(&ONE_BY_ONE, &[3.0, 23.0], Options::default()), split);
+    assert_eq!(reached(&ONE_BY_ONE, &[15.0], Options::default()), [15.0; 15]);
+    assert_eq!(reached(&ONE_BY_ONE, &[16.0], Options::default()), [-4.0; 16]);
+    assert_eq!(reached(&ONE_BY_ONE, &[3.0, 23.0], Options::seeded(1)), [1.0; 26]);
+    assert_eq!(reached(&WHOLE, &[3.0, 23.0], Options::seeded(1)), split);
+}
+
+// 171790: the groups draw up to the last particle, the two left over draw once more.
+#[test]
+fn varying_numbers_are_shared_by_four_in_large_batches() {
+    let hitbox = Attribute::new(14).unwrap();
+    let inits = vec![init(Attribute::RADIUS, varying(0.0, 1.0)), init(hitbox, num(2.75))];
+    let mut sim = unseeded(&effect(vec![("m_Emitters", arr(vec![burst(18.0)])), ("m_Initializers", arr(inits))]), 100);
+    sim.step(FRAME);
+    let t = Tables::substitute();
+    let expected: Vec<f32> = (0..18).map(|i| t.random(100 + if i < 16 { i / 4 } else { 5 })).collect();
+    for (r, e) in sim.floats(Attribute::RADIUS).iter().zip(&expected) {
+        assert!((r - e).abs() < 1e-6, "{r} {e}");
+    }
+    assert_eq!(sim.random().queries(), 6);
+    // Groups round whole numbers, single particles lose the fraction.
+    let whole: Vec<i32> = (0..18).map(|i| sim.particles().int(hitbox, i)).collect();
+    assert_eq!(whole, [vec![3; 16], vec![2; 2]].concat());
+}
+
+// 145160
+#[test]
+fn colours_of_large_batches_come_from_the_other_generator() {
+    let colour = class("C_INIT_RandomColor", vec![("m_ColorMin", ints(&[0, 0, 0])), ("m_ColorMax", ints(&[255, 0, 255]))]);
+    let mut sim = unseeded(&effect(vec![("m_Emitters", arr(vec![burst(17.0)])), ("m_Initializers", arr(vec![colour]))]), 100);
+    let mut random = sim.random().clone();
+    sim.step(FRAME);
+    let last = random.at(100);
+    let expected: Vec<f32> = (0..4).flat_map(|_| random.four()).chain([last]).collect();
+    assert_eq!(sim.floats(Attribute::TINT), expected);
+    assert_eq!(sim.particles().vector(Attribute::TINT, 5), [expected[5], 0.0, expected[5]]);
+    assert_eq!(sim.random().queries(), 1);
+}
+
+// 132420
+#[test]
+fn spheres_of_large_batches_draw_points_in_a_ball() {
+    let down = |v: f64| nums(&[0.0, 0.0, v]);
+    let fields = vec![
+        ("m_fRadiusMin", num(2.0)),
+        ("m_fRadiusMax", num(4.0)),
+        ("m_fSpeedMin", num(1.0)),
+        ("m_fSpeedMax", num(3.0)),
+        ("m_fSpeedRandExp", num(2.0)),
+        ("m_LocalCoordinateSystemSpeedMin", down(-20.0)),
+        ("m_LocalCoordinateSystemSpeedMax", down(-10.0)),
+    ];
+    let mut sim = unseeded(
+        &effect(vec![("m_Emitters", arr(vec![burst(64.0)])), ("m_Initializers", arr(vec![class("C_INIT_CreateWithinSphereTransform", fields)]))]),
+        100,
+    );
+    let mut random = sim.random().clone();
+    sim.step(FRAME);
+    assert_eq!(sim.random().queries(), 0);
+    let mut redrawn = 0;
+    for group in 0..16 {
+        let mut points = [[2.0_f32; 3]; 4];
+        let squares = |p: [f32; 3]| p.iter().map(|v| v * v).sum::<f32>();
+        while points.iter().any(|p| squares(*p) > 1.0) {
+            let drawn = [(); 3].map(|()| random.four());
+            for (k, p) in points.iter_mut().enumerate().filter(|(_, p)| squares(**p) > 1.0) {
+                *p = drawn.map(|d| d[k] * 2.0 - 1.0);
+            }
+            redrawn += 1;
+        }
+        let (outward, _, _, along) = (random.four(), random.four(), random.four(), random.four());
+        for (k, p) in points.iter().enumerate() {
+            let i = group * 4 + k;
+            let length = squares(*p).sqrt();
+            let speed = outward[k] * outward[k] * 2.0 + 1.0;
+            let at = sim.particles().vector(Attribute::POSITION, i);
+            let before = sim.particles().vector(Attribute::PREVIOUS_POSITION, i);
+            for a in 0..3 {
+                let d = p[a] / length;
+                let falls = if a == 2 { along[k] * 10.0 - 20.0 } else { 0.0 };
+                assert!((at[a] - d * (length * 2.0 + 2.0)).abs() < 1e-5, "{i} {at:?}");
+                assert!((before[a] - (at[a] - (d * speed + falls) * 0.05)).abs() < 1e-5, "{i} {before:?}");
+            }
+        }
+    }
+    assert!(redrawn > 16);
+}
+
+#[test]
+fn equal_numbers_repeat_a_run_and_others_do_not() {
+    let colour = class("C_INIT_RandomColor", vec![("m_ColorMin", ints(&[0, 0, 0])), ("m_ColorMax", ints(&[255, 0, 255]))]);
+    let run = |number| {
+        let mut sim = unseeded(&effect(vec![("m_Emitters", arr(vec![burst(40.0)])), ("m_Initializers", arr(vec![colour.clone()]))]), number);
+        sim.step(FRAME);
+        sim.floats(Attribute::TINT)
+    };
+    assert_eq!(run(7), run(7));
+    assert!(run(7).iter().zip(run(8)).filter(|(a, b)| **a == *b).count() < 4);
+}
+
+// 16FD70: a parent index starts as the bits of -1.0.
+#[test]
+fn a_whole_number_counts_as_its_bits_before_it_is_set() {
+    let mut sim = sim(&effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", arr(vec![init(Attribute::PARENT_INDEX, num(3.9))]))]), 1);
+    sim.step(FRAME);
+    assert_eq!(sim.particles().int(Attribute::PARENT_INDEX, 0), 3);
 }
