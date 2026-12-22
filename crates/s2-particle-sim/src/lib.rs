@@ -10,6 +10,7 @@
 extern crate self as s2_particle_sim;
 
 mod attribute;
+pub mod coverage;
 pub mod draw;
 mod error;
 mod gate;
