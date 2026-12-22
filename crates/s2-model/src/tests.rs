@@ -204,6 +204,9 @@ fn notes_masks_the_engine_trips_over() {
             (vec![(DEFAULT, None)], vec![Oddity::NoDefaultGroups]),
             // Without body groups the default is not applied.
             (vec![(DEFAULT, zero.clone()), no_groups.clone()], vec![]),
+            // A badly typed list does not silence the others' reports.
+            (vec![(GROUP, None), ("m_lodGroupSwitchDistances", zero.clone())], vec![Oddity::MeshGroupMasks { meshes: 2, masks: 0, groups: 1 }]),
+            (vec![(LOD, None), (GROUP, zero.clone())], vec![Oddity::LodMasks { meshes: 2, masks: 0 }]),
             (
                 vec![(GROUP, None), (LOD, None), (DEFAULT, None)],
                 vec![Oddity::MeshGroupMasks { meshes: 2, masks: 0, groups: 1 }, Oddity::LodMasks { meshes: 2, masks: 0 }, Oddity::NoDefaultGroups],

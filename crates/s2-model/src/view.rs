@@ -294,6 +294,13 @@ impl Model<'_> {
         })
     }
 
+    // Each list on its own, so that one badly typed leaves the reports on the others.
+    pub(crate) fn mask_lists(&self) -> (Option<usize>, Option<Vec<u64>>, Option<Vec<u64>>) {
+        let a = self.data_at();
+        let masks = |path| a.list(path, "an integer", uint).ok();
+        (a.list("m_meshGroups", "a string", text).ok().map(|n| n.len()), masks("m_refMeshGroupMasks"), masks("m_refLODGroupMasks"))
+    }
+
     pub fn lods(&self) -> Result<Lods> {
         let a = self.data_at();
         Ok(Lods { mesh_masks: a.list("m_refLODGroupMasks", "an integer", uint)?, switch_distances: a.list("m_lodGroupSwitchDistances", "a number", float)? })
@@ -301,8 +308,8 @@ impl Model<'_> {
 
     /// The meshes the main view never draws whatever the distance and body groups, unless a LOD is forced: a body group
     /// mask of 0, or a LOD mask without a level the switch distances lead to. The engine takes the last level past 0
-    /// whose distance is above 0 and passed, else 0 (`scenesystem.dll` `sub_18007EFA0`, `sub_1804DAFD0`). Not a fault as such: three game models hide a mesh this
-    /// way. A mesh whose mask is missing is not listed; see [`Oddity`](crate::Oddity).
+    /// whose distance is above 0 and passed, else 0 (`scenesystem.dll` `sub_18007EFA0`, `sub_1804DAFD0`). Not a fault
+    /// as such: three game models hide a mesh this way. A mesh whose mask is missing is not listed; see [`Oddity`](crate::Oddity).
     pub fn undrawn_meshes(&self) -> Result<Vec<usize>> {
         let (bodies, lods) = (self.body_groups()?.mesh_masks, self.lods()?);
         let (mut reached, mut nearest) = (1u64, f32::INFINITY);
@@ -311,9 +318,7 @@ impl Model<'_> {
                 (reached, nearest) = (reached | 1 << i, d);
             }
         }
-        let hidden = |mesh: &usize| {
-            bodies.get(*mesh) == Some(&0) || lods.mesh_masks.get(*mesh).is_some_and(|m| m & reached == 0)
-        };
+        let hidden = |mesh: &usize| bodies.get(*mesh) == Some(&0) || lods.mesh_masks.get(*mesh).is_some_and(|m| m & reached == 0);
         Ok((0..self.mesh_count()).filter(hidden).collect())
     }
 

@@ -472,19 +472,24 @@ impl<'a> Model<'a> {
     fn mask_oddities(&self) -> Vec<Oddity> {
         let mut odd = Vec::new();
         let meshes = self.mesh_count();
-        let (Ok(bodies), Ok(lods)) = (self.body_groups(), self.lods()) else { return odd };
+        let (groups, bodies, lods) = self.mask_lists();
         if meshes == 0 {
             return odd;
         }
-        if bodies.mesh_masks.len() < meshes {
-            odd.push(Oddity::MeshGroupMasks { meshes, masks: bodies.mesh_masks.len(), groups: bodies.names.len() });
+        if let (Some(bodies), Some(groups)) = (bodies, groups) {
+            if bodies.len() < meshes {
+                odd.push(Oddity::MeshGroupMasks { meshes, masks: bodies.len(), groups });
+            }
         }
-        if lods.mesh_masks.len() < meshes {
-            odd.push(Oddity::LodMasks { meshes, masks: lods.mesh_masks.len() });
-        } else if lods.mesh_masks.iter().take(meshes).all(|m| *m == 0) {
-            odd.push(Oddity::NoLod);
+        if let Some(lods) = lods {
+            if lods.len() < meshes {
+                odd.push(Oddity::LodMasks { meshes, masks: lods.len() });
+            } else if lods.iter().take(meshes).all(|m| *m == 0) {
+                odd.push(Oddity::NoLod);
+            }
         }
-        if !bodies.names.is_empty() && bodies.default_mask.unwrap_or(0) == 0 {
+        let default = self.data_at().get("m_nDefaultMeshGroupMask").and_then(crate::kv::uint);
+        if groups.is_some_and(|n| n > 0) && default.unwrap_or(0) == 0 {
             odd.push(Oddity::NoDefaultGroups);
         }
         odd
