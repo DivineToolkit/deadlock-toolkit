@@ -35,6 +35,9 @@ pub struct ParticleFile {
     doc: Document,
     blocks: Vec<(FourCC, Option<Vec<u8>>)>,
     tail: Vec<u8>,
+    /// The colour sites of the tree as it is; every edit drops it.
+    #[cfg(feature = "schema")]
+    pub(crate) color_index: Option<crate::typed::ColorIndex>,
 }
 
 impl ParticleFile {
@@ -54,7 +57,15 @@ impl ParticleFile {
         let doc = s2_kv3::decode_with(block, DecodeOptions { max_heap_bytes: Some(limits.max_heap_bytes), ..Default::default() })?;
         view::check(&doc.root)?;
         let blocks = res.blocks().iter().enumerate().map(|(i, b)| (b.kind, res.block(i).map(<[u8]>::to_vec))).collect();
-        Ok(ParticleFile { buf: res.to_buf(), data, doc, blocks, tail: res.trailing().to_vec() })
+        Ok(ParticleFile {
+            buf: res.to_buf(),
+            data,
+            doc,
+            blocks,
+            tail: res.trailing().to_vec(),
+            #[cfg(feature = "schema")]
+            color_index: None,
+        })
     }
 
     /// The file with DATA encoded again and the side blocks the compiler derives from it rebuilt: RERL from the
@@ -128,6 +139,10 @@ impl ParticleFile {
         let mut root = self.doc.root.clone();
         let objects = convert::upgrade(&mut root, from, self.doc.header.version)?;
         self.doc.root = root;
+        #[cfg(feature = "schema")]
+        {
+            self.color_index = None;
+        }
         self.doc.header.format = Format::CURRENT.guid().unwrap_or(self.doc.header.format);
         Ok(Upgraded { from, objects })
     }
@@ -144,6 +159,7 @@ impl ParticleFile {
 
     #[cfg(feature = "schema")]
     pub(crate) fn document_mut(&mut self) -> &mut Document {
+        self.color_index = None;
         &mut self.doc
     }
 

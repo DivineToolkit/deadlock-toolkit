@@ -91,7 +91,11 @@ impl<'a> ObjectRef<'a> {
     /// A field by name; an error when the class has no such field.
     pub fn field(&self, name: &str) -> Result<FieldRef<'a>, ValueError> {
         let (owner, field) = lookup(self.class, name)?;
-        let node = self.members.iter().find(|(k, _)| k == name).map(|(_, n)| node_ref(n));
+        let found = self.members.iter().find(|(k, _)| {
+            super::colors::step();
+            k == name
+        });
+        let node = found.map(|(_, n)| node_ref(n));
         Ok(FieldRef { owner, field, node })
     }
 
