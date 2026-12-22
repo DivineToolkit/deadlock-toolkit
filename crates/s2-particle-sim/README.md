@@ -21,7 +21,8 @@ Plays Source 2 particle systems (`vpcf_c`, read by `s2-particle`) by the rules o
 
 One system at a time: children are named in the report and are left to the caller. Classes so far: `C_OP_InstantaneousEmitter`,
 `C_INIT_InitFloat`, `C_INIT_CreateWithinSphereTransform`, `C_INIT_RandomColor`, `C_OP_Decay`, `C_OP_BasicMovement`,
-`C_OP_InterpolateRadius`, `C_OP_FadeOutSimple`, `C_OP_RenderSprites`.
+`C_OP_InterpolateRadius`, `C_OP_FadeOutSimple`, `C_OP_RenderSprites`, `C_OP_ContinuousEmitter`,
+`C_OP_SetSingleControlPointPosition`, `C_OP_SetControlPointOrientation`.
 
 ## Inputs
 
