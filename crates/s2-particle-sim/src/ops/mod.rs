@@ -11,6 +11,7 @@ mod initializer {
     pub mod init_float;
     pub mod normal_align_to_cp;
     pub mod random_color;
+    pub mod remap_initial_direction;
     pub mod remap_particle_count_to_scalar;
 }
 
@@ -35,6 +36,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::init_float::CLASS,
     &initializer::normal_align_to_cp::CLASS,
     &initializer::random_color::CLASS,
+    &initializer::remap_initial_direction::CLASS,
     &initializer::remap_particle_count_to_scalar::CLASS,
     &operator::basic_movement::CLASS,
     &operator::decay::CLASS,
