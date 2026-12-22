@@ -5,6 +5,7 @@ use crate::op::ClassDef;
 mod emitter {
     pub mod continuous_emitter;
     pub mod instantaneous_emitter;
+    pub mod noise_emitter;
 }
 
 mod force {
@@ -93,6 +94,7 @@ mod renderer {
 pub static REGISTRY: &[&ClassDef] = &[
     &emitter::continuous_emitter::CLASS,
     &emitter::instantaneous_emitter::CLASS,
+    &emitter::noise_emitter::CLASS,
     &force::attract_to_control_point::CLASS,
     &force::curl_noise_force::CLASS,
     &initializer::create_from_parent_particles::CLASS,
