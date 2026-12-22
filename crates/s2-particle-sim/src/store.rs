@@ -135,7 +135,8 @@ pub struct Particles {
     count: usize,
     capacity: usize,
     masks: Masks,
-    defaults: Vec<Cell>,
+    /// Four of each, one per lane, as the engine lays them out: a write that finds no column lands in one of them.
+    defaults: Vec<[Cell; 4]>,
     current: Vec<Option<Data>>,
     initial: Vec<Option<Data>>,
     ahead: Option<Vec<Option<Data>>>,
@@ -149,7 +150,7 @@ impl Particles {
             count: 0,
             capacity,
             masks,
-            defaults: Attribute::all().map(defaults).collect(),
+            defaults: Attribute::all().map(|a| [defaults(a); 4]).collect(),
             current: Attribute::all().map(|a| column(masks.live | masks.written, a)).collect(),
             initial: Attribute::all().map(|a| column(masks.live & masks.written & masks.initial, a)).collect(),
             ahead: None,
@@ -178,14 +179,14 @@ impl Particles {
         self.current.get(a.index()).and_then(Option::as_ref)
     }
 
-    fn default(&self, a: Attribute) -> Cell {
-        self.defaults.get(a.index()).copied().unwrap_or(Cell::Float(0.0))
+    fn default(&self, a: Attribute, i: usize) -> Cell {
+        self.defaults.get(a.index()).map_or(Cell::Float(0.0), |lanes| lanes[i % 4])
     }
 
     pub fn get(&self, a: Attribute, i: usize) -> Cell {
         match self.column(a) {
             Some(d) => d.get(i).unwrap_or(Cell::zero(a.kind())),
-            None => self.default(a),
+            None => self.default(a, i),
         }
     }
 
@@ -222,9 +223,21 @@ impl Particles {
             return d.get(i).unwrap_or(Cell::zero(a.kind()));
         }
         if self.masks.written.contains(a) && !self.masks.live.contains(a) {
-            self.default(a)
+            self.default(a, i)
         } else {
             self.get(a, i)
+        }
+    }
+
+    /// Replaces the value the initializers left, of an attribute read as such. When none of them sets it, the engine
+    /// keeps one for each lane of four instead, and new particles start with that of the first (`3D770`).
+    pub fn set_initial(&mut self, a: Attribute, i: usize, cell: Cell) {
+        if let Some(d) = self.initial.get_mut(a.index()).and_then(Option::as_mut) {
+            d.set(i, cell);
+        } else if !self.masks.live.contains(a) {
+            if let Some(lanes) = self.defaults.get_mut(a.index()) {
+                lanes[i % 4] = cell;
+            }
         }
     }
 
@@ -254,7 +267,7 @@ impl Particles {
                 self.fill_ids(new.clone(), random);
                 continue;
             }
-            let cell = if a == Attribute::CREATION_TIME { Cell::Float(time) } else { self.default(a) };
+            let cell = if a == Attribute::CREATION_TIME { Cell::Float(time) } else { self.default(a, 0) };
             for i in new.clone() {
                 self.set(a, i, cell);
             }
@@ -352,7 +365,7 @@ impl Particles {
     /// The value before the last step, when that step ran past the frame.
     pub(crate) fn before(&self, a: Attribute, i: usize) -> Option<Cell> {
         let columns = self.ahead.as_ref()?;
-        Some(columns.get(a.index()).and_then(Option::as_ref).map_or(self.default(a), |d| d.get(i).unwrap_or(Cell::zero(a.kind()))))
+        Some(columns.get(a.index()).and_then(Option::as_ref).map_or(self.default(a, i), |d| d.get(i).unwrap_or(Cell::zero(a.kind()))))
     }
 
     pub(crate) fn remove_all(&mut self) {
@@ -446,6 +459,28 @@ mod tests {
         p.set_float(Attribute::ALPHA, 0, 3.0);
         assert_eq!(p.float(Attribute::ALPHA, 0), 0.0);
         assert!(!p.is_stored(Attribute::ALPHA));
+    }
+
+    // 3D770, 1ACC0
+    #[test]
+    fn a_new_initial_value_without_a_column_is_shared_by_lanes() {
+        let masks = Masks { live: AttributeSet::EMPTY, written: Attribute::ALPHA.set(), initial: Attribute::ALPHA.set() };
+        let mut p = Particles::new(8, masks, |_| Cell::Float(0.5));
+        let mut r = Random::new(Arc::new(Tables::substitute()), 0);
+        let new = p.create(6);
+        p.fill_defaults(Attribute::ALPHA.set(), new, 0.0, &mut r);
+        (0..6).for_each(|i| p.set_initial(Attribute::ALPHA, i, Cell::Float(i as f32)));
+        assert_eq!([0, 1, 2, 3, 4, 5].map(|i| p.initial_float(Attribute::ALPHA, i)), [4.0, 5.0, 2.0, 3.0, 4.0, 5.0]);
+        assert_eq!(p.float(Attribute::ALPHA, 5), 0.5);
+        let new = p.create(1);
+        p.fill_defaults(Attribute::ALPHA.set(), new, 0.0, &mut r);
+        assert_eq!(p.float(Attribute::ALPHA, 6), 4.0);
+        let mut stored = particles(&[1, 2]);
+        stored.set_initial(Attribute::RADIUS, 0, Cell::Float(9.0));
+        assert_eq!(
+            [stored.initial_float(Attribute::RADIUS, 0), stored.initial_float(Attribute::RADIUS, 1), stored.float(Attribute::RADIUS, 0)],
+            [9.0, 2.0, 1.0]
+        );
     }
 
     #[test]

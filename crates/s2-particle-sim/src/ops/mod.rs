@@ -40,6 +40,7 @@ mod operator {
     pub mod fade_out;
     pub mod fade_out_simple;
     pub mod interpolate_radius;
+    pub mod lerp_end_cap_scalar;
     pub mod position_lock;
     pub mod ramp_scalar_linear;
     pub mod ramp_scalar_linear_simple;
@@ -90,6 +91,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::fade_out::CLASS,
     &operator::fade_out_simple::CLASS,
     &operator::interpolate_radius::CLASS,
+    &operator::lerp_end_cap_scalar::CLASS,
     &operator::position_lock::CLASS,
     &operator::ramp_scalar_linear::CLASS,
     &operator::ramp_scalar_linear_simple::CLASS,
