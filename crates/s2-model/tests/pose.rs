@@ -104,8 +104,8 @@ fn error(pose: &BonePose, inv: &[f32; 12]) -> (f32, f32) {
     (rot, pos / size)
 }
 
-// f32 rounding down a chain, of the model's size: 2.2e-6 at most in the game.
-const ROUNDING: f64 = 3e-6;
+// f32 rounding down a chain, of the model's size: 5.4e-7 at most in the game.
+const ROUNDING: f64 = 1e-6;
 
 const BINS: [f32; 6] = [1e-5, 1e-4, 5e-4, 1e-3, 5e-3, 1e-2];
 

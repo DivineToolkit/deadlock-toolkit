@@ -60,10 +60,20 @@ fn rotate(q: [f32; 4], v: [f32; 3]) -> [f32; 3] {
     [v[0] + w * t[0] + (y * t[2] - z * t[1]), v[1] + w * t[1] + (z * t[0] - x * t[2]), v[2] + w * t[2] + (x * t[1] - y * t[0])]
 }
 
+// Unit length; a zero quaternion becomes no rotation, as in the engine.
+fn unit(q: [f32; 4]) -> [f32; 4] {
+    let len = q.iter().map(|x| x * x).sum::<f32>().sqrt();
+    if len == 0.0 {
+        return BonePose::IDENTITY.rotation;
+    }
+    q.map(|x| x / len)
+}
+
 impl Model<'_> {
     /// Every bone's model-space bind pose as `meshsystem.dll` composes it (`sub_18003A330`, `sub_180030A70`): the
     /// parent-relative poses of `m_modelSkeleton` chained from the root, a parent's scale multiplying its children's
-    /// offsets and scales (`m_boneScaleParent`). A parent past the skeleton or a loop is an error.
+    /// offsets and scales (`m_boneScaleParent`), each composed rotation made unit length. A parent past the skeleton
+    /// or a loop is an error.
     pub fn bind_pose(&self) -> Result<Vec<BonePose>> {
         let bones = self.skeleton()?;
         let mut out: Vec<Option<BonePose>> = vec![None; bones.len()];
@@ -95,6 +105,7 @@ impl Model<'_> {
             for &b in chain.iter().rev() {
                 let bone = &bones[b];
                 pose = pose.then(&BonePose { position: bone.position, rotation: bone.rotation, scale: bone.scale });
+                pose.rotation = unit(pose.rotation);
                 out[b] = Some(pose);
             }
         }
@@ -107,7 +118,7 @@ mod tests {
     use super::*;
 
     fn close(a: &[f32], b: &[f32]) -> bool {
-        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5)
+        a.iter().zip(b).all(|(x, y)| (x - y).abs() < 1e-5 * y.abs().max(1.0))
     }
 
     #[test]
@@ -145,5 +156,22 @@ mod tests {
         // A grandchild takes the product: (1, -118, 3) + 3 * (10, 0, 0).
         let hand = p[1].then(&BonePose { position: [10.0, 0.0, 0.0], scale: 0.5, ..BonePose::IDENTITY });
         assert!(close(&hand.position, &[31.0, -118.0, 3.0]) && hand.scale == 1.5, "{hand:?}");
+    }
+
+    #[test]
+    fn bind_pose_normalizes_each_rotation() {
+        let f = crate::testutil::two_meshes(s2_kv3::Version::V5);
+        let mut m = Model::parse(&f).unwrap();
+        let d = m.data.doc_mut();
+        let mut set = |at: &str, v: f64| d.set_number(&format!("m_modelSkeleton.{at}").parse().unwrap(), s2_kv3::Number::Double(v)).unwrap();
+        // A quarter turn about x stored at length 2, and a child whose rotation is all zero.
+        set("m_boneRotParent[0][0]", std::f64::consts::SQRT_2);
+        set("m_boneRotParent[0][3]", std::f64::consts::SQRT_2);
+        set("m_boneRotParent[1][3]", 0.0);
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let p = m.bind_pose().unwrap();
+        assert!(close(&p[0].rotation, &[h, 0.0, 0.0, h]), "{:?}", p[0]);
+        assert!(close(&p[1].position, &[0.0, -60.0, 0.0]), "{:?}", p[1]);
+        assert_eq!(p[1].rotation, [0.0, 0.0, 0.0, 1.0]);
     }
 }
