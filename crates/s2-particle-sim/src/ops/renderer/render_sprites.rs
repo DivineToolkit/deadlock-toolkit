@@ -194,8 +194,7 @@ fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
         let v = b.int_or(field, -1)?;
         b.expect(field, v == -1);
     }
-    // Without a reference value and a refraction the rest of their fields does nothing. No shader reads the anti-alias
-    // scale, the diffuse clamp and the saturation switch, and mixed resolution and refractability are about speed.
+    // Fields of effects that are off, that no shader reads, or that only change the speed.
     b.ignore(&[
         "m_nAlphaReferenceType",
         "m_flAlphaReferenceSoftness",
