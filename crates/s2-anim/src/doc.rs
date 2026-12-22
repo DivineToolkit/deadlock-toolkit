@@ -10,7 +10,8 @@ use crate::{Error, Result};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Limits {
-    /// Heap the KV3 decoder may use for the `DATA` block.
+    /// Heap one file's KV3 blocks, and the copies made of them, may use together. A block never gets more than
+    /// 4096 bytes per byte of it plus 1 MiB, whatever this says.
     pub max_kv3_heap: u64,
 }
 
@@ -24,6 +25,58 @@ impl Limits {
 impl Default for Limits {
     fn default() -> Self {
         Limits::new(s2_kv3::DEFAULT_MAX_HEAP)
+    }
+}
+
+// What a KV3 block may decode to, by its length: the KV3 reader's own default.
+const PER_INPUT_BYTE: u64 = 4096;
+const FLOOR: u64 = 1 << 20;
+
+/// The heap left for reading one file.
+pub(crate) struct Budget {
+    limit: u64,
+    used: u64,
+}
+
+impl Budget {
+    pub(crate) fn new(limits: Limits) -> Self {
+        Budget { limit: limits.max_kv3_heap, used: 0 }
+    }
+
+    /// Decodes a block within what is left and counts what the document holds.
+    pub(crate) fn decode(&mut self, block: &[u8], keep_empty_typed: bool) -> Result<Document> {
+        let own = (block.len() as u64).saturating_mul(PER_INPUT_BYTE).saturating_add(FLOOR);
+        let options = DecodeOptions { max_heap_bytes: Some(own.min(self.limit - self.used)), keep_empty_typed };
+        let doc = s2_kv3::decode_with(block, options)?;
+        let strings: u64 = doc.strings.iter().map(|s| s.len() as u64 + 24).sum();
+        self.charge(strings.saturating_add(node_heap(&doc.root)))?;
+        Ok(doc)
+    }
+
+    /// Counts `bytes` copied out of a block.
+    pub(crate) fn charge(&mut self, bytes: u64) -> Result<()> {
+        let len = self.used.saturating_add(bytes);
+        if len > self.limit {
+            return Err(Error::TooLarge { what: "heap bytes", len, max: self.limit });
+        }
+        self.used = len;
+        Ok(())
+    }
+}
+
+// About the heap a decoded node holds.
+fn node_heap(n: &Node) -> u64 {
+    std::mem::size_of::<Node>() as u64 + val_heap(&n.value)
+}
+
+fn val_heap(v: &Val) -> u64 {
+    match v {
+        Val::String(s) => s.len() as u64,
+        Val::Array(a) => a.iter().map(node_heap).sum(),
+        Val::Object(m) => m.iter().map(|(k, n)| k.len() as u64 + 24 + node_heap(n)).sum(),
+        Val::Typed(t) => t.items.iter().map(|i| std::mem::size_of::<Val>() as u64 + val_heap(i)).sum(),
+        Val::Blob(b) => b.len() as u64,
+        _ => 0,
     }
 }
 
@@ -43,13 +96,13 @@ impl Data {
     pub(crate) fn parse(bytes: &[u8], limits: Limits) -> Result<(Data, Document)> {
         let res = Resource::parse(bytes)?;
         let (index, block) = res.find(FourCC::DATA).ok_or(Error::MissingBlock(FourCC::DATA))?;
-        let options = DecodeOptions { max_heap_bytes: Some(limits.max_kv3_heap), ..Default::default() };
-        let doc = s2_kv3::decode_with(block, options)?;
+        // RED2 is dropped before DATA decodes, so each may use the whole budget.
         let old_saver = res
             .find(FourCC::RED2)
-            .and_then(|(_, b)| s2_kv3::decode_with(b, options).ok())
+            .and_then(|(_, b)| Budget::new(limits).decode(b, false).ok())
             .and_then(|r| r.get(&OLD_SAVER_MARK.parse().ok()?).map(|n| n.ty == WireType::Int64Zero))
             .unwrap_or(false);
+        let doc = Budget::new(limits).decode(block, false)?;
         Ok((Data { buf: res.to_buf(), index, header: doc.header, old_saver }, doc))
     }
 

@@ -3,10 +3,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use s2_kv3::DecodeOptions;
 use s2_resource::{FourCC, Resource};
 
-use crate::doc::{root, At, Limits};
+use crate::doc::{root, At, Budget, Limits};
 use crate::transform::Transform;
 use crate::{Error, Result};
 
@@ -324,13 +323,13 @@ impl EmbeddedAnimations {
         Self::parse_with(vmdl_c, Limits::default())
     }
 
-    /// [`EmbeddedAnimations::parse`] within `limits` (each KV3 block decodes within the heap budget).
+    /// [`EmbeddedAnimations::parse`] within `limits`: both KV3 blocks and the segments copied from them share the heap budget.
     pub fn parse_with(vmdl_c: &[u8], limits: Limits) -> Result<Option<EmbeddedAnimations>> {
         let res = Resource::parse(vmdl_c)?;
         let Some((_, anim)) = res.find(FourCC::ANIM) else { return Ok(None) };
         let (_, group) = res.find(FourCC::AGRP).ok_or(Error::MissingBlock(FourCC::AGRP))?;
-        let options = DecodeOptions { max_heap_bytes: Some(limits.max_kv3_heap), keep_empty_typed: true };
-        let (adoc, gdoc) = (s2_kv3::decode_with(anim, options)?, s2_kv3::decode_with(group, options)?);
+        let mut budget = Budget::new(limits);
+        let (adoc, gdoc) = (budget.decode(anim, true)?, budget.decode(group, true)?);
         let (a, g) = (At::root(root(&adoc)), At::root(root(&gdoc)));
         let key = g.get("m_decodeKey")?;
         let bones_at = key.get("m_boneArray")?;
@@ -377,12 +376,12 @@ impl EmbeddedAnimations {
                 return bad();
             }
             let elements = (0..usize::from(n)).filter_map(|i| u16_at(b, 8 + 2 * i)).collect();
-            let decoder =
-                decoders.get(usize::from(dec)).cloned().ok_or_else(|| Error::Field { path: container.path(), want: "a decoder index in m_decoderArray" })?;
+            let decoder = decoders.get(usize::from(dec)).ok_or_else(|| Error::Field { path: container.path(), want: "a decoder index in m_decoderArray" })?;
             let ch = s.get("m_nLocalChannel")?;
             let channel =
                 usize::try_from(ch.int()?).ok().filter(|&c| c < channels.len()).ok_or_else(|| Error::Field { path: ch.path(), want: "a channel index" })?;
-            segments.push(Segment { channel, kind: Decoder::from_name(&decoder), decoder, elements, data: b[ids_end..].to_vec() });
+            budget.charge((b.len() + decoder.len()) as u64)?;
+            segments.push(Segment { channel, kind: Decoder::from_name(decoder), decoder: decoder.clone(), elements, data: b[ids_end..].to_vec() });
         }
         let anims_at = a.get("m_animArray")?;
         let mut animations = Vec::with_capacity(anims_at.len());
@@ -686,6 +685,57 @@ mod tests {
             assert_eq!(f[last - 7].rotation, Some(decode_quaternion48([16391, 16384, 16384])));
             assert!(f.iter().all(|x| x.rotation.is_some()));
         }
+    }
+
+    // The least heap that decodes one block.
+    fn need(file: &[u8], kind: FourCC) -> u64 {
+        let res = Resource::parse(file).unwrap();
+        let block = res.find(kind).unwrap().1;
+        let fits = |max| s2_kv3::decode_with(block, s2_kv3::DecodeOptions { max_heap_bytes: Some(max), keep_empty_typed: true }).is_ok();
+        let (mut lo, mut hi) = (0, s2_kv3::DEFAULT_MAX_HEAP);
+        while hi - lo > 1 {
+            let mid = (lo + hi) / 2;
+            if fits(mid) {
+                hi = mid;
+            } else {
+                lo = mid;
+            }
+        }
+        hi
+    }
+
+    #[test]
+    fn both_blocks_share_one_heap_budget() {
+        let f = model();
+        let (anim, group) = (need(&f, FourCC::ANIM), need(&f, FourCC::AGRP));
+        assert!(EmbeddedAnimations::parse_with(&f, Limits::new(anim.max(group))).is_err());
+        assert!(EmbeddedAnimations::parse_with(&f, Limits::new(2 * (anim + group))).is_ok());
+    }
+
+    #[test]
+    fn copies_count_against_the_budget() {
+        // 200 empty segments, each naming one decoder with a 100 KB name.
+        let channel = obj(vec![
+            ("m_szChannelClass", s("BoneChannel")),
+            ("m_szVariableName", s("Angle")),
+            ("m_szElementNameArray", arr(vec![])),
+            ("m_nElementIndexArray", arr(vec![])),
+        ]);
+        let group = obj(vec![("m_decodeKey", obj(vec![("m_boneArray", arr(vec![])), ("m_dataChannelArray", arr(vec![channel]))]))]);
+        let segment = obj(vec![("m_nLocalChannel", V::Int(0)), ("m_container", V::Blob(vec![0; 8]))]);
+        let anims = obj(vec![
+            ("m_animArray", arr(vec![])),
+            ("m_decoderArray", arr(vec![obj(vec![("m_szName", s(&"x".repeat(100_000)))])])),
+            ("m_segmentArray", arr(vec![segment; 200])),
+        ]);
+        let mut buf = s2_resource::ResourceBuf::new(0);
+        buf.push(FourCC::ANIM, kv3(&anims)).unwrap();
+        buf.push(FourCC::AGRP, kv3(&group)).unwrap();
+        let f = buf.encode();
+        let blocks = need(&f, FourCC::ANIM) + need(&f, FourCC::AGRP);
+        assert!(blocks < 2_000_000, "{blocks}");
+        assert!(matches!(EmbeddedAnimations::parse_with(&f, Limits::new(4_000_000)), Err(Error::TooLarge { .. })));
+        assert!(EmbeddedAnimations::parse_with(&f, Limits::new(30_000_000)).is_ok());
     }
 
     fn seg(kind: Decoder, n: usize, data: Vec<u8>) -> Segment {

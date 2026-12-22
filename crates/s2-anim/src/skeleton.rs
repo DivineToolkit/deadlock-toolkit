@@ -286,6 +286,16 @@ mod tests {
     }
 
     #[test]
+    fn a_small_file_gets_a_small_heap() {
+        // 600,000 constants compress to a few KB and decode to tens of MB.
+        let f = file(&with(&skeleton_value(), "m_secondarySkeletons", arr(vec![Value::Bool(true); 600_000])));
+        assert!(f.len() < 8192, "{}", f.len());
+        for limits in [Limits::default(), Limits::new(u64::MAX)] {
+            assert!(matches!(Skeleton::parse_with(&f, limits), Err(Error::Kv3(s2_kv3::Error::TooLarge { .. }))));
+        }
+    }
+
+    #[test]
     fn hostile_bytes_do_not_panic() {
         let f = file(&skeleton_value());
         for cut in 0..f.len() {
