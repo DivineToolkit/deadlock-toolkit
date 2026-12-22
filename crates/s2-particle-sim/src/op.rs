@@ -100,6 +100,8 @@ pub struct StepCx {
     /// Whether the system was stopped and not started again since.
     pub(crate) stopped: bool,
     pub(crate) stop: Option<Stop>,
+    /// What [`emitters_finished`](StepCx::emitters_finished) answers in this step.
+    pub(crate) emitters_done: bool,
     /// The system above, there only while this one runs.
     pub(crate) parent: Option<Box<Parent>>,
     pub(crate) children: Vec<Child>,
@@ -132,6 +134,11 @@ impl StepCx {
     /// Stops the system once the current operator has ended. The rest of the step already runs in the endcap.
     pub fn stop(&mut self, stop: Stop) {
         self.stop = Some(stop);
+    }
+
+    /// Whether no emitter of this system will emit again, as its pre-emission operators find it (`4C370`).
+    pub fn emitters_finished(&self) -> bool {
+        self.emitters_done
     }
 
     /// Whether the system was stopped and not started again since.

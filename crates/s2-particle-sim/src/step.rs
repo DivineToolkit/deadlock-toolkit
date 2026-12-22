@@ -175,6 +175,7 @@ impl Sim {
             forces: None,
             stopped: false,
             stop: None,
+            emitters_done: false,
             parent: None,
             children,
             event: Vec::new(),
@@ -336,6 +337,7 @@ impl Sim {
         self.frames = 0;
         self.cx.points.end_frame();
         self.cx.random.salt = 0;
+        self.cx.emitters_done = self.emitters_finished();
         for (i, f) in program.list(List::PreEmission) {
             if let Some(strength) = f.gate.strength(&mut self.cx) {
                 self.operate(&program, i, strength);
@@ -369,6 +371,7 @@ impl Sim {
         }
 
         self.cx.random.salt = 0;
+        self.cx.emitters_done = self.emitters_finished();
         for (i, f) in program.list(List::PreEmission) {
             if let Some(strength) = f.gate.strength(&mut self.cx).filter(|_| !f.run_once) {
                 self.operate(program, i, strength);
