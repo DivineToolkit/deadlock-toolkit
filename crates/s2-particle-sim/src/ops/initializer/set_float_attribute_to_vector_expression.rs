@@ -1,16 +1,12 @@
 // Sets one number of each new particle to a number worked out of two vectors. Engine behaviour: in groups of four it runs
-// over all living particles. No file of the game has it.
+// over all living particles, and reads its inputs as many particles further on as there were before. No file of the game
+// has it.
 use s2_particle_sim::expression;
 use s2_particle_sim::noise;
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef = ClassDef {
-    name: "C_INIT_SetFloatAttributeToVectorExpression",
-    list: List::Initializers,
-    engine: &[0x16DDF0, 0x16CF00],
-    notes: &[Note::Unproven("in groups of four the game reads a particle vector input from a later particle")],
-    build,
-};
+pub static CLASS: ClassDef =
+    ClassDef { name: "C_INIT_SetFloatAttributeToVectorExpression", list: List::Initializers, engine: &[0x16DDF0, 0x16CF00], notes: &[], build };
 
 struct Set {
     expression: i64,
@@ -73,8 +69,8 @@ impl Initializer for Set {
 
     fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
         let back = groups.start * 4;
-        let mut a = self.a.reader_from_zero(cx);
-        let mut b = self.b.reader_from_zero(cx);
+        let mut a = self.a.reader(cx);
+        let mut b = self.b.reader(cx);
         for i in 0..cx.particles.len() {
             let (first, second) = (a.at(cx, i + back), b.at(cx, i + back));
             self.set(cx, i, first, second, noise::value);
