@@ -1,4 +1,4 @@
-//! The triangles the game draws by default, gathered by material.
+//! The triangles of draw calls, those the game draws by default or chosen ones, gathered by material.
 
 use std::borrow::Cow;
 use std::collections::hash_map::Entry;
@@ -7,6 +7,7 @@ use std::collections::HashMap;
 use crate::attr::attributes_of;
 use crate::budget::Budget;
 use crate::buffer::BufferInfo;
+use crate::draw::Draw;
 use crate::error::{Error, Result};
 use crate::model::{BufferAt, Model};
 use crate::skin::{vertices_of, Vertices};
@@ -27,6 +28,12 @@ pub struct Part {
     pub tangents: Vec<[f32; 4]>,
     /// `TEXCOORD` 0 as stored.
     pub uv0: Vec<[f32; 2]>,
+    /// `COLOR` 0 (the packer's `VertexPaintTintColor`, or its older `color`) as stored, 0..=1 with no colour conversion:
+    /// red, green and blue are an sRGB tint that multiplies the material's base colour. The environment shaders read
+    /// alpha as the strength of that tint (0 leaves the base colour as it is), pbr as opacity; whether a material uses
+    /// the colour at all is its shader's and features' choice. `COLOR` 1 is baked light (`PerVertexLighting`) and not
+    /// in here. Empty when a draw call of the part has none; what the engine gives a shader then was not traced.
+    pub colors: Vec<[f32; 4]>,
     /// Influences per vertex (0 for unskinned parts); slots past a vertex's own have weight 0 and any bone.
     pub influences: usize,
     /// Model skeleton bones, `influences` per vertex.
@@ -40,21 +47,25 @@ pub struct Part {
 struct Build {
     part: Part,
     rows: Vec<([u16; SLOTS], [f32; SLOTS])>,
-    has: [bool; 3],
+    has: [bool; 4],
 }
 
-// Output bytes of one vertex: position, normal, tangent, uv, slots of bone and weight.
-const VERTEX_BYTES: u64 = 12 + 12 + 16 + 8 + SLOTS as u64 * 6;
+// Output bytes of one vertex: position, normal, tangent, uv, colour, slots of bone and weight.
+const VERTEX_BYTES: u64 = 12 + 12 + 16 + 8 + 16 + SLOTS as u64 * 6;
 
 impl Model<'_> {
-    /// What the game draws at LOD 0 with the default body groups ([`Model::default_draws`]), one [`Part`] per
-    /// material in first-use order. Each draw call adds the vertices its triangles use; joints become model bones
-    /// through the remapping table. Coordinates stay as stored (Z up, inches); converting them is the caller's.
-    /// Each buffer is unpacked once; its unpacked bytes, what they decode to and the output count together against the
-    /// buffer limit.
+    /// What the game draws at LOD 0 with the default body groups: [`Model::parts`] of [`Model::default_draws`].
     pub fn default_parts(&self) -> Result<Vec<Part>> {
+        self.parts(&self.default_draws()?)
+    }
+
+    /// The vertices and triangles of these draw calls, in their order, one [`Part`] per material in first-use order.
+    /// Each draw call adds the vertices its triangles use; joints become model bones through the remapping table.
+    /// Coordinates stay as stored (Z up, inches); converting them is the caller's. A draw call the caller made or
+    /// changed is an error when it names a mesh, buffer or range the model does not have. Each buffer is unpacked once;
+    /// its unpacked bytes, what they decode to and the output count together against the buffer limit.
+    pub fn parts(&self, draws: &[Draw]) -> Result<Vec<Part>> {
         let mut builds: Vec<Build> = Vec::new();
-        let draws = self.default_draws()?;
         if draws.is_empty() {
             return Ok(Vec::new());
         }
@@ -66,10 +77,14 @@ impl Model<'_> {
         let mut bones: HashMap<usize, Vec<Option<usize>>> = HashMap::new();
         for d in draws {
             d.check_list()?;
+            d.check_buffers(self.meshes.len())?;
             let at = *d.vertex_buffers.first().ok_or(Error::DrawCall { mesh: d.mesh, object: d.object, draw: d.draw, reason: "binds no vertex buffer" })?;
             let mut vertices = u64::MAX;
             for &vb in &d.vertex_buffers {
                 vertices = vertices.min(u64::from(info(vb)?.count));
+            }
+            if info(d.index_buffer)?.stride != d.index_size {
+                return Err(d.bad("its index size is not its index buffer's"));
             }
             let raw = match indices.entry(d.index_buffer) {
                 Entry::Occupied(e) => e.into_mut(),
@@ -96,7 +111,7 @@ impl Model<'_> {
             let b = match builds.iter().position(|b| b.part.material == d.material) {
                 Some(i) => &mut builds[i],
                 None => {
-                    builds.push(Build { part: Part { material: d.material.clone(), ..Part::default() }, rows: Vec::new(), has: [true; 3] });
+                    builds.push(Build { part: Part { material: d.material.clone(), ..Part::default() }, rows: Vec::new(), has: [true; 4] });
                     builds.last_mut().ok_or(Error::NoMeshes)?
                 }
             };
@@ -116,6 +131,7 @@ impl Model<'_> {
             normals: data.normals(),
             tangents: data.tangents(),
             uv0: data.uv(0),
+            colors: data.color(0),
             skin: vertices_of(info, unpacked, budget)?,
         })
     }
@@ -127,12 +143,13 @@ struct Source {
     normals: Option<Vec<[f32; 3]>>,
     tangents: Option<Vec<[f32; 4]>>,
     uv0: Option<Vec<[f32; 2]>>,
+    colors: Option<Vec<[f32; 4]>>,
     skin: Vertices,
 }
 
 fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]], at: BufferAt, budget: &mut Budget) -> Result<()> {
-    let Source { positions, normals, tangents, uv0, skin } = from;
-    for (k, present) in [normals.is_some(), tangents.is_some(), uv0.is_some()].into_iter().enumerate() {
+    let Source { positions, normals, tangents, uv0, colors, skin } = from;
+    for (k, present) in [normals.is_some(), tangents.is_some(), uv0.is_some(), colors.is_some()].into_iter().enumerate() {
         b.has[k] &= present;
     }
     let mut map: HashMap<u32, u32> = HashMap::new();
@@ -158,6 +175,9 @@ fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]],
             if let Some(u) = uv0 {
                 p.uv0.push(*u.get(i).ok_or_else(short)?);
             }
+            if let Some(c) = colors {
+                p.colors.push(*c.get(i).ok_or_else(short)?);
+            }
             let mut row = ([0u16; SLOTS], [0f32; SLOTS]);
             let width = skin.influences.min(SLOTS);
             for s in 0..width {
@@ -181,7 +201,7 @@ fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]],
 
 fn finish(b: Build) -> Part {
     let mut p = b.part;
-    let [n, t, u] = b.has;
+    let [n, t, u, c] = b.has;
     if !n {
         p.normals.clear();
     }
@@ -190,6 +210,9 @@ fn finish(b: Build) -> Part {
     }
     if !u {
         p.uv0.clear();
+    }
+    if !c {
+        p.colors.clear();
     }
     let k = p.influences;
     p.joints = b.rows.iter().flat_map(|r| r.0[..k].to_vec()).collect();
@@ -202,7 +225,8 @@ mod tests {
     use s2_kv3::{Number, Version};
 
     use super::*;
-    use crate::testutil::{field, skinned, two_meshes, MAT};
+    use crate::model::BufferList;
+    use crate::testutil::{buffer, field, one_mesh, skinned, two_meshes, MAT};
 
     #[test]
     fn a_skinned_draw_gives_one_part_with_model_bones() {
@@ -232,6 +256,86 @@ mod tests {
         // Stored as mesh-local 1, 0, 0, 0 and 0, 1, 0, 0; the remapping run is [1, 0].
         assert_eq!(p.joints, [0, 1, 1, 1, 1, 0, 1, 1]);
         assert_eq!(p.weights[..2], [1.0, 0.0]);
+    }
+
+    // One mesh with two vertex buffers of three vertices, the first with a colour, drawn as `draws` says.
+    fn half_coloured(draws: &[(u64, i64, i64)]) -> Vec<u8> {
+        let colour = [[255u8, 0, 128, 255], [0, 51, 0, 0], [255; 4]];
+        let vertices: Vec<u8> = (0..3u8).flat_map(|i| [vec![0; 12], colour[usize::from(i)].to_vec()].concat()).collect();
+        let raw = (false, false);
+        let with = vec![field("POSITION", 6, 0), field("COLOR", 28, 12)];
+        let buffers = vec![buffer(0, 3, 16, raw, with), buffer(0, 3, 16, raw, vec![field("POSITION", 6, 0), field("X", 28, 12)])];
+        one_mesh(vertices, vec![0, 0, 1, 0, 2, 0], buffers, buffer(1, 3, 2, raw, vec![]), draws)
+    }
+
+    #[test]
+    fn vertex_colours_come_as_stored() {
+        let f = half_coloured(&[(0, 0, 3)]);
+        let m = Model::parse(&f).unwrap();
+        let parts = m.default_parts().unwrap();
+        assert_eq!(parts[0].colors, [[1.0, 0.0, 128.0 / 255.0, 1.0], [0.0, 0.2, 0.0, 0.0], [1.0; 4]]);
+        assert_eq!(parts, m.parts(&m.default_draws().unwrap()).unwrap());
+    }
+
+    #[test]
+    fn a_part_with_an_uncoloured_draw_has_no_colours() {
+        let f = half_coloured(&[(0, 0, 3), (1, 0, 3)]);
+        let m = Model::parse(&f).unwrap();
+        let p = &m.default_parts().unwrap()[0];
+        assert_eq!((p.positions.len(), p.triangles.len(), p.colors.len()), (6, 2, 0));
+        let draws = m.draws().unwrap();
+        let one = |i: usize| m.parts(&draws[i..=i]).unwrap().remove(0);
+        assert_eq!((one(0).positions.len(), one(0).colors.len()), (3, 3));
+        assert_eq!((one(1).positions.len(), one(1).colors.len()), (3, 0));
+        assert_eq!(m.parts(&[]).unwrap(), []);
+    }
+
+    #[test]
+    fn baked_light_is_not_a_vertex_colour() {
+        let fields = vec![field("POSITION", 6, 0), crate::testutil::field_at("COLOR", 1, 28, 12)];
+        let f = skinned(16, fields, vec![0x7F; 32]);
+        assert!(Model::parse(&f).unwrap().default_parts().unwrap()[0].colors.is_empty());
+    }
+
+    #[test]
+    fn draw_calls_that_do_not_fit_the_model_are_errors() {
+        let f = two_meshes(Version::V5);
+        let m = Model::parse(&f).unwrap();
+        let draws = m.draws().unwrap();
+        let refused = |edit: &dyn Fn(&mut Draw)| {
+            let mut d = draws[0].clone();
+            edit(&mut d);
+            matches!(m.parts(&[d]), Err(Error::DrawCall { mesh, .. }) if mesh == 0 || mesh == 9)
+        };
+        assert!(refused(&|d| d.mesh = 9));
+        assert!(refused(&|d| d.vertex_buffers = draws[1].vertex_buffers.clone()));
+        assert!(refused(&|d| d.vertex_buffers = vec![d.index_buffer]));
+        assert!(refused(&|d| d.vertex_buffers.clear()));
+        assert!(refused(&|d| d.index_buffer = draws[1].index_buffer));
+        assert!(refused(&|d| d.index_buffer = d.vertex_buffers[0]));
+        assert!(refused(&|d| d.index_size = 4));
+        assert!(refused(&|d| d.start_index = 3));
+        assert!(refused(&|d| d.base_vertex = u32::MAX));
+        // Also when an earlier draw call decoded the buffer.
+        let mut wide = draws[0].clone();
+        wide.index_size = 4;
+        assert!(matches!(m.parts(&[draws[0].clone(), wide]), Err(Error::DrawCall { .. })));
+        // A buffer the mesh does not have.
+        let mut d = draws[0].clone();
+        d.vertex_buffers = vec![BufferAt::List { mesh: 0, list: BufferList::Vertex, buffer: 5 }];
+        assert!(matches!(m.parts(&[d]), Err(Error::NoBuffer(_))));
+    }
+
+    #[test]
+    fn colours_count_against_the_limit() {
+        // Raw 48, decoded 3 * (12 + 16), positions 3 * 12, index buffer 6, triangle 12, bones 2, output 3 * 112.
+        let f = half_coloured(&[(0, 0, 3)]);
+        let need = 48 + 84 + 36 + 6 + 12 + 2 * size_of::<Option<usize>>() as u64 + 336;
+        let limited = |n| Model::parse_with(&f, crate::Limits::new(None).with_max_buffer_bytes(n)).unwrap().default_parts().map(|p| p.len());
+        assert!(matches!(limited(need - 1), Err(Error::TooLarge { .. })));
+        // Without colours the output would take 16 bytes a vertex less.
+        assert!(matches!(limited(need - 48), Err(Error::TooLarge { .. })));
+        assert_eq!(limited(need).unwrap(), 1);
     }
 
     #[test]

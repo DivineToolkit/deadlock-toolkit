@@ -11,7 +11,7 @@ use crate::budget::Budget;
 use crate::buffer::bound;
 use crate::error::{Error, Result};
 use crate::kv;
-use crate::model::{BufferAt, Model};
+use crate::model::{BufferAt, BufferList, Model};
 
 /// One draw call with its buffers and visibility masks.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,7 +133,7 @@ impl Model<'_> {
 
     /// A triangle-list draw call's triangles as vertex indices into its vertex buffers, base vertex added; every
     /// index must lie in each bound vertex buffer. The output counts against the buffer limit. Each call decodes the
-    /// whole index buffer again; [`Model::default_parts`] decodes each buffer once for all its draw calls.
+    /// whole index buffer again; [`Model::parts`] decodes each buffer once for all its draw calls.
     pub fn triangles(&self, d: &Draw) -> Result<Vec<[u32; 3]>> {
         d.check_list()?;
         Budget::new(self.limits.buffer_limit()).charge(d.triangle_bytes())?;
@@ -156,8 +156,27 @@ fn compressed_flag(n: NodeRef<'_>) -> bool {
 }
 
 impl Draw {
-    fn bad(&self, reason: &'static str) -> Error {
+    pub(crate) fn bad(&self, reason: &'static str) -> Error {
         Error::DrawCall { mesh: self.mesh, object: self.object, draw: self.draw, reason }
+    }
+
+    // Whether its mesh is one of `meshes` and its buffers are that mesh's vertex and index buffers.
+    pub(crate) fn check_buffers(&self, meshes: usize) -> Result<()> {
+        if self.mesh >= meshes {
+            return Err(self.bad("names a mesh that does not exist"));
+        }
+        let own = |at: BufferAt, want: bool| match at {
+            BufferAt::List { mesh, list, .. } => mesh == self.mesh && list == if want { BufferList::Index } else { BufferList::Vertex },
+            BufferAt::Vbib { mesh, index, .. } => mesh == self.mesh && index == want,
+            BufferAt::ToolsVbib { .. } => false,
+        };
+        if !self.vertex_buffers.iter().all(|&at| own(at, false)) {
+            return Err(self.bad("binds something other than a vertex buffer of its mesh"));
+        }
+        if !own(self.index_buffer, true) {
+            return Err(self.bad("binds something other than an index buffer of its mesh"));
+        }
+        Ok(())
     }
 
     // Decoded bytes of its triangles.
@@ -210,7 +229,6 @@ mod tests {
     use s2_kv3::{Number, Path, Value, Version};
 
     use super::*;
-    use crate::model::BufferList;
     use crate::testutil::{two_meshes, MAT};
 
     fn set(m: &mut Model<'_>, mdat: usize, key: &str, v: i64) {

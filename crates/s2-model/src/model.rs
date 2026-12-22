@@ -34,7 +34,7 @@ pub struct Limits {
     /// blocks (PHYS, AGRP, ASEQ) are not read here and stay as they are.
     pub lenient: bool,
     /// Largest decoded buffer, and largest decoded size one call may return or keep (`Model::vertices`, `attributes`,
-    /// `triangles`; for `default_parts` its buffers and output together); `None` is [`MAX_BUFFER_BYTES`]. A call may hold
+    /// `triangles`; for `parts` and `default_parts` their buffers and output together); `None` is [`MAX_BUFFER_BYTES`]. A call may hold
     /// more for a moment, while a buffer unpacks or a list grows: up to 2.3 times this in the largest case measured.
     pub max_buffer_bytes: Option<u64>,
 }

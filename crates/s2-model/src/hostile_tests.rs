@@ -257,7 +257,7 @@ fn index_and_vertex_buffers_count_together() {
     let limited = |n| Model::parse_with(&f, crate::Limits::default().with_max_buffer_bytes(n)).unwrap().default_parts().map(|p| p.len());
     assert!(matches!(limited(9_000_000), Err(crate::Error::TooLarge { .. })));
     // The vertex buffer counts as stored, as attributes and as positions; then one triangle, two remapped bones and one vertex.
-    let need = indices * 2 + vertices * 12 * 3 + 12 + 2 * size_of::<Option<usize>>() as u64 + 96;
+    let need = indices * 2 + vertices * 12 * 3 + 12 + 2 * size_of::<Option<usize>>() as u64 + 112;
     assert!(matches!(limited(need - 1), Err(crate::Error::TooLarge { .. })));
     assert_eq!(limited(need).unwrap(), 1);
 }
@@ -328,7 +328,8 @@ fn the_default_parts_count_all_they_decode_and_keep() {
     let attributes = 2 * (12 + 8 + 28 + 8 + 16 + 8 + 16);
     let skin = 2 * (12 + 4 * 6);
     let bones = 2 * size_of::<Option<usize>>() as u64;
-    let output = 2 * 96;
+    // Position, normal, tangent, UV, colour, eight slots of bone and weight.
+    let output = 2 * (12 + 12 + 16 + 8 + 16 + 8 * 6);
     let need = index + triangle + unpacked + attributes + skin + bones + output;
     let limited = |n| Model::parse_with(&f, crate::Limits::default().with_max_buffer_bytes(n)).unwrap().default_parts().map(|p| p.len());
     assert!(matches!(limited(need - 1), Err(crate::Error::TooLarge { need: n, .. }) if n == need), "{:?}", limited(need - 1));
@@ -365,7 +366,7 @@ fn peak_memory_stays_near_the_limit() {
     let f = one_mesh(vec![0; 36], zeros(2 * n as usize, 2), vec![buffer(0, 3, 12, raw, position())], buffer(1, n, 2, (false, true), vec![]), &[(0, 0, 3)]);
     measure("indices", &f, limit);
     // 4,096 vertices with every attribute, added by each of many draws: all output lists have just doubled.
-    let (n, limit) = (4096u32, (1 << 18) * 96 + (3 << 20));
+    let (n, limit) = (4096u32, (1 << 18) * 112 + (3 << 20));
     let indices: Vec<u8> = (0..n + 2).flat_map(|i| (i % n).to_le_bytes()).collect();
     let vertices = vec![buffer(0, u64::from(n), 36, (false, true), shaded_fields())];
     let f = one_mesh(zeros(n as usize * 36, 36), indices, vertices, buffer(1, u64::from(n) + 2, 4, raw, vec![]), &[(0, 0, i64::from(n) + 2); 100]);
