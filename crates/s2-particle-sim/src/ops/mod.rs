@@ -34,6 +34,7 @@ mod operator {
     pub mod ramp_scalar_linear;
     pub mod ramp_scalar_linear_simple;
     pub mod set_float;
+    pub mod set_vec;
     pub mod spin;
     pub mod spin_update;
 }
@@ -70,6 +71,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::ramp_scalar_linear::CLASS,
     &operator::ramp_scalar_linear_simple::CLASS,
     &operator::set_float::CLASS,
+    &operator::set_vec::CLASS,
     &operator::spin::CLASS,
     &operator::spin_update::CLASS,
     &renderer::render_sprites::CLASS,

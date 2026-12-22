@@ -67,7 +67,22 @@ fn a_spin_keeps_the_angle_whole_when_the_step_runs_ahead() {
 
 #[test]
 fn the_classes_run_with_every_field_left_out() {
-    for name in ["C_OP_FadeInSimple", "C_OP_FadeOut", "C_OP_SpinUpdate", "C_OP_Spin", "C_OP_ColorInterpolate"] {
+    for name in ["C_OP_FadeInSimple", "C_OP_FadeOut", "C_OP_SpinUpdate", "C_OP_Spin", "C_OP_ColorInterpolate", "C_OP_SetFloat", "C_OP_SetVec"] {
         assert_eq!(reasons(&effect(vec![("m_Operators", arr(vec![class(name, vec![])]))])), [], "{name}");
     }
+}
+
+// 210D40, 2122C0: each set works on what the one before left.
+#[test]
+fn sets_run_in_the_order_listed() {
+    let radius = |value: f64, method: &str| class("C_OP_SetFloat", vec![("m_InputValue", num(value)), ("m_nSetMethod", s(method))]);
+    let tint = |value: [f64; 3], method: &str| class("C_OP_SetVec", vec![("m_InputValue", nums(&value)), ("m_nSetMethod", s(method))]);
+    let after = |ops: Vec<Node>| {
+        let s = system(1.0, 1.0, ops);
+        (s.particles().float(Attribute::RADIUS, 0), s.particles().vector(Attribute::TINT, 0))
+    };
+    let replace = "PARTICLE_SET_REPLACE_VALUE";
+    let add = "PARTICLE_SET_ADD_TO_CURRENT_VALUE";
+    assert_eq!(after(vec![radius(4.0, replace), radius(2.0, add), tint([0.5, 0.25, 0.0], replace), tint([0.25, 0.25, 0.25], add)]), (6.0, [0.75, 0.5, 0.25]));
+    assert_eq!(after(vec![radius(2.0, add), radius(4.0, replace), tint([0.25, 0.25, 0.25], add), tint([0.5, 0.25, 0.0], replace)]), (4.0, [0.5, 0.25, 0.0]));
 }
