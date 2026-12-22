@@ -316,7 +316,7 @@ mod tests {
         let parts = m.default_parts().unwrap();
         let shape: Vec<_> = parts.iter().map(|p| (p.material.as_str(), p.positions.len(), p.influences, p.weights.len())).collect();
         assert_eq!(shape, [(MAT, 6, 4, 24), (MAT, 3, 0, 0)]);
-        assert!(parts[0].weights.chunks_exact(4).all(|w| w.iter().sum::<f32>() == 1.0));
+        assert!(parts[0].weights.as_chunks::<4>().0.iter().all(|w| w.iter().sum::<f32>() == 1.0));
     }
 
     #[test]
