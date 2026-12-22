@@ -35,8 +35,8 @@ pub mod prelude {
     pub use crate::step::{Stop, Time};
     pub use crate::store::{Cell, MAX_PARTICLES, PARENT_GONE};
     pub use crate::tree::{Events, Parent};
-    pub use crate::value::{FloatReader, FloatValue, Scope, TransformValue, VectorReader, VectorValue};
     pub use crate::value::OutputRemap;
+    pub use crate::value::{FloatReader, FloatValue, Scope, TransformValue, VectorReader, VectorValue};
     pub use s2_particle::List;
     pub use std::ops::Range;
 }
