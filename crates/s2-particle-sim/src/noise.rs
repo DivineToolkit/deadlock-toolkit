@@ -53,11 +53,27 @@ fn blend<const N: usize>(t: Vec3, corner: impl Fn([u32; 3]) -> [f32; N]) -> [f32
 /// One number, -1 to 1 (`36EAC0`).
 pub fn value(p: Vec3) -> f32 {
     let cell = Cell::of(p);
-    let [v] = blend(cell.within, |c| {
-        let h = mix(cell.key(c), 0).wrapping_mul(5).wrapping_add(0xE654_6B64);
-        [(finish(fold(h, 16)) & 0xFFFF) as f32 * (1.0 / 65535.0)]
-    });
+    let [v] = blend(cell.within, |c| [corner(&cell, c)]);
     (v - 0.5) * 2.0
+}
+
+fn corner(cell: &Cell, c: [u32; 3]) -> f32 {
+    let h = mix(cell.key(c), 0).wrapping_mul(5).wrapping_add(0xE654_6B64);
+    (finish(fold(h, 16)) & 0xFFFF) as f32 * (1.0 / 65535.0)
+}
+
+/// The same numbers summed corner by corner with their weights, as the code for one point does (`36E850`): the last
+/// bits differ from [`value`].
+pub fn value_of_one(p: Vec3) -> f32 {
+    let cell = Cell::of(p);
+    let [x, y, z] = cell.within.map(|t| [1.0 - t, t]);
+    let row = |j: usize, k: usize| {
+        let at = |i: usize| corner(&cell, [i as u32, j as u32, k as u32]) * (z[k] * (y[j] * x[i]));
+        at(0) + at(1)
+    };
+    let plane = |k| row(1, k) + row(0, k);
+    let sum = plane(1) + plane(0);
+    (sum - 0.5) + (sum - 0.5)
 }
 
 /// Three numbers, -1 to 1 (`36CF10`).
