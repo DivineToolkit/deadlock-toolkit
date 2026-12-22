@@ -467,8 +467,19 @@ fn read(index: usize, fe: NodeRef<'_>) -> Result<FeModel> {
 impl Model<'_> {
     /// The cloth simulation model of the `PHYS` block `CTRL` names; `None` without physics or when
     /// `m_pFeModel` is null. The block is decoded within what is left of the model's heap budget. A model that
-    /// fails [`FeModel::check`] is an error, so the per-node helpers answer for every node in range.
+    /// fails [`FeModel::check`] is an error, so the per-node helpers answer for every node in range;
+    /// [`Model::fe_model_unchecked`] still reads it.
     pub fn fe_model(&self) -> Result<Option<FeModel>> {
+        let fe = self.fe_model_unchecked()?;
+        if let Some(fe) = &fe {
+            fe.check()?;
+        }
+        Ok(fe)
+    }
+
+    /// [`Model::fe_model`] without the check, to show what a broken file holds: arrays may be shorter than the node
+    /// count and indices past the nodes, and the per-node helpers answer `None` where an array ends early.
+    pub fn fe_model_unchecked(&self) -> Result<Option<FeModel>> {
         let Some(p) = self.ctrl().and_then(|c| c.physics_block).and_then(|p| usize::try_from(p).ok()) else { return Ok(None) };
         let Some(block) = self.block(p) else { return Ok(None) };
         let own = self.limits.max_heap_bytes.unwrap_or(s2_kv3::DEFAULT_MAX_HEAP);
@@ -479,9 +490,7 @@ impl Model<'_> {
         if !kv::is_object(fe) {
             return if fe.ty == s2_kv3::WireType::Null { Ok(None) } else { Err(Error::Field { index: p, path: "m_pFeModel".into(), want: "a table or null" }) };
         }
-        let fe = read(p, fe)?;
-        fe.check()?;
-        Ok(Some(fe))
+        Ok(Some(read(p, fe)?))
     }
 }
 
@@ -647,7 +656,15 @@ mod tests {
             }
         }
         let bytes = model_with(Version::V5, fe);
-        assert!(matches!(Model::parse(&bytes).unwrap().fe_model(), Err(Error::FeModel { .. })));
+        let m = Model::parse(&bytes).unwrap();
+        assert!(matches!(m.fe_model(), Err(Error::FeModel { .. })));
+        // Its values can still be read, and the helpers stay inside the arrays.
+        let fe = m.fe_model_unchecked().unwrap().unwrap();
+        assert_eq!((fe.static_nodes, fe.ctrl_name.len(), fe.rods.len()), (65535, 3, 1));
+        assert!(matches!(fe.check(), Err(Error::FeModel { .. })));
+        for node in [0, 2, 3, usize::MAX] {
+            assert_eq!((fe.dynamic_slot(node), fe.collision_radius(node), fe.friction(node), fe.collision_mask(node)), (None, None, None, None));
+        }
     }
 
     #[test]
