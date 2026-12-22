@@ -104,7 +104,7 @@ impl Operator for Calculate {
 
     fn run(&self, _: &mut (), cx: &mut StepCx, _: f32) {
         let base = self.base(|i| cx.points.get(i).position);
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             let values = self.inputs.map(|(a, _)| cx.particles.vector(a, i));
             let v = self.value(base, values, cx.reciprocal);
             cx.particles.set_vector(self.output, i, v);

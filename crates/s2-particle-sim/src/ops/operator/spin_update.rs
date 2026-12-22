@@ -28,7 +28,7 @@ impl Operator for SpinUpdate {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, strength: f32) {
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             let speed = cx.particles.float(Attribute::ROTATION_SPEED, i);
             let v = turned(cx.particles.float(Attribute::ROTATION, i), speed, cx.age(i), cx.time.dt, strength);
             cx.particles.set_float(Attribute::ROTATION, i, v);

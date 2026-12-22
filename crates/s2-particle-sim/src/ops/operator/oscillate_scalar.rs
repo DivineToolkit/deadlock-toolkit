@@ -81,7 +81,7 @@ impl Operator for Oscillate {
     fn run(&self, _: &mut (), cx: &mut StepCx, strength: f32) {
         let step = strength * cx.time.dt;
         let first = cx.random.seed().wrapping_add(cx.random.salt());
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             // Each particle's draws are found by its id, so they are the same every step.
             let id = first.wrapping_add(cx.particles.int(Attribute::ID, i));
             let r = [0, 1, 11, 12].map(|k| cx.random.at(id.wrapping_add(k)));

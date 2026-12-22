@@ -75,7 +75,7 @@ impl Operator for FadeOut {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, _: f32) {
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             let time = match self.random {
                 Some(_) => {
                     let index = cx.particles.int(Attribute::ID, i).wrapping_add(cx.random.seed()).wrapping_add(cx.random.salt());

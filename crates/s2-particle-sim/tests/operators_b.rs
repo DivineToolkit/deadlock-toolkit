@@ -156,3 +156,28 @@ fn the_cell_noise_pulls_to_the_nearest_strewn_point() {
     // Without straying the points are the corners: x is 0.25 away, z 0.25, and of the two along y the lower comes first.
     close(moved(force(3.0, 0.0, 1.0)), [-0.25, -1.0, 0.25]);
 }
+
+// Operators move whole blocks of four, and an initializer that reads what is not filled yet finds what they left.
+#[test]
+fn a_new_particle_starts_from_what_operators_left_in_its_place() {
+    let play = |gravity: f64| {
+        let mut s = sim(
+            &effect(vec![
+                ("m_Emitters", arr(vec![class("C_OP_ContinuousEmitter", vec![("m_flEmitRate", num(60.0))])])),
+                ("m_Initializers", arr(vec![class("C_INIT_InitialVelocityNoise", vec![("m_flNoiseScaleLoc", num(5.0))])])),
+                ("m_Operators", arr(vec![class("C_OP_BasicMovement", vec![("m_Gravity", nums(&[0.0, 0.0, gravity]))])])),
+            ]),
+            5,
+        );
+        s.step(FRAME);
+        let left = s.particles().vector(Attribute::POSITION, 3)[2];
+        s.step(FRAME);
+        assert_eq!((s.count(), s.particles().lanes()), (2, 4));
+        (left, [0, 1].map(|i| s.particles().vector(Attribute::POSITION, i)[0]))
+    };
+    let (still, falling) = (play(0.0), play(-3600.0));
+    assert!(still.0 == 0.0 && (falling.0 + 1.0).abs() < 1e-5, "{falling:?}");
+    // Gravity points down, and still the second one moves aside in another way.
+    assert_eq!(still.1[0], falling.1[0]);
+    assert!((still.1[1] - falling.1[1]).abs() > 1e-4, "{still:?} {falling:?}");
+}

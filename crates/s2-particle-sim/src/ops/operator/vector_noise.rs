@@ -59,7 +59,7 @@ impl Operator for VectorNoise {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, strength: f32) {
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             let value = self.at(cx.particles.vector(Attribute::POSITION, i), cx.time.current);
             // Only adding takes the step and the strength; setting does not.
             if !self.additive {

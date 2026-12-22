@@ -52,7 +52,7 @@ impl Operator for RemapVelocity {
         if self.is_idle() {
             return;
         }
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             let moved = math::sub(cx.particles.vector(Attribute::POSITION, i), cx.particles.vector(Attribute::PREVIOUS_POSITION, i));
             if let Some(v) = self.velocity(moved, cx.time.previous_dt, cx.reciprocal) {
                 cx.particles.set_vector(self.field, i, v);

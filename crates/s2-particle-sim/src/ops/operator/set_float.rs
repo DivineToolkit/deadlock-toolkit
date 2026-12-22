@@ -67,7 +67,7 @@ impl Operator for SetFloat {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, strength: f32) {
-        let count = cx.particles.len();
+        let count = cx.particles.lanes();
         let lerp = self.lerp.reader(cx);
         let value = self.value.reader(cx);
         for i in 0..count {

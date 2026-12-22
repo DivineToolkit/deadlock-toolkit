@@ -62,7 +62,7 @@ impl Operator for Ramp {
 
     fn run(&self, _: &mut (), cx: &mut StepCx, strength: f32) {
         let seconds = strength * cx.time.dt;
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             if self.runs(cx.age(i), cx.particles.float(Attribute::LIFETIME, i), cx.reciprocal) {
                 let v = self.add(cx.particles.float(self.field, i), seconds);
                 cx.particles.set_float(self.field, i, v);

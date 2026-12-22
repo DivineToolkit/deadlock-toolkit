@@ -38,7 +38,7 @@ impl Operator for Clamp {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, strength: f32) {
-        let count = cx.particles.len();
+        let count = cx.particles.lanes();
         let min = self.min.reader(cx);
         let max = self.max.reader(cx);
         for i in 0..count {

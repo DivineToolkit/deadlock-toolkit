@@ -257,6 +257,8 @@ pub trait Operator: Send + Sync + 'static {
     fn restart(&self, state: &mut Self::State, _cx: &mut StepCx) {
         *state = Self::State::default();
     }
+    /// Most classes go over the blocks of four (the system's +78) and so through [`Particles::lanes`], some over the
+    /// particles (+74) and through `len`.
     fn run(&self, state: &mut Self::State, cx: &mut StepCx, strength: f32);
     /// Whether it calls [`StepCx::add_forces`].
     fn takes_forces(&self) -> bool {

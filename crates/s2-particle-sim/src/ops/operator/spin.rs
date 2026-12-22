@@ -92,7 +92,7 @@ impl Operator for Spin {
         let Some(step) = self.step(cx.time.dt, strength) else { return };
         // A step drawn between two keeps the angle whole.
         let wrap = !cx.ran_past_frame();
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             let life = cx.particles.float(Attribute::LIFETIME, i);
             let v = self.turned(step, cx.particles.float(Attribute::ROTATION, i), cx.age(i), life, wrap, cx.reciprocal);
             cx.particles.set_float(Attribute::ROTATION, i, v);

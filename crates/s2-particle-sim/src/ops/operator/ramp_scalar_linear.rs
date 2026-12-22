@@ -87,7 +87,7 @@ impl Operator for Ramp {
         let seconds = strength * cx.time.dt;
         // The numbers follow the particle's id, so they stay the same from step to step while the salt does.
         let base = cx.random.seed().wrapping_add(cx.random.salt());
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             let index = base.wrapping_add(cx.particles.int(Attribute::ID, i));
             let draw = |k: i32| cx.random.at(index.wrapping_add(k));
             let (times, rate) = ([draw(11), draw(12)], draw(0));

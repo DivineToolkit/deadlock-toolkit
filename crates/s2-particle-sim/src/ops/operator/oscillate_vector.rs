@@ -115,7 +115,7 @@ impl Operator for Oscillate {
         let rate_scale = self.rate_scale.reader(cx);
         let step = strength * cx.time.dt;
         let first = cx.random.seed().wrapping_add(cx.random.salt());
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             let wave = Wave { mult: mult.at(cx, i), add: add.at(cx, i), step: step * rate_scale.at(cx, i) };
             // Each particle's draws are found by its id, so they are the same every step.
             let id = first.wrapping_add(cx.particles.int(Attribute::ID, i));

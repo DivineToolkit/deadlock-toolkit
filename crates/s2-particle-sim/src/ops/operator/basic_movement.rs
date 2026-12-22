@@ -48,7 +48,7 @@ impl Operator for Movement {
         let gravity = self.gravity.collection(cx);
         let damp = damping(self.drag.collection(cx), cx.time.dt, cx.time.previous_dt);
         // Gravity and then each force, before the step is squared into them.
-        let mut total = vec![gravity; cx.particles.len()];
+        let mut total = vec![gravity; cx.particles.lanes()];
         cx.add_forces(&mut total);
         let per_step = cx.time.dt * cx.time.dt;
         for (i, total) in total.into_iter().enumerate() {

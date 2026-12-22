@@ -92,10 +92,10 @@ impl Initializer for Direction {
         }
     }
 
-    // The group form ignores the range and writes every particle of the system, old ones too (`1633C0`).
+    // The group form ignores the range and writes every block of the system, old ones too (`1633C0`).
     fn run_groups(&self, _: &mut (), cx: &mut StepCx, _: Range<usize>) {
         let origin = self.centre(cx);
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             let d = math::sub(cx.particles.vector(Attribute::POSITION, i), origin);
             cx.particles.set_vector(self.field, i, self.in_group(d, cx.time.previous_dt, cx.reciprocal));
         }

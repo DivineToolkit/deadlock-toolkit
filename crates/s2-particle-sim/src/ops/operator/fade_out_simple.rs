@@ -43,7 +43,7 @@ impl Operator for FadeOut {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, _: f32) {
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             if let Some(left) = self.at(cx.age(i), cx.particles.float(Attribute::LIFETIME, i), cx.reciprocal) {
                 let faded = left * cx.particles.initial_float(self.field, i);
                 // It never raises a value another operator has lowered.

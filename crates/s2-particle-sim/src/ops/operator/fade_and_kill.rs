@@ -83,7 +83,7 @@ impl Operator for FadeAndKill {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, strength: f32) {
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             let alpha = cx.particles.float(Attribute::ALPHA, i);
             let initial = cx.particles.initial_float(Attribute::ALPHA, i);
             let out = self.at(cx.age(i), cx.particles.float(Attribute::LIFETIME, i), alpha, initial, cx.reciprocal);

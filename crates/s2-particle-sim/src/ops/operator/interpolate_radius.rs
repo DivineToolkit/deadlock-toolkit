@@ -87,7 +87,7 @@ impl Operator for InterpolateRadius {
         if self.time[0] >= self.time[1] {
             return;
         }
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             let life = cx.particles.float(Attribute::LIFETIME, i);
             if let Some(scale) = self.at(cx.age(i), life, cx.time.dt, cx.reciprocal) {
                 let radius = scale * cx.particles.initial_float(Attribute::RADIUS, i);

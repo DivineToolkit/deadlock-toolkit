@@ -57,7 +57,7 @@ impl Operator for ColorInterpolate {
         if self.time[0] == self.time[1] {
             return;
         }
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             let part = self.part(cx.age(i), cx.particles.float(Attribute::LIFETIME, i));
             let v = self.mixed(cx.particles.vector(self.field, i), cx.particles.initial_vector(self.field, i), part, strength);
             cx.particles.set_vector(self.field, i, v);

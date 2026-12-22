@@ -50,7 +50,7 @@ impl Operator for Dampen {
         }
         // Where the point is now, not where it was at the particle's time.
         let center = cx.points.get(self.point).position;
-        for i in 0..cx.particles.lanes() {
+        for i in 0..cx.particles.len() {
             let position = cx.particles.vector(Attribute::POSITION, i);
             if let Some(v) = self.held(position, cx.particles.vector(Attribute::PREVIOUS_POSITION, i), center, strength) {
                 cx.particles.set_vector(Attribute::POSITION, i, v);

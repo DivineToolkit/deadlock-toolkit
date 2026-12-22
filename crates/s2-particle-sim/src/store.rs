@@ -171,6 +171,12 @@ impl Particles {
         self.count
     }
 
+    /// The places up to the end of the last block of four. Operators and forces work on whole blocks, so the places
+    /// without a particle change too, and a new particle starts with what is left there.
+    pub fn lanes(&self) -> usize {
+        self.count.next_multiple_of(4)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.count == 0
     }
@@ -269,26 +275,18 @@ impl Particles {
         first..self.count
     }
 
-    /// Gives the new particles the defaults of `set`, ids included (`1ACC0`).
+    /// Gives the new particles the defaults of `set`, ids included. All but vectors go on to the end of the last block of
+    /// four, so a fill of ids costs more than it assigns (`1ACC0`).
     pub(crate) fn fill_defaults(&mut self, set: AttributeSet, new: Range<usize>, time: f32, random: &mut Random) {
         for a in (set & (self.masks.live | self.masks.written)).iter() {
-            if a == Attribute::ID {
-                self.fill_ids(new.clone(), random);
-                continue;
-            }
-            let cell = if a == Attribute::CREATION_TIME { Cell::Float(time) } else { self.default(a, 0) };
-            for i in new.clone() {
+            let end = if a.kind() == AttributeKind::Vector { new.end } else { new.end.next_multiple_of(4) };
+            for i in new.start..end {
+                let cell = match a {
+                    Attribute::ID => Cell::Int(random.next_id()),
+                    Attribute::CREATION_TIME => Cell::Float(time),
+                    _ => self.default(a, 0),
+                };
                 self.set(a, i, cell);
-            }
-        }
-    }
-
-    // Ids are used up to the end of the last block of four, so a fill costs more than it assigns.
-    fn fill_ids(&mut self, new: Range<usize>, random: &mut Random) {
-        for i in new.start..new.end.next_multiple_of(4) {
-            let id = random.next_id();
-            if i < new.end {
-                self.set(Attribute::ID, i, Cell::Int(id));
             }
         }
     }
@@ -509,6 +507,20 @@ mod tests {
             [stored.initial_float(Attribute::RADIUS, 0), stored.initial_float(Attribute::RADIUS, 1), stored.float(Attribute::RADIUS, 0)],
             [9.0, 2.0, 1.0]
         );
+    }
+
+    // 1ACC0
+    #[test]
+    fn a_fill_goes_on_to_the_end_of_the_block_except_for_vectors() {
+        let set = Attribute::ALPHA.set() | Attribute::POSITION.set();
+        let mut p = Particles::new(8, Masks { live: set, ..Masks::default() }, |a| match a.kind() {
+            AttributeKind::Vector => Cell::Vector([0.5; 3]),
+            _ => Cell::Float(0.5),
+        });
+        let new = p.create(1);
+        p.fill_defaults(set, new, 0.0, &mut Random::new(Arc::new(Tables::substitute()), 0));
+        assert_eq!((p.lanes(), p.float(Attribute::ALPHA, 3)), (4, 0.5));
+        assert_eq!([0, 1].map(|i| p.vector(Attribute::POSITION, i)), [[0.5; 3], [0.0; 3]]);
     }
 
     #[test]

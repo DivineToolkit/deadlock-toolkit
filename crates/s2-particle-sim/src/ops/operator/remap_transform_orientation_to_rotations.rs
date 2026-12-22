@@ -37,7 +37,7 @@ impl Operator for RemapOrientation {
     fn run(&self, _: &mut (), cx: &mut StepCx, _strength: f32) {
         let rotation = self.transform.at(&cx.points, &cx.time, cx.time.current).rotation;
         let v = math::remapped_orientation(rotation, self.offset, self.use_quat, self.normal, cx.reciprocal);
-        for i in 0..cx.particles.lanes() {
+        for i in 0..cx.particles.len() {
             if self.normal {
                 cx.particles.set_vector(Attribute::NORMAL, i, v);
             } else {

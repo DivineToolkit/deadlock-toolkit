@@ -199,7 +199,7 @@ impl FloatValue {
             Kind::Mapped(m) => match m.as_ref() {
                 (Source::Particle(OfParticle::Float(Some(a))), Map::Direct) if a.kind() == AttributeKind::Float && !a.is_angle() => Reading::Live(*a),
                 (source @ (Source::Noise(_) | Source::Particle(_)), map) => {
-                    Reading::Taken { first: span.first, values: (span.first..end).map(|i| map.apply(source.at(&now, i, &span))).collect() }
+                    Reading::Taken { first: span.first, values: (span.first..end.next_multiple_of(4)).map(|i| map.apply(source.at(&now, i, &span))).collect() }
                 }
                 (source, map) => Reading::Same(map.apply(source.at(&now, 0, &span))),
             },

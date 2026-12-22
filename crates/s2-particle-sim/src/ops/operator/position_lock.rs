@@ -161,7 +161,7 @@ impl Operator for PositionLock {
         if point.is_some_and(|p| !cx.points.is_given(p)) {
             return;
         }
-        let count = cx.particles.len();
+        let count = cx.particles.lanes();
         let time = cx.time;
         let now = self.transform.at(&cx.points, &time, time.current);
         let seen = *state.get_or_insert_with(|| {

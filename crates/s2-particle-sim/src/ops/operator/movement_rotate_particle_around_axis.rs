@@ -72,7 +72,7 @@ impl Operator for Rotate {
             axis = math::rotate(transform.rotation, axis);
         }
         let m = turn(axis, degrees);
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             // The previous position turns with it, so the particle gains no speed.
             for field in [Attribute::POSITION, Attribute::PREVIOUS_POSITION] {
                 let v = moved(&m, cx.particles.vector(field, i), transform.position, strength);

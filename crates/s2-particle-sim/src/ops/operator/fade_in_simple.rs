@@ -42,7 +42,7 @@ impl Operator for FadeIn {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, _: f32) {
-        for i in 0..cx.particles.len() {
+        for i in 0..cx.particles.lanes() {
             let age_before = cx.time.previous - cx.particles.float(Attribute::CREATION_TIME, i);
             if let Some(part) = self.at(cx.age(i), age_before, cx.particles.float(Attribute::LIFETIME, i), cx.reciprocal) {
                 // Whatever another operator has put there is replaced.
