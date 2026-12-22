@@ -27,7 +27,7 @@ enum Kind {
 #[derive(Debug, Clone, PartialEq)]
 enum Source {
     Age,
-    /// The engine's clock of a stopped effect, which nothing here stops.
+    /// Seconds since the stop, 0 before it.
     EndcapAge,
     PointComponent {
         point: usize,
@@ -267,7 +267,7 @@ impl Source {
         let (points, time) = (now.points, now.time);
         match self {
             Source::Age => time.current,
-            Source::EndcapAge => 0.0,
+            Source::EndcapAge => time.endcap_age(),
             Source::PointComponent { point, component } => {
                 let [x, y, z] = points.get(*point).position;
                 [x, y, z, points.previous(*point).position[0]][*component]
@@ -491,6 +491,11 @@ mod tests {
         s.time = Time { current: 3.0, dt: 0.5, ..Time::default() };
         assert_eq!(both(&mut s, FloatSource::CollectionAge), [3.0; 2]);
         assert_eq!(both(&mut s, FloatSource::EndcapAge), [0.0; 2]);
+        (s.time.in_endcap, s.time.endcap_start) = (true, 2.25);
+        assert_eq!(both(&mut s, FloatSource::EndcapAge), [0.75; 2]);
+        // A stop that does not play the endcap leaves the start at 0.
+        s.time.endcap_start = 0.0;
+        assert_eq!(both(&mut s, FloatSource::EndcapAge), [3.0; 2]);
         s.points.set(2, ControlPoint::at([1.0, 2.0, 3.0]), 0.0);
         s.points.end_frame();
         s.points.set(2, ControlPoint::at([1.0, 5.0, 7.0]), 2.25);

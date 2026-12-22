@@ -34,11 +34,26 @@ pub struct Time {
     pub previous_dt: f32,
     /// The sum of the frames; behind `current` when a minimum step ran ahead.
     pub target: f32,
+    /// Whether the system was stopped.
+    pub in_endcap: bool,
+    /// When it was, if the stop also started the endcap's clock; otherwise the start of an earlier endcap, or 0.
+    pub endcap_start: f32,
 }
 
 impl Default for Time {
     fn default() -> Self {
-        Time { current: 0.0, previous: f32::MAX, dt: 0.0, previous_dt: 0.05, target: 0.0 }
+        Time { current: 0.0, previous: f32::MAX, dt: 0.0, previous_dt: 0.05, target: 0.0, in_endcap: false, endcap_start: 0.0 }
+    }
+}
+
+impl Time {
+    /// Seconds in the endcap, 0 before it (`5D213`). After a stop that did not start the clock it is the system's age.
+    pub fn endcap_age(&self) -> f32 {
+        if self.in_endcap {
+            self.current - self.endcap_start
+        } else {
+            0.0
+        }
     }
 }
 
