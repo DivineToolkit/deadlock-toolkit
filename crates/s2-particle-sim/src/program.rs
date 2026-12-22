@@ -14,6 +14,7 @@ use crate::op::{Access, Build, BuildError, Built, ClassDef, Note, Role};
 use crate::ops::REGISTRY;
 use crate::report::{ChildReport, FunctionReport, Reason, State, SystemReport};
 use crate::slots::Slots;
+use crate::start::{self, Configuration, Start};
 use crate::store::{Cell, Masks, MAX_PARTICLES};
 use crate::tree::Events;
 use crate::usage;
@@ -158,6 +159,7 @@ pub struct Program {
     pub(crate) parent_ids: bool,
     /// Whether children without a delay miss the first frame (`38B80`, slot 37).
     pub(crate) delays_children: bool,
+    configurations: Vec<Configuration>,
     report: SystemReport,
 }
 
@@ -226,7 +228,7 @@ impl Program {
             }
         }
         let events = functions.iter().map(Function::events).fold(Events::NONE, |a, b| a | b);
-        Ok(Program { definition, functions, masks, keep_order, events, parent_ids, delays_children, report })
+        Ok(Program { definition, functions, masks, keep_order, events, parent_ids, delays_children, configurations: start::configurations(object)?, report })
     }
 
     pub fn definition(&self) -> &Definition {
@@ -235,6 +237,16 @@ impl Program {
 
     pub fn report(&self) -> &SystemReport {
         &self.report
+    }
+
+    /// The sets of control points the file has by name.
+    pub fn configurations(&self) -> &[Configuration] {
+        &self.configurations
+    }
+
+    /// The control points this system starts with when it plays alone; see [`Effect::start`](crate::Effect::start).
+    pub fn start(&self, configuration: Option<&str>) -> Start {
+        start::start(&[(self, None)], configuration)
     }
 
     /// The renderers that run, by position in `m_Renderers`, with what does not change while the effect plays.

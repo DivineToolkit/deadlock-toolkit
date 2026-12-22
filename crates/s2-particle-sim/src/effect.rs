@@ -13,6 +13,7 @@ use crate::op::ClassDef;
 use crate::ops::REGISTRY;
 use crate::program::{latest, Program};
 use crate::report::Reason;
+use crate::start::{self, Start};
 use crate::step::{Options, Seed, Sim};
 use crate::tables::Tables;
 use crate::tree::{Child, Place};
@@ -96,6 +97,15 @@ impl Effect {
     /// Whether every system runs as in the game; see [`Sim::is_exact`] for the tables.
     pub fn is_exact(&self) -> bool {
         self.missing.is_empty() && self.systems.iter().enumerate().all(|(i, s)| s.program.report().runs_exactly() && self.reasons(i).next().is_none())
+    }
+
+    /// The control points a player without the game starts the effect with, from the configuration of this name in the
+    /// effect's own file: else `game`, else `preview`, as the game picks. Without a name it is `preview`.
+    ///
+    /// Set them with [`Sim::set_point`] before the first step, except those of [`Origin::Unknown`](crate::Origin::Unknown).
+    pub fn start(&self, configuration: Option<&str>) -> Start {
+        let systems: Vec<_> = self.systems.iter().map(|s| (&*s.program, s.parent)).collect();
+        start::start(&systems, configuration)
     }
 
     /// A simulation of the whole effect. [`Sim::systems`] gives each system in the order of [`systems`](Effect::systems).
