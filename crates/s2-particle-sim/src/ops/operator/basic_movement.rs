@@ -40,11 +40,19 @@ impl Operator for Movement {
         }
     }
 
+    fn takes_forces(&self) -> bool {
+        true
+    }
+
     fn run(&self, _: &mut (), cx: &mut StepCx, _: f32) {
         let gravity = self.gravity.collection(cx);
         let damp = damping(self.drag.collection(cx), cx.time.dt, cx.time.previous_dt);
-        let pull = math::scale(gravity, cx.time.dt * cx.time.dt);
-        for i in 0..cx.particles.len() {
+        // Gravity and then each force, before the step is squared into them.
+        let mut total = vec![gravity; cx.particles.len()];
+        cx.add_forces(&mut total);
+        let per_step = cx.time.dt * cx.time.dt;
+        for (i, total) in total.into_iter().enumerate() {
+            let pull = math::scale(total, per_step);
             let from = cx.particles.vector(Attribute::POSITION, i);
             let before = cx.particles.vector(Attribute::PREVIOUS_POSITION, i);
             let force = cx.particles.float(Attribute::FORCE_SCALE, i);

@@ -22,7 +22,8 @@ impl Random {
         Random { tables, seed: seed as i32, query: 0, ids: 0, slots: Vec::new(), salt: 0, fours: Fours::new(FOURS_START.wrapping_add(seed)) }
     }
 
-    pub(crate) fn tables(&self) -> &Tables {
+    /// The engine's tables, for the noises that read them.
+    pub fn tables(&self) -> &Tables {
         &self.tables
     }
 

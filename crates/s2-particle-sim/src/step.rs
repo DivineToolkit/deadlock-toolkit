@@ -124,6 +124,7 @@ impl Sim {
             emitted: Emitted::default(),
             pending: AttributeSet::EMPTY,
             killed: Vec::new(),
+            forces: None,
         };
         Ok(Sim { program, cx, states, single, first_frame: true, frozen: false, ahead: false, frames: 0 })
     }
@@ -315,8 +316,19 @@ impl Sim {
 
     fn operate(&mut self, program: &Program, i: usize, strength: f32) {
         let role = program.functions.get(i).and_then(|f| f.built.as_ref()).map(|b| &b.role);
+        if let Some(Role::Operator(f)) = role {
+            if f.forced() {
+                let lent = program.list(List::Forces).filter_map(|(k, _)| Some((k, std::mem::replace(self.states.get_mut(k)?, State::empty()))));
+                self.cx.forces = Some((Arc::clone(&self.program), lent.collect()));
+            }
+        }
         if let (Some(Role::Operator(f)), Some(state)) = (role, self.states.get_mut(i)) {
             f.run_with(state, &mut self.cx, strength);
+        }
+        for (k, state) in self.cx.forces.take().into_iter().flat_map(|(_, lent)| lent) {
+            if let Some(slot) = self.states.get_mut(k) {
+                *slot = state;
+            }
         }
         if !self.cx.killed.is_empty() {
             let mut killed = std::mem::take(&mut self.cx.killed);

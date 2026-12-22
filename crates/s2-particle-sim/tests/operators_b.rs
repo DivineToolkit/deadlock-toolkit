@@ -91,3 +91,36 @@ fn vector_noise_sets_or_adds() {
     assert!((now[0] - 0.5).abs() < 1e-6 && now[1] == 0.0 && (now[2] + 0.5).abs() < 1e-6, "{now:?}");
     assert_eq!(now, before);
 }
+
+// 112DF0, 1C51F0
+#[test]
+fn a_noise_force_pushes_what_moves() {
+    let force = |kind: &str, strength: f64| {
+        class(
+            "C_OP_CurlNoiseForce",
+            vec![
+                ("m_nNoiseType", s(kind)),
+                ("m_vecNoiseFreq", nums(&[0.0; 3])),
+                ("m_vecOffset", nums(&[0.25, 0.5, 0.75])),
+                ("m_vecNoiseScale", nums(&[3600.0, 7200.0, 0.0])),
+                ("m_flOpStrength", num(strength)),
+            ],
+        )
+    };
+    let moved = |forces: Vec<Node>, moving: bool| {
+        let movement = if moving { vec![class("C_OP_BasicMovement", vec![("m_Gravity", nums(&[0.0, 0.0, 3600.0]))])] } else { vec![] };
+        let mut s = sim(&effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Operators", arr(movement)), ("m_ForceGenerators", arr(forces))]), 5);
+        s.step(FRAME);
+        s.particles().vector(Attribute::POSITION, 0)
+    };
+    let noise = s2_particle_sim::noise::vector([0.25, 0.5, 0.75]);
+    // Gravity and the force are added up, then moved by the step squared: 3600 units per second squared is 1 here.
+    let got = moved(vec![force("PARTICLE_DIR_NOISE_PERLIN", 1.0)], true);
+    let want = [noise[0], noise[1] * 2.0, 1.0];
+    assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-5), "{got:?} {want:?}");
+    let got = moved(vec![force("PARTICLE_DIR_NOISE_PERLIN", 0.5), force("PARTICLE_DIR_NOISE_PERLIN", 0.25)], true);
+    assert!((got[0] - noise[0] * 0.75).abs() < 1e-5 && (got[2] - 1.0).abs() < 1e-5, "{got:?}");
+    assert_eq!(moved(vec![force("PARTICLE_DIR_NOISE_PERLIN", 1.0)], false), [0.0; 3]);
+    // The curling noise is another one.
+    assert_ne!(moved(vec![force("PARTICLE_DIR_NOISE_CURL", 1.0)], true)[0], got[0]);
+}

@@ -4,6 +4,7 @@
 use std::any::Any;
 use std::collections::BTreeSet;
 use std::ops::Range;
+use std::sync::Arc;
 
 use s2_particle::schema::Type;
 use s2_particle::typed::{default_node, Color, ObjectRef, Value};
@@ -13,7 +14,7 @@ use crate::attribute::{Attribute, AttributeKind, AttributeSet};
 use crate::draw::{DrawCx, RendererSettings, SpriteBatch};
 use crate::math::{finite, Reciprocal, Vec3};
 use crate::point::{ControlPoint, ControlPoints};
-use crate::program::Definition;
+use crate::program::{Definition, Program};
 use crate::random::Random;
 use crate::report::Reason;
 use crate::step::{Emitted, Time};
@@ -22,7 +23,7 @@ use crate::value::{Birth, FloatValue, Now, Scope, Setup, TransformValue, VectorV
 
 /// Everything a class file needs.
 pub mod prelude {
-    pub use super::{Access, Build, BuildError, Built, ClassDef, Emitter, Initializer, Note, Operator, Renderer, StepCx};
+    pub use super::{Access, Build, BuildError, Built, ClassDef, Emitter, Force, Initializer, Note, Operator, Renderer, StepCx};
     pub use crate::attribute::{Attribute, AttributeKind, AttributeSet};
     pub use crate::math::{self, round, truncate, Reciprocal, Vec3};
     pub use crate::point::ControlPoint;
@@ -68,6 +69,9 @@ pub struct Access {
     pub keep_order: bool,
 }
 
+/// A program and the memory of its force generators, by function.
+pub(crate) type Lent = (Arc<Program>, Vec<(usize, State)>);
+
 /// What a running function works on.
 #[derive(Debug, Clone)]
 pub struct StepCx {
@@ -80,6 +84,8 @@ pub struct StepCx {
     pub(crate) emitted: Emitted,
     pub(crate) pending: AttributeSet,
     pub(crate) killed: Vec<usize>,
+    /// The force generators and their memory, lent to the operator that moves the particles.
+    pub(crate) forces: Option<Lent>,
 }
 
 impl StepCx {
@@ -115,6 +121,20 @@ impl StepCx {
     /// Seconds since a particle's birth.
     pub fn age(&self, i: usize) -> f32 {
         self.time.current - self.particles.float(Attribute::CREATION_TIME, i)
+    }
+
+    /// Runs the system's force generators, each adding to one vector per particle. Only an operator that says it
+    /// [takes forces](Operator::takes_forces) gets any.
+    pub fn add_forces(&mut self, total: &mut [Vec3]) {
+        let Some((program, mut forces)) = self.forces.take() else { return };
+        for (i, state) in &mut forces {
+            let Some(f) = program.functions.get(*i) else { continue };
+            let Some(strength) = f.gate.strength(self) else { continue };
+            if let Some(Role::Force(force)) = f.built.as_ref().map(|b| &b.role) {
+                force.add_with(state, self, strength, total);
+            }
+        }
+        self.forces = Some((program, forces));
     }
 
     /// Whether this step ran past the frame, which only a minimum time step does.
@@ -182,6 +202,18 @@ pub trait Operator: Send + Sync + 'static {
         *state = Self::State::default();
     }
     fn run(&self, state: &mut Self::State, cx: &mut StepCx, strength: f32);
+    /// Whether it calls [`StepCx::add_forces`].
+    fn takes_forces(&self) -> bool {
+        false
+    }
+}
+
+/// A force generator. It runs when an operator asks for the forces.
+pub trait Force: Send + Sync + 'static {
+    type State: Clone + Default + Send + 'static;
+    fn access(&self) -> Access;
+    /// The class's slot 34: adds this force for each particle.
+    fn add(&self, state: &mut Self::State, cx: &mut StepCx, strength: f32, total: &mut [Vec3]);
 }
 
 pub trait Renderer: Send + Sync + 'static {
@@ -312,12 +344,17 @@ impl<T: Initializer> AnyInitializer for T {
 }
 
 pub(crate) trait AnyOperator: Send + Sync {
+    fn forced(&self) -> bool;
     fn new_state(&self, random: &mut Random) -> State;
     fn run_with(&self, state: &mut State, cx: &mut StepCx, strength: f32);
     fn restart_with(&self, state: &mut State, cx: &mut StepCx);
 }
 
 impl<T: Operator> AnyOperator for T {
+    fn forced(&self) -> bool {
+        self.takes_forces()
+    }
+
     fn new_state(&self, random: &mut Random) -> State {
         State::new(self.create(random))
     }
@@ -335,6 +372,23 @@ impl<T: Operator> AnyOperator for T {
     }
 }
 
+pub(crate) trait AnyForce: Send + Sync {
+    fn new_state(&self) -> State;
+    fn add_with(&self, state: &mut State, cx: &mut StepCx, strength: f32, total: &mut [Vec3]);
+}
+
+impl<T: Force> AnyForce for T {
+    fn new_state(&self) -> State {
+        State::new(T::State::default())
+    }
+
+    fn add_with(&self, state: &mut State, cx: &mut StepCx, strength: f32, total: &mut [Vec3]) {
+        if let Some(s) = state.get_mut() {
+            self.add(s, cx, strength, total);
+        }
+    }
+}
+
 /// A class with its fields read, ready to run.
 pub struct Built {
     pub(crate) access: Access,
@@ -346,6 +400,7 @@ pub(crate) enum Role {
     Initializer(Box<dyn AnyInitializer>),
     Operator(Box<dyn AnyOperator>),
     Renderer(Box<dyn Renderer>),
+    Force(Box<dyn AnyForce>),
 }
 
 impl Built {
@@ -362,6 +417,10 @@ impl Built {
         Built { access: f.access(), role: Role::Operator(Box::new(f)) }
     }
 
+    pub fn force(f: impl Force) -> Built {
+        Built { access: f.access(), role: Role::Force(Box::new(f)) }
+    }
+
     pub fn renderer(f: impl Renderer) -> Built {
         Built { access: f.access(), role: Role::Renderer(Box::new(f)) }
     }
@@ -372,6 +431,7 @@ impl Built {
             Role::Initializer(f) => f.new_state(),
             Role::Operator(f) => f.new_state(random),
             Role::Renderer(_) => State::empty(),
+            Role::Force(f) => f.new_state(),
         }
     }
 
@@ -381,6 +441,7 @@ impl Built {
             Role::Initializer(f) => *state = f.new_state(),
             Role::Operator(f) => f.restart_with(state, cx),
             Role::Renderer(_) => {}
+            Role::Force(f) => *state = f.new_state(),
         }
     }
 
@@ -391,6 +452,7 @@ impl Built {
                 | (Role::Initializer(_), List::Initializers)
                 | (Role::Operator(_), List::PreEmission | List::Operators)
                 | (Role::Renderer(_), List::Renderers)
+                | (Role::Force(_), List::Forces)
         )
     }
 }

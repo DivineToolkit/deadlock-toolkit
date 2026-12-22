@@ -7,6 +7,10 @@ mod emitter {
     pub mod instantaneous_emitter;
 }
 
+mod force {
+    pub mod curl_noise_force;
+}
+
 mod initializer {
     pub mod create_sequential_path_v2;
     pub mod create_within_box;
@@ -54,6 +58,7 @@ mod renderer {
 pub static REGISTRY: &[&ClassDef] = &[
     &emitter::continuous_emitter::CLASS,
     &emitter::instantaneous_emitter::CLASS,
+    &force::curl_noise_force::CLASS,
     &initializer::create_sequential_path_v2::CLASS,
     &initializer::create_within_box::CLASS,
     &initializer::create_within_sphere_transform::CLASS,
