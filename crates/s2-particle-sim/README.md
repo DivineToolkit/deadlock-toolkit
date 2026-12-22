@@ -35,8 +35,8 @@ one that is named: where each stands, the place it belongs to (`Anchor`: the sce
 camera) and whether the file says so (`Origin::File`), a rule does (`Default`) or nothing (`Unknown`). A point that
 is a value and not a place says `is_value()`.
 
-`without(&file, &paths)` gives the file with functions turned off, by the paths of the report. The rest plays as the game
-plays it without them, with its other random numbers.
+`Program::build_without(&file, &off)` and `Effect::load_without(name, load, limits, &off)` turn functions off, by list and
+position, in an effect also by system. The rest plays as the game plays it without them, with its other random numbers.
 
 ## Children
 

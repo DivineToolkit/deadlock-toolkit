@@ -6,12 +6,12 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use s2_particle::typed::Value;
-use s2_particle::{Child as Stored, ParticleFile};
+use s2_particle::{Child as Stored, List, ParticleFile};
 
 use crate::error::SimError;
 use crate::op::ClassDef;
 use crate::ops::REGISTRY;
-use crate::program::{latest, Program};
+use crate::program::{latest, without, Program};
 use crate::report::Reason;
 use crate::start::{self, Start};
 use crate::step::{Options, Seed, Sim};
@@ -36,6 +36,8 @@ impl Default for EffectLimits {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct EffectSystem {
+    /// What the parent asked for; another file than `name` when a replacement or fallback plays.
+    pub asked_as: String,
     /// The file that plays, by the name it was asked for.
     pub name: String,
     pub program: Arc<Program>,
@@ -70,10 +72,22 @@ impl Effect {
 
     /// The same with these classes.
     pub fn load_with(name: &str, load: impl FnMut(&str) -> Option<ParticleFile>, limits: EffectLimits, registry: &[&ClassDef]) -> Result<Effect, SimError> {
-        let mut loader = Loader { load, limits, registry, files: HashMap::new(), effect: Effect { systems: Vec::new(), missing: Vec::new() } };
-        match loader.add(name, None, 1)? {
-            Some(_) => Ok(loader.effect),
-            None => Err(SimError::NoFile(name.to_owned())),
+        Loader { load, limits, registry, off: &[], files: HashMap::new(), effect: Effect { systems: Vec::new(), missing: Vec::new() } }.load(name)
+    }
+
+    /// The effect with functions turned off: by position in [`systems`](Effect::systems), list and position in the list.
+    /// A file that plays twice loses them only where they are named. See [`Program::build_without`].
+    pub fn load_without(
+        name: &str,
+        load: impl FnMut(&str) -> Option<ParticleFile>,
+        limits: EffectLimits,
+        off: &[(usize, List, usize)],
+    ) -> Result<Effect, SimError> {
+        let effect = Effect { systems: Vec::new(), missing: Vec::new() };
+        let effect = Loader { load, limits, registry: REGISTRY, off, files: HashMap::new(), effect }.load(name)?;
+        match off.iter().find(|(system, ..)| *system >= effect.systems.len()) {
+            Some((system, ..)) => Err(SimError::NoSystem(*system)),
+            None => Ok(effect),
         }
     }
 
@@ -159,6 +173,8 @@ struct Loaded {
     children: Vec<Entry>,
     replacement: Option<String>,
     fallback: Option<String>,
+    /// Kept only when functions may be turned off.
+    source: Option<ParticleFile>,
 }
 
 struct Entry {
@@ -173,16 +189,24 @@ struct Loader<'a, F> {
     load: F,
     limits: EffectLimits,
     registry: &'a [&'a ClassDef],
+    off: &'a [(usize, List, usize)],
     files: HashMap<String, Option<Rc<Loaded>>>,
     effect: Effect,
 }
 
 impl<F: FnMut(&str) -> Option<ParticleFile>> Loader<'_, F> {
+    fn load(mut self, name: &str) -> Result<Effect, SimError> {
+        match self.add(name, None, 1)? {
+            Some(_) => Ok(self.effect),
+            None => Err(SimError::NoFile(name.to_owned())),
+        }
+    }
+
     fn file(&mut self, name: &str) -> Result<Option<Rc<Loaded>>, SimError> {
         if let Some(known) = self.files.get(name) {
             return Ok(known.clone());
         }
-        let loaded = (self.load)(name).map(|f| read(&f, self.registry)).transpose()?.map(Rc::new);
+        let loaded = (self.load)(name).map(|f| read(&f, self.registry, !self.off.is_empty())).transpose()?.map(Rc::new);
         self.files.insert(name.to_owned(), loaded.clone());
         Ok(loaded)
     }
@@ -207,6 +231,7 @@ impl<F: FnMut(&str) -> Option<ParticleFile>> Loader<'_, F> {
         if depth > self.limits.max_depth {
             return Err(SimError::TooDeep(self.limits.max_depth));
         }
+        let asked_as = name.to_owned();
         let Some((name, file)) = self.resolve(name)? else {
             if !self.effect.missing.iter().any(|m| m == name) {
                 self.effect.missing.push(name.to_owned());
@@ -217,9 +242,15 @@ impl<F: FnMut(&str) -> Option<ParticleFile>> Loader<'_, F> {
         if at >= self.limits.max_systems {
             return Err(SimError::TooManySystems(self.limits.max_systems));
         }
+        let mut off = self.off.iter().filter(|(system, ..)| *system == at).map(|(_, list, index)| (*list, *index)).peekable();
+        let program = match &file.source {
+            Some(source) if off.peek().is_some() => Arc::new(Program::build_with(&without(source, off)?, self.registry)?),
+            _ => Arc::clone(&file.program),
+        };
         self.effect.systems.push(EffectSystem {
+            asked_as,
             name,
-            program: Arc::clone(&file.program),
+            program,
             parent: below.map(|(parent, _)| parent),
             child: below.map_or(0, |(_, e)| e.child),
             delay: below.map_or(0.0, |(_, e)| e.delay),
@@ -237,7 +268,7 @@ impl<F: FnMut(&str) -> Option<ParticleFile>> Loader<'_, F> {
     }
 }
 
-fn read(file: &ParticleFile, registry: &[&ClassDef]) -> Result<Loaded, SimError> {
+fn read(file: &ParticleFile, registry: &[&ClassDef], keep: bool) -> Result<Loaded, SimError> {
     let file = latest(file)?;
     let program = Program::build_with(&file, registry)?;
     let system = file.system();
@@ -250,7 +281,8 @@ fn read(file: &ParticleFile, registry: &[&ClassDef]) -> Result<Loaded, SimError>
     // From version 5 on the engine removes the disabled ones on load (`ACA90`).
     let kept = |c: &Stored<'_>| program.definition().behavior_version < 5 || !is_disabled(c);
     let children = system.children().into_iter().filter(kept).filter_map(entry).collect();
-    Ok(Loaded { children, replacement: named("m_hReferenceReplacement"), fallback: named("m_hFallback").filter(|_| reached), program: Arc::new(program) })
+    let (replacement, fallback) = (named("m_hReferenceReplacement"), named("m_hFallback").filter(|_| reached));
+    Ok(Loaded { children, replacement, fallback, program: Arc::new(program), source: keep.then(|| file.into_owned()) })
 }
 
 fn is_disabled(c: &Stored<'_>) -> bool {
