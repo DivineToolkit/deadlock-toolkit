@@ -399,3 +399,52 @@ fn a_copy_runs_on_as_the_original() {
     assert_eq!(after(&mut sim, 3), after(&mut copy, 3));
     assert_eq!(counts(&copy), [0, 8]);
 }
+
+/// Does to its first child what the file says, at these frames.
+struct Handles;
+
+impl Operator for Handles {
+    type State = i32;
+
+    fn access(&self) -> Access {
+        Access::default()
+    }
+
+    fn run(&self, frame: &mut i32, cx: &mut StepCx, _: f32) {
+        // The first frame runs it twice.
+        match *frame {
+            2 => cx.put_child_to_sleep(0),
+            4 => {
+                cx.wake_child(0);
+                cx.restart_child(0);
+            }
+            6 => cx.restart_child(0),
+            7 => cx.stop_child(0, Stop { remove_all: true, ..Stop::default() }),
+            _ => {}
+        }
+        *frame += 1;
+    }
+}
+
+static HANDLES: ClassDef = ClassDef { build: |_| Ok(Built::operator(Handles)), ..MOVES };
+
+// 28AB70, 3FCF0
+#[test]
+fn a_function_can_let_a_child_sleep_wake_and_begin_anew() {
+    let root = effect(vec![("m_PreEmissionOperators", arr(vec![class(HANDLES.name, vec![])])), children(&["a"])]);
+    let mut sim = play_class(&vec![("root", root), ("a", lasting(burst(2.0)))], &HANDLES, Options::seeded(1));
+    let mut now = || {
+        sim.step(STEP);
+        let a = sim.systems()[1];
+        (a.count(), a.time().current, a.time().restarted)
+    };
+    assert_eq!(now(), (2, 0.0625, 0.0));
+    // Asleep it keeps what it has.
+    assert_eq!([now(), now()], [(2, f32::MIN, 0.0); 2]);
+    assert_eq!([now(), now()], [(4, 0.0625, 0.0), (4, 0.125, 0.0)]);
+    // Without sleep before it, the clock of its functions starts at its present time.
+    assert_eq!(now(), (6, 0.1875, 0.125));
+    assert_eq!(sim.systems()[1].floats(Attribute::CREATION_TIME), [0.0, 0.0, 0.0, 0.0, 0.125, 0.125]);
+    sim.step(STEP);
+    assert_eq!((sim.systems()[1].count(), sim.is_finished()), (0, true));
+}

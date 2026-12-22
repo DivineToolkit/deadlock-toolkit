@@ -259,6 +259,38 @@ fn an_operator_can_stop_the_system_in_the_middle_of_a_step() {
     assert_eq!(endcap(&sim), (true, 0.125, 0.0));
 }
 
+/// Stops the system at once, and counts its runs on point 3.
+struct EndsAtOnce;
+
+impl Operator for EndsAtOnce {
+    type State = f32;
+
+    fn access(&self) -> Access {
+        Access::default()
+    }
+
+    fn run(&self, runs: &mut f32, cx: &mut StepCx, _: f32) {
+        *runs += 1.0;
+        cx.place_point(3, [*runs, 0.0, 0.0]);
+        if !cx.is_stopped() {
+            cx.stop(PLAY);
+        }
+    }
+}
+
+static ENDS_AT_ONCE: ClassDef = ClassDef { build: |_| Ok(Built::operator(EndsAtOnce)), ..ENDS };
+
+// 4C63B
+#[test]
+fn a_stop_in_the_first_frame_starts_the_system_once_more() {
+    let e = effect(vec![("m_nInitialParticles", int(2)), ("m_PreEmissionOperators", arr(vec![class(ENDS.name, vec![])]))]);
+    let mut sim = Sim::new(Arc::new(Program::build_with(&e, &[&ENDS_AT_ONCE]).unwrap()), Arc::new(Tables::substitute()), Options::seeded(1)).unwrap();
+    sim.step(0.0);
+    assert_eq!((sim.points().get(3).position[0], sim.count()), (2.0, 2));
+    sim.step(STEP);
+    assert_eq!((sim.points().get(3).position[0], sim.count()), (3.0, 2));
+}
+
 #[test]
 fn the_report_says_what_waits_for_the_stop() {
     let child = |name, endcap: bool| obj(vec![("m_ChildRef", res(name)), ("m_bEndCap", if endcap { yes() } else { int(0) })]);
