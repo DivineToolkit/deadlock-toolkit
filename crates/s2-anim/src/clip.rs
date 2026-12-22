@@ -298,8 +298,9 @@ impl Clip {
         crate::write::clip_document(self)
     }
 
-    /// The file: `DATA` rebuilt from the typed values, the other blocks as read.
+    /// The file: `DATA` rebuilt from the typed values, the other blocks as read; fails what [`Clip::check`] refuses.
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        self.check()?;
         self.data.write(&self.document()?)
     }
 }
