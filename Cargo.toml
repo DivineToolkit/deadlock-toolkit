@@ -12,6 +12,7 @@ dl-game = { path = "crates/dl-game" }
 s2-kv1 = { path = "crates/s2-kv1" }
 s2-kv3 = { path = "crates/s2-kv3" }
 s2-model = { path = "crates/s2-model" }
+s2-particle = { path = "crates/s2-particle" }
 s2-resource = { path = "crates/s2-resource" }
 s2-testkit = { path = "crates/s2-testkit" }
 s2-texture = { path = "crates/s2-texture" }

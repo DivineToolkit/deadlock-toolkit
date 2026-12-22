@@ -1,0 +1,22 @@
+[package]
+name = "s2-particle-sim"
+description = "Simulates Source 2 particle systems (vpcf_c) by the engine's own rules"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+
+[features]
+# Compiles `tests/one_class.rs`, which tests the class file named by `S2_SIM_CLASS` on its own.
+one-class = []
+
+[dependencies]
+s2-kv3.workspace = true
+s2-particle = { workspace = true, features = ["schema"] }
+thiserror.workspace = true
+
+[dev-dependencies]
+s2-resource.workspace = true
+s2-testkit.workspace = true
+
+[lints]
+workspace = true

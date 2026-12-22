@@ -1,0 +1,451 @@
+//! Particle storage: one column per attribute some function touches, constants for the rest.
+
+use std::ops::Range;
+
+use crate::attribute::{Attribute, AttributeKind, AttributeSet, ATTRIBUTES};
+use crate::random::Random;
+
+/// The most particles a system can hold (`m_nMaxParticles` is limited to this on load).
+pub const MAX_PARTICLES: usize = 20_000;
+
+/// One particle's value of an attribute.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Cell {
+    Float(f32),
+    Vector([f32; 3]),
+    Int(i32),
+}
+
+impl Cell {
+    fn zero(kind: AttributeKind) -> Cell {
+        match kind {
+            AttributeKind::Float => Cell::Float(0.0),
+            AttributeKind::Vector => Cell::Vector([0.0; 3]),
+            AttributeKind::Int | AttributeKind::Opaque => Cell::Int(0),
+        }
+    }
+
+    fn float(self) -> f32 {
+        match self {
+            Cell::Float(v) => v,
+            Cell::Int(v) => v as f32,
+            Cell::Vector(v) => v[0],
+        }
+    }
+
+    fn vector(self) -> [f32; 3] {
+        match self {
+            Cell::Vector(v) => v,
+            c => [c.float(); 3],
+        }
+    }
+
+    fn int(self) -> i32 {
+        match self {
+            Cell::Int(v) => v,
+            c => c.float() as i32,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Data {
+    Float(Vec<f32>),
+    Vector(Vec<[f32; 3]>),
+    Int(Vec<i32>),
+}
+
+impl Data {
+    fn new(kind: AttributeKind) -> Data {
+        match kind {
+            AttributeKind::Float => Data::Float(Vec::new()),
+            AttributeKind::Vector => Data::Vector(Vec::new()),
+            AttributeKind::Int | AttributeKind::Opaque => Data::Int(Vec::new()),
+        }
+    }
+
+    // Columns only grow, so a removed particle's values stay behind as in the engine's memory.
+    fn grow(&mut self, len: usize) {
+        match self {
+            Data::Float(v) if v.len() < len => v.resize(len, 0.0),
+            Data::Vector(v) if v.len() < len => v.resize(len, [0.0; 3]),
+            Data::Int(v) if v.len() < len => v.resize(len, 0),
+            _ => {}
+        }
+    }
+
+    fn get(&self, i: usize) -> Option<Cell> {
+        match self {
+            Data::Float(v) => v.get(i).map(|x| Cell::Float(*x)),
+            Data::Vector(v) => v.get(i).map(|x| Cell::Vector(*x)),
+            Data::Int(v) => v.get(i).map(|x| Cell::Int(*x)),
+        }
+    }
+
+    fn set(&mut self, i: usize, cell: Cell) {
+        match self {
+            Data::Float(v) => {
+                if let Some(x) = v.get_mut(i) {
+                    *x = cell.float();
+                }
+            }
+            Data::Vector(v) => {
+                if let Some(x) = v.get_mut(i) {
+                    *x = cell.vector();
+                }
+            }
+            Data::Int(v) => {
+                if let Some(x) = v.get_mut(i) {
+                    *x = cell.int();
+                }
+            }
+        }
+    }
+
+    fn copy(&mut self, from: usize, to: usize) {
+        if let Some(c) = self.get(from) {
+            self.set(to, c);
+        }
+    }
+
+    fn copy_front(&mut self, other: &Data, count: usize) {
+        match (self, other) {
+            (Data::Float(a), Data::Float(b)) => a.iter_mut().zip(b).take(count).for_each(|(a, b)| *a = *b),
+            (Data::Vector(a), Data::Vector(b)) => a.iter_mut().zip(b).take(count).for_each(|(a, b)| *a = *b),
+            (Data::Int(a), Data::Int(b)) => a.iter_mut().zip(b).take(count).for_each(|(a, b)| *a = *b),
+            _ => {}
+        }
+    }
+}
+
+/// Which columns a system needs, from what its functions read and write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Masks {
+    /// Written by an emitter or initializer, or read as an id.
+    pub live: AttributeSet,
+    /// Written by anything that runs after creation.
+    pub written: AttributeSet,
+    /// Read as the value at creation.
+    pub initial: AttributeSet,
+}
+
+/// The particles of one system.
+#[derive(Debug, Clone)]
+pub struct Particles {
+    count: usize,
+    capacity: usize,
+    masks: Masks,
+    defaults: Vec<Cell>,
+    current: Vec<Option<Data>>,
+    initial: Vec<Option<Data>>,
+    ahead: Option<Vec<Option<Data>>>,
+}
+
+impl Particles {
+    /// `defaults` gives the value of an attribute nothing sets.
+    pub fn new(capacity: usize, masks: Masks, defaults: impl Fn(Attribute) -> Cell) -> Particles {
+        let column = |used: AttributeSet, a: Attribute| (used.contains(a) && a.kind() != AttributeKind::Opaque).then(|| Data::new(a.kind()));
+        Particles {
+            count: 0,
+            capacity,
+            masks,
+            defaults: Attribute::all().map(defaults).collect(),
+            current: Attribute::all().map(|a| column(masks.live | masks.written, a)).collect(),
+            initial: Attribute::all().map(|a| column(masks.live & masks.written & masks.initial, a)).collect(),
+            ahead: None,
+        }
+    }
+
+    /// Particles alive.
+    pub fn len(&self) -> usize {
+        self.count
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Whether the attribute differs from particle to particle, rather than being the definition's constant.
+    pub fn is_stored(&self, a: Attribute) -> bool {
+        self.column(a).is_some()
+    }
+
+    fn column(&self, a: Attribute) -> Option<&Data> {
+        self.current.get(a.index()).and_then(Option::as_ref)
+    }
+
+    fn default(&self, a: Attribute) -> Cell {
+        self.defaults.get(a.index()).copied().unwrap_or(Cell::Float(0.0))
+    }
+
+    pub fn get(&self, a: Attribute, i: usize) -> Cell {
+        match self.column(a) {
+            Some(d) => d.get(i).unwrap_or(Cell::zero(a.kind())),
+            None => self.default(a),
+        }
+    }
+
+    pub fn float(&self, a: Attribute, i: usize) -> f32 {
+        self.get(a, i).float()
+    }
+
+    pub fn vector(&self, a: Attribute, i: usize) -> [f32; 3] {
+        self.get(a, i).vector()
+    }
+
+    pub fn int(&self, a: Attribute, i: usize) -> i32 {
+        self.get(a, i).int()
+    }
+
+    /// Writes nothing when the attribute has no column.
+    pub fn set(&mut self, a: Attribute, i: usize, cell: Cell) {
+        if let Some(d) = self.current.get_mut(a.index()).and_then(Option::as_mut) {
+            d.set(i, cell);
+        }
+    }
+
+    pub fn set_float(&mut self, a: Attribute, i: usize, v: f32) {
+        self.set(a, i, Cell::Float(v));
+    }
+
+    pub fn set_vector(&mut self, a: Attribute, i: usize, v: [f32; 3]) {
+        self.set(a, i, Cell::Vector(v));
+    }
+
+    /// The value the initializers left.
+    pub fn initial(&self, a: Attribute, i: usize) -> Cell {
+        if let Some(d) = self.initial.get(a.index()).and_then(Option::as_ref) {
+            return d.get(i).unwrap_or(Cell::zero(a.kind()));
+        }
+        if self.masks.written.contains(a) && !self.masks.live.contains(a) {
+            self.default(a)
+        } else {
+            self.get(a, i)
+        }
+    }
+
+    pub fn initial_float(&self, a: Attribute, i: usize) -> f32 {
+        self.initial(a, i).float()
+    }
+
+    /// Adds up to `n` particles with values left over from earlier ones; returns the new indices.
+    pub(crate) fn create(&mut self, n: usize) -> Range<usize> {
+        let first = self.count;
+        self.count += n.min(self.capacity.saturating_sub(first));
+        let len = self.count.next_multiple_of(4);
+        for d in self.current.iter_mut().chain(&mut self.initial).chain(self.ahead.iter_mut().flatten()).flatten() {
+            d.grow(len);
+        }
+        first..self.count
+    }
+
+    /// Gives the new particles the defaults of `set`, ids included (`1ACC0`).
+    pub(crate) fn fill_defaults(&mut self, set: AttributeSet, new: Range<usize>, time: f32, random: &mut Random) {
+        for a in (set & (self.masks.live | self.masks.written)).iter() {
+            if a == Attribute::ID {
+                self.fill_ids(new.clone(), random);
+                continue;
+            }
+            let cell = if a == Attribute::CREATION_TIME { Cell::Float(time) } else { self.default(a) };
+            for i in new.clone() {
+                self.set(a, i, cell);
+            }
+        }
+    }
+
+    // Ids are used up to the end of the last block of four, so a fill costs more than it assigns.
+    fn fill_ids(&mut self, new: Range<usize>, random: &mut Random) {
+        for i in new.start..new.end.next_multiple_of(4) {
+            let id = random.next_id();
+            if i < new.end {
+                self.set(Attribute::ID, i, Cell::Int(id));
+            }
+        }
+    }
+
+    pub(crate) fn keep_initial(&mut self, new: Range<usize>) {
+        for (current, initial) in self.current.iter().zip(&mut self.initial) {
+            if let (Some(c), Some(d)) = (current, initial) {
+                new.clone().for_each(|i| {
+                    if let Some(cell) = c.get(i) {
+                        d.set(i, cell);
+                    }
+                });
+            }
+        }
+    }
+
+    /// Removes the particles at `killed`, ascending (`4CFB0`).
+    pub(crate) fn remove(&mut self, killed: &[usize], keep_order: bool) {
+        if keep_order {
+            let mut gone = killed.iter().copied().peekable();
+            let mut to = 0;
+            for from in 0..self.count {
+                if gone.next_if_eq(&from).is_some() {
+                    continue;
+                }
+                self.copy(from, to);
+                to += 1;
+            }
+            self.count = to;
+            return;
+        }
+        let mut killed = killed;
+        while let [first, rest @ ..] = killed {
+            if let [front @ .., last] = killed {
+                if last + 1 == self.count {
+                    self.count -= 1;
+                    killed = front;
+                    continue;
+                }
+            }
+            self.count -= 1;
+            self.copy(self.count, *first);
+            killed = rest;
+        }
+    }
+
+    fn copy(&mut self, from: usize, to: usize) {
+        if from != to {
+            for d in self.current.iter_mut().chain(&mut self.initial).chain(self.ahead.iter_mut().flatten()).flatten() {
+                d.copy(from, to);
+            }
+        }
+    }
+
+    /// Keeps the state before a step that runs past the frame, for drawing between the two.
+    pub(crate) fn save_ahead(&mut self) {
+        let count = self.count;
+        let current = &self.current;
+        let ahead = self.ahead.get_or_insert_with(|| {
+            let len = count.next_multiple_of(4);
+            Attribute::all()
+                .zip(current)
+                .map(|(a, c)| {
+                    c.as_ref().map(|_| {
+                        let mut d = Data::new(a.kind());
+                        d.grow(len);
+                        d
+                    })
+                })
+                .collect()
+        });
+        for (old, now) in ahead.iter_mut().zip(current) {
+            if let (Some(old), Some(now)) = (old, now) {
+                old.copy_front(now, count);
+            }
+        }
+    }
+
+    pub(crate) fn drop_ahead(&mut self) {
+        self.ahead = None;
+    }
+
+    /// The value before the last step, when that step ran past the frame.
+    pub(crate) fn before(&self, a: Attribute, i: usize) -> Option<Cell> {
+        let columns = self.ahead.as_ref()?;
+        Some(columns.get(a.index()).and_then(Option::as_ref).map_or(self.default(a), |d| d.get(i).unwrap_or(Cell::zero(a.kind()))))
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.count = 0;
+        self.ahead = None;
+    }
+}
+
+const _: () = assert!(ATTRIBUTES <= 64);
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::tables::Tables;
+
+    fn particles(ids: &[i32]) -> Particles {
+        let live = Attribute::ID.set() | Attribute::RADIUS.set();
+        let masks = Masks { live, written: Attribute::RADIUS.set(), initial: Attribute::RADIUS.set() };
+        let mut p = Particles::new(100, masks, |a| Cell::zero(a.kind()));
+        for (i, id) in p.create(ids.len()).zip(ids) {
+            p.set(Attribute::ID, i, Cell::Int(*id));
+            p.set_float(Attribute::RADIUS, i, *id as f32);
+        }
+        p.keep_initial(0..ids.len());
+        p
+    }
+
+    fn ids(p: &Particles) -> Vec<i32> {
+        (0..p.len())
+            .map(|i| {
+                assert_eq!(p.initial_float(Attribute::RADIUS, i), p.int(Attribute::ID, i) as f32);
+                p.int(Attribute::ID, i)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_last_particle_fills_the_hole() {
+        for (killed, left) in [
+            (&[1][..], &[0, 5, 2, 3, 4][..]),
+            (&[0, 5], &[4, 1, 2, 3]),
+            (&[1, 3], &[0, 5, 2, 4]),
+            (&[3, 4, 5], &[0, 1, 2]),
+            (&[0, 3, 4], &[5, 1, 2]),
+            (&[0, 1, 2, 3, 4, 5], &[]),
+            (&[], &[0, 1, 2, 3, 4, 5]),
+        ] {
+            let mut p = particles(&[0, 1, 2, 3, 4, 5]);
+            p.remove(killed, false);
+            assert_eq!(ids(&p), left, "{killed:?}");
+        }
+    }
+
+    #[test]
+    fn order_can_be_kept() {
+        let mut p = particles(&[0, 1, 2, 3, 4, 5]);
+        p.remove(&[1, 4], true);
+        assert_eq!(ids(&p), [0, 2, 3, 5]);
+    }
+
+    // 1ACC0
+    #[test]
+    fn a_fill_burns_ids_to_the_end_of_the_block() {
+        let mut p = particles(&[]);
+        let mut r = Random::new(Arc::new(Tables::substitute()), 0);
+        for n in [3, 2] {
+            let new = p.create(n);
+            p.fill_defaults(Attribute::ID.set(), new, 0.0, &mut r);
+        }
+        assert_eq!((0..5).map(|i| p.int(Attribute::ID, i)).collect::<Vec<_>>(), [0, 1, 2, 4, 5]);
+        assert_eq!(r.id_counter(), 9);
+    }
+
+    #[test]
+    fn creation_stops_at_the_capacity() {
+        let mut p = Particles::new(3, Masks::default(), |a| Cell::zero(a.kind()));
+        assert_eq!(p.create(2), 0..2);
+        assert_eq!(p.create(usize::MAX), 2..3);
+        assert_eq!(p.create(1), 3..3);
+    }
+
+    #[test]
+    fn unstored_attributes_read_the_default_and_ignore_writes() {
+        let mut p = particles(&[7]);
+        p.set_float(Attribute::ALPHA, 0, 3.0);
+        assert_eq!(p.float(Attribute::ALPHA, 0), 0.0);
+        assert!(!p.is_stored(Attribute::ALPHA));
+    }
+
+    #[test]
+    fn initial_of_an_uninitialized_written_attribute_is_the_default() {
+        let masks = Masks { live: AttributeSet::EMPTY, written: Attribute::ALPHA.set(), initial: Attribute::ALPHA.set() };
+        let mut p = Particles::new(4, masks, |_| Cell::Float(0.5));
+        p.create(1);
+        p.set_float(Attribute::ALPHA, 0, 0.1);
+        assert_eq!((p.float(Attribute::ALPHA, 0), p.initial_float(Attribute::ALPHA, 0)), (0.1, 0.5));
+    }
+}
