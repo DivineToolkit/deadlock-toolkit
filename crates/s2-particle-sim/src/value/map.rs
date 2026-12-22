@@ -60,6 +60,16 @@ impl Map {
         })
     }
 
+    /// The input from which on the output stays the same, and that output (`38CF90`).
+    pub(super) fn settles(&self) -> Option<[f32; 2]> {
+        match self {
+            Map::Remap { input, output, looped: false, .. } => Some([input[1], output.1]),
+            Map::Curve { curve, looped: false } => Some([curve.length, curve.last()]),
+            Map::Notched { range, outside, .. } => Some([range[1], *outside]),
+            _ => None,
+        }
+    }
+
     /// Always a number: where the engine gets none, this gives 0.
     pub(super) fn apply(&self, x: f32) -> f32 {
         let wrap = |looped: bool, length: f32| {
@@ -145,6 +155,18 @@ mod tests {
         let m = |looped| FloatMap::Curve { curve: curve::stored(&[(0.0, 0.0), (2.0, 8.0)], "LINEAR", [2.0, 10.0]), mode: mode(looped) };
         assert_eq!(mapped(m(0), [0.5, 2.5, -0.5]), [2.0, 8.0, 0.0]);
         assert_eq!(mapped(m(1), [0.5, 2.5, -0.5]), [2.0, 2.0, 6.0]);
+    }
+
+    // 38CF90
+    #[test]
+    fn a_clamped_map_says_where_it_settles() {
+        let settles = |m: FloatMap| Map::new(&m).unwrap().settles();
+        let remap = |looped| FloatMap::Remap { input: [1.0, 3.0], output: [50.0, 5.0], mode: mode(looped) };
+        assert_eq!([settles(remap(0)), settles(remap(1))], [Some([3.0, 5.0]), None]);
+        let curve = |looped| FloatMap::Curve { curve: curve::stored(&[(0.0, 9.0), (2.0, 4.0)], "LINEAR", [2.5, 10.0]), mode: mode(looped) };
+        assert_eq!([settles(curve(0)), settles(curve(1))], [Some([2.5, 4.0]), None]);
+        assert_eq!(settles(FloatMap::Notched { range: [3.0, 1.0], outside: 7.0, inside: 9.0 }), Some([3.0, 7.0]));
+        assert_eq!([settles(FloatMap::Direct), settles(FloatMap::Mult { factor: 0.0 }), settles(FloatMap::Mod { divisor: 2.0 })], [None; 3]);
     }
 
     #[test]

@@ -104,6 +104,11 @@ impl Curve {
         Ok(Curve { keys, low: finite(stored.domain_min[1]), high: finite(stored.domain_max[1]), length: finite(stored.domain_max[0]) })
     }
 
+    /// The last key's value.
+    pub(super) fn last(&self) -> f32 {
+        self.keys.last().map_or(0.0, |k| k.y)
+    }
+
     /// The value at `x` (`6F410`); a curve needs two keys to be one.
     pub(super) fn at(&self, x: f32) -> f32 {
         let right = self.keys.iter().skip(1).position(|k| k.x >= x).map_or(self.keys.len().wrapping_sub(1), |i| i + 1);

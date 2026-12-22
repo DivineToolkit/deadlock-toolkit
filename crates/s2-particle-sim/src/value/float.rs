@@ -145,6 +145,16 @@ impl FloatValue {
         }
     }
 
+    /// When the value stops changing and what it is from then on, as an emitter asks of its rate (`38CF90`); `None` when
+    /// it never does or cannot tell.
+    pub fn settles(&self) -> Option<[f32; 2]> {
+        match &self.kind {
+            Kind::Literal(v) => Some([0.0, *v]),
+            Kind::Mapped(m) if matches!(m.0, Source::Age | Source::EndcapAge) => m.1.settles(),
+            _ => None,
+        }
+    }
+
     /// The value for the system as a whole; what only a particle has is 0 (`59880`).
     pub fn collection(&self, cx: &mut impl Scope) -> f32 {
         match &self.kind {
@@ -557,6 +567,16 @@ mod tests {
         let add = FloatMap::Remap { input: [0.0, 1.0], output: [5.0, 6.0], mode: EnumValue { value: 0, name: None } };
         let input = FloatInput { source: FloatSource::ParticleAge, map: add };
         assert_eq!(FloatValue::new(&input, &mut setup(List::Operators)).unwrap().collection(&mut s), 0.0);
+    }
+
+    #[test]
+    fn only_a_number_and_a_clock_settle() {
+        let remap = || FloatMap::Remap { input: [0.0, 2.0], output: [30.0, 0.0], mode: EnumValue { value: 0, name: None } };
+        let settles = |source| FloatValue::new(&FloatInput { source, map: remap() }, &mut setup(List::Emitters)).unwrap().settles();
+        assert_eq!([settles(FloatSource::Literal(8.0)), settles(FloatSource::CollectionAge)], [Some([0.0, 8.0]), Some([2.0, 0.0])]);
+        let mode = EnumValue { value: 1, name: None };
+        assert_eq!(settles(FloatSource::Random { min: 4.0, max: 4.0, mode, seed: 0, sign_flip: false }), None);
+        assert_eq!(settles(FloatSource::ControlPoint { control_point: 1, component: 0 }), None);
     }
 
     #[test]
