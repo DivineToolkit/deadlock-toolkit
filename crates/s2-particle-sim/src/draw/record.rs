@@ -13,7 +13,8 @@ pub struct SpriteRecord {
     pub extra1: f32,
     pub age: f32,
     pub extra2: f32,
-    /// Whole numbers.
+    /// Whole numbers as the effect has them. The game puts what its sheet has at that number here:
+    /// [`SpriteBatch::map_sequences`](super::SpriteBatch::map_sequences).
     pub sequence: f32,
     pub sequence1: f32,
     /// sRGB red, green, blue and linear alpha.

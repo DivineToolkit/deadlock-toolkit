@@ -224,6 +224,14 @@ fn renderer_scales_go_into_the_records() {
     sim.draw(&mut list);
     let r = list.sprites[0].records[0];
     assert_eq!((r.radius, r.color, r.sequence, r.sequence1), (15.0, [99, 70, 0, 50], 4.0, 4.0));
+    let batch = &mut list.sprites[0];
+    let mapped = [vec![9, 8, 7, 6, 5], vec![9, 8, 7, 6, -5], vec![9, 8, 7]].map(|sheet| {
+        batch.records[0].sequence = 4.0;
+        batch.records[0].sequence1 = -1.0;
+        batch.map_sequences(&sheet);
+        [batch.records[0].sequence, batch.records[0].sequence1]
+    });
+    assert_eq!(mapped, [[5.0, 0.0], [0.0, 0.0], [0.0, 0.0]]);
 }
 
 #[test]
