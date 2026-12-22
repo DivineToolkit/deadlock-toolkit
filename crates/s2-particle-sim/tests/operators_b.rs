@@ -24,3 +24,18 @@ fn fade_and_kill_writes_alpha_and_removes_the_dead() {
     assert!((system(half, 1.0, vec![fade(0.5)]).floats(Attribute::ALPHA)[0] - 0.75).abs() < 1e-5);
     assert_eq!(system(f64::from(FRAME) * 0.5, 3.0, vec![fade(1.0)]).count(), 0);
 }
+
+// 1D3A20
+#[test]
+fn a_simple_ramp_adds_rate_times_step_and_strength() {
+    let ramp = class("C_OP_RampScalarLinearSimple", vec![("m_Rate", num(60.0)), ("m_nField", int(3)), ("m_flOpStrength", num(0.5))]);
+    let radius = |frames: usize| {
+        let mut s = system(10.0, 1.0, vec![ramp.clone()]);
+        (1..frames).for_each(|_| {
+            s.step(FRAME);
+        });
+        s.floats(Attribute::RADIUS)[0]
+    };
+    let start = system(10.0, 1.0, vec![]).floats(Attribute::RADIUS)[0];
+    assert!((radius(1) - start - 0.5).abs() < 1e-5 && (radius(3) - start - 1.5).abs() < 1e-5);
+}
