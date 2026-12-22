@@ -1,7 +1,7 @@
 //! A particle file compiled into functions that run.
 
 use s2_particle::typed::{Color, ObjectRef, Value};
-use s2_particle::{Entry, Format, Function as Stored, List, ParticleFile, System, LATEST};
+use s2_particle::{Child, Entry, Format, Function as Stored, List, ParticleFile, System, LATEST};
 
 use crate::attribute::{Attribute, AttributeSet};
 use crate::draw::RendererSettings;
@@ -10,7 +10,7 @@ use crate::gate::Gate;
 use crate::math::{finite, Vec3};
 use crate::op::{Access, Build, BuildError, Built, ClassDef, Note, Role};
 use crate::ops::REGISTRY;
-use crate::report::{FunctionReport, Reason, State, SystemReport};
+use crate::report::{ChildReport, FunctionReport, Reason, State, SystemReport};
 use crate::slots::Slots;
 use crate::store::{Cell, Masks, MAX_PARTICLES};
 use crate::value::{input_reads, Setup};
@@ -162,13 +162,16 @@ impl Program {
     fn compile(system: &System<'_>, registry: &[&ClassDef]) -> Result<Program, SimError> {
         let object = system.typed()?;
         let definition = Definition::read(object)?;
-        let mut report = SystemReport { functions: Vec::new(), system: system_reasons(system, object) };
+        let child = |c: Child<'_>| ChildReport { name: c.name().unwrap_or_default().to_owned(), endcap_only: c.end_cap() };
+        let mut report =
+            SystemReport { functions: Vec::new(), system: system_reasons(system, object), children: system.children().into_iter().map(child).collect() };
         let (mut functions, mut slots, mut keep_order) = (Vec::new(), 0, false);
         for stored in List::ALL.into_iter().flat_map(|l| system.functions(l)).filter_map(Entry::function) {
             let (function, state, access) = compile_function(&stored, &definition, registry, &mut slots);
             // From version 5 on the engine removes disabled functions on load.
             let disabled = function.as_ref().map_or(is_disabled(&stored), |f| f.gate.is_disabled());
-            report.functions.push(FunctionReport { path: stored.path(), class: stored.class().to_owned(), state, disabled });
+            let endcap_only = function.as_ref().is_some_and(|f| f.gate.is_endcap_only());
+            report.functions.push(FunctionReport { path: stored.path(), class: stored.class().to_owned(), state, disabled, endcap_only });
             if let Some(f) = function {
                 keep_order |= access.keep_order;
                 functions.push((f, access));

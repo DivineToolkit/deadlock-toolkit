@@ -355,8 +355,12 @@ impl Particles {
         Some(columns.get(a.index()).and_then(Option::as_ref).map_or(self.default(a), |d| d.get(i).unwrap_or(Cell::zero(a.kind()))))
     }
 
-    pub(crate) fn clear(&mut self) {
+    pub(crate) fn remove_all(&mut self) {
         self.count = 0;
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.remove_all();
         self.ahead = None;
     }
 }

@@ -1,10 +1,13 @@
 //! The step loop: one frame of one system.
 
+mod stop;
+
 use std::num::NonZeroU32;
 use std::ops::Range;
 use std::sync::Arc;
 
 use s2_particle::List;
+pub use stop::Stop;
 
 use crate::attribute::{Attribute, AttributeSet};
 use crate::draw::{DrawCx, DrawList};
@@ -16,7 +19,7 @@ use crate::program::{Function, Program};
 use crate::random::Random;
 use crate::store::Particles;
 use crate::tables::Tables;
-use crate::value::{Scope, Span};
+use crate::value::Span;
 
 /// Added to the salt after each function that ran.
 const SALT: i32 = 17;
@@ -114,6 +117,8 @@ pub struct Sim {
     frozen: bool,
     ahead: bool,
     frames: i32,
+    /// Asked for since the last frame.
+    stops: Vec<Stop>,
 }
 
 impl Sim {
@@ -141,8 +146,10 @@ impl Sim {
             pending: AttributeSet::EMPTY,
             killed: Vec::new(),
             forces: None,
+            stopped: false,
+            stop: None,
         };
-        Ok(Sim { program, cx, states, single, first_frame: true, frozen: false, ahead: false, frames: 0 })
+        Ok(Sim { program, cx, states, single, first_frame: true, frozen: false, ahead: false, frames: 0, stops: Vec::new() })
     }
 
     pub fn program(&self) -> &Arc<Program> {
@@ -177,37 +184,12 @@ impl Sim {
         self.cx.points.set(index, point, self.cx.time.current)
     }
 
-    /// Whether nothing is alive and nothing will be emitted any more.
-    pub fn finished(&self) -> bool {
-        !self.first_frame
-            && self.cx.particles.is_empty()
-            && self.cx.time.current > 0.0
-            && self.program.list(List::Emitters).all(|(i, f)| match (f.built.as_ref().map(|b| &b.role), self.states.get(i)) {
-                (Some(Role::Emitter(e)), Some(s)) => e.finished_with(s, &self.cx.time, f.gate.has_faded(self.cx.now())),
-                _ => true,
-            })
-    }
-
-    /// Starts over at time 0 without particles. The random counters run on, as in the engine, so the result differs.
-    pub fn restart(&mut self) {
-        self.cx.particles.clear();
-        self.cx.time = Time::default();
-        self.cx.emitted = Emitted::default();
-        self.cx.random.draw_slots(0);
-        let program = Arc::clone(&self.program);
-        // `3FCF0`
-        for (f, state) in program.functions.iter().zip(&mut self.states) {
-            self.cx.random.draw_slots_to(f.slots);
-            if let Some(built) = &f.built {
-                built.restart(state, &mut self.cx);
-            }
-        }
-        (self.first_frame, self.frozen, self.ahead) = (true, false, false);
-    }
-
     /// Simulates one frame of `dt` seconds (`474F0`) and returns the number of steps it took. The result depends on the
     /// frame length, as it does in the game. A `dt` that is not a positive number only starts the effect.
     pub fn step(&mut self, dt: f32) -> u32 {
+        for stop in std::mem::take(&mut self.stops) {
+            self.stop_now(stop);
+        }
         if self.frozen {
             return 0;
         }
@@ -354,6 +336,9 @@ impl Sim {
             killed.dedup();
             killed.retain(|k| *k < self.cx.particles.len());
             self.cx.particles.remove(&killed, program.keep_order);
+        }
+        if let Some(stop) = self.cx.stop.take() {
+            self.stop_now(stop);
         }
     }
 

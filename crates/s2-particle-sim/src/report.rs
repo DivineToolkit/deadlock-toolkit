@@ -67,6 +67,16 @@ pub struct FunctionReport {
     pub state: State,
     /// Off in the file, so the engine never runs it either.
     pub disabled: bool,
+    /// Set to run only once the system is stopped. Classes that wait for the stop by themselves are not marked.
+    pub endcap_only: bool,
+}
+
+/// A system the file names as a child. This crate does not play it with its parent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildReport {
+    pub name: String,
+    /// Starts only when its parent is stopped and plays the endcap: see [`Sim::stop_now`](crate::Sim::stop_now).
+    pub endcap_only: bool,
 }
 
 /// What a system's program runs.
@@ -76,6 +86,7 @@ pub struct SystemReport {
     pub functions: Vec<FunctionReport>,
     /// What the system itself asks for beyond its functions.
     pub system: Vec<Reason>,
+    pub children: Vec<ChildReport>,
 }
 
 impl SystemReport {

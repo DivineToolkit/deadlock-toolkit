@@ -1,7 +1,8 @@
 // Emits a number of particles once, at a time.
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef = ClassDef { name: "C_OP_InstantaneousEmitter", list: List::Emitters, engine: &[0x1052E0, 0x1043A0, 0x103A20], notes: &[], build };
+pub static CLASS: ClassDef =
+    ClassDef { name: "C_OP_InstantaneousEmitter", list: List::Emitters, engine: &[0x1052E0, 0x1043A0, 0x103A20, 0x1039B0, 0x1042A0], notes: &[], build };
 
 struct Burst {
     count: FloatValue,
@@ -9,10 +10,20 @@ struct Burst {
     per_frame: i32,
 }
 
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Left {
     counted: bool,
     remaining: i32,
+    start: f32,
+    stopped: bool,
+    /// Whether it still emits once after a stop before the first step.
+    last: bool,
+}
+
+impl Default for Left {
+    fn default() -> Left {
+        Left { counted: false, remaining: 0, start: -1.0, stopped: false, last: false }
+    }
 }
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
@@ -33,6 +44,16 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     Ok(Built::emitter(Burst { count, start, per_frame }))
 }
 
+impl Burst {
+    // `1043A0`
+    fn count(&self, left: &mut Left, cx: &mut StepCx) {
+        left.start = self.start.collection(cx);
+        if left.start <= cx.time.current && !left.counted {
+            (left.counted, left.remaining) = (true, truncate(self.count.collection(cx)).max(0));
+        }
+    }
+}
+
 impl Emitter for Burst {
     type State = Left;
 
@@ -42,23 +63,42 @@ impl Emitter for Burst {
 
     fn emit(&self, left: &mut Left, cx: &mut StepCx, strength: f32) -> Range<usize> {
         let none = cx.particles.len()..cx.particles.len();
-        let start = self.start.collection(cx);
-        if start > cx.time.current {
+        if left.stopped && !left.last {
             return none;
         }
-        if !left.counted {
-            *left = Left { counted: true, remaining: truncate(self.count.collection(cx)) };
-        }
-        if left.remaining == 0 {
+        self.count(left, cx);
+        left.last = false;
+        if left.start > cx.time.current || left.remaining == 0 {
             return none;
         }
         let n = self.per_frame.min(left.remaining);
         left.remaining -= n;
         // Particles that find no room are lost, not kept for later.
-        cx.create(usize::try_from(truncate(n as f32 * strength)).unwrap_or(0), start)
+        cx.create(usize::try_from(truncate(n as f32 * strength)).unwrap_or(0), left.start)
     }
 
-    fn finished(&self, left: &Left, _time: &Time, _faded: bool) -> bool {
-        left.counted && left.remaining <= 0
+    fn finished(&self, left: &Left, time: &Time, faded: bool) -> bool {
+        if !left.stopped && !left.counted {
+            return false;
+        }
+        left.stopped || left.remaining == 0 || faded || time.in_endcap && time.current > left.start + 2.0
+    }
+
+    fn stop(&self, left: &mut Left, cx: &mut StepCx, stop: &Stop) {
+        if stop.infinite_only {
+            return;
+        }
+        left.stopped = true;
+        if !stop.remove_all && cx.time.current == 0.0 {
+            self.count(left, cx);
+            left.last = left.remaining != 0 && left.start == 0.0;
+        }
+    }
+
+    fn start(&self, left: &mut Left, cx: &mut StepCx, infinite_only: bool) {
+        if !infinite_only {
+            self.count(left, cx);
+            left.stopped = false;
+        }
     }
 }

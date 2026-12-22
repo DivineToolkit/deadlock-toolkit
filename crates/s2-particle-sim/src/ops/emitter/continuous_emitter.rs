@@ -1,8 +1,13 @@
 // Emits particles all the time, at a rate.
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef =
-    ClassDef { name: "C_OP_ContinuousEmitter", list: List::Emitters, engine: &[0x107890, 0x107730, 0x105870, 0x1057C0, 0x105A50, 0x38CF90], notes: &[], build };
+pub static CLASS: ClassDef = ClassDef {
+    name: "C_OP_ContinuousEmitter",
+    list: List::Emitters,
+    engine: &[0x107890, 0x107730, 0x105870, 0x1057C0, 0x105A50, 0x1059A0, 0x1059E0, 0x38CF90],
+    notes: &[],
+    build,
+};
 
 struct Stream {
     rate: FloatValue,
@@ -15,6 +20,7 @@ struct Stream {
     factor: f32,
     per_update: i32,
     force_first: bool,
+    force_last: bool,
 }
 
 #[derive(Clone)]
@@ -26,13 +32,16 @@ struct Flow {
     /// `NOT_YET` before the first run.
     start: f32,
     duration: f32,
+    stopped: bool,
+    /// Whether it still emits once after the stop.
+    last: bool,
 }
 
 const NOT_YET: f32 = -1.0;
 
 impl Default for Flow {
     fn default() -> Flow {
-        Flow { due: 0.0, taken: 0, start: NOT_YET, duration: 0.0 }
+        Flow { due: 0.0, taken: 0, start: NOT_YET, duration: 0.0, stopped: false, last: false }
     }
 }
 
@@ -50,8 +59,8 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     b.expect_false("m_bInitFromKilledParentParticles")?;
     let snapshot = b.int("m_nSnapshotControlPoint")?;
     b.expect("m_nSnapshotControlPoint", snapshot < 0);
-    // Two qualify those above, and the last update is the one after a stop.
-    b.ignore(&["m_nEventType", "m_strSnapshotSubset", "m_bForceEmitOnLastUpdate"]);
+    // They qualify those above.
+    b.ignore(&["m_nEventType", "m_strSnapshotSubset"]);
     let settled = rate.settles();
     Ok(Built::emitter(Stream {
         settled: settled.map(|[end, _]| end),
@@ -62,7 +71,14 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         factor: if per_parent > 0.0 { per_parent } else { 1.0 },
         per_update: b.int("m_nLimitPerUpdate")?,
         force_first: b.bool("m_bForceEmitOnFirstUpdate")?,
+        force_last: b.bool("m_bForceEmitOnLastUpdate")?,
     }))
+}
+
+impl Stream {
+    fn never_ends(&self, flow: &Flow) -> bool {
+        flow.duration == 0.0 && self.endless
+    }
 }
 
 impl Emitter for Stream {
@@ -104,6 +120,9 @@ impl Emitter for Stream {
         if self.force_first && cx.time.current - cx.time.dt == 0.0 {
             n = n.max(1);
         }
+        if std::mem::take(&mut flow.last) {
+            n = n.max(1);
+        }
         if self.per_update > 0 {
             n = n.min(self.per_update);
         }
@@ -124,8 +143,11 @@ impl Emitter for Stream {
     }
 
     fn finished(&self, flow: &Flow, time: &Time, faded: bool) -> bool {
+        if flow.stopped && !flow.last {
+            return true;
+        }
         if flow.start == NOT_YET {
-            return false;
+            return time.in_endcap && time.current > 2.0;
         }
         let over = flow.duration != 0.0 && time.current - time.dt > flow.duration + flow.start;
         over || faded || !self.endless && self.settled.is_some_and(|end| time.current > end + flow.start)
@@ -133,9 +155,23 @@ impl Emitter for Stream {
 
     fn restart(&self, flow: &mut Flow, cx: &mut StepCx) {
         // An endless one goes on where it was, its fraction too.
-        if flow.duration != 0.0 || !self.endless {
+        if !self.never_ends(flow) {
             let start = cx.time.current + self.start.collection(cx);
-            *flow = Flow { start, duration: self.duration.collection(cx), ..Flow::default() };
+            *flow = Flow { start, duration: self.duration.collection(cx), stopped: flow.stopped, last: flow.last, ..Flow::default() };
+        }
+    }
+
+    // A last emission that finds the rate at 0 or the gate shut is still to come, and keeps the system from finishing.
+    fn stop(&self, flow: &mut Flow, _cx: &mut StepCx, stop: &Stop) {
+        if !stop.infinite_only || self.never_ends(flow) {
+            flow.stopped = true;
+            flow.last |= self.force_last;
+        }
+    }
+
+    fn start(&self, flow: &mut Flow, _cx: &mut StepCx, infinite_only: bool) {
+        if !infinite_only || self.never_ends(flow) {
+            flow.stopped = false;
         }
     }
 }

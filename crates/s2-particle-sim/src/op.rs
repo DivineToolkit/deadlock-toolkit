@@ -13,13 +13,13 @@ use s2_particle::List;
 
 use crate::attribute::{Attribute, AttributeKind, AttributeSet};
 use crate::draw::{DrawCx, RendererSettings, SpriteBatch};
-use crate::math::{finite, Reciprocal, Vec3};
+use crate::math::{finite, Quat, Reciprocal, Vec3};
 use crate::point::{ControlPoint, ControlPoints};
 use crate::program::{Definition, Program};
 use crate::random::Random;
 use crate::report::Reason;
 use crate::slots::Slots;
-use crate::step::{Emitted, Time};
+use crate::step::{Emitted, Stop, Time};
 use crate::store::Particles;
 use crate::value::{FloatValue, Now, Scope, Setup, Span, TransformValue, VectorValue};
 
@@ -31,7 +31,7 @@ pub mod prelude {
     pub use crate::point::ControlPoint;
     pub use crate::random::Random;
     pub use crate::report::Reason;
-    pub use crate::step::Time;
+    pub use crate::step::{Stop, Time};
     pub use crate::store::{Cell, MAX_PARTICLES};
     pub use crate::value::{FloatReader, FloatValue, Scope, TransformValue, VectorReader, VectorValue};
     pub use s2_particle::List;
@@ -89,6 +89,9 @@ pub struct StepCx {
     pub(crate) killed: Vec<usize>,
     /// The force generators and their memory, lent to the operator that moves the particles.
     pub(crate) forces: Option<Lent>,
+    /// Whether the system was stopped and not started again since.
+    pub(crate) stopped: bool,
+    pub(crate) stop: Option<Stop>,
 }
 
 impl StepCx {
@@ -106,9 +109,29 @@ impl StepCx {
         self.killed.push(i);
     }
 
+    /// Stops the system once the current operator has ended. The rest of the step already runs in the endcap.
+    pub fn stop(&mut self, stop: Stop) {
+        self.stop = Some(stop);
+    }
+
+    /// Whether the system was stopped and not started again since.
+    pub fn is_stopped(&self) -> bool {
+        self.stopped
+    }
+
     /// Moves a control point; false past the last one.
     pub fn set_point(&mut self, index: usize, point: ControlPoint) -> bool {
         self.points.set(index, point, self.time.current)
+    }
+
+    /// Moves a control point and leaves its axes alone.
+    pub fn place_point(&mut self, index: usize, position: Vec3) -> bool {
+        self.points.place(index, position, self.time.current)
+    }
+
+    /// Turns a control point where it is.
+    pub fn turn_point(&mut self, index: usize, rotation: Quat) -> bool {
+        self.points.turn(index, rotation, self.time.current)
     }
 
     /// The number an initializer counts the first particle it is called for as, where it asks for one: those of earlier
@@ -166,6 +189,10 @@ pub trait Emitter: Send + Sync + 'static {
     fn emit(&self, state: &mut Self::State, cx: &mut StepCx, strength: f32) -> Range<usize>;
     /// Whether it will never emit again, the class's slot 37. `faded` once the function's fade out has ended.
     fn finished(&self, state: &Self::State, time: &Time, faded: bool) -> bool;
+    /// Ends the emission, the class's slot 36. The gate is not asked. The system is not in the endcap yet.
+    fn stop(&self, state: &mut Self::State, cx: &mut StepCx, stop: &Stop);
+    /// Takes the emission up again, the class's slot 35; a new system starts without it.
+    fn start(&self, state: &mut Self::State, cx: &mut StepCx, infinite_only: bool);
     /// What a restart does to its memory, the class's slot 21.
     fn restart(&self, state: &mut Self::State, _cx: &mut StepCx) {
         *state = Self::State::default();
@@ -299,6 +326,8 @@ pub(crate) trait AnyEmitter: Send + Sync {
     fn new_state(&self) -> State;
     fn emit_with(&self, state: &mut State, cx: &mut StepCx, strength: f32) -> Range<usize>;
     fn finished_with(&self, state: &State, time: &Time, faded: bool) -> bool;
+    fn stop_with(&self, state: &mut State, cx: &mut StepCx, stop: &Stop);
+    fn start_with(&self, state: &mut State, cx: &mut StepCx, infinite_only: bool);
     fn restart_with(&self, state: &mut State, cx: &mut StepCx);
 }
 
@@ -314,6 +343,18 @@ impl<T: Emitter> AnyEmitter for T {
 
     fn finished_with(&self, state: &State, time: &Time, faded: bool) -> bool {
         state.get().is_none_or(|s| self.finished(s, time, faded))
+    }
+
+    fn stop_with(&self, state: &mut State, cx: &mut StepCx, stop: &Stop) {
+        if let Some(s) = state.get_mut() {
+            self.stop(s, cx, stop);
+        }
+    }
+
+    fn start_with(&self, state: &mut State, cx: &mut StepCx, infinite_only: bool) {
+        if let Some(s) = state.get_mut() {
+            self.start(s, cx, infinite_only);
+        }
     }
 
     fn restart_with(&self, state: &mut State, cx: &mut StepCx) {
