@@ -2,7 +2,8 @@
 //!
 //! A mesh is drawn at LOD `n` when bit `n` of its `m_refLODGroupMasks` entry is set and its `m_refMeshGroupMasks`
 //! entry shares a bit with the body group mask: a test `scenesystem.dll` makes when it gathers meshes by material
-//! attribute (`sub_18017C700`); the main render path was not read. The masks are taken by the mesh's place in `CTRL`, which equals `m_nMeshIndex` in every game file.
+//! attribute (`sub_18017C700`); the main render path was not read. The masks are taken by
+//! the mesh's place in `CTRL`, which equals `m_nMeshIndex` in every game file.
 
 use crate::budget::Budget;
 use crate::buffer::bound;

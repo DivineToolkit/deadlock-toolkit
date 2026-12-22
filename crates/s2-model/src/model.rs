@@ -33,7 +33,8 @@ pub struct Limits {
     /// its own version and compression (v5 when it holds what v4 cannot), strings in first-use order. Other KV3
     /// blocks (PHYS, AGRP, ASEQ) are not read here and stay as they are.
     pub lenient: bool,
-    /// Largest decoded buffer, and largest output of `Model::vertices`; `None` is [`MAX_BUFFER_BYTES`].
+    /// Largest decoded buffer, and largest decoded size one call may return or keep (`Model::vertices`, `attributes`,
+    /// `triangles`; for `default_parts` its buffers and output together); `None` is [`MAX_BUFFER_BYTES`].
     pub max_buffer_bytes: Option<u64>,
 }
 

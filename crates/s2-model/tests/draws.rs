@@ -18,13 +18,35 @@ struct Gate {
     shown: Report,
     parts: Report,
     flag: Report,
+    masks: Report,
     n: BTreeMap<String, u64>,
+    // Default triangles whose face normal agrees with the vertex normals, and those against them.
+    facing: [u64; 2],
 }
 
 impl Gate {
     fn count(&mut self, k: impl Into<String>, by: u64) {
         *self.n.entry(k.into()).or_default() += by;
     }
+}
+
+// Triangles wound along their vertex normals, and against them; flat and undecided ones count in neither.
+fn facing(p: &s2_model::Part) -> [u64; 2] {
+    let mut n = [0; 2];
+    if p.normals.is_empty() {
+        return n;
+    }
+    for t in &p.triangles {
+        let [a, b, c] = t.map(|i| p.positions[i as usize]);
+        let sub = |x: [f32; 3], y: [f32; 3]| [x[0] - y[0], x[1] - y[1], x[2] - y[2]];
+        let (e, f) = (sub(b, a), sub(c, a));
+        let face = [e[1] * f[2] - e[2] * f[1], e[2] * f[0] - e[0] * f[2], e[0] * f[1] - e[1] * f[0]];
+        let along: f32 = t.iter().map(|&i| p.normals[i as usize]).map(|n| n[0] * face[0] + n[1] * face[1] + n[2] * face[2]).sum();
+        if along != 0.0 {
+            n[usize::from(along < 0.0)] += 1;
+        }
+    }
+    n
 }
 
 fn model(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
@@ -51,6 +73,13 @@ fn model(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
     for mask in &lods.mesh_masks {
         g.count(format!("mesh LOD mask {mask:#x}"), 1);
     }
+    // The masks read here, against what the crate says is drawn at each LOD.
+    let bodies = m.body_groups().unwrap().mesh_masks;
+    let wrong = draws.iter().find(|d| (0..8).any(|lod| d.drawn(lod, groups) != (lods.mesh_masks[d.mesh] & (1 << lod) != 0 && bodies[d.mesh] & groups != 0)));
+    match wrong {
+        None => g.masks.pass("model"),
+        Some(d) => g.masks.fail("model", item.path, &format!("mesh {} drawn against its masks", d.mesh)),
+    }
     let shown = draws.iter().filter(|d| d.drawn(0, groups)).count();
     g.count(format!("default draws: all {}", shown == draws.len()), 1);
     if groups != u64::MAX && !m.body_groups().unwrap().names.is_empty() {
@@ -70,6 +99,9 @@ fn model(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
             g.parts.pass("model");
             for p in &parts {
                 g.count("default parts", 1);
+                let [along, against] = facing(p);
+                g.facing[0] += along;
+                g.facing[1] += against;
                 g.count("default part vertices", p.positions.len() as u64);
                 g.count("default part triangles", p.triangles.len() as u64);
                 g.count(
@@ -155,13 +187,18 @@ fn every_draw_call_resolves_and_draws_triangles() {
         ("something drawn at LOD 0 with the default body groups (counted, not asserted)", &g.shown),
         ("packed normals drawn with the compressed flag", &g.flag),
         ("default parts assemble, weights summing to 1", &g.parts),
+        ("drawn at LOD 0 to 7 as the model's masks say", &g.masks),
     ] {
         println!("\n## {name}\n");
         r.print();
     }
-    for r in [&g.draws, &g.ranges, &g.triangles, &g.flag, &g.parts] {
+    for r in [&g.draws, &g.ranges, &g.triangles, &g.flag, &g.parts, &g.masks] {
         r.assert_all_pass();
     }
+    let [along, against] = g.facing;
+    let share = along as f64 / (along + against).max(1) as f64;
+    println!("default triangles wound along their normals: {along} of {}, {:.2} %", along + against, share * 100.0);
+    assert!(share >= 0.98, "triangles wound against their normals: {:.2} %", (1.0 - share) * 100.0);
 }
 
 /// Game models with bytes flipped in every block: every mesh call returns values or an error, quickly.
