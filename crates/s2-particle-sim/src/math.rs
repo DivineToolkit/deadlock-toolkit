@@ -74,13 +74,22 @@ pub fn from_scaled_axes(x: Vec3, y: Vec3, z: Vec3) -> (Quat, f32) {
     let axes = [x, y, z];
     let lengths = axes.map(|a| ((a[0] * a[0] + a[1] * a[1]) + a[2] * a[2]).sqrt());
     let unit = |i: usize| scale(axes[i], if lengths[i] == 0.0 { 1.0 } else { 1.0 / lengths[i] });
-    let (x, y, z) = (unit(0), unit(1), unit(2));
+    let q = from_axes([unit(0), unit(1), unit(2)]);
+    if q.iter().all(|c| c.is_finite()) {
+        (q, lengths[0].max(lengths[1]).max(lengths[2]))
+    } else {
+        (IDENTITY, 1.0)
+    }
+}
+
+/// The rotation of three axes taken as they are (`368660`).
+pub fn from_axes([x, y, z]: [Vec3; 3]) -> Quat {
     let half = |square: f32| {
         let root = (square + 1.0).sqrt();
         (root * 0.5, 0.5 / root)
     };
     let trace = x[0] + y[1] + z[2];
-    let q = if trace >= 0.0 {
+    if trace >= 0.0 {
         let (w, k) = half(trace);
         [(y[2] - z[1]) * k, (z[0] - x[2]) * k, (x[1] - y[0]) * k, w]
     } else if z[2] > x[0] && z[2] > y[1] {
@@ -92,11 +101,6 @@ pub fn from_scaled_axes(x: Vec3, y: Vec3, z: Vec3) -> (Quat, f32) {
     } else {
         let (c, k) = half(y[1] - (z[2] + x[0]));
         [(x[1] + y[0]) * k, c, (y[2] + z[1]) * k, (z[0] - x[2]) * k]
-    };
-    if q.iter().all(|c| c.is_finite()) {
-        (q, lengths[0].max(lengths[1]).max(lengths[2]))
-    } else {
-        (IDENTITY, 1.0)
     }
 }
 
@@ -137,8 +141,7 @@ pub fn angles_of_axes(forward: Vec3, up: Vec3, reciprocal: Reciprocal) -> Vec3 {
 pub fn remapped_orientation(q: Quat, offset: Vec3, use_quat: bool, normal: bool, reciprocal: Reciprocal) -> Vec3 {
     let [forward, left, up] = to_axes(q);
     let angles = if use_quat {
-        let (from_axes, _) = from_scaled_axes(forward, left, up);
-        let turned = product(from_axes, from_angles([offset[1], offset[2], offset[0]]));
+        let turned = product(from_axes([forward, left, up]), from_angles([offset[1], offset[2], offset[0]]));
         if normal {
             return rotate(turned, [1.0, 0.0, 0.0]);
         }
