@@ -223,6 +223,58 @@ pub fn between(now: &Matrix, before: &Matrix) -> Matrix {
     })
 }
 
+/// How a path bends between its two ends.
+#[derive(Debug, Clone, Copy)]
+pub struct PathShape {
+    /// Of the start, the middle and the end.
+    pub offsets: [Vec3; 3],
+    /// 0 throws the middle off at random; otherwise it is pushed along a point's forward axis, the more the bulge.
+    pub bulge_control: i32,
+    pub bulge: f32,
+    pub mid_point: f32,
+}
+
+impl PathShape {
+    /// The start, middle and end of the curve between two points (`4D1A0`). `through` is a middle point the curve passes,
+    /// `forward` the axis of the point the bulge follows, `random` the three draws of a random bulge.
+    pub fn curve(&self, [from, to]: [Vec3; 2], through: Option<Vec3>, forward: Vec3, random: [f32; 3]) -> [Vec3; 3] {
+        let [from_offset, mid_offset, to_offset] = self.offsets;
+        let (start, end) = (add(from, from_offset), add(to, to_offset));
+        let mid: Vec3 = if let Some(through) = through {
+            std::array::from_fn(|k| {
+                let half = (through[k] - start[k] * 0.25) - end[k] * 0.25;
+                half + half
+            })
+        } else {
+            let d = sub(end, start);
+            let mid: Vec3 = std::array::from_fn(|k| d[k] * self.mid_point + start[k]);
+            if self.bulge_control == 0 {
+                let low = -self.bulge;
+                std::array::from_fn(|k| ((self.bulge - low) * random[k] + low) + mid[k])
+            } else {
+                self.bent(forward, d, mid)
+            }
+        };
+        [start, add(mid, mid_offset), end]
+    }
+
+    /// The middle pushed along an axis, the more the less the curve already heads that way.
+    fn bent(&self, f: Vec3, d: Vec3, mid: Vec3) -> Vec3 {
+        let far = ((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]).sqrt();
+        let mut across = 0.0;
+        if far > 0.000001 {
+            let per = 1.0 / far;
+            across = 1.0 - (((d[2] * per) * f[2] + (d[1] * per) * f[1]) + (d[0] * per) * f[0]).abs();
+        }
+        let long = ((f[1] * f[1] + f[2] * f[2]) + f[0] * f[0]).sqrt();
+        if long <= 0.000001 {
+            return mid;
+        }
+        let by = (far * self.bulge * across) / long;
+        std::array::from_fn(|k| f[k] * by + mid[k])
+    }
+}
+
 /// The oscillators' wave, two parabolas: 0, 1, 0, -1 every half (`1CA213`).
 pub fn wave(x: f32) -> f32 {
     let a = x.abs();

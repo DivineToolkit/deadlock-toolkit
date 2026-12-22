@@ -47,6 +47,7 @@ mod operator {
     pub mod fade_out_simple;
     pub mod interpolate_radius;
     pub mod lerp_end_cap_scalar;
+    pub mod maintain_sequential_path;
     pub mod movement_rotate_particle_around_axis;
     pub mod normal_lock;
     pub mod oscillate_scalar;
@@ -108,6 +109,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::fade_out_simple::CLASS,
     &operator::interpolate_radius::CLASS,
     &operator::lerp_end_cap_scalar::CLASS,
+    &operator::maintain_sequential_path::CLASS,
     &operator::movement_rotate_particle_around_axis::CLASS,
     &operator::normal_lock::CLASS,
     &operator::oscillate_scalar::CLASS,

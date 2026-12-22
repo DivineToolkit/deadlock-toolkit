@@ -16,10 +16,7 @@ struct Path {
     /// Which way the pairs run, and how many there are.
     way: i32,
     legs: i32,
-    bulge_control: i32,
-    bulge: f32,
-    mid_point: f32,
-    offsets: [Vec3; 3],
+    shape: math::PathShape,
 }
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
@@ -40,7 +37,19 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let way = if end >= start { 1 } else { -1 };
     let legs = if pairs { (end - start).abs() } else { 1 };
     pairs &= legs > 1;
-    Ok(Built::initializer(Path { spread, count, looped, pairs, save, start, mid, end, way, legs, bulge_control, bulge, mid_point, offsets }))
+    Ok(Built::initializer(Path {
+        spread,
+        count,
+        looped,
+        pairs,
+        save,
+        start,
+        mid,
+        end,
+        way,
+        legs,
+        shape: math::PathShape { offsets, bulge_control, bulge, mid_point },
+    }))
 }
 
 /// Where on the path the next particle goes.
@@ -71,46 +80,13 @@ fn at_birth(cx: &StepCx, point: i32, born: f32) -> Vec3 {
 }
 
 impl Path {
-    /// The start, middle and end of the curve between two points (`4D1A0`).
+    /// The curve between two points for a particle born at `born`.
     fn curve(&self, cx: &StepCx, [from, to]: [i32; 2], born: f32) -> [Vec3; 3] {
-        let [from_offset, mid_offset, to_offset] = self.offsets;
-        let start = math::add(at_birth(cx, from, born), from_offset);
-        let end = math::add(at_birth(cx, to, born), to_offset);
-        let mid: Vec3 = if self.mid >= 0 {
-            let through = at_birth(cx, self.mid, born);
-            std::array::from_fn(|k| {
-                let half = (through[k] - start[k] * 0.25) - end[k] * 0.25;
-                half + half
-            })
-        } else {
-            let d = math::sub(end, start);
-            let mid: Vec3 = std::array::from_fn(|k| d[k] * self.mid_point + start[k]);
-            if self.bulge_control == 0 {
-                // Drawn at the system's seed itself, without counting.
-                let low = -self.bulge;
-                std::array::from_fn(|k| ((self.bulge - low) * cx.random.drawn(k as i32) + low) + mid[k])
-            } else {
-                self.bent(cx, if self.bulge_control == 2 { to } else { from }, d, mid)
-            }
-        };
-        [start, math::add(mid, mid_offset), end]
-    }
-
-    /// The middle pushed along a point's forward axis, the more the less the curve already heads that way.
-    fn bent(&self, cx: &StepCx, point: i32, d: Vec3, mid: Vec3) -> Vec3 {
-        let f = cx.points.get(point as usize).forward;
-        let far = ((d[2] * d[2] + d[1] * d[1]) + d[0] * d[0]).sqrt();
-        let mut across = 0.0;
-        if far > 0.000001 {
-            let per = 1.0 / far;
-            across = 1.0 - (((d[2] * per) * f[2] + (d[1] * per) * f[1]) + (d[0] * per) * f[0]).abs();
-        }
-        let long = ((f[1] * f[1] + f[2] * f[2]) + f[0] * f[0]).sqrt();
-        if long <= 0.000001 {
-            return mid;
-        }
-        let by = (far * self.bulge * across) / long;
-        std::array::from_fn(|k| f[k] * by + mid[k])
+        let ends = [at_birth(cx, from, born), at_birth(cx, to, born)];
+        let through = (self.mid >= 0).then(|| at_birth(cx, self.mid, born));
+        let forward = cx.points.get(if self.shape.bulge_control == 2 { to } else { from } as usize).forward;
+        // Drawn at the system's seed itself, without counting.
+        self.shape.curve(ends, through, forward, [0, 1, 2].map(|k| cx.random.drawn(k)))
     }
 
     /// Whether the first and last points lie apart, which only matters for looped pairs.
@@ -232,10 +208,7 @@ mod tests {
             end: 1,
             way: 1,
             legs,
-            bulge_control: 0,
-            bulge: 0.0,
-            mid_point: 0.5,
-            offsets,
+            shape: math::PathShape { offsets, bulge_control: 0, bulge: 0.0, mid_point: 0.5 },
         }
     }
 
