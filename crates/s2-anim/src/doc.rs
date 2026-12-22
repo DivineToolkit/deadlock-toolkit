@@ -150,6 +150,32 @@ impl<'a> At<'a> {
         }
     }
 
+    pub(crate) fn blob(&self) -> Result<&'a [u8]> {
+        match self.node.as_blob() {
+            Some(b) => Ok(b),
+            None => self.bad("a blob"),
+        }
+    }
+
+    pub(crate) fn u32(&self) -> Result<u32> {
+        match integer(self.node).and_then(|v| u32::try_from(v).ok()) {
+            Some(v) => Ok(v),
+            None => self.bad("an integer from 0 to 2^32-1"),
+        }
+    }
+
+    pub(crate) fn i32(&self) -> Result<i32> {
+        match integer(self.node).and_then(|v| i32::try_from(v).ok()) {
+            Some(v) => Ok(v),
+            None => self.bad("a 32-bit integer"),
+        }
+    }
+
+    /// `m_flValue` of a `Percentage_t` wrapper.
+    pub(crate) fn percent(&self) -> Result<f32> {
+        self.get("m_flValue")?.f32()
+    }
+
     /// Any number, rounded to `f32` as the schema loader stores it.
     pub(crate) fn f32(&self) -> Result<f32> {
         match number(self.node) {

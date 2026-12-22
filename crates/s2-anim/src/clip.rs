@@ -1,0 +1,370 @@
+//! Compiled clips (`vnmclip_c`, `CNmClip`): header, track settings, events, sync track and root motion.
+
+use s2_kv3::Document;
+
+use crate::doc::{At, Data, Limits};
+use crate::transform::Transform;
+use crate::{Error, Result};
+
+/// A quantisation window: a stored `u16` maps linearly onto `start ..= start + length`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Range {
+    pub start: f32,
+    pub length: f32,
+}
+
+/// One bone's `m_trackCompressionSettings`: per channel either a constant or a range for the stored words.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Track {
+    pub translation: [Range; 3],
+    pub scale: Range,
+    /// `m_nTrackReadOffset`: where this track's words start in a frame, in words.
+    pub read_offset: i32,
+    /// Quaternion x, y, z, w; the rotation when it is static.
+    pub constant_rotation: [f32; 4],
+    pub rotation_static: bool,
+    pub translation_static: bool,
+    pub scale_static: bool,
+}
+
+impl Track {
+    /// Words this track stores per frame: 3 for a rotation, 3 for a translation, 1 for a scale, each only when animated.
+    pub fn words(&self) -> usize {
+        3 * usize::from(!self.rotation_static) + 3 * usize::from(!self.translation_static) + usize::from(!self.scale_static)
+    }
+
+    /// The transform of a fully static track: the constant rotation and every range's start.
+    pub fn constant(&self) -> Transform {
+        Transform {
+            translation: [self.translation[0].start, self.translation[1].start, self.translation[2].start],
+            scale: self.scale.start,
+            rotation: self.constant_rotation,
+        }
+    }
+}
+
+/// A clip event (`m_events`): when it starts and lasts, as fractions of the clip, and what it carries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Event {
+    /// `_class`, such as `CNmFootEvent`.
+    pub class: String,
+    pub start: f32,
+    pub duration: f32,
+    pub sync_id: String,
+    pub kind: EventKind,
+}
+
+/// The fields of each event class the game's clips use; enum values stay the names the files store.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum EventKind {
+    /// `CNmTaggedSoundEvent`.
+    Sound { name: String, relevance: String, position: String, attachment: String, continue_at_end: bool, interruption_threshold: f32 },
+    /// `CNmFootEvent`.
+    Foot { phase: String },
+    /// `CNmIDEvent`.
+    Id { id: String, secondary_id: String },
+    /// `CNmLegacyEvent`; its `m_KV` table stays in the document.
+    Legacy { class_name: String },
+    /// `CNmTransitionEvent`.
+    Transition { rule: String, id: String },
+    /// `CNmParticleEvent`.
+    Particle(Box<ParticleEvent>),
+    /// `CNmBodyGroupEvent`.
+    BodyGroup { target: String, group: String, choice: String },
+    /// `CNmOrientationWarpEvent`.
+    OrientationWarp,
+    /// A class no game clip uses; its fields stay in the document.
+    Other,
+}
+
+/// The fields of a `CNmParticleEvent`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ParticleEvent {
+    pub relevance: String,
+    /// `m_type`: `Create`, `Create_CFG` and so on.
+    pub kind: String,
+    pub target: String,
+    pub system: String,
+    pub tags: String,
+    pub stop_immediately: bool,
+    pub detach_from_owner: bool,
+    pub play_end_cap: bool,
+    pub attachments: [(String, String); 2],
+    pub config: String,
+    pub effect_for_config: String,
+}
+
+/// One sync event: a named stretch of the clip, as fractions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SyncEvent {
+    pub id: String,
+    pub start: f32,
+    pub duration: f32,
+}
+
+/// `m_syncTrack`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SyncTrack {
+    pub events: Vec<SyncEvent>,
+    pub start_event_offset: i64,
+}
+
+/// `m_rootMotion`: the root's motion, stored apart from the bone tracks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RootMotion {
+    /// One per frame, or a single one.
+    pub transforms: Vec<Transform>,
+    pub frame_count: i64,
+    pub average_linear_velocity: f32,
+    pub average_angular_velocity: f32,
+    pub total_delta: Transform,
+}
+
+/// A compiled clip: header, tracks and compressed poses, written back byte for byte.
+#[derive(Debug, Clone)]
+pub struct Clip {
+    data: Data,
+    skeleton: String,
+    pub(crate) frame_count: u32,
+    duration: f32,
+    additive: bool,
+    pub(crate) tracks: Vec<Track>,
+    pub(crate) pose_data: Vec<u8>,
+    pub(crate) offsets: Vec<u32>,
+    events: Vec<Event>,
+    sync: SyncTrack,
+    root_motion: RootMotion,
+    secondary_animations: usize,
+    float_channels: usize,
+    pub(crate) sampling_chain: usize,
+    sampling_indices: usize,
+}
+
+impl Clip {
+    pub fn parse(bytes: &[u8]) -> Result<Clip> {
+        Self::parse_with(bytes, Limits::default())
+    }
+
+    pub fn parse_with(bytes: &[u8], limits: Limits) -> Result<Clip> {
+        let data = Data::parse(bytes, limits)?;
+        let root = At::root(data.root());
+        let tracks_at = root.get("m_trackCompressionSettings")?;
+        let tracks = tracks_at.items()?.map(|t| track(&t)).collect::<Result<Vec<_>>>()?;
+        if tracks.len() > crate::skeleton::MAX_BONES {
+            return Err(Error::TooLarge { what: "tracks", len: tracks.len() as u64, max: crate::skeleton::MAX_BONES as u64 });
+        }
+        let offsets_at = root.get("m_compressedPoseOffsets")?;
+        let offsets = offsets_at.items()?.map(|o| o.u32()).collect::<Result<Vec<_>>>()?;
+        let events_at = root.get("m_events")?;
+        let events = events_at.items()?.map(|e| event(&e)).collect::<Result<Vec<_>>>()?;
+        let sync_at = root.get("m_syncTrack")?;
+        let sync_events = sync_at.get("m_syncEvents")?;
+        let sync = SyncTrack {
+            events: sync_events
+                .items()?
+                .map(|e| {
+                    Ok(SyncEvent { id: e.get("m_ID")?.str()?.to_string(), start: e.get("m_startTime")?.percent()?, duration: e.get("m_duration")?.percent()? })
+                })
+                .collect::<Result<Vec<_>>>()?,
+            start_event_offset: sync_at.get("m_nStartEventOffset")?.int()?,
+        };
+        let rm = root.get("m_rootMotion")?;
+        let rm_transforms = rm.get("m_transforms")?;
+        let root_motion = RootMotion {
+            transforms: rm_transforms.items()?.map(|t| t.transform()).collect::<Result<Vec<_>>>()?,
+            frame_count: rm.get("m_nNumFrames")?.int()?,
+            average_linear_velocity: rm.get("m_flAverageLinearVelocity")?.f32()?,
+            average_angular_velocity: rm.get("m_flAverageAngularVelocityRadians")?.f32()?,
+            total_delta: rm.get("m_totalDelta")?.transform()?,
+        };
+        let count = |key: &'static str| -> Result<usize> { Ok(root.get(key)?.items()?.count()) };
+        Ok(Clip {
+            skeleton: root.get("m_skeleton")?.str()?.to_string(),
+            frame_count: root.get("m_nNumFrames")?.u32()?,
+            duration: root.get("m_flDuration")?.f32()?,
+            additive: root.get("m_bIsAdditive")?.bool()?,
+            pose_data: root.get("m_compressedPoseData")?.blob()?.to_vec(),
+            secondary_animations: count("m_secondaryAnimations")?,
+            float_channels: count("m_floatChannelData")?,
+            sampling_chain: count("m_modelSpaceSamplingChain")?,
+            sampling_indices: count("m_modelSpaceBoneSamplingIndices")?,
+            tracks,
+            offsets,
+            events,
+            sync,
+            root_motion,
+            data,
+        })
+    }
+
+    /// The resource version in the file header (0 in the game's files).
+    pub fn version(&self) -> u16 {
+        self.data.version()
+    }
+
+    /// `m_skeleton`: the skeleton's resource name, without `_c`.
+    pub fn skeleton(&self) -> &str {
+        &self.skeleton
+    }
+
+    /// `m_nNumFrames`.
+    pub fn frame_count(&self) -> u32 {
+        self.frame_count
+    }
+
+    /// `m_flDuration`, seconds.
+    pub fn duration(&self) -> f32 {
+        self.duration
+    }
+
+    /// `m_bIsAdditive`: the poses are offsets to add onto another pose.
+    pub fn is_additive(&self) -> bool {
+        self.additive
+    }
+
+    /// One per skeleton bone, in bone order.
+    pub fn tracks(&self) -> &[Track] {
+        &self.tracks
+    }
+
+    /// `m_compressedPoseData`: every frame's words, little-endian `u16`.
+    pub fn pose_data(&self) -> &[u8] {
+        &self.pose_data
+    }
+
+    /// `m_compressedPoseOffsets`: where each frame starts in [`Clip::pose_data`], in words.
+    pub fn pose_offsets(&self) -> &[u32] {
+        &self.offsets
+    }
+
+    pub fn events(&self) -> &[Event] {
+        &self.events
+    }
+
+    pub fn sync_track(&self) -> &SyncTrack {
+        &self.sync
+    }
+
+    pub fn root_motion(&self) -> &RootMotion {
+        &self.root_motion
+    }
+
+    /// Entries of `m_secondaryAnimations`, `m_floatChannelData`, `m_modelSpaceSamplingChain` and
+    /// `m_modelSpaceBoneSamplingIndices`; all empty in every game clip, so their layouts are not read.
+    pub fn unread_counts(&self) -> [usize; 4] {
+        [self.secondary_animations, self.float_channels, self.sampling_chain, self.sampling_indices]
+    }
+
+    pub fn document(&self) -> &Document {
+        &self.data.doc
+    }
+
+    /// The file: the original bytes while the document is unchanged.
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        self.data.to_bytes()
+    }
+}
+
+fn range(at: &At<'_>) -> Result<Range> {
+    Ok(Range { start: at.get("m_flRangeStart")?.f32()?, length: at.get("m_flRangeLength")?.f32()? })
+}
+
+fn track(t: &At<'_>) -> Result<Track> {
+    Ok(Track {
+        translation: [range(&t.get("m_translationRangeX")?)?, range(&t.get("m_translationRangeY")?)?, range(&t.get("m_translationRangeZ")?)?],
+        scale: range(&t.get("m_scaleRange")?)?,
+        read_offset: t.get("m_nTrackReadOffset")?.i32()?,
+        constant_rotation: t.get("m_constantRotation")?.floats::<4>()?,
+        rotation_static: t.get("m_bIsRotationStatic")?.bool()?,
+        translation_static: t.get("m_bIsTranslationStatic")?.bool()?,
+        scale_static: t.get("m_bIsScaleStatic")?.bool()?,
+    })
+}
+
+fn event(e: &At<'_>) -> Result<Event> {
+    let class = e.get("_class")?.str()?.to_string();
+    let text = |k: &'static str| -> Result<String> { Ok(e.get(k)?.str()?.to_string()) };
+    let kind = match class.as_str() {
+        "CNmTaggedSoundEvent" => EventKind::Sound {
+            name: text("m_name")?,
+            relevance: text("m_relevance")?,
+            position: text("m_position")?,
+            attachment: text("m_attachmentName")?,
+            continue_at_end: e.get("m_bContinuePlayingSoundAtDurationEnd")?.bool()?,
+            interruption_threshold: e.get("m_flDurationInterruptionThreshold")?.f32()?,
+        },
+        "CNmFootEvent" => EventKind::Foot { phase: text("m_phase")? },
+        "CNmIDEvent" => EventKind::Id { id: text("m_ID")?, secondary_id: text("m_secondaryID")? },
+        "CNmLegacyEvent" => EventKind::Legacy { class_name: text("m_animEventClassName")? },
+        "CNmTransitionEvent" => EventKind::Transition { rule: text("m_rule")?, id: text("m_ID")? },
+        "CNmParticleEvent" => EventKind::Particle(Box::new(ParticleEvent {
+            relevance: text("m_relevance")?,
+            kind: text("m_type")?,
+            target: text("m_target")?,
+            system: text("m_hParticleSystem")?,
+            tags: text("m_tags")?,
+            stop_immediately: e.get("m_bStopImmediately")?.bool()?,
+            detach_from_owner: e.get("m_bDetachFromOwner")?.bool()?,
+            play_end_cap: e.get("m_bPlayEndCap")?.bool()?,
+            attachments: [(text("m_attachmentPoint0")?, text("m_attachmentType0")?), (text("m_attachmentPoint1")?, text("m_attachmentType1")?)],
+            config: text("m_config")?,
+            effect_for_config: text("m_effectForConfig")?,
+        })),
+        "CNmBodyGroupEvent" => EventKind::BodyGroup { target: text("m_target")?, group: text("m_groupName")?, choice: text("m_choiceName")? },
+        "CNmOrientationWarpEvent" => EventKind::OrientationWarp,
+        _ => EventKind::Other,
+    };
+    Ok(Event { start: e.get("m_flStartTime")?.percent()?, duration: e.get("m_flDuration")?.percent()?, sync_id: text("m_syncID")?, class, kind })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::{clip_value, file, with};
+    use s2_kv3::Value;
+
+    const WORDS: [u16; 14] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
+
+    #[test]
+    fn reads_the_header_tracks_and_events_and_writes_the_same_bytes() {
+        let f = file(&clip_value(&WORDS, 2));
+        let c = Clip::parse(&f).unwrap();
+        assert_eq!(c.to_bytes().unwrap(), f);
+        assert_eq!((c.skeleton(), c.frame_count(), c.duration(), c.is_additive(), c.version()), ("models/t/t.vnmskel", 2, (1.0f64 / 30.0) as f32, false, 0));
+        assert_eq!(c.tracks().len(), 3);
+        assert_eq!(c.tracks().iter().map(Track::words).collect::<Vec<_>>(), vec![0, 3, 4]);
+        let t = &c.tracks()[2];
+        assert_eq!((t.read_offset, t.translation[1], t.scale), (3, Range { start: 11.0, length: 2.0 }, Range { start: 1.0, length: 0.5 }));
+        assert_eq!(c.tracks()[0].constant().translation, [0.0, 1.0, 2.0]);
+        assert_eq!(c.pose_offsets(), &[0, 7]);
+        assert_eq!(c.pose_data().len(), 28);
+        let e = &c.events()[0];
+        assert_eq!((e.class.as_str(), e.start, e.duration, &e.kind), ("CNmFootEvent", 0.25, 0.0, &EventKind::Foot { phase: "LeftFootDown".into() }));
+        assert_eq!(c.sync_track().events, vec![SyncEvent { id: String::new(), start: 0.0, duration: 1.0 }]);
+        assert_eq!((c.root_motion().transforms.len(), c.root_motion().frame_count), (1, 2));
+        assert_eq!(c.unread_counts(), [0; 4]);
+    }
+
+    #[test]
+    fn a_mistyped_track_field_is_named() {
+        let v = with(&clip_value(&WORDS, 2), "m_compressedPoseOffsets", Value::Array(vec![Value::Int(-1)]));
+        assert_eq!(Clip::parse(&file(&v)).unwrap_err().to_string(), "m_compressedPoseOffsets[0] is missing or not an integer from 0 to 2^32-1");
+        let v = with(&clip_value(&WORDS, 2), "m_compressedPoseData", Value::Int(3));
+        assert_eq!(Clip::parse(&file(&v)).unwrap_err().to_string(), "m_compressedPoseData is missing or not a blob");
+    }
+
+    #[test]
+    fn hostile_bytes_do_not_panic() {
+        let f = file(&clip_value(&WORDS, 2));
+        for cut in 0..f.len() {
+            let _ = Clip::parse(&f[..cut]);
+        }
+        let mut g = f.clone();
+        for i in 0..g.len() {
+            g[i] ^= 0xa5;
+            let _ = Clip::parse(&g);
+            g[i] ^= 0xa5;
+        }
+    }
+}

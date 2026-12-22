@@ -1,6 +1,7 @@
 //! Source 2 compiled animation skeletons (`vnmskel_c`) and clips (`vnmclip_c`), read as the game ships them.
 //! Clip poses decode and interpolate with the arithmetic of `animationsystem.dll`.
 
+mod clip;
 mod doc;
 mod error;
 mod skeleton;
@@ -8,7 +9,8 @@ mod skeleton;
 mod testutil;
 mod transform;
 
+pub use clip::{Clip, Event, EventKind, ParticleEvent, Range, RootMotion, SyncEvent, SyncTrack, Track};
 pub use doc::Limits;
 pub use error::{Error, Result};
-pub use skeleton::{Bone, BoneMask, Skeleton, WeightList};
+pub use skeleton::{Bone, BoneMask, Skeleton, WeightList, MAX_BONES};
 pub use transform::Transform;
