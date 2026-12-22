@@ -41,6 +41,15 @@ Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game
   GPU system, control points past 63, values of the wrong shape or enum names it does not know, references the caller's
   resolver does not find), warnings for stale keys, disabled functions and negative control points.
 
+## Changes that break callers
+
+Since the typed inputs came to cover every kind the game's files use:
+
+- `FloatMap::Curve` has the fields `curve` and `mode` instead of the curve alone.
+- `TransformInput` has three more fields (`range_max`, `growth_time`, `name`) and is no longer `Copy`.
+- `TransformInput`, `Bias` and `Noise` can no longer be written as struct literals outside the crate: start from
+  `TransformInput::control_point`, `Bias::new` or `Noise::new` and set the fields.
+
 ## Keeping the schema current
 
 The table in `src/schema/table.rs` is generated from a schema dump of the game (one dump per game
