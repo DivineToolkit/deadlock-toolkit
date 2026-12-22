@@ -33,25 +33,29 @@ pub struct Limits {
     /// its own version and compression (v5 when it holds what v4 cannot), strings in first-use order. Other KV3
     /// blocks (PHYS, AGRP, ASEQ) are not read here and stay as they are.
     pub lenient: bool,
-    /// Largest decoded buffer; `None` is [`MAX_BUFFER_BYTES`].
+    /// Largest decoded buffer, and largest output of `Model::vertices`; `None` is [`MAX_BUFFER_BYTES`].
     pub max_buffer_bytes: Option<u64>,
 }
 
 impl Limits {
+    /// Default limits with a per-block KV3 heap limit.
     pub const fn new(max_heap_bytes: Option<u64>) -> Self {
         Limits { max_heap_bytes, max_model_heap_bytes: None, lenient: false, max_buffer_bytes: None }
     }
 
+    /// Sets the model-wide heap limit.
     pub const fn with_model_heap(mut self, bytes: u64) -> Self {
         self.max_model_heap_bytes = Some(bytes);
         self
     }
 
+    /// Sets the lenient mode.
     pub const fn with_lenient(mut self, lenient: bool) -> Self {
         self.lenient = lenient;
         self
     }
 
+    /// Sets the largest decoded buffer.
     pub const fn with_max_buffer_bytes(mut self, bytes: u64) -> Self {
         self.max_buffer_bytes = Some(bytes);
         self

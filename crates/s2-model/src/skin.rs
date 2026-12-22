@@ -1,7 +1,8 @@
 //! Vertex positions and skinning decoded from a vertex buffer.
 //!
 //! Blend elements are packed as `scenesystem.dll` packs them (`sub_1804D6100`): the index format follows the
-//! weights per vertex and the largest index, the weight format follows the weights per vertex.
+//! weights per vertex and the largest index, the weight format follows the weights per vertex. 16-bit weights
+//! (format 11 with 4 indices, 3 with 8) and R16G16_SINT indices (38) come from the packer only: no game file uses them.
 
 use crate::error::{Error, Result};
 use crate::layout::{VertexElement, VertexLayout};
@@ -19,16 +20,18 @@ pub struct Vertices {
     pub joints: Vec<u16>,
     /// Weights in 0..=1, `influences` per vertex; a vertex's weights sum to 1 within the stored precision.
     pub weights: Vec<f32>,
-    /// The model skeleton bone of each mesh-local index: the mesh's run of `m_remappingTable`; `None` where the
-    /// run holds -1 or a bone past the skeleton.
+    /// The model skeleton bone of each mesh-local index: the mesh's run of `m_remappingTable`, taken by the mesh's
+    /// place in `CTRL` (equal to `m_nMeshIndex` in all 8,417 game meshes); `None` where the run holds -1 or a bone past the skeleton.
     pub bones: Vec<Option<usize>>,
 }
 
 impl Vertices {
+    /// Number of vertices.
     pub fn len(&self) -> usize {
         self.positions.len()
     }
 
+    /// Whether the buffer has no vertices.
     pub fn is_empty(&self) -> bool {
         self.positions.is_empty()
     }
@@ -120,6 +123,13 @@ impl Model<'_> {
             (Some(_), None) => 1,
             (Some(p), Some(_)) => p.slots,
         };
+        // The output counts against the buffer limit too: 12 bytes a position, 2 + 4 a slot.
+        let slots = u64::from(info.count).saturating_mul(influences as u64);
+        let need = u64::from(info.count).saturating_mul(12).saturating_add(slots.saturating_mul(6));
+        let limit = self.limits.buffer_limit();
+        if need > limit {
+            return Err(Error::TooLarge { need, limit });
+        }
         let raw = self.decode_buffer(at)?;
         let stride = info.stride as usize;
         let count = raw.len().checked_div(stride).unwrap_or(0);
@@ -294,6 +304,18 @@ mod tests {
         assert!(matches!(Model::parse(&skinned(20, fields, raw)).unwrap().vertices(at()), Err(Error::Vertex { .. })));
         let index = BufferAt::List { mesh: 0, list: BufferList::Index, buffer: 0 };
         assert!(Model::parse(&skinned(12, vec![field("POSITION", 6, 0)], vec![0; 24])).unwrap().vertices(index).is_err());
+    }
+
+    #[test]
+    fn decoded_output_counts_against_the_buffer_limit() {
+        // Two 20-byte vertices (40 raw bytes) give 2 * 12 + 8 * (2 + 4) = 72 output bytes.
+        let fields = vec![field("POSITION", 6, 0), field("BLENDINDICES", 30, 12), field("BLENDWEIGHT", 28, 16)];
+        let raw = [vertex([0.0; 3], &[0, 0, 0, 0, 255, 0, 0, 0]), vertex([0.0; 3], &[0, 0, 0, 0, 255, 0, 0, 0])].concat();
+        let f = skinned(20, fields, raw);
+        let small = crate::Limits::new(None).with_max_buffer_bytes(71);
+        assert!(matches!(Model::parse_with(&f, small).unwrap().vertices(at()), Err(Error::TooLarge { need: 72, limit: 71 })));
+        let fits = crate::Limits::new(None).with_max_buffer_bytes(72);
+        assert!(Model::parse_with(&f, fits).unwrap().vertices(at()).is_ok());
     }
 
     #[test]
