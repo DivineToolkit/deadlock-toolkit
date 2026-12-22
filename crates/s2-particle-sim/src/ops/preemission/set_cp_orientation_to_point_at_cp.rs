@@ -1,13 +1,8 @@
 // Turns a control point to look at another one.
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef = ClassDef {
-    name: "C_OP_SetCPOrientationToPointAtCP",
-    list: List::PreEmission,
-    engine: &[0x28A0C0, 0x279610, 0x367190, 0x3684B0],
-    notes: &[Note::Rounding("the rotation of the new axes is taken after making them unit length again")],
-    build,
-};
+pub static CLASS: ClassDef =
+    ClassDef { name: "C_OP_SetCPOrientationToPointAtCP", list: List::PreEmission, engine: &[0x28A0C0, 0x279610, 0x367190, 0x3684B0], notes: &[], build };
 
 struct PointAt {
     input: usize,
@@ -79,7 +74,7 @@ impl Operator for PointAt {
         let output = cx.points.get(self.output);
         let forward = direction(cx.points.get(self.input).position, output.position, self.flat, self.away);
         let (left, up) = sides(forward, self.avoid_singularity);
-        let (target, _) = ControlPoint { forward, left, up, ..output }.rotation();
+        let target = math::from_axes([forward, left, up]);
         let (current, _) = output.rotation();
         cx.turn_point(self.output, math::blend(current, target, t));
     }
