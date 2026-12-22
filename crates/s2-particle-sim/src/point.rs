@@ -27,6 +27,17 @@ impl ControlPoint {
         ControlPoint { position, forward: [1.0, 0.0, 0.0], left: [0.0, 1.0, 0.0], up: [0.0, 0.0, 1.0] }
     }
 
+    /// At its place, with the axes of a rotation.
+    pub fn turned(self, rotation: Quat) -> ControlPoint {
+        let [forward, left, up] = math::to_axes(rotation);
+        ControlPoint { forward, left, up, ..self }
+    }
+
+    /// The rotation of its axes and the length of the longest (`367F20`).
+    pub fn rotation(&self) -> (Quat, f32) {
+        math::from_scaled_axes(self.forward, self.left, self.up)
+    }
+
     pub(crate) fn transform(&self) -> Transform {
         Transform { position: self.position, rotation: math::from_axes(self.forward, self.left, self.up) }
     }

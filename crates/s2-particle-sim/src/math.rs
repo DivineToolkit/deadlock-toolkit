@@ -34,6 +34,57 @@ pub fn rotate(q: Quat, v: Vec3) -> Vec3 {
     add(cross(axis, t), add(v, scale(t, q[3])))
 }
 
+/// Where a rotation turns +X, +Y and +Z (`369110`).
+pub fn to_axes(q: Quat) -> [Vec3; 3] {
+    [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]].map(|axis| rotate(q, axis))
+}
+
+/// The rotation `b` followed by `a` (`368FA0`).
+pub fn product(a: Quat, b: Quat) -> Quat {
+    let by_x = [b[3], -b[2], b[1], -b[0]];
+    let by_y = [b[2], b[3], -b[0], -b[1]];
+    let by_z = [-b[1], b[0], b[3], -b[2]];
+    std::array::from_fn(|i| ((a[3] * b[i] + a[0] * by_x[i]) + a[1] * by_y[i]) + a[2] * by_z[i])
+}
+
+/// The rotation of pitch, yaw and roll in degrees (`35260`).
+pub fn from_angles(angles: Vec3) -> Quat {
+    let [(sp, cp), (sy, cy), (sr, cr)] = angles.map(|a| (a * 0.008_726_646).sin_cos());
+    let (srcp, crsp, srsp, crcp) = (sr * cp, cr * sp, sr * sp, cr * cp);
+    [cy * srcp - sy * crsp, cy * crsp + sy * srcp, sy * crcp - cy * srsp, sy * srsp + cy * crcp]
+}
+
+/// The rotation of three axes of any length and the greatest length, to the last bit (`365A40`, `368660`).
+pub fn from_scaled_axes(x: Vec3, y: Vec3, z: Vec3) -> (Quat, f32) {
+    let axes = [x, y, z];
+    let lengths = axes.map(|a| ((a[0] * a[0] + a[1] * a[1]) + a[2] * a[2]).sqrt());
+    let unit = |i: usize| scale(axes[i], if lengths[i] == 0.0 { 1.0 } else { 1.0 / lengths[i] });
+    let (x, y, z) = (unit(0), unit(1), unit(2));
+    let half = |square: f32| {
+        let root = (square + 1.0).sqrt();
+        (root * 0.5, 0.5 / root)
+    };
+    let trace = x[0] + y[1] + z[2];
+    let q = if trace >= 0.0 {
+        let (w, k) = half(trace);
+        [(y[2] - z[1]) * k, (z[0] - x[2]) * k, (x[1] - y[0]) * k, w]
+    } else if z[2] > x[0] && z[2] > y[1] {
+        let (c, k) = half(z[2] - (x[0] + y[1]));
+        [(x[2] + z[0]) * k, (y[2] + z[1]) * k, c, (x[1] - y[0]) * k]
+    } else if z[2] <= x[0] && x[0] >= y[1] {
+        let (c, k) = half(x[0] - (z[2] + y[1]));
+        [c, (x[1] + y[0]) * k, (x[2] + z[0]) * k, (y[2] - z[1]) * k]
+    } else {
+        let (c, k) = half(y[1] - (z[2] + x[0]));
+        [(x[1] + y[0]) * k, c, (y[2] + z[1]) * k, (z[0] - x[2]) * k]
+    };
+    if q.iter().all(|c| c.is_finite()) {
+        (q, lengths[0].max(lengths[1]).max(lengths[2]))
+    } else {
+        (IDENTITY, 1.0)
+    }
+}
+
 /// The rotation that turns +X, +Y and +Z into three perpendicular unit axes.
 pub fn from_axes(x: Vec3, y: Vec3, z: Vec3) -> Quat {
     let trace = x[0] + y[1] + z[2];
@@ -80,8 +131,26 @@ fn normalize(q: Quat) -> Quat {
     q.map(|c| c / length)
 }
 
+/// A rotation with length 1, the squares added in pairs as the engine does; none is no turn.
+pub fn unit_rotation(q: Quat) -> Quat {
+    let length = ((q[0] * q[0] + q[1] * q[1]) + (q[2] * q[2] + q[3] * q[3])).sqrt();
+    if length == 0.0 || !length.is_finite() {
+        return IDENTITY;
+    }
+    q.map(|c| c / length)
+}
+
 /// The engine's polynomial blend between two rotations (`BBA20`).
 pub fn blend(from: Quat, to: Quat, t: f32) -> Quat {
+    normalize(mix(from, to, t))
+}
+
+/// The same with the length of [`unit_rotation`] (`285170`).
+pub fn turn_towards(from: Quat, to: Quat, t: f32) -> Quat {
+    unit_rotation(mix(from, to, t))
+}
+
+fn mix(from: Quat, to: Quat, t: f32) -> Quat {
     let dot = (from[1] * to[1] + from[0] * to[0]) + (from[3] * to[3] + from[2] * to[2]);
     let d = dot.abs();
     let a = ((3.55645 - d * 1.43519) * d - 3.2452) * d + 1.0904;
@@ -90,7 +159,7 @@ pub fn blend(from: Quat, to: Quat, t: f32) -> Quat {
     let near = k * ((t - 0.5) * t * (t - 1.0)) + t;
     let far = 1.0 - near;
     let near = if dot <= 0.0 { -near } else { near };
-    normalize(std::array::from_fn(|i| to[i] * near + from[i] * far))
+    std::array::from_fn(|i| to[i] * near + from[i] * far)
 }
 
 /// Seconds, factors and distances from a file: always finite.
@@ -211,6 +280,53 @@ mod tests {
             close(&rotate(q, [0.0, 0.0, 1.0]), &z);
         }
         assert_eq!(from_axes([0.0; 3], [0.0; 3], [f32::NAN; 3]), IDENTITY);
+    }
+
+    const H: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+    // 368660: each of the four ways, worked out by hand.
+    #[test]
+    fn scaled_axes_give_their_rotation_and_greatest_length() {
+        let of = |x, y, z| from_scaled_axes(x, y, z);
+        assert_eq!(of([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]), (IDENTITY, 1.0));
+        assert_eq!(of([3.0, 0.0, 0.0], [0.0, 0.5, 0.0], [0.0, 0.0, 2.0]), (IDENTITY, 3.0));
+        // Half turns about x, y and z.
+        assert_eq!(of([1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, -1.0]).0, [1.0, 0.0, 0.0, 0.0]);
+        assert_eq!(of([-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, -1.0]).0, [0.0, 1.0, 0.0, 0.0]);
+        assert_eq!(of([-1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]).0, [0.0, 0.0, 1.0, 0.0]);
+        // A quarter about z, and a third of a turn, whose sum of 0 still takes the first way.
+        close(&of([0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, 0.0, 1.0]).0, &[0.0, 0.0, H, H]);
+        assert_eq!(of([0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]).0, [0.5; 4]);
+        assert_eq!(of([f32::NAN; 3], [0.0; 3], [0.0; 3]), (IDENTITY, 1.0));
+        for a in [[20.0, 30.0, 40.0], [10.0, 170.0, 5.0], [175.0, 3.0, 8.0], [5.0, 8.0, 176.0]] {
+            let q = from_angles(a);
+            let [x, y, z] = to_axes(q);
+            let (back, _) = from_scaled_axes(x, y, z);
+            for other in [q, from_axes(x, y, z)] {
+                let dot: f32 = back.iter().zip(other).map(|(a, b)| a * b).sum();
+                assert!((dot.abs() - 1.0).abs() < 1e-5, "{a:?} {back:?} {other:?}");
+            }
+        }
+    }
+
+    // 35260
+    #[test]
+    fn angles_are_pitch_yaw_and_roll() {
+        close(&from_angles([90.0, 0.0, 0.0]), &[0.0, H, 0.0, H]);
+        close(&from_angles([0.0, 90.0, 0.0]), &[0.0, 0.0, H, H]);
+        close(&from_angles([0.0, 0.0, 90.0]), &[H, 0.0, 0.0, H]);
+        // Positive pitch looks down, and yaw comes after it.
+        close(&to_axes(from_angles([90.0, 0.0, 0.0]))[0], &[0.0, 0.0, -1.0]);
+        close(&to_axes(from_angles([30.0, 90.0, 0.0]))[0], &[0.0, 0.75_f32.sqrt(), -0.5]);
+    }
+
+    #[test]
+    fn a_product_turns_by_the_second_first() {
+        let (pitch, yaw) = (from_angles([90.0, 0.0, 0.0]), from_angles([0.0, 90.0, 0.0]));
+        close(&product(yaw, pitch), &from_angles([90.0, 90.0, 0.0]));
+        close(&rotate(product(yaw, pitch), [0.0, 0.0, 1.0]), &[0.0, 1.0, 0.0]);
+        close(&rotate(product(pitch, yaw), [0.0, 0.0, 1.0]), &[1.0, 0.0, 0.0]);
+        assert_eq!([product(IDENTITY, yaw), product(yaw, IDENTITY)], [yaw; 2]);
     }
 
     #[test]
