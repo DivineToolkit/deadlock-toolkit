@@ -107,6 +107,11 @@ pub fn sim(file: &ParticleFile, seed: u32) -> Sim {
     Sim::new(program(file), Arc::new(Tables::substitute()), Options::seeded(seed)).unwrap()
 }
 
+/// As the game plays it, with this number for the address and the clock.
+pub fn unseeded(file: &ParticleFile, number: u32) -> Sim {
+    Sim::new(program(file), Arc::new(Tables::substitute()), Options::unseeded(number)).unwrap()
+}
+
 /// The reasons of the first function that has some.
 pub fn reasons(file: &ParticleFile) -> Vec<Reason> {
     let p = program(file);

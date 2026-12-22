@@ -24,7 +24,7 @@ use crate::value::{Birth, FloatValue, Now, Scope, Setup, TransformValue, VectorV
 pub mod prelude {
     pub use super::{Access, Build, BuildError, Built, ClassDef, Emitter, Initializer, Note, Operator, Renderer, StepCx};
     pub use crate::attribute::{Attribute, AttributeKind, AttributeSet};
-    pub use crate::math::{self, truncate, Reciprocal, Vec3};
+    pub use crate::math::{self, round, truncate, Reciprocal, Vec3};
     pub use crate::point::ControlPoint;
     pub use crate::report::Reason;
     pub use crate::store::{Cell, MAX_PARTICLES};
@@ -130,10 +130,25 @@ pub trait Emitter: Send + Sync + 'static {
     fn finished(&self, state: &Self::State) -> bool;
 }
 
+/// Every class has a form for single particles, and many have another for groups of four, often with other draws. A
+/// batch of 16 or more runs its whole groups through the second form, unless the system has an explicit seed.
 pub trait Initializer: Send + Sync + 'static {
     type State: Clone + Default + Send + 'static;
     fn access(&self) -> Access;
+
+    /// The class's slot 34.
     fn run(&self, state: &mut Self::State, cx: &mut StepCx, new: Range<usize>);
+
+    /// The class's slot 35, for the particles from `4 * groups.start` to `4 * groups.end`. Classes without their own go
+    /// through [`run`](Initializer::run) (`123B00`).
+    fn run_groups(&self, state: &mut Self::State, cx: &mut StepCx, groups: Range<usize>) {
+        self.run(state, cx, groups.start * 4..groups.end * 4);
+    }
+
+    /// The class's slot 23: whether a batch stays whole even with an explicit seed.
+    fn stays_whole(&self) -> bool {
+        false
+    }
 }
 
 /// A pre-emission operator or an operator.
@@ -228,17 +243,37 @@ impl<T: Emitter> AnyEmitter for T {
 
 pub(crate) trait AnyInitializer: Send + Sync {
     fn new_state(&self) -> State;
-    fn run_with(&self, state: &mut State, cx: &mut StepCx, new: Range<usize>);
+    /// Initializes a batch, one particle at a time when `single`.
+    fn run_with(&self, state: &mut State, cx: &mut StepCx, new: Range<usize>, single: bool);
 }
+
+/// A batch at least this long is split into groups of four.
+const GROUPED: usize = 16;
 
 impl<T: Initializer> AnyInitializer for T {
     fn new_state(&self) -> State {
         State::new::<T::State>()
     }
 
-    fn run_with(&self, state: &mut State, cx: &mut StepCx, new: Range<usize>) {
-        if let Some(s) = state.get_mut() {
+    // `1A551`, `A0F50`
+    fn run_with(&self, state: &mut State, cx: &mut StepCx, new: Range<usize>, single: bool) {
+        let Some(s) = state.get_mut() else { return };
+        if single && !self.stays_whole() {
+            new.for_each(|i| self.run(s, cx, i..i + 1));
+            return;
+        }
+        if new.len() < GROUPED {
             self.run(s, cx, new);
+            return;
+        }
+        let groups = new.start.div_ceil(4)..new.end / 4;
+        let (first, last) = (groups.start * 4, groups.end * 4);
+        if new.start < first {
+            self.run(s, cx, new.start..first);
+        }
+        self.run_groups(s, cx, groups);
+        if last < new.end {
+            self.run(s, cx, last..new.end);
         }
     }
 }

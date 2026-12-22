@@ -40,7 +40,17 @@ and checks the hashes; a file without them is an error. `random_source()` and `n
 
 ## Seeds and rounding
 
-The engine seeds each effect from an address and the clock, so no play in the game can be repeated; `Seed` is explicit here.
+`Seed` picks one of the engine's two ways to create particles:
+
+- `Seed::Unseeded(number)`, the default, is how the game plays effects. The engine seeds each from its memory address and the
+  clock, for which `number` stands, so the same number gives the same run. An initializer takes a batch of 16 or more new
+  particles in groups of four, where many classes draw other numbers.
+- `Seed::Explicit(seed)` is how the engine runs a system that was created with a seed: one particle at a time.
+
+In groups, `C_INIT_RandomColor` and `C_INIT_CreateWithinSphereTransform` draw from a second generator, which the engine
+keeps per thread for all effects together. Its rule and its start are the engine's; how far it has got when an effect
+begins depends on everything the thread played before, so here each system has its own, started from `number`.
+
 `C_OP_InterpolateRadius` and `C_OP_FadeOutSimple` divide with the processor's approximate reciprocal in the game. The
 default, `Reciprocal::Exact`, divides exactly and differs by less than 0.1 %. `Reciprocal::Approximate` computes the
 instruction's result as one processor maker defines it, bit for bit, on every machine.
@@ -56,7 +66,9 @@ instruction's result as one processor maker defines it, bit for bit, on every ma
    (`b.float_input_or("m_flRadius", 5.0)?`) and evaluate it with the `cx` the function gets: `v.collection(cx)` once for
    the system, or `v.reader(cx, range)` before the loop and `.at(cx, i)` in it. Whether it is a number, a draw, a curve or
    the particle's age is not the class's business. Make the readers in the order the engine sets its inputs up, and ask
-   them before writing what they may read.
+   them before writing what they may read. An initializer with its own code in slot 35 also states that form, in
+   `run_groups`; compare the draws, the reader ranges and the rounding, as they often differ from slot 34 (`run`). One that
+   answers yes in slot 23 returns true from `stays_whole`.
 2. Test it alone: `S2_SIM_CLASS=<absolute path> cargo test -p s2-particle-sim --features one-class --test one_class`.
 3. `cargo run -p s2-particle-sim --example gen-registry` rewrites `src/ops/mod.rs`.
 

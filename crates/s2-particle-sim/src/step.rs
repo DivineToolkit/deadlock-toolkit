@@ -55,8 +55,10 @@ pub(crate) struct Emitted {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Seed {
-    /// The path the engine takes for a system created with a seed: initializers run one particle at a time. The game
-    /// itself seeds every effect from its memory address and the clock, so no two casts are the same.
+    /// As the game plays effects: seeded from the memory address and the clock, for which this number stands, so equal
+    /// numbers give equal runs. Initializers take larger batches in groups of four.
+    Unseeded(u32),
+    /// As the engine runs a system created with a seed: initializers take one particle at a time.
     Explicit(NonZeroU32),
 }
 
@@ -69,12 +71,17 @@ pub struct Options {
 
 impl Default for Options {
     fn default() -> Self {
-        Options { seed: Seed::Explicit(NonZeroU32::MIN), limits: Limits::default(), reciprocal: Reciprocal::default() }
+        Options { seed: Seed::Unseeded(1), limits: Limits::default(), reciprocal: Reciprocal::default() }
     }
 }
 
 impl Options {
-    /// The defaults with this seed; 0 counts as 1.
+    /// The defaults with this number in place of the address and the clock.
+    pub fn unseeded(number: u32) -> Options {
+        Options { seed: Seed::Unseeded(number), ..Options::default() }
+    }
+
+    /// The defaults with this explicit seed; 0 counts as 1.
     pub fn seeded(seed: u32) -> Options {
         Options { seed: Seed::Explicit(NonZeroU32::new(seed).unwrap_or(NonZeroU32::MIN)), ..Options::default() }
     }
@@ -86,6 +93,8 @@ pub struct Sim {
     program: Arc<Program>,
     cx: StepCx,
     states: Vec<State>,
+    /// Whether initializers take one particle at a time.
+    single: bool,
     first_frame: bool,
     frozen: bool,
     ahead: bool,
@@ -98,8 +107,11 @@ impl Sim {
         if wanted > limit {
             return Err(SimError::TooManyParticles { wanted, limit });
         }
-        let Seed::Explicit(seed) = options.seed;
-        let mut random = Random::new(tables, seed.get());
+        let (seed, single) = match options.seed {
+            Seed::Unseeded(number) => (number, false),
+            Seed::Explicit(seed) => (seed.get(), true),
+        };
+        let mut random = Random::new(tables, seed);
         random.draw_slots(program.slots);
         let particles = Particles::new(wanted, program.masks, |a| program.definition.default(a));
         let cx = StepCx {
@@ -114,7 +126,7 @@ impl Sim {
             killed: Vec::new(),
         };
         let states = new_states(&program);
-        Ok(Sim { program, cx, states, first_frame: true, frozen: false, ahead: false, frames: 0 })
+        Ok(Sim { program, cx, states, single, first_frame: true, frozen: false, ahead: false, frames: 0 })
     }
 
     pub fn program(&self) -> &Arc<Program> {
@@ -322,10 +334,7 @@ impl Sim {
             // An attribute that is only read stays pending: an initializer that reads ids gets new ones.
             self.fill(self.cx.pending & live & (f.reads | f.writes), &new);
             if let (Some(Role::Initializer(f)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) {
-                // A system with an explicit seed runs its initializers one particle at a time.
-                for p in new.clone() {
-                    f.run_with(state, &mut self.cx, p..p + 1);
-                }
+                f.run_with(state, &mut self.cx, new.clone(), self.single);
             }
             self.cx.pending = self.cx.pending & !f.writes;
         }
