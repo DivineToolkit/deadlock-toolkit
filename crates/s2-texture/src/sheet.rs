@@ -86,7 +86,8 @@ impl SheetSlots {
 
 /// A value as a 16-bit texel of the cache holds it.
 fn unorm(v: f32) -> f32 {
-    f32::from((v * 65535.0) as u16) / 65535.0
+    // The engine converts to an int and keeps the low 16 bits, so a value outside 0..1 wraps.
+    f32::from((v * 65535.0) as i32 as u16) / 65535.0
 }
 
 /// The union of both cropped rects in the cell's own 0..1, and that union in each cell.
@@ -330,6 +331,10 @@ mod tests {
         assert!(close(got.second_rect, [0.55, 0.0, 0.95, 0.5]), "{:?}", got.second_rect);
         // Held as 16-bit values, cut off rather than rounded.
         assert_eq!((got.first_rect[0], got.crop[2]), (3276.0 / 65535.0, 58981.0 / 65535.0));
+        // A cell that starts outside the texture wraps, as the engine's 16-bit store does.
+        s.frames[0] = frame(1.0, [-0.25, 0.0, 0.25, 0.5], [-0.25, 0.0, 0.25, 0.5]);
+        s.frames[1] = s.frames[0].clone();
+        assert_eq!(s.bake().unwrap().sample(0.0).first_rect[0], 49153.0 / 65535.0);
     }
 
     #[test]
