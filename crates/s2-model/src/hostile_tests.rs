@@ -7,10 +7,17 @@ use s2_kv3::Version;
 use crate::testutil::{old_form, two_meshes};
 use crate::{AttachmentEdit, Model};
 
-const LIMIT: Duration = Duration::from_secs(30);
+// For one damaged file, a few milliseconds of work: a busy machine stays under it, a hang does not.
+const LIMIT: Duration = Duration::from_secs(20);
+
+fn exercise(bytes: &[u8]) {
+    let start = Instant::now();
+    call_everything(bytes);
+    assert!(start.elapsed() < LIMIT, "one file took {:?}", start.elapsed());
+}
 
 // Everything a caller can do with a model that parsed.
-fn exercise(bytes: &[u8]) {
+fn call_everything(bytes: &[u8]) {
     let Ok(m) = Model::parse(bytes) else { return };
     let _ = (
         m.name(),
@@ -68,10 +75,9 @@ fn exercise(bytes: &[u8]) {
 
 #[test]
 fn truncated_and_flipped_files_never_panic() {
-    let start = Instant::now();
     #[cfg_attr(not(feature = "mesh"), expect(unused_mut, reason = "the shaded model is a mesh fixture"))]
     let mut files = vec![(two_meshes(Version::V5), 7, 5), (old_form(Version::V4), 7, 5)];
-    // Sparser over the larger mesh fixture, to stay within the time limit.
+    // Sparser over the larger mesh fixture, to keep the run short.
     #[cfg(feature = "mesh")]
     files.push((shaded(), 23, 19));
     for (f, cut, flip) in files {
@@ -86,7 +92,6 @@ fn truncated_and_flipped_files_never_panic() {
             }
         }
     }
-    assert!(start.elapsed() < LIMIT, "took {:?}", start.elapsed());
 }
 
 // One mesh with a packed normal, two UV sets, a colour and skinning: the layout most game buffers have.
