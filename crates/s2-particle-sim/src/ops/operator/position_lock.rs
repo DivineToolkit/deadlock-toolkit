@@ -1,8 +1,6 @@
 // Carries particles along with a transform as it moves and turns, less as they age.
 use s2_particle_sim::op::prelude::*;
 
-use crate::point::Transform;
-
 pub static CLASS: ClassDef = ClassDef {
     name: "C_OP_PositionLock",
     list: List::Operators,
@@ -165,7 +163,8 @@ impl Operator for PositionLock {
         let time = cx.time;
         let now = self.transform.at(&cx.points, &time, time.current);
         let seen = *state.get_or_insert_with(|| {
-            let before = matrix(self.transform.at(&cx.points, &time, time.current - time.dt));
+            // `BB970`: what was kept of the last frame, not a point in time.
+            let before = matrix(self.transform.previous(&cx.points));
             let placed = point.filter(|p| cx.points.was_placed(*p));
             Seen { position: placed.map_or(now.position, |p| cx.points.previous(p).position), matrix: before }
         });

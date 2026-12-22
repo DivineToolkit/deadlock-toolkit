@@ -29,7 +29,7 @@ pub mod prelude {
     pub use super::{Access, Build, BuildError, Built, ClassDef, Emitter, Force, Initializer, Note, Operator, Renderer, StepCx};
     pub use crate::attribute::{Attribute, AttributeKind, AttributeSet};
     pub use crate::math::{self, round, truncate, Reciprocal, Vec3};
-    pub use crate::point::ControlPoint;
+    pub use crate::point::{ControlPoint, Transform};
     pub use crate::random::Random;
     pub use crate::report::Reason;
     pub use crate::step::{Stop, Time};
