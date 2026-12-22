@@ -316,6 +316,7 @@ fn masks(functions: &[(Function, Access)]) -> Masks {
             _ => {
                 m.written |= access.writes;
                 m.initial |= access.initial;
+                m.live |= access.live;
             }
         }
         if (access.reads | access.initial).contains(Attribute::ID) {

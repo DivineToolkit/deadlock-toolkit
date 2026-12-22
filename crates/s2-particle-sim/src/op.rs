@@ -69,6 +69,8 @@ pub struct Access {
     pub writes: AttributeSet,
     /// Read as the value at creation.
     pub initial: AttributeSet,
+    /// Stored from creation on although an operator sets it, the class's slot 33.
+    pub live: AttributeSet,
     /// Whether removing particles must keep their order.
     pub keep_order: bool,
     /// Whether the parent's particles must have ids, the class's slot 24, bit 8.

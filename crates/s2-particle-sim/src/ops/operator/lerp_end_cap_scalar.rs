@@ -34,7 +34,8 @@ impl Operator for Lerp {
     type State = Option<f32>;
 
     fn access(&self) -> Access {
-        Access { reads: self.field.set(), writes: self.field.set(), initial: self.field.set(), ..Access::default() }
+        let field = self.field.set();
+        Access { reads: field, writes: field, initial: field, live: field, ..Access::default() }
     }
 
     /// The class has none, so after a restart it takes no values again.
@@ -44,7 +45,7 @@ impl Operator for Lerp {
         if !cx.time.in_endcap {
             return;
         }
-        let count = cx.particles.len();
+        let count = cx.particles.lanes();
         let start = *start.get_or_insert_with(|| {
             // From here on this is what other functions read as the value at creation.
             (0..count).for_each(|i| cx.particles.set_initial(self.field, i, cx.particles.get(self.field, i)));

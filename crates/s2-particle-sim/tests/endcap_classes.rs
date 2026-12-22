@@ -129,9 +129,9 @@ fn a_restart_does_not_make_a_lerp_take_values_again() {
     assert_eq!(radii(&mut sim), [1.0]);
 }
 
-// 3D770
+// The class's slot 33 stores the value from creation on.
 #[test]
-fn a_lerp_of_a_value_nothing_initialized_shares_it_among_every_fourth() {
+fn a_lerp_of_a_value_nothing_initialized_starts_from_each_particles_own() {
     // Those that live longer grow for longer.
     let short =
         class("C_OP_RampScalarLinearSimple", vec![("m_Rate", num(4.0)), ("m_flEndTime", num(0.125)), ("m_nField", int(3)), ("m_nOpEndCapState", int(0))]);
@@ -141,6 +141,6 @@ fn a_lerp_of_a_value_nothing_initialized_shares_it_among_every_fourth() {
     assert!(grown[0] != grown[4] || grown[1] != grown[5], "{grown:?}");
     sim.stop(PLAY);
     sim.step(0.25);
-    // The last of each lane is what all of it start from.
-    assert_eq!(sim.floats(RADIUS), [4, 5, 2, 3, 4, 5].map(|i| grown[i]));
+    assert_eq!(sim.floats(RADIUS), grown);
+    assert_eq!([0, 1, 4, 5].map(|i| sim.particles().initial_float(RADIUS, i)), [0, 1, 4, 5].map(|i| grown[i]));
 }

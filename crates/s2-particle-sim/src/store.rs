@@ -251,15 +251,13 @@ impl Particles {
         }
     }
 
-    /// Replaces the value the initializers left, of an attribute read as such. When none of them sets it, the engine
-    /// keeps one for each lane of four instead, and new particles start with that of the first (`3D770`).
+    /// Replaces the value the initializers left. The function must name the attribute in [`Access::live`], `writes` and
+    /// `initial`; without all three there is no column for it.
+    ///
+    /// [`Access::live`]: crate::op::Access::live
     pub fn set_initial(&mut self, a: Attribute, i: usize, cell: Cell) {
         if let Some(d) = self.initial.get_mut(a.index()).and_then(Option::as_mut) {
             d.set(i, cell);
-        } else if !self.masks.live.contains(a) {
-            if let Some(lanes) = self.defaults.get_mut(a.index()) {
-                lanes[i % 4] = cell;
-            }
         }
     }
 
@@ -494,26 +492,12 @@ mod tests {
         assert!(!p.is_stored(Attribute::ALPHA));
     }
 
-    // 3D770, 1ACC0
     #[test]
-    fn a_new_initial_value_without_a_column_is_shared_by_lanes() {
-        let masks = Masks { live: AttributeSet::EMPTY, written: Attribute::ALPHA.set(), initial: Attribute::ALPHA.set() };
-        let mut p = Particles::new(8, masks, |_| Cell::Float(0.5));
-        let mut r = Random::new(Arc::new(Tables::substitute()), 0);
-        let new = p.create(6);
-        p.fill_defaults(Attribute::ALPHA.set(), new, 0.0, &mut r);
-        (0..6).for_each(|i| p.set_initial(Attribute::ALPHA, i, Cell::Float(i as f32)));
-        assert_eq!([0, 1, 2, 3, 4, 5].map(|i| p.initial_float(Attribute::ALPHA, i)), [4.0, 5.0, 2.0, 3.0, 4.0, 5.0]);
-        assert_eq!(p.float(Attribute::ALPHA, 5), 0.5);
-        let new = p.create(1);
-        p.fill_defaults(Attribute::ALPHA.set(), new, 0.0, &mut r);
-        assert_eq!(p.float(Attribute::ALPHA, 6), 4.0);
-        let mut stored = particles(&[1, 2]);
-        stored.set_initial(Attribute::RADIUS, 0, Cell::Float(9.0));
-        assert_eq!(
-            [stored.initial_float(Attribute::RADIUS, 0), stored.initial_float(Attribute::RADIUS, 1), stored.float(Attribute::RADIUS, 0)],
-            [9.0, 2.0, 1.0]
-        );
+    fn each_particle_has_its_own_new_initial_value() {
+        let mut p = particles(&[1, 2, 3, 4, 5]);
+        p.set_initial(Attribute::RADIUS, 0, Cell::Float(9.0));
+        assert_eq!([0, 1, 4].map(|i| p.initial_float(Attribute::RADIUS, i)), [9.0, 2.0, 5.0]);
+        assert_eq!(p.float(Attribute::RADIUS, 0), 1.0);
     }
 
     // 1ACC0
