@@ -238,3 +238,17 @@ fn many_draws_share_their_vertex_buffer() {
     let f = one_mesh(zeros(n * 12, 12), vec![0, 0, 1, 0, 2, 0], vertices, buffer(1, 3, 2, (false, false), vec![]), &vec![(0, 0, 3); 2000]);
     assert_decoded_once(&f, n * 12);
 }
+
+/// A 6 MB index buffer and a vertex buffer decoded twice at 2 MB fit a 9 MB limit alone, not together.
+#[cfg(feature = "mesh")]
+#[test]
+fn index_and_vertex_buffers_count_together() {
+    use crate::testutil::{buffer, field, one_mesh};
+    let (indices, vertices) = (3_000_000, 170_000);
+    let vertex_buffers = vec![buffer(0, vertices as u64, 12, (false, true), vec![field("POSITION", 6, 0)])];
+    let index_buffer = buffer(1, indices as u64, 2, (false, true), vec![]);
+    let f = one_mesh(zeros(vertices * 12, 12), zeros(indices * 2, 2), vertex_buffers, index_buffer, &[(0, 0, 3)]);
+    let limited = |n| Model::parse_with(&f, crate::Limits::default().with_max_buffer_bytes(n)).unwrap().default_parts().map(|p| p.len());
+    assert!(matches!(limited(9_000_000), Err(crate::Error::TooLarge { .. })));
+    assert_eq!(limited(11_000_000).unwrap(), 1);
+}
