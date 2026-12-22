@@ -1,7 +1,6 @@
 // Carries particles along with a transform as it moves and turns, less as they age.
 use s2_particle_sim::op::prelude::*;
 
-use crate::math::{between, Matrix};
 use crate::point::Transform;
 
 pub static CLASS: ClassDef = ClassDef {
@@ -37,7 +36,7 @@ struct Time {
 #[derive(Clone, Copy)]
 pub struct Seen {
     position: Vec3,
-    matrix: Matrix,
+    matrix: math::Matrix,
 }
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
@@ -67,7 +66,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
 }
 
 // `35480`
-fn matrix(t: Transform) -> Matrix {
+fn matrix(t: Transform) -> math::Matrix {
     let rows = math::to_rows(t.rotation);
     std::array::from_fn(|r| {
         let [x, y, z] = math::scale(rows[r], t.scale);
@@ -75,7 +74,7 @@ fn matrix(t: Transform) -> Matrix {
     })
 }
 
-fn apply(m: &Matrix, p: Vec3) -> Vec3 {
+fn apply(m: &math::Matrix, p: Vec3) -> Vec3 {
     let [x, y, z] = *m;
     [x[3] + ((p[0] * x[0] + x[1] * p[1]) + x[2] * p[2]), y[3] + ((p[0] * y[0] + y[1] * p[1]) + y[2] * p[2]), z[3] + (z[2] * p[2] + (z[0] * p[0] + z[1] * p[1]))]
 }
@@ -171,7 +170,7 @@ impl Operator for PositionLock {
             Seen { position: placed.map_or(now.position, |p| cx.points.previous(p).position), matrix: before }
         });
         let current = matrix(now);
-        let turn = between(&current, &seen.matrix);
+        let turn = math::between(&current, &seen.matrix);
         let delta = math::sub(now.position, seen.position);
         let squared = (delta[1] * delta[1] + delta[0] * delta[0]) + delta[2] * delta[2];
         let jumped = self.jump_squared != 0.0 && squared > self.jump_squared;
@@ -273,9 +272,9 @@ mod tests {
 
     #[test]
     fn a_quarter_turn_about_a_moved_point() {
-        let before: Matrix = [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
-        let now: Matrix = [[0.0, -1.0, 0.0, 5.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+        let before: math::Matrix = [[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
+        let now: math::Matrix = [[0.0, -1.0, 0.0, 5.0], [1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
         // One ahead of the old place is one to the left of the new.
-        assert_eq!(apply(&between(&now, &before), [2.0, 0.0, 3.0]), [5.0, 1.0, 3.0]);
+        assert_eq!(apply(&math::between(&now, &before), [2.0, 0.0, 3.0]), [5.0, 1.0, 3.0]);
     }
 }

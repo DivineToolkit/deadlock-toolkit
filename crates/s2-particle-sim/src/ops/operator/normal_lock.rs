@@ -1,8 +1,6 @@
 // Turns each particle's normal as a control point turns.
 use s2_particle_sim::op::prelude::*;
 
-use crate::math::{between, Matrix};
-
 pub static CLASS: ClassDef = ClassDef { name: "C_OP_NormalLock", list: List::Operators, engine: &[0x1FF810, 0x1FF800], notes: &[], build };
 
 struct NormalLock {
@@ -14,26 +12,26 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
 }
 
 /// A control point's axes side by side, and its position (`C23E0`).
-fn matrix(p: ControlPoint) -> Matrix {
+fn matrix(p: ControlPoint) -> math::Matrix {
     std::array::from_fn(|r| [p.forward[r], p.left[r], p.up[r], p.position[r]])
 }
 
 /// `normal` after the part `share` of the turn from `before` to `now`.
-fn turned(now: &Matrix, before: &Matrix, normal: Vec3, share: f32) -> Vec3 {
-    let rows = between(now, before).map(|[x, y, z, _]| [x, y, z]);
+fn turned(now: &math::Matrix, before: &math::Matrix, normal: Vec3, share: f32) -> Vec3 {
+    let rows = math::between(now, before).map(|[x, y, z, _]| [x, y, z]);
     let to = math::turn(&rows, normal);
     std::array::from_fn(|k| (to[k] - normal[k]) * share + normal[k])
 }
 
 impl Operator for NormalLock {
     /// Where the point was on the last run.
-    type State = Option<Matrix>;
+    type State = Option<math::Matrix>;
 
     fn access(&self) -> Access {
         Access { reads: Attribute::NORMAL.set() | Attribute::CREATION_TIME.set(), writes: Attribute::NORMAL.set(), ..Access::default() }
     }
 
-    fn run(&self, state: &mut Option<Matrix>, cx: &mut StepCx, _: f32) {
+    fn run(&self, state: &mut Option<math::Matrix>, cx: &mut StepCx, _: f32) {
         let time = cx.time;
         let at = |t| matrix(cx.points.born_at_frame(self.point, &time, t));
         let before = state.unwrap_or_else(|| at(time.current - time.dt));
@@ -54,6 +52,7 @@ impl Operator for NormalLock {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use math::Matrix;
 
     const BEFORE: Matrix = [[1.0, 0.0, 0.0, 7.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]];
     /// A quarter turn about up, moved away.
