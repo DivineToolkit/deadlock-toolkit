@@ -17,6 +17,7 @@ mod initializer {
     pub mod create_sequential_path_v2;
     pub mod create_within_box;
     pub mod create_within_sphere_transform;
+    pub mod inherit_from_parent_particles;
     pub mod inherit_velocity;
     pub mod init_float;
     pub mod init_vec;
@@ -97,6 +98,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::create_sequential_path_v2::CLASS,
     &initializer::create_within_box::CLASS,
     &initializer::create_within_sphere_transform::CLASS,
+    &initializer::inherit_from_parent_particles::CLASS,
     &initializer::inherit_velocity::CLASS,
     &initializer::init_float::CLASS,
     &initializer::init_vec::CLASS,

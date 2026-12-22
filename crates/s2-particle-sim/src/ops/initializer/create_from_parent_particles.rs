@@ -74,7 +74,7 @@ impl FromParent {
         if before == now {
             return if born - now >= 0.0 { 1.0 } else { 0.0 };
         }
-        ((born - before) / (now - before)).max(0.0).min(1.0)
+        math::saturate((born - before) / (now - before))
     }
 }
 
