@@ -356,6 +356,17 @@ mod tests {
     }
 
     #[test]
+    fn a_wrong_index_size_is_refused_even_where_it_would_read() {
+        let raw = (false, false);
+        let f = one_mesh(vec![0; 36], vec![0; 12], vec![buffer(0, 3, 12, raw, vec![field("POSITION", 6, 0)])], buffer(1, 6, 2, raw, vec![]), &[(0, 0, 3)]);
+        let m = Model::parse(&f).unwrap();
+        let mut d = m.draws().unwrap().remove(0);
+        assert!(m.parts(std::slice::from_ref(&d)).is_ok());
+        d.index_size = 4;
+        assert!(matches!(m.parts(&[d]), Err(Error::DrawCall { .. })));
+    }
+
+    #[test]
     fn colours_count_against_the_limit() {
         // Raw 48, decoded 3 * (12 + 16), positions 3 * 12, index buffer 6, triangle 12, bones 2, output 3 * 112.
         let f = half_coloured(&[(0, 0, 3)]);
