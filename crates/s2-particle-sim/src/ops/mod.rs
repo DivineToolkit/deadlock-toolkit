@@ -9,6 +9,7 @@ mod emitter {
 mod initializer {
     pub mod create_within_sphere_transform;
     pub mod init_float;
+    pub mod normal_align_to_cp;
     pub mod random_color;
     pub mod remap_particle_count_to_scalar;
 }
@@ -31,6 +32,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &emitter::instantaneous_emitter::CLASS,
     &initializer::create_within_sphere_transform::CLASS,
     &initializer::init_float::CLASS,
+    &initializer::normal_align_to_cp::CLASS,
     &initializer::random_color::CLASS,
     &initializer::remap_particle_count_to_scalar::CLASS,
     &operator::basic_movement::CLASS,
