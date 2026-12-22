@@ -173,6 +173,10 @@ fn with_masks(v: Version, set: &[(&str, Option<Value>)]) -> Vec<u8> {
     file(b)
 }
 
+fn distances(v: &[f64]) -> Option<Value> {
+    Some(Value::Array(v.iter().map(|d| Value::Double(*d)).collect()))
+}
+
 fn masks(v: &[u64]) -> Option<Value> {
     Some(Value::Array(v.iter().map(|m| Value::UInt(*m)).collect()))
 }
@@ -226,6 +230,11 @@ fn names_the_meshes_the_masks_hide() {
         (vec![(LOD, masks(&[2, 1]))], vec![]),
         // Without switch distances the engine never leaves LOD 0.
         (vec![(LOD, masks(&[2, 1])), ("m_lodGroupSwitchDistances", none.clone())], vec![0]),
+        // Nor with switch distances that are never passed, past the list's end, or behind a later, nearer switch.
+        (vec![(LOD, masks(&[2, 1])), ("m_lodGroupSwitchDistances", distances(&[0.0]))], vec![0]),
+        (vec![(LOD, masks(&[2, 1])), ("m_lodGroupSwitchDistances", distances(&[0.0, 0.0]))], vec![0]),
+        (vec![(LOD, masks(&[4, 2])), ("m_lodGroupSwitchDistances", distances(&[0.0, 30.0]))], vec![0]),
+        (vec![(LOD, masks(&[2, 4])), ("m_lodGroupSwitchDistances", distances(&[0.0, 30.0, 30.0]))], vec![0]),
         // The engine draws a mesh without a group mask in every group, and what it does without a LOD mask is not known.
         (vec![(GROUP, None), (LOD, None)], vec![]),
         (vec![(GROUP, masks(&[0, 0])), (LOD, masks(&[0, 0]))], vec![0, 1]),

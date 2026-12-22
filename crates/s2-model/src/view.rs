@@ -299,16 +299,20 @@ impl Model<'_> {
         Ok(Lods { mesh_masks: a.list("m_refLODGroupMasks", "an integer", uint)?, switch_distances: a.list("m_lodGroupSwitchDistances", "a number", float)? })
     }
 
-    /// The meshes the main view never draws whatever the distance and body groups, unless a LOD is forced: a LOD or
-    /// body group mask of 0, or no bit 0 in the LOD mask of a model without switch distances, which stays at LOD 0
-    /// (`scenesystem.dll` `sub_18007EFA0`, `sub_1804DAFD0`). Not a fault as such: three game models hide a mesh this
+    /// The meshes the main view never draws whatever the distance and body groups, unless a LOD is forced: a body group
+    /// mask of 0, or a LOD mask without a level the switch distances lead to. The engine takes the last level past 0
+    /// whose distance is above 0 and passed, else 0 (`scenesystem.dll` `sub_18007EFA0`, `sub_1804DAFD0`). Not a fault as such: three game models hide a mesh this
     /// way. A mesh whose mask is missing is not listed; see [`Oddity`](crate::Oddity).
     pub fn undrawn_meshes(&self) -> Result<Vec<usize>> {
         let (bodies, lods) = (self.body_groups()?.mesh_masks, self.lods()?);
-        let one_lod = lods.switch_distances.is_empty();
+        let (mut reached, mut nearest) = (1u64, f32::INFINITY);
+        for (i, &d) in lods.switch_distances.iter().enumerate().take(64).skip(1).rev() {
+            if d > 0.0 && d < nearest {
+                (reached, nearest) = (reached | 1 << i, d);
+            }
+        }
         let hidden = |mesh: &usize| {
-            let lod = lods.mesh_masks.get(*mesh);
-            bodies.get(*mesh) == Some(&0) || lod.is_some_and(|m| *m == 0 || one_lod && m & 1 == 0)
+            bodies.get(*mesh) == Some(&0) || lods.mesh_masks.get(*mesh).is_some_and(|m| m & reached == 0)
         };
         Ok((0..self.mesh_count()).filter(hidden).collect())
     }
