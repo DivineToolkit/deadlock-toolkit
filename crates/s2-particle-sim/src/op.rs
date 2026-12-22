@@ -91,6 +91,7 @@ pub struct StepCx {
     pub(crate) emitted: Emitted,
     pub(crate) pending: AttributeSet,
     pub(crate) killed: Vec<usize>,
+    pub(crate) raised: Vec<(Events, usize)>,
     /// The force generators and their memory, lent to the operator that moves the particles.
     pub(crate) forces: Option<Lent>,
     /// Whether the system was stopped and not started again since.
@@ -114,9 +115,15 @@ impl StepCx {
         new
     }
 
-    /// Removes a particle once the current operator has ended.
+    /// Removes a particle once the current operator has ended. Children are told that it was killed.
     pub fn kill(&mut self, i: usize) {
         self.killed.push(i);
+    }
+
+    /// Tells the children of an event of a particle once the current operator has ended, before what it kills is
+    /// removed. The event raised first is told of first, with all its particles.
+    pub fn raise(&mut self, event: Events, i: usize) {
+        self.raised.push((event, i));
     }
 
     /// Stops the system once the current operator has ended. The rest of the step already runs in the endcap.

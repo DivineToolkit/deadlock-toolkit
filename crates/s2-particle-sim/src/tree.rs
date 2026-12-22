@@ -16,10 +16,12 @@ impl Events {
     pub const NONE: Events = Events(0);
     pub const SPAWNED: Events = Events(1);
     pub const KILLED: Events = Events(2);
+    /// Removed by one of the classes that cull, which raise it besides killing.
+    pub const CULLED: Events = Events(1024);
     /// Born with a lifetime of 0 or less.
     pub const CULLED_ON_SPAWN: Events = Events(2048);
 
-    /// The events of a field that holds them. Those of collisions and users never happen here, nor does what stands for 0.
+    /// The events of a field that holds them. One that nothing raises never happens, nor does what stands for 0.
     pub fn from_bits(bits: i64) -> Events {
         Events(if bits == 0 { 1 << 31 } else { bits as u32 })
     }

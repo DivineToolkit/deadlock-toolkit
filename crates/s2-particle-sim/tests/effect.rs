@@ -448,3 +448,39 @@ fn a_function_can_let_a_child_sleep_wake_and_begin_anew() {
     sim.step(STEP);
     assert_eq!((sim.systems()[1].count(), sim.is_finished()), (0, true));
 }
+
+/// Culls the parent's second particle in its second step.
+struct Culls;
+
+impl Operator for Culls {
+    type State = ();
+
+    fn access(&self) -> Access {
+        Access::default()
+    }
+
+    fn run(&self, _: &mut (), cx: &mut StepCx, _: f32) {
+        if cx.time.previous > 0.0 && cx.particles.len() == 4 {
+            cx.raise(Events::CULLED, 1);
+            cx.kill(1);
+        }
+    }
+}
+
+static CULLS: ClassDef = ClassDef { name: "C_OP_Cull", list: List::Operators, build: |_| Ok(Built::operator(Culls)), ..MOVES };
+
+// 36FE0
+#[test]
+fn a_class_can_raise_an_event_of_its_own() {
+    let root = effect(vec![
+        ("m_flConstantLifespan", num(100.0)),
+        emitters(vec![burst(4.0)]),
+        ("m_Operators", arr(vec![class(CULLS.name, vec![])])),
+        children(&["culled", "killed", "born"]),
+    ]);
+    let answer = |event| lasting(answering(event, 1.0, 1.0));
+    let culled = answer("PARTICLE_EVENT_TYPE_MASK_KILLED_ON_CULL");
+    let mut sim = play_class(&vec![("root", root), ("culled", culled), ("killed", answer(KILLED)), ("born", answer(SPAWNED))], &CULLS, Options::seeded(1));
+    assert_eq!(after(&mut sim, 1), [4, 0, 0, 4]);
+    assert_eq!(after(&mut sim, 2), [3, 1, 1, 4]);
+}

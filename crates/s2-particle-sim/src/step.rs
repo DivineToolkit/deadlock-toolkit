@@ -171,6 +171,7 @@ impl Sim {
             emitted: Emitted::default(),
             pending: AttributeSet::EMPTY,
             killed: Vec::new(),
+            raised: Vec::new(),
             forces: None,
             stopped: false,
             stop: None,
@@ -446,6 +447,12 @@ impl Sim {
             if let Some(slot) = self.states.get_mut(k) {
                 *slot = state;
             }
+        }
+        let mut raised = std::mem::take(&mut self.cx.raised);
+        while let Some((event, _)) = raised.first().copied() {
+            let (now, later): (Vec<_>, Vec<_>) = raised.into_iter().partition(|(e, _)| *e == event);
+            self.tell(event, &now.into_iter().map(|(_, i)| i).collect::<Vec<_>>());
+            raised = later;
         }
         if !self.cx.killed.is_empty() {
             let mut killed = std::mem::take(&mut self.cx.killed);

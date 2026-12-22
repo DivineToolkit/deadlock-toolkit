@@ -101,7 +101,8 @@ what the instructions give on one maker's processors, bit for bit, on every mach
    alone. One that reads the parent's ids says so in `Access::parent_ids`. An emitter that answers events names them in
    `events`, and then finds the particles in `cx.event()`; it says with `set_per_event` how many it makes for each. The
    children are `cx.children()`, with `Sim::group` to pick by, and `place_child_point`, `put_child_to_sleep`, `wake_child`,
-   `restart_child` and `stop_child` to act on them.
+   `restart_child` and `stop_child` to act on them. A class that culls or raises
+   events of users calls `cx.raise` besides `cx.kill`.
 3. `cargo run -p s2-particle-sim --example gen-registry` rewrites `src/ops/mod.rs`.
 
 ## Checks against the game
