@@ -420,6 +420,23 @@ mod tests {
     }
 
     #[test]
+    fn tangent_frames_off_the_diagonal() {
+        // (x, y, angle, sign bit), normal, tangent: worked out in f64 from `sub_1800328D0` and `sub_180030EA0`.
+        // The first two lie in the upper hemisphere, the others fold into the lower one with every pair of signs.
+        let frames = [
+            ((800, 600, 300, 1), [0.873222, 0.267869, 0.407100], [0.144876, 0.654915, -0.741686, 1.0]),
+            ((300, 700, 1500, 0), [-0.694669, 0.619126, 0.366220], [-0.382805, -0.749220, 0.540490, -1.0]),
+            ((100, 200, 700, 1), [-0.649802, -0.324901, -0.687166], [-0.304688, -0.716894, 0.627079, 1.0]),
+            ((950, 150, 1200, 0), [0.450101, -0.219049, -0.865694], [-0.736515, 0.457105, -0.498599, -1.0]),
+            ((60, 900, 250, 1), [-0.345635, 0.168602, -0.923098], [0.653994, -0.662169, -0.365819, 1.0]),
+        ];
+        for ((x, y, angle, sign), normal, tangent) in frames {
+            let (n, t) = unpack_tangent_frame(y << 22 | x << 12 | angle << 1 | sign);
+            assert!(near(&n, &normal, 2e-6) && near(&t, &tangent, 3e-6), "({x}, {y}, {angle}, {sign}): {n:?} {t:?}");
+        }
+    }
+
+    #[test]
     fn every_tangent_frame_is_orthonormal() {
         for p in (0..=u32::MAX).step_by(65_521) {
             let (n, t) = unpack_tangent_frame(p);

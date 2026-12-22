@@ -49,6 +49,11 @@ impl Hist {
     fn total(&self) -> u64 {
         self.0.iter().sum()
     }
+    // Share at or above `edge`, one of `EDGES`.
+    fn from(&self, edge: f32) -> f64 {
+        let k = EDGES.iter().position(|&e| e == edge).unwrap();
+        self.0[k + 1..].iter().sum::<u64>() as f64 / self.total().max(1) as f64
+    }
     fn print(&self, name: &str) {
         let t = self.total().max(1) as f64;
         let labels = ["< -0.9", "-0.9..-0.5", "-0.5..0", "0..0.5", "0.5..0.9", "0.9..0.99", "0.99..0.999", ">= 0.999"];
@@ -332,4 +337,15 @@ fn every_attribute_decodes_and_agrees_with_its_geometry() {
     for r in [&g.decode, &g.unit_normals, &g.unit_tangents, &g.perpendicular, &g.signs, &g.uvs, &g.flag] {
         r.assert_all_pass();
     }
+    // Just under what the game's files give; every wrong unpacking of the normal, angle or sign tried falls below one.
+    for (name, share, floor) in [
+        ("normals along the face normal", g.faces.from(0.999), 0.59),
+        ("tangents along growing U", g.tangent_u.from(0.999), 0.85),
+        ("w * (N x T) along growing V", g.sign_nt.from(0.5), 0.93),
+    ] {
+        println!("{name}: {:.2} %, at least {:.0} %", share * 100.0, floor * 100.0);
+        assert!(share >= floor, "{name}: {:.2} %, under {:.0} %", share * 100.0, floor * 100.0);
+    }
+    let control = g.control.from(0.999);
+    assert!(control < 0.1, "the control with swapped fields should miss: {:.2} %", control * 100.0);
 }
