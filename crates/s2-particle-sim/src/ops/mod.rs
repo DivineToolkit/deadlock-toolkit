@@ -15,6 +15,7 @@ mod initializer {
 mod operator {
     pub mod basic_movement;
     pub mod decay;
+    pub mod fade_in_simple;
     pub mod fade_out_simple;
     pub mod interpolate_radius;
 }
@@ -32,6 +33,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::random_color::CLASS,
     &operator::basic_movement::CLASS,
     &operator::decay::CLASS,
+    &operator::fade_in_simple::CLASS,
     &operator::fade_out_simple::CLASS,
     &operator::interpolate_radius::CLASS,
     &renderer::render_sprites::CLASS,
