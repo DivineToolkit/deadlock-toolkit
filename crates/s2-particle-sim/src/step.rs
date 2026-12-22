@@ -121,6 +121,11 @@ impl Sim {
         &self.program
     }
 
+    /// Whether the program runs everything as in the game, with the game's own tables.
+    pub fn is_exact(&self) -> bool {
+        self.program.report().is_exact() && self.cx.random.tables().are_the_games()
+    }
+
     pub fn particles(&self) -> &Particles {
         &self.cx.particles
     }

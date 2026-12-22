@@ -31,7 +31,7 @@ fn effects(corpus: &Corpus, mut f: impl FnMut(&str, ParticleFile)) {
 fn the_random_table_is_found_by_its_shape() {
     let Some(corpus) = Corpus::open() else { return };
     let image = library(&corpus);
-    let t = Tables::from_particles_dll(&image);
+    let t = Tables::from_particles_dll(&image).unwrap();
     println!("found at {:x?}, {:?}", find_random(&image), t.random_source());
     assert_eq!(find_random(&image), Some(RANDOM_FILE_OFFSET), "another build: check the classes again, then move the offset and hash on");
     assert_eq!(t.random_source(), Source::Verified);
@@ -50,7 +50,7 @@ fn the_random_table_is_found_by_its_shape() {
 fn the_noise_tables_are_found_by_their_shape() {
     let Some(corpus) = Corpus::open() else { return };
     let image = library(&corpus);
-    let t = Tables::from_particles_dll(&image);
+    let t = Tables::from_particles_dll(&image).unwrap();
     println!("found at {:x?}, {:?}", find_noise(&image), t.noise_source());
     assert_eq!(t.noise_source(), Source::Verified, "another build: check the noise again, then move the hash on");
     let close = |got: [f32; 3], want: [f32; 3]| assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6), "{got:?} is not {want:?}");
@@ -85,7 +85,7 @@ fn bits(v: &[f32]) -> Vec<u32> {
 #[ignore = "reads the installed game"]
 fn the_impact_flash_plays_as_worked_out() {
     let Some(corpus) = Corpus::open() else { return };
-    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)));
+    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)).unwrap());
     let file = game_effect(&corpus, "particles/abilities/astro/astro_marksman_projectile_impact_flash.vpcf");
     let program = Arc::new(Program::build(&file).unwrap());
     assert!(program.report().is_exact(), "{:#?}", program.report());
@@ -93,6 +93,7 @@ fn the_impact_flash_plays_as_worked_out() {
     let alphas = [1.0, 1.0, 1.0, 1.0, 0.8443674, 0.50106174, 0.1572259, 0.0000030994415];
     for reciprocal in [Reciprocal::Approximate, Reciprocal::Exact] {
         let mut sim = Sim::new(program.clone(), tables.clone(), Options { reciprocal, ..Options::seeded(1234) }).unwrap();
+        assert!(sim.is_exact());
         for (k, (radius, alpha)) in radii.into_iter().zip(alphas).enumerate() {
             sim.step(FRAME);
             let p = sim.particles();
@@ -122,7 +123,7 @@ fn the_impact_flash_plays_as_worked_out() {
 #[ignore = "reads the installed game"]
 fn the_second_effect_falls_and_is_lit() {
     let Some(corpus) = Corpus::open() else { return };
-    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)));
+    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)).unwrap());
     let file = game_effect(&corpus, "particles/abilities/disarm_projectile_impact_flash.vpcf");
     let program = Arc::new(Program::build(&file).unwrap());
     assert!(program.report().is_exact(), "{:#?}", program.report());
@@ -150,7 +151,7 @@ fn the_second_effect_falls_and_is_lit() {
 #[ignore = "reads the installed game"]
 fn every_input_gives_a_number() {
     let Some(corpus) = Corpus::open() else { return };
-    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)));
+    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)).unwrap());
     let mut probe = Probe::default();
     effects(&corpus, |path, file| probe.add(&file, &tables, &[0.0, 0.1, 1.0, 12.5]).unwrap_or_else(|e| panic!("{path}: {e}")));
     println!("{} inputs, {} not finite", probe.inputs, probe.not_finite);
@@ -170,7 +171,7 @@ fn every_input_gives_a_number() {
 #[ignore = "reads the installed game"]
 fn every_effect_builds_and_runs() {
     let Some(corpus) = Corpus::open() else { return };
-    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)));
+    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)).unwrap());
     let mut report = Report::default();
     let (mut states, mut files, mut runs, mut odd) = ([0_usize; 3], 0, 0, BTreeMap::<String, usize>::new());
     let mut covered = Vec::new();

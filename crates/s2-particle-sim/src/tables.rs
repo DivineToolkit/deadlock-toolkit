@@ -26,7 +26,7 @@ pub enum Source {
     Verified,
     /// A table of the engine's shape with other numbers: a game update changed it.
     NewBuild,
-    /// This crate's own numbers: the same distribution, never the game's values.
+    /// This crate's own numbers: the same distribution, never the game's values. The caller asked for them.
     Substitute,
 }
 
@@ -37,6 +37,10 @@ pub enum TableError {
     Length(usize),
     #[error("the numbers are not every k/4096 exactly once, as in the engine's random table")]
     Shape,
+    #[error("no random table in this file; is it the game's particles.dll?")]
+    RandomNotFound,
+    #[error("no noise tables in this file")]
+    NoiseNotFound,
     #[error("the noise tables have {0} bytes instead of {NOISE_BYTES}")]
     NoiseLength(usize),
     #[error("the bytes are not 256 vectors and three orders of 0 to 255, as in the engine's noise tables")]
@@ -95,18 +99,16 @@ impl Tables {
         Ok(Tables { noise: Noise::read(bytes)?, ..self })
     }
 
-    /// Finds the tables in the bytes of a `particles.dll` by their shape, whatever the build; one not found is the
-    /// substitute.
-    pub fn from_particles_dll(image: &[u8]) -> Tables {
+    /// Finds the tables in the bytes of a `particles.dll` by their shape, whatever the build. A file without them is an
+    /// error; [`Tables::substitute`] is the caller's choice then.
+    pub fn from_particles_dll(image: &[u8]) -> Result<Tables, TableError> {
         let part = |at: Option<usize>, len: usize| at.and_then(|at| image.get(at..at + len));
-        let tables = part(find_random(image), RANDOM_LEN * 4).and_then(|b| Tables::from_random_bytes(b).ok()).unwrap_or_else(Tables::substitute);
-        match part(find_noise(image), NOISE_BYTES).map(Noise::read) {
-            Some(Ok(noise)) => Tables { noise, ..tables },
-            _ => tables,
-        }
+        let random = part(find_random(image), RANDOM_LEN * 4).ok_or(TableError::RandomNotFound)?;
+        let noise = part(find_noise(image), NOISE_BYTES).ok_or(TableError::NoiseNotFound)?;
+        Tables::from_random_bytes(random)?.with_noise_bytes(noise)
     }
 
-    /// Tables of the same shape with this crate's own numbers.
+    /// Tables of the same shape with this crate's own numbers. No simulation with them is exact.
     pub fn substitute() -> Tables {
         let mut state = 0x9E37_79B9_7F4A_7C15_u64;
         let mut random: Vec<f32> = (0..RANDOM_LEN).map(|k| k as f32 / RANDOM_LEN as f32).collect();
@@ -126,6 +128,11 @@ impl Tables {
 
     pub fn noise_source(&self) -> Source {
         self.noise.source
+    }
+
+    /// Whether both tables hold the game's numbers.
+    pub fn are_the_games(&self) -> bool {
+        self.source != Source::Substitute && self.noise.source != Source::Substitute
     }
 
     /// The noise vector of a lattice point (`370B80`).
@@ -260,7 +267,12 @@ mod tests {
         image.extend(bytes(&t.random));
         image.extend([1, 2, 3]);
         assert_eq!(find_random(&image), Some(at));
-        assert_eq!(Tables::from_particles_dll(&image).random, t.random);
+        assert_eq!(Tables::from_particles_dll(&image).unwrap_err(), TableError::NoiseNotFound);
+        image.resize(image.len().next_multiple_of(4), 0);
+        image.extend(noise_bytes(&t));
+        let read = Tables::from_particles_dll(&image).unwrap();
+        assert_eq!((read.random_source(), read.noise_source(), read.are_the_games()), (Source::NewBuild, Source::NewBuild, true));
+        assert_eq!((read.random, t.are_the_games()), (t.random, false));
     }
 
     fn noise_bytes(t: &Tables) -> Vec<u8> {
@@ -279,8 +291,12 @@ mod tests {
         let at = image.len();
         image.extend(&noise);
         assert_eq!(find_noise(&image), Some(at));
-        let read = Tables::from_particles_dll(&image);
-        assert_eq!([read.random_source(), read.noise_source()], [Source::Substitute, Source::NewBuild]);
+        assert_eq!(Tables::from_particles_dll(&image).unwrap_err(), TableError::RandomNotFound);
+        let read = Tables::from_random(&t.random).unwrap();
+        assert_eq!([read.random_source(), read.noise_source()], [Source::NewBuild, Source::Substitute]);
+        assert!(!read.are_the_games());
+        let read = read.with_noise_bytes(&noise).unwrap();
+        assert_eq!((read.noise_source(), read.are_the_games()), (Source::NewBuild, true));
         assert_eq!(noise_bytes(&read), noise);
         for i in [[0, 0, 0], [255, 256, 511], [3, 200, 77]] {
             assert_eq!(read.noise(i), t.noise(i));
@@ -314,6 +330,6 @@ mod tests {
             v[5] = bad;
             assert_eq!(Tables::from_random(&v).unwrap_err(), TableError::Shape, "{bad}");
         }
-        assert_eq!(Tables::from_particles_dll(b"MZ").random_source(), Source::Substitute);
+        assert_eq!([&b"MZ"[..], &[], &[0; 40_000]].map(|b| Tables::from_particles_dll(b).unwrap_err()), [const { TableError::RandomNotFound }; 3]);
     }
 }

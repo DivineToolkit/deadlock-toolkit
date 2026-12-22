@@ -30,13 +30,13 @@ which five inputs in the game ask for.
 Every draw in the engine is an entry of one table of 4096 floats in `particles.dll`, and one of its noise functions reads
 256 vectors and three orders of 256 numbers there. They are not part of this crate. Read the user's own
 `game/bin/win64/particles.dll` and pass its bytes to `Tables::from_particles_dll`, which searches the file for their shapes
-and checks the hashes. `random_source()` and `noise_source()` tell the result:
+and checks the hashes; a file without them is an error. `random_source()` and `noise_source()` tell what was found:
 
 | `Source` | Meaning |
 |---|---|
 | `Verified` | the table this crate was checked with |
 | `NewBuild` | a table of the right shape with other numbers: they are the game's, the classes may have changed |
-| `Substitute` | none found: this crate's own table with the same spread; the effect looks right, its numbers are not the game's |
+| `Substitute` | you chose `Tables::substitute()`: this crate's own numbers with the same spread. The effect looks right, but `Sim::is_exact()` is false |
 
 ## Seeds and rounding
 

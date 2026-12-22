@@ -79,7 +79,8 @@ pub struct SystemReport {
 }
 
 impl SystemReport {
-    /// Whether everything the engine would run runs as in the game.
+    /// Whether everything the engine would run runs as in the game. The numbers are the game's only with its tables too:
+    /// [`Sim::is_exact`](crate::Sim::is_exact).
     pub fn is_exact(&self) -> bool {
         self.system.is_empty() && self.active().all(|f| f.state == State::Implemented)
     }

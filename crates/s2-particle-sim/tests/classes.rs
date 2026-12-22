@@ -180,6 +180,8 @@ fn the_flash_draws_one_sprite_with_its_settings() {
     assert!(s.gamma_correct_colors && s.blend_frames && !s.disable_depth_test);
 
     let mut sim = sim(&e, 9);
+    // Every function runs, but with this crate's own numbers.
+    assert!(!sim.is_exact());
     let mut list = DrawList::default();
     sim.draw(&mut list);
     assert!(list.sprites[0].records.is_empty());

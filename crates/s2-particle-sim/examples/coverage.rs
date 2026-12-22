@@ -29,7 +29,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let library = std::fs::read(corpus.install().root().join("game/bin/win64/particles.dll"))?;
-    let tables = Tables::from_particles_dll(&library);
+    let tables = Tables::from_particles_dll(&library)?;
     println!("particles.dll {:016x}, random table {:?}, noise tables {:?}", fnv(&library), tables.random_source(), tables.noise_source());
     println!("{} classes: {}", REGISTRY.len(), REGISTRY.iter().map(|d| d.name).collect::<Vec<_>>().join(", "));
     println!("{} value kinds beyond literals: {}", VALUE_KINDS.len(), VALUE_KINDS.join(", "));
