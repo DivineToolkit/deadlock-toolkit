@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use s2_model::Model;
+use s2_model::{Bone, BonePose, Model};
 use s2_testkit::{Corpus, Filter, Report};
 
 // a * b for row-major 3x4 matrices taken as 4x4 with a last row 0 0 0 1.
@@ -22,6 +22,63 @@ fn mul(a: &[f32; 12], b: &[f32; 12]) -> [f32; 12] {
     m
 }
 
+/// How a child takes its parent's scale.
+#[derive(Clone, Copy, Debug)]
+enum Rule {
+    /// Child offsets scaled by the parent's composed scale, scales multiplied down the chain.
+    Inherit,
+    /// Offsets not scaled by the parent; each bone keeps its own stored scale.
+    OwnScale,
+    /// Stored scales left out.
+    NoScale,
+    /// Offsets scaled by the parent's composed scale; the pose itself without scale.
+    OffsetsOnly,
+    /// Offsets scaled by the parent's own stored scale only; the pose without scale.
+    ParentOwn,
+}
+
+const RULES: [Rule; 5] = [Rule::Inherit, Rule::OwnScale, Rule::NoScale, Rule::OffsetsOnly, Rule::ParentOwn];
+
+fn compose(bones: &[Bone], rule: Rule) -> Vec<BonePose> {
+    let mut out: Vec<BonePose> = Vec::with_capacity(bones.len());
+    let mut scales: Vec<f32> = Vec::with_capacity(bones.len());
+    for (i, b) in bones.iter().enumerate() {
+        let pi = usize::try_from(b.parent).ok().filter(|&p| p < i);
+        if matches!(rule, Rule::OffsetsOnly | Rule::ParentOwn) {
+            let (parent, ps) = pi.map_or((BonePose::IDENTITY, 1.0), |p| (out[p], if matches!(rule, Rule::OffsetsOnly) { scales[p] } else { bones[p].scale }));
+            let local = BonePose { position: b.position, rotation: b.rotation, scale: 1.0 };
+            out.push(BonePose { scale: 1.0, ..BonePose { scale: ps, ..parent }.then(&local) });
+            scales.push(ps * b.scale);
+            continue;
+        }
+        scales.push(1.0);
+        let local = BonePose { position: b.position, rotation: b.rotation, scale: if matches!(rule, Rule::NoScale) { 1.0 } else { b.scale } };
+        let parent = usize::try_from(b.parent).ok().filter(|&p| p < i).map_or(BonePose::IDENTITY, |p| out[p]);
+        let pose = match rule {
+            Rule::Inherit | Rule::NoScale => BonePose { scale: if matches!(rule, Rule::NoScale) { 1.0 } else { parent.scale }, ..parent }.then(&local),
+            Rule::OwnScale => BonePose { scale: local.scale, ..BonePose { scale: 1.0, ..parent }.then(&local) },
+            Rule::OffsetsOnly | Rule::ParentOwn => unreachable!(),
+        };
+        out.push(pose);
+    }
+    out
+}
+
+// Largest rotation error and position error relative to the distance from the origin (at least 1) of pose * inverse.
+fn error(pose: &BonePose, inv: &[f32; 12]) -> (f32, f32) {
+    let id = mul(&pose.matrix(), inv);
+    let size = pose.position.iter().fold(1f32, |a, x| a.max(x.abs()));
+    let rot = (0..3).flat_map(|r| (0..3).map(move |c| (r, c))).map(|(r, c)| (id[4 * r + c] - f32::from(u8::from(r == c))).abs()).fold(0.0, f32::max);
+    let pos = (0..3).map(|r| id[4 * r + 3].abs()).fold(0.0, f32::max);
+    (rot, pos / size)
+}
+
+const BINS: [f32; 6] = [1e-5, 1e-4, 5e-4, 1e-3, 5e-3, 1e-2];
+
+fn bin(x: f32) -> usize {
+    BINS.iter().position(|&b| x < b).unwrap_or(BINS.len())
+}
+
 #[test]
 #[ignore = "reads the installed game"]
 fn bind_pose_times_stored_inverse_is_identity() {
@@ -29,6 +86,10 @@ fn bind_pose_times_stored_inverse_is_identity() {
     let mut gate = Report::default();
     let mut n: BTreeMap<String, usize> = BTreeMap::new();
     let (mut worst_rot, mut worst_pos) = (0f32, 0f32);
+    let mut largest_scale = 0f32;
+    let mut per_model = [[0u32; 7]; 5];
+    let mut rule_worst = [(0f32, 0f32); 5];
+    let mut sums = [0f64; 5];
     let filter = Filter { extensions: vec!["vmdl_c".into()], every_nth: 1, max_per_extension: None };
     corpus.for_each(&filter, |item| {
         let m = Model::parse(item.bytes).unwrap();
@@ -41,6 +102,30 @@ fn bind_pose_times_stored_inverse_is_identity() {
             Err(e) => return gate.fail("vmdl_c", item.path, &e.to_string()),
         };
         *n.entry("models with bones".into()).or_default() += 1;
+        let ordered = bones.iter().enumerate().all(|(i, b)| b.parent < 0 || (b.parent as usize) < i);
+        *n.entry(format!("parents before children: {ordered}")).or_default() += 1;
+        let off = bones.iter().map(|b| (b.scale - 1.0).abs()).fold(0f32, f32::max);
+        largest_scale = largest_scale.max(off);
+        if off > 0.0 {
+            *n.entry("models with a bone scale other than 1".into()).or_default() += 1;
+        }
+        *n.entry("bones with a scale other than 1".into()).or_default() += bones.iter().filter(|b| b.scale != 1.0).count();
+        let variants: Vec<Vec<BonePose>> = RULES.iter().map(|&r| compose(&bones, r)).collect();
+        let mut model_worst = [(0f32, 0f32); 5];
+        for mesh in m.meshes() {
+            for mb in mesh.skeleton().unwrap().bones {
+                let Some(i) = bones.iter().position(|b| b.name == mb.name) else { continue };
+                for (k, v) in variants.iter().enumerate() {
+                    let (r, p) = error(&v[i], &mb.inv_bind_pose);
+                    model_worst[k] = (model_worst[k].0.max(r), model_worst[k].1.max(p));
+                    sums[k] += f64::from(p);
+                }
+            }
+        }
+        for (k, w) in model_worst.iter().enumerate() {
+            per_model[k][bin(w.1)] += 1;
+            rule_worst[k] = (rule_worst[k].0.max(w.0), rule_worst[k].1.max(w.1));
+        }
         *n.entry(format!("bone scales all 1: {}", bones.iter().all(|b| b.scale == 1.0))).or_default() += 1;
         *n.entry("bones with a scale off 1 by more than 1e-3".into()).or_default() += bones.iter().filter(|b| (b.scale - 1.0).abs() > 1e-3).count();
         let mut bad = None;
@@ -55,11 +140,11 @@ fn bind_pose_times_stored_inverse_is_identity() {
                 let size = pose[i].position.iter().fold(1f32, |a, x| a.max(x.abs()));
                 let rot =
                     (0..3).flat_map(|r| (0..3).map(move |c| (r, c))).map(|(r, c)| (id[4 * r + c] - f32::from(u8::from(r == c))).abs()).fold(0.0, f32::max);
-                // Float error grows along long chains: 1e-2 units plus 1e-4 of the distance from the origin.
+                // What the game's data allows: 2e-4 in rotation, 1e-3 of the distance from the origin in position.
                 let pos = (0..3).map(|r| id[4 * r + 3].abs()).fold(0.0, f32::max);
                 worst_rot = worst_rot.max(rot);
                 worst_pos = worst_pos.max(pos / size);
-                if rot > 1e-3 || pos > 1e-2 + 1e-4 * size {
+                if rot > 2e-4 || pos > 1e-3 * size {
                     bad = Some(format!("{}: rotation off by {rot}, position by {pos} at {size}", mb.name));
                 }
             }
@@ -72,8 +157,117 @@ fn bind_pose_times_stored_inverse_is_identity() {
     for (k, v) in &n {
         println!("{v:>8}  {k}");
     }
+    println!("largest |scale - 1| of a bone: {largest_scale:e}");
+    println!("\nper model, the largest position error relative to the distance from the origin, by rule:");
+    println!(
+        "{:>10} {:>9} {:>9} {:>9} {:>9} {:>9} {:>9} {:>9}   largest rotation, position",
+        "", "<1e-5", "<1e-4", "<5e-4", "<1e-3", "<5e-3", "<1e-2", ">=1e-2"
+    );
+    for (k, r) in RULES.iter().enumerate() {
+        let h = per_model[k];
+        println!(
+            "{:>12} {:>9} {:>9} {:>9} {:>9} {:>9} {:>9} {:>9}   {:e}, {:e}",
+            format!("{r:?}"),
+            h[0],
+            h[1],
+            h[2],
+            h[3],
+            h[4],
+            h[5],
+            h[6],
+            rule_worst[k].0,
+            rule_worst[k].1
+        );
+    }
+    println!("mean relative position error per mesh bone by rule: {:?}", sums.map(|x| x / 137_814.0));
     println!("largest error: rotation {worst_rot:e}, position {worst_pos:e} of the distance from the origin (at least 1)");
     println!("\n## composed bind pose times the stored inverse is identity\n");
     gate.print();
     gate.assert_all_pass();
+}
+
+fn floats8(n: s2_kv3::NodeRef<'_>) -> Option<[f32; 8]> {
+    let v: Vec<f32> = n.items().map(|x| x.as_f64().map(|f| f as f32)).collect::<Option<_>>()?;
+    v.try_into().ok()
+}
+
+/// The compiled animation skeletons store both reference poses: which rule turns the parent-space one into the model-space one.
+#[test]
+#[ignore = "reads the installed game"]
+fn animation_skeletons_compose_their_reference_pose() {
+    let Some(corpus) = Corpus::open() else { return };
+    let filter = Filter { extensions: vec!["vnmskel_c".into()], every_nth: 1, max_per_extension: None };
+    let mut per = [[0u32; 7]; 5];
+    let mut worst = [(0f32, 0f32); 5];
+    let (mut files, mut scaled, mut bones_n, mut largest) = (0, 0, 0usize, 0f32);
+    let mut by_name: std::collections::HashMap<String, Vec<(String, [f32; 8])>> = std::collections::HashMap::new();
+    corpus.for_each(&filter, |item| {
+        let res = s2_resource::Resource::parse(item.bytes).unwrap();
+        let (_, data) = res.find(s2_resource::FourCC::DATA).unwrap();
+        let doc = s2_kv3::decode(data).unwrap();
+        let get = |k: &str| doc.get(&k.parse().unwrap()).unwrap();
+        let parents: Vec<i64> = get("m_parentIndices").items().map(|x| x.as_i64().unwrap()).collect();
+        let local: Vec<[f32; 8]> = get("m_parentSpaceReferencePose").items().map(|x| floats8(x).unwrap()).collect();
+        let model: Vec<[f32; 8]> = get("m_modelSpaceReferencePose").items().map(|x| floats8(x).unwrap()).collect();
+        files += 1;
+        bones_n += local.len();
+        let names: Vec<String> = get("m_boneIDs").items().map(|x| x.as_str().unwrap().to_owned()).collect();
+        by_name.insert(item.path.trim_end_matches("_c").to_owned(), names.into_iter().zip(local.iter().copied()).collect());
+        let off = local.iter().map(|t| (t[3] - 1.0).abs()).fold(0f32, f32::max);
+        largest = largest.max(off);
+        scaled += usize::from(off > 0.0);
+        let bones: Vec<Bone> = local
+            .iter()
+            .zip(&parents)
+            .map(|(t, &p)| Bone {
+                name: String::new(),
+                parent: p as i32,
+                position: [t[0], t[1], t[2]],
+                rotation: [t[4], t[5], t[6], t[7]],
+                scale: t[3],
+                sphere: 0.0,
+                flags: 0,
+            })
+            .collect();
+        for (k, &r) in RULES.iter().enumerate() {
+            let c = compose(&bones, r);
+            let mut w = (0f32, 0f32);
+            for (p, m) in c.iter().zip(&model) {
+                let size = m[..3].iter().fold(1f32, |a, x| a.max(x.abs()));
+                let d = (0..3).map(|i| (p.position[i] - m[i]).abs()).fold(0f32, f32::max) / size;
+                let q = [m[4], m[5], m[6], m[7]];
+                let dq = 1.0 - p.rotation.iter().zip(&q).map(|(a, b)| a * b).sum::<f32>().abs();
+                w = (w.0.max(dq), w.1.max(d));
+            }
+            per[k][bin(w.1)] += 1;
+            worst[k] = (worst[k].0.max(w.0), worst[k].1.max(w.1));
+        }
+    });
+    println!("{files} skeletons, {bones_n} bones; {scaled} with a parent-space scale other than 1, largest |scale - 1| {largest:e}");
+    println!("per skeleton, the largest position error relative to the distance from the origin, by rule:");
+    for (k, r) in RULES.iter().enumerate() {
+        let h = per[k];
+        println!("{:>12} {:?}   largest 1 - |q.q| {:e}, position {:e}", format!("{r:?}"), h, worst[k].0, worst[k].1);
+    }
+    // The model's own parent-space poses against those of the animation skeleton it names.
+    let models = Filter { extensions: vec!["vmdl_c".into()], every_nth: 1, max_per_extension: None };
+    let (mut pairs, mut compared, mut pos, mut rot, mut scale_off) = (0, 0, 0f32, 0f32, 0f32);
+    let (mut same, mut same_scaled) = (0usize, 0usize);
+    corpus.for_each(&models, |item| {
+        let m = Model::parse(item.bytes).unwrap();
+        let Some(sk) = m.nm_skeletons().unwrap().first().and_then(|n| by_name.get(n.as_str())) else { return };
+        pairs += 1;
+        for b in m.skeleton().unwrap() {
+            let Some((_, t)) = sk.iter().find(|(n, _)| *n == b.name) else { continue };
+            compared += 1;
+            let d = (0..3).map(|i| (b.position[i] - t[i]).abs()).fold(0f32, f32::max);
+            let dq = 1.0 - b.rotation.iter().zip(&t[4..]).map(|(a, c)| a * c).sum::<f32>().abs();
+            same += usize::from(d < 1e-3 && dq < 1e-6);
+            same_scaled += usize::from(d < 1e-3 && dq < 1e-6 && b.scale != 1.0);
+            pos = pos.max((0..3).map(|i| (b.position[i] - t[i]).abs()).fold(0f32, f32::max));
+            rot = rot.max(1.0 - b.rotation.iter().zip(&t[4..]).map(|(a, c)| a * c).sum::<f32>().abs());
+            scale_off = scale_off.max((b.scale - t[3]).abs());
+        }
+    });
+    println!("{pairs} models with their animation skeleton, {compared} bones by name: largest position difference {pos:e}, 1 - |q.q| {rot:e}, scale difference {scale_off:e}; {same} equal in position (1e-3) and rotation, {same_scaled} of them with a model scale other than 1 against the skeleton's 1");
 }
