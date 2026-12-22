@@ -29,5 +29,5 @@ pub use header::{Extra, ExtraKind, Header, HEADER_LEN};
 pub use image::{Image, Pixels};
 pub use layout::{Compression, Layout, Level, MipTable, MAX_MIPS};
 pub use mips::{AlphaMips, ColorMips, MipFilters};
-pub use sheet::{Sequence, Sheet, SheetFrame, SheetImage};
+pub use sheet::{FrameBlend, Sequence, Sheet, SheetFrame, SheetImage, SheetSlots, SHEET_SLOTS};
 pub use texture::{Limits, Texture, MAX_BYTES};
