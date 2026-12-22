@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use s2_kv3::{Node, Val, WireType};
-use s2_particle_sim::{Attribute, Sim};
+use s2_particle_sim::{Attribute, ControlPoint, Sim};
 
 fn no() -> Node {
     Node::new(WireType::False, Val::None)
@@ -67,7 +67,9 @@ fn a_spin_keeps_the_angle_whole_when_the_step_runs_ahead() {
 
 #[test]
 fn the_classes_run_with_every_field_left_out() {
-    for name in ["C_OP_FadeInSimple", "C_OP_FadeOut", "C_OP_SpinUpdate", "C_OP_Spin", "C_OP_ColorInterpolate", "C_OP_SetFloat", "C_OP_SetVec"] {
+    for name in
+        ["C_OP_FadeInSimple", "C_OP_FadeOut", "C_OP_SpinUpdate", "C_OP_Spin", "C_OP_ColorInterpolate", "C_OP_SetFloat", "C_OP_SetVec", "C_OP_PositionLock"]
+    {
         assert_eq!(reasons(&effect(vec![("m_Operators", arr(vec![class(name, vec![])]))])), [], "{name}");
     }
 }
@@ -85,4 +87,18 @@ fn sets_run_in_the_order_listed() {
     let add = "PARTICLE_SET_ADD_TO_CURRENT_VALUE";
     assert_eq!(after(vec![radius(4.0, replace), radius(2.0, add), tint([0.5, 0.25, 0.0], replace), tint([0.25, 0.25, 0.25], add)]), (6.0, [0.75, 0.5, 0.25]));
     assert_eq!(after(vec![radius(2.0, add), radius(4.0, replace), tint([0.25, 0.25, 0.25], add), tint([0.5, 0.25, 0.0], replace)]), (4.0, [0.5, 0.25, 0.0]));
+}
+
+// 1DD520: a particle as old as the step takes the whole move, one not yet moved nothing.
+#[test]
+fn particles_stay_with_a_moving_control_point() {
+    let lock = class("C_OP_PositionLock", vec![]);
+    let mut s = system(1.0, 1.0, vec![lock]);
+    let at = |s: &Sim, a| s.particles().vector(a, 0);
+    assert_eq!(at(&s, Attribute::POSITION), [0.0; 3]);
+    assert!(s.set_point(0, ControlPoint::at([10.0, 0.0, -4.0])));
+    s.step(FRAME);
+    assert_eq!([at(&s, Attribute::POSITION), at(&s, Attribute::PREVIOUS_POSITION)], [[10.0, 0.0, -4.0]; 2]);
+    s.step(FRAME);
+    assert_eq!(at(&s, Attribute::POSITION), [10.0, 0.0, -4.0]);
 }

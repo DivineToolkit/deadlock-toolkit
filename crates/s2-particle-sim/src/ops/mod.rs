@@ -33,6 +33,7 @@ mod operator {
     pub mod fade_out;
     pub mod fade_out_simple;
     pub mod interpolate_radius;
+    pub mod position_lock;
     pub mod ramp_scalar_linear;
     pub mod ramp_scalar_linear_simple;
     pub mod set_float;
@@ -72,6 +73,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::fade_out::CLASS,
     &operator::fade_out_simple::CLASS,
     &operator::interpolate_radius::CLASS,
+    &operator::position_lock::CLASS,
     &operator::ramp_scalar_linear::CLASS,
     &operator::ramp_scalar_linear_simple::CLASS,
     &operator::set_float::CLASS,

@@ -62,7 +62,7 @@ impl FadeOut {
 }
 
 /// `v` to the power of a whole number of quarters (`374410`).
-fn quarter_power(v: f32, quarters: i32, reciprocal: Reciprocal) -> f32 {
+pub(super) fn quarter_power(v: f32, quarters: i32, reciprocal: Reciprocal) -> f32 {
     let n = quarters.unsigned_abs();
     let root = v.sqrt();
     let mut out = if n & 1 != 0 { root.sqrt() } else { 1.0 };
