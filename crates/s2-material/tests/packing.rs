@@ -264,7 +264,8 @@ fn valve_s_mips_follow_this_packing() {
     println!("lowest z {z}, largest distance from unit length {off:e}");
     assert!(z >= 0.0 && off < 1e-6);
 
-    // One hero texture has mips that follow no reading (every rms about 9); its record names the same filter.
+    // One hero texture's mips follow no reading (rms about 9): BC7 noise, its blue being a busy roughness map. On the
+    // deciding texels it differs by 8.8 levels from its sibling of the same source, which follows this packing.
     const FOLLOWS_NONE: &str = "models/heroes_staging/shiv/materials/shiv_head_normal_psd_5419b64.vtex";
     // Textures, decided, won by this packing; most this packing may be off and least the next best must be worse, as medians.
     let groups = [("hero pbr", [677, 108, 107], 4.5, 1.4), ("other pbr", [1704, 531, 525], 4.6, 1.3), ("environment and others", [772, 228, 222], 4.6, 1.2)];
