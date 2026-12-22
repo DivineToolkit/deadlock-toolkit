@@ -377,7 +377,8 @@ fn a_large_sphere_follows_its_point_through_the_step() {
     assert_eq!(second_batch(0.1, along(1.0)), [10.0, 2.0, 0.0]);
     let sides: std::collections::BTreeSet<i32> = (1..=8)
         .flat_map(|number| {
-            let e = effect(vec![("m_Emitters", arr(vec![burst(16.0)])), ("m_Initializers", arr(vec![class("C_INIT_CreateWithinSphereTransform", along(0.0))]))]);
+            let e =
+                effect(vec![("m_Emitters", arr(vec![burst(16.0)])), ("m_Initializers", arr(vec![class("C_INIT_CreateWithinSphereTransform", along(0.0))]))]);
             let mut sim = unseeded(&e, number);
             sim.step(0.05);
             (0..16).map(|i| sim.particles().vector(Attribute::POSITION, i)[0].round() as i32).collect::<Vec<_>>()
