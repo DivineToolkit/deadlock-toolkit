@@ -7,12 +7,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use common::*;
-use s2_particle::ParticleFile;
+use s2_particle::{Entry, Function, List, ParticleFile};
 use s2_particle_sim::coverage::{coverage, file_name, FileCoverage, Probe, Share, VALUE_KINDS};
 use s2_particle_sim::draw::DrawList;
 use s2_particle_sim::noise;
 use s2_particle_sim::tables::{find_noise, find_random, RANDOM_FILE_OFFSET};
-use s2_particle_sim::{Attribute, Options, Program, Reciprocal, Sim, Source, State, Tables};
+use s2_particle_sim::{Attribute, AttributeKind, Options, Program, Reciprocal, Sim, Source, State, Stop, Tables};
 use s2_testkit::{Corpus, Filter, Report};
 
 /// `S2_PARTICLES_DLL` names another copy of the library.
@@ -231,7 +231,121 @@ fn every_effect_builds_and_runs() {
     report.assert_all_pass();
     // Coverage may only grow.
     let at_least = |s: Share, percent: f64| assert!(s.percent() >= percent, "{s:?} is below {percent} %");
-    at_least(c.files.by_class, 8.6);
-    at_least(c.files.with_kinds, 8.5);
-    at_least(c.effects.with_kinds, 0.68);
+    at_least(c.files.by_class, 32.0);
+    at_least(c.files.with_kinds, 28.0);
+    at_least(c.effects.with_kinds, 10.5);
+}
+
+// Making a vector without length a unit vector gives no number in the engine too (`173FF4`).
+fn may_be_no_number(file: &ParticleFile) -> Vec<usize> {
+    let initializers = file.system().functions(List::Initializers);
+    let units = initializers.into_iter().filter_map(Entry::function).filter(|f| f.class() == "C_INIT_InitVec");
+    let units = units.filter(|f| f.get("m_bNormalizedOutput").and_then(|v| v.as_bool()) == Some(true));
+    units.map(|f| f.get("m_nOutputField").and_then(|v| v.as_i64()).map_or(Attribute::TINT.index(), |v| v as usize)).collect()
+}
+
+fn not_finite(sim: &Sim) -> impl Iterator<Item = Attribute> + '_ {
+    let p = sim.particles();
+    Attribute::all().filter(|a| p.is_stored(*a)).filter(|&a| {
+        !(0..p.len()).all(|i| match a.kind() {
+            AttributeKind::Float => p.float(a, i).is_finite(),
+            AttributeKind::Vector => p.vector(a, i).iter().all(|v| v.is_finite()),
+            _ => true,
+        })
+    })
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn every_effect_can_be_stopped() {
+    let Some(corpus) = Corpus::open() else { return };
+    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)).unwrap());
+    let mut report = Report::default();
+    let mut counts = BTreeMap::<String, usize>::new();
+    let mut slowest = (0, String::new());
+    effects(&corpus, |path, file| {
+        let mut count = |what: &str| *counts.entry(what.to_owned()).or_default() += 1;
+        let program = Arc::new(Program::build(&file).unwrap());
+        let functions = || program.report().functions.iter().filter(|f| !f.disabled);
+        if functions().any(|f| f.endcap_only) {
+            count("with functions only for the endcap");
+        }
+        if program.report().children.iter().any(|c| c.endcap_only) {
+            count("with children only for the endcap");
+        }
+        let mut sim = Sim::new(program.clone(), tables.clone(), Options::unseeded(1)).unwrap();
+        let units = may_be_no_number(&file);
+        let (mut no_length, mut bad) = (false, None);
+        let mut check = |sim: &Sim, frame: usize, when: &str| {
+            for a in not_finite(sim) {
+                if units.contains(&a.index()) {
+                    no_length = true;
+                } else if bad.is_none() {
+                    bad = Some(format!("{a} is not finite in frame {frame} {when} the stop"));
+                }
+            }
+        };
+        for k in 1..=60 {
+            sim.step(FRAME);
+            check(&sim, k, "before");
+        }
+        if sim.is_finished() {
+            count("finished before the stop");
+        }
+        sim.stop(Stop { play_endcap: true, ..Stop::default() });
+        let mut frames = 0;
+        while frames < 600 && (frames == 0 || !sim.is_finished()) {
+            sim.step(FRAME);
+            frames += 1;
+            check(&sim, frames, "after");
+        }
+        if no_length {
+            count("with a unit vector of no length, which is no number in the engine too");
+        }
+        let whole = if program.report().missing().count() == 0 { "every class is there" } else { "classes are missing" };
+        if sim.is_finished() {
+            count("finished after the stop");
+            count(&format!("  finished, {whole}"));
+            if frames > slowest.0 {
+                slowest = (frames, file_name(path));
+            }
+        } else if sim.count() > 0 {
+            count("never finished");
+            let is_missing = |class: &str| program.report().missing().any(|f| f.class == class);
+            let operators = file.system().functions(List::Operators);
+            let kills = operators.into_iter().filter_map(Entry::function).filter(|f| ["Decay", "Kill", "Cull"].iter().any(|k| f.class().contains(k)));
+            let (there, missing): (Vec<_>, Vec<_>) = kills.partition(|f| !is_missing(f.class()));
+            let runs = |f: &Function| f.get("m_nOpEndCapState").is_none_or(|v| v.as_str() != Some("PARTICLE_ENDCAP_ENDCAP_OFF"));
+            let p = sim.particles();
+            let why = if there.is_empty() && missing.is_empty() {
+                "no function kills"
+            } else if !missing.is_empty() {
+                "the class that kills is missing"
+            } else if !there.iter().any(runs) {
+                "what kills runs only before the endcap"
+            } else if (0..p.len()).any(|i| p.float(Attribute::LIFETIME, i) > 10.0) {
+                "one lives longer than 10 s"
+            } else {
+                "unexplained"
+            };
+            count(&format!("  particles left, {whole}, {why}"));
+            if why == "unexplained" {
+                let classes: Vec<_> = there.iter().map(|f| f.class()).collect();
+                println!("{} keeps {} particles in spite of {}", file_name(path), p.len(), classes.join(", "));
+            }
+        } else {
+            count("never finished");
+            let emitters = file.system().functions(List::Emitters).into_iter().filter_map(Entry::function);
+            let forced = emitters.filter(|f| f.get("m_bForceEmitOnLastUpdate").and_then(|v| v.as_bool()) == Some(true)).count();
+            count(&format!("  no particles, {}", if forced > 0 { "a last emission is forced and never comes" } else { "unexplained" }));
+        }
+        match bad {
+            None => report.pass("stop"),
+            Some(why) => report.fail("stop", path, &why),
+        }
+    });
+    counts.iter().for_each(|(what, n)| println!("{n:>6} {what}"));
+    println!("the longest endcap that ended: {} frames, {}", slowest.0, slowest.1);
+    report.print();
+    report.assert_all_pass();
 }
