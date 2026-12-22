@@ -2,6 +2,7 @@
 //! Clip poses decode and interpolate with the arithmetic of `animationsystem.dll`.
 
 mod clip;
+mod decode;
 mod doc;
 mod error;
 mod skeleton;
@@ -10,6 +11,7 @@ mod testutil;
 mod transform;
 
 pub use clip::{Clip, Event, EventKind, ParticleEvent, Range, RootMotion, SyncEvent, SyncTrack, Track};
+pub use decode::{blend, decode_rotation, decode_value, FrameTime};
 pub use doc::Limits;
 pub use error::{Error, Result};
 pub use skeleton::{Bone, BoneMask, Skeleton, WeightList, MAX_BONES};
