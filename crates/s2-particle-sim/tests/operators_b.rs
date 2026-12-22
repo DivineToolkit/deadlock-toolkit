@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use s2_kv3::Node;
-use s2_particle_sim::{Attribute, Sim};
+use s2_particle_sim::{Attribute, ControlPoint, Sim};
 
 fn system(life: f64, count: f64, operators: Vec<Node>) -> Sim {
     let mut s = sim(&effect(vec![("m_flConstantLifespan", num(life)), ("m_Emitters", arr(vec![burst(count)])), ("m_Operators", arr(operators))]), 5);
@@ -192,4 +192,44 @@ fn noise_added_to_what_nothing_stores_goes_to_the_shared_default() {
     // Once for each of the two blocks.
     let before = s.particles().vector(Attribute::PREVIOUS_POSITION, 0)[0];
     assert!((before - 2.0).abs() < 1e-5 && (s.particles().vector(Attribute::POSITION, 0)[0] - 1.0).abs() < 1e-5, "{before}");
+}
+
+// 1FF9DA, 1D12AB: these two count particles.
+#[test]
+fn some_operators_leave_the_empty_places_alone() {
+    let turned = ControlPoint { forward: [0.0, 1.0, 0.0], left: [-1.0, 0.0, 0.0], ..ControlPoint::default() };
+    let normal = class("C_OP_SetVec", vec![("m_InputValue", nums(&[1.0, 0.0, 0.0])), ("m_nOutputField", int(21))]);
+    let mut s = system(1.0, 1.0, vec![normal, class("C_OP_NormalLock", vec![("m_nControlPointNumber", int(1))])]);
+    s.set_point(1, turned);
+    s.step(FRAME);
+    assert_eq!([0, 1].map(|i| s.particles().vector(Attribute::NORMAL, i)), [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]);
+
+    let lerp = class("C_OP_LerpEndCapScalar", vec![("m_flOutput", num(0.0)), ("m_flLerpTime", num(0.5))]);
+    let mut s = system(1.0, 1.0, vec![lerp]);
+    s.stop_as_abilities_do();
+    (0..8).for_each(|_| _ = s.step(0.1));
+    let radius = [0, 1].map(|i| s.particles().float(Attribute::RADIUS, i));
+    assert!(radius[0] < 1e-5 && radius[1] > 1.0, "{radius:?}");
+}
+
+// BB970: the time a step before is not quite the last frame's.
+#[test]
+fn a_lock_first_looks_back_at_the_last_frame() {
+    let emitter = class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(1.0)), ("m_flStartTime", num(0.04))]);
+    let lock = class("C_OP_PositionLock", vec![("m_bLockRot", yes())]);
+    let mut s = sim(&effect(vec![("m_Emitters", arr(vec![emitter])), ("m_Operators", arr(vec![lock]))]), 1);
+    (0..2).for_each(|_| _ = s.step(FRAME));
+    assert_eq!(s.count(), 0);
+    s.set_point(0, ControlPoint::at([1024.0, 0.0, 0.0]));
+    s.step(FRAME);
+    assert_eq!((s.count(), s.particles().vector(Attribute::POSITION, 1)), (1, [1024.0, 0.0, 0.0]));
+}
+
+// The engine's own code, run outside the game.
+#[test]
+fn an_angle_reads_back_as_degrees() {
+    let yaw = || class("C_OP_SetFloat", vec![("m_InputValue", num(64.0)), ("m_nOutputField", int(12))]);
+    let read = obj(vec![("m_nType", s("PF_TYPE_PARTICLE_FLOAT")), ("m_nScalarAttribute", int(12))]);
+    let s = system(1.0, 1.0, vec![yaw(), class("C_OP_SetFloat", vec![("m_InputValue", read)])]);
+    assert_eq!(s.particles().float(Attribute::RADIUS, 0), 63.999996);
 }

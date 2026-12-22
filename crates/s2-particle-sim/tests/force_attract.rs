@@ -47,3 +47,10 @@ fn the_least_force_holds_when_it_is_asked_for() {
     assert_eq!(x(&run(fields(false))), [0.0; 3]);
     assert_eq!(x(&run(fields(true))), x(&run(vec![("m_fFalloffPower", num(0.0))])));
 }
+
+// Slot 30 names the position, so it is stored without a movement.
+#[test]
+fn the_force_alone_stores_the_position() {
+    let sim = sim(&effect(vec![("m_ForceGenerators", arr(vec![class("C_OP_AttractToControlPoint", vec![])]))]), 1);
+    assert!(sim.particles().is_stored(Attribute::POSITION));
+}

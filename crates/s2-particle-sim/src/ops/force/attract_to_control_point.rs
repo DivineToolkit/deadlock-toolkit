@@ -46,7 +46,8 @@ impl Force for Attract {
     type State = ();
 
     fn access(&self) -> Access {
-        Access { reads: Attribute::POSITION.set(), ..Access::default() }
+        let reads = Attribute::POSITION.set() | Attribute::LIFETIME.set() | Attribute::CREATION_TIME.set();
+        Access { reads, writes: Attribute::POSITION.set(), ..Access::default() }
     }
 
     fn add(&self, _: &mut (), cx: &mut StepCx, strength: f32, total: &mut [Vec3]) {

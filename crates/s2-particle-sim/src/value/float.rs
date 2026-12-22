@@ -292,7 +292,7 @@ impl OfParticle {
         // Files and maps have degrees, particles radians.
         let number = |a: Option<Attribute>, get: &dyn Fn(Attribute) -> Cell| {
             a.map_or(0.0, |a| match get(a) {
-                Cell::Float(v) if a.is_angle() => v * 57.29578,
+                Cell::Float(v) if a.is_angle() => v * 57.295776,
                 Cell::Float(v) => v,
                 Cell::Vector([x, ..]) => x,
                 Cell::Int(v) => v as f32,

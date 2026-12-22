@@ -45,7 +45,7 @@ impl Operator for Lerp {
         if !cx.time.in_endcap {
             return;
         }
-        let count = cx.particles.lanes();
+        let count = cx.particles.len();
         let start = *start.get_or_insert_with(|| {
             // From here on this is what other functions read as the value at creation.
             (0..count).for_each(|i| cx.particles.set_initial(self.field, i, cx.particles.get(self.field, i)));

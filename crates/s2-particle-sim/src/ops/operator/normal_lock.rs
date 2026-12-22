@@ -40,7 +40,7 @@ impl Operator for NormalLock {
         if time.dt <= 0.0 {
             return;
         }
-        for i in 0..cx.particles.lanes() {
+        for i in 0..cx.particles.len() {
             // One born within the step follows for as long as it has lived.
             let share = cx.age(i).min(time.dt) * (1.0 / time.dt);
             let normal = cx.particles.vector(Attribute::NORMAL, i);
