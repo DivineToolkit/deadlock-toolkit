@@ -167,7 +167,11 @@ impl Initializer for Sphere {
             let biases = lanes.map(|i| bias.at(cx, i));
             let points = inside(cx);
             let born = lanes.map(|i| cx.particles.float(Attribute::CREATION_TIME, i));
-            let rotations = born.map(|t| math::to_rows(self.transform.at(&cx.points, &time, t).rotation));
+            // Turned and scaled, where one by one only turns (`132B8E`).
+            let rotations = born.map(|t| {
+                let at = self.transform.at(&cx.points, &time, t);
+                math::to_rows(at.rotation).map(|row| math::scale(row, at.scale))
+            });
             let mut directions = [[0.0; 3]; 4];
             let mut positions = [[0.0; 3]; 4];
             for (k, i) in lanes.into_iter().enumerate() {

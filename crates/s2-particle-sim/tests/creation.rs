@@ -367,6 +367,20 @@ fn the_integers_of_a_missing_class_are_drawn() {
     stored(&sim, SCRATCH[0], 0, draw(100, 2, 104, 0));
 }
 
+// 132B8E: axes of another length scale the directions, in groups only.
+#[test]
+fn only_a_large_batch_takes_the_scale_of_its_point() {
+    let farthest = |count: f64| {
+        let sphere = class("C_INIT_CreateWithinSphereTransform", vec![("m_fRadiusMin", num(2.0)), ("m_fRadiusMax", num(2.0)), ("m_bLocalCoords", yes())]);
+        let mut sim = unseeded(&effect(vec![("m_Emitters", arr(vec![burst(count)])), ("m_Initializers", arr(vec![sphere]))]), 1);
+        sim.set_point(0, ControlPoint { position: [0.0; 3], forward: [3.0, 0.0, 0.0], left: [0.0, 3.0, 0.0], up: [0.0, 0.0, 3.0] });
+        sim.step(0.05);
+        let [x, y, z] = sim.particles().vector(Attribute::POSITION, 0);
+        (x * x + y * y + z * z).sqrt().round()
+    };
+    assert_eq!([4.0, 16.0].map(farthest), [2.0, 6.0]);
+}
+
 // 13323C: in groups the point is read once, and a birth before the step counts backwards.
 #[test]
 fn a_large_sphere_follows_its_point_through_the_step() {
