@@ -33,6 +33,7 @@ mod operator {
     pub mod basic_movement;
     pub mod clamp_scalar;
     pub mod color_interpolate;
+    pub mod dampen_to_cp;
     pub mod decay;
     pub mod end_cap_timed_decay;
     pub mod fade_and_kill;
@@ -86,6 +87,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::basic_movement::CLASS,
     &operator::clamp_scalar::CLASS,
     &operator::color_interpolate::CLASS,
+    &operator::dampen_to_cp::CLASS,
     &operator::decay::CLASS,
     &operator::end_cap_timed_decay::CLASS,
     &operator::fade_and_kill::CLASS,
