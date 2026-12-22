@@ -73,7 +73,8 @@ pub fn normal_slot<'m>(m: &'m Material<'_>) -> Option<NormalSlot<'m>> {
 ///
 /// With R, G and B as bytes: `x = (R + G - 256) / 255`, `y = (R - G) / 255`, `z = 1 - |x| - |y|`, normalised;
 /// roughness is `B / 255`. 128, 128 is exactly flat. Rounding can take z down to `-1 / 255`, so the shader lifts it
-/// to `max(|x|, |y|) / 128`, and so does this.
+/// to `max(|x|, |y|) / 128`, and so does this. The environment shaders also scale x and y by the material's
+/// `g_fLayerNormalStrength*`, which is not done here.
 pub fn unpack_normal_roughness(rgb: [u8; 3]) -> ([f32; 3], f32) {
     let [r, g, b] = rgb.map(f32::from);
     let (x, y) = ((r + g - 256.0) / 255.0, (r - g) / 255.0);
