@@ -46,10 +46,7 @@ impl Operator for Set {
         let a = self.a.collection(cx);
         let b = self.b.collection(cx);
         let (Some(point), Ok(component)) = (self.point, usize::try_from(self.component)) else { return };
-        let mut position = cx.points.get(point).position;
-        let Some(c) = position.get_mut(component) else { return };
-        *c = self.result(a, b, strength);
-        cx.place_point(point, position);
+        cx.place_point_component(point, component, |_| self.result(a, b, strength));
     }
 }
 

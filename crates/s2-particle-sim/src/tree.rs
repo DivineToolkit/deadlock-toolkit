@@ -187,6 +187,18 @@ impl StepCx {
         self.change_points(&|points, now| points.place(index, position, now))
     }
 
+    /// Moves a control point along one axis (`279700`): `value` gives the new number from the one there. The engine takes a
+    /// fourth component, reads 0 for it and only counts the point as moved.
+    pub fn place_point_component(&mut self, index: usize, component: usize, value: impl FnOnce(f32) -> f32) -> bool {
+        let mut position = self.points.get(index).position;
+        match position.get_mut(component) {
+            Some(c) => *c = value(*c),
+            None if component == 3 => {}
+            None => return false,
+        }
+        self.place_point(index, position)
+    }
+
     /// Turns a control point where it is.
     pub fn turn_point(&mut self, index: usize, rotation: Quat) -> bool {
         self.change_points(&|points, now| points.turn(index, rotation, now))
