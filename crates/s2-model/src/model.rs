@@ -149,7 +149,7 @@ impl Role {
     }
 }
 
-/// Something the engine accepts that no game file has.
+/// Something no game file has, though the model parses: a block the engine accepts all the same, or masks it trips over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Oddity {
@@ -159,6 +159,18 @@ pub enum Oddity {
     Unreferenced { index: usize, kind: FourCC },
     /// A block with more than one role.
     Shared { index: usize },
+    /// `m_refMeshGroupMasks` has fewer entries than the model has meshes. The engine gives each mesh without one
+    /// every body group (`meshsystem.dll` `sub_18003ABF0`). With no entry at all and no `m_meshGroups` either
+    /// (`groups` 0) its loader reads the missing first one unchecked (`sub_18001AAA0`) and likely crashes.
+    MeshGroupMasks { meshes: usize, masks: usize, groups: usize },
+    /// `m_refLODGroupMasks` has fewer entries than the model has meshes. The engine reads one byte per mesh with no
+    /// check (`meshsystem.dll` `sub_18003A790`): likely a crash with none, whatever lies behind the array with some.
+    LodMasks { meshes: usize, masks: usize },
+    /// Every mesh's entry in `m_refLODGroupMasks` is 0: the model is drawn at no LOD.
+    NoLod,
+    /// The model has `m_meshGroups`, and `m_nDefaultMeshGroupMask` is 0 or absent, which is 0 as well: nothing is
+    /// drawn until game code picks body groups (`meshsystem.dll` `sub_1800282F0`).
+    NoDefaultGroups,
 }
 
 /// A decoded KV3 block, with the document as read kept once it is first changed.
@@ -452,7 +464,30 @@ impl<'a> Model<'a> {
             }
         }
         self.roles = roles;
+        odd.extend(self.mask_oddities());
         self.oddities = odd;
+    }
+
+    // A mask list of another type is left to the typed views, which refuse it.
+    fn mask_oddities(&self) -> Vec<Oddity> {
+        let mut odd = Vec::new();
+        let meshes = self.mesh_count();
+        let (Ok(bodies), Ok(lods)) = (self.body_groups(), self.lods()) else { return odd };
+        if meshes == 0 {
+            return odd;
+        }
+        if bodies.mesh_masks.len() < meshes {
+            odd.push(Oddity::MeshGroupMasks { meshes, masks: bodies.mesh_masks.len(), groups: bodies.names.len() });
+        }
+        if lods.mesh_masks.len() < meshes {
+            odd.push(Oddity::LodMasks { meshes, masks: lods.mesh_masks.len() });
+        } else if lods.mesh_masks.iter().take(meshes).all(|m| *m == 0) {
+            odd.push(Oddity::NoLod);
+        }
+        if !bodies.names.is_empty() && bodies.default_mask.unwrap_or(0) == 0 {
+            odd.push(Oddity::NoDefaultGroups);
+        }
+        odd
     }
 
     /// The container as read; block indices after a block edit are those of [`Model::block`].

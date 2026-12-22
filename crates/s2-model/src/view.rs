@@ -299,6 +299,20 @@ impl Model<'_> {
         Ok(Lods { mesh_masks: a.list("m_refLODGroupMasks", "an integer", uint)?, switch_distances: a.list("m_lodGroupSwitchDistances", "a number", float)? })
     }
 
+    /// The meshes the main view never draws whatever the distance and body groups, unless a LOD is forced: a LOD or
+    /// body group mask of 0, or no bit 0 in the LOD mask of a model without switch distances, which stays at LOD 0
+    /// (`scenesystem.dll` `sub_18007EFA0`, `sub_1804DAFD0`). Not a fault as such: three game models hide a mesh this
+    /// way. A mesh whose mask is missing is not listed; see [`Oddity`](crate::Oddity).
+    pub fn undrawn_meshes(&self) -> Result<Vec<usize>> {
+        let (bodies, lods) = (self.body_groups()?.mesh_masks, self.lods()?);
+        let one_lod = lods.switch_distances.is_empty();
+        let hidden = |mesh: &usize| {
+            let lod = lods.mesh_masks.get(*mesh);
+            bodies.get(*mesh) == Some(&0) || lod.is_some_and(|m| *m == 0 || one_lod && m & 1 == 0)
+        };
+        Ok((0..self.mesh_count()).filter(hidden).collect())
+    }
+
     /// `m_refMeshes`: one per old-form mesh, usually empty names.
     pub fn ref_meshes(&self) -> Result<Vec<String>> {
         self.data_at().list("m_refMeshes", "a string", text)

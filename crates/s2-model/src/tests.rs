@@ -155,6 +155,85 @@ fn notes_what_the_engine_lets_through() {
     assert_eq!(Model::parse(&f).unwrap().oddities(), odd);
 }
 
+// Two meshes, with these members of DATA given or taken out.
+fn with_masks(v: Version, set: &[(&str, Option<Value>)]) -> Vec<u8> {
+    let mut b = mesh_blocks(v);
+    b.extend(mesh_blocks(v));
+    let mut d = s2_kv3::decode(&data(v, 2)).unwrap().to_value();
+    let Value::Object(m) = &mut d else { panic!("not a table") };
+    for (key, value) in set {
+        m.retain(|(k, _)| k != key);
+        m.extend(value.clone().map(|x| (key.to_string(), x)));
+    }
+    b.extend([
+        (FourCC::CTRL, ctrl(v, vec![entry(0, 0, 1, 2), entry(1, 3, 4, 5)], vec![])),
+        (FourCC::RERL, refs()),
+        (FourCC::DATA, doc(v, &d).encode().unwrap()),
+    ]);
+    file(b)
+}
+
+fn masks(v: &[u64]) -> Option<Value> {
+    Some(Value::Array(v.iter().map(|m| Value::UInt(*m)).collect()))
+}
+
+const GROUP: &str = "m_refMeshGroupMasks";
+const LOD: &str = "m_refLODGroupMasks";
+const DEFAULT: &str = "m_nDefaultMeshGroupMask";
+
+#[test]
+fn notes_masks_the_engine_trips_over() {
+    let no_groups = ("m_meshGroups", Some(Value::Array(vec![])));
+    let zero = Some(Value::UInt(0));
+    for v in VERSIONS {
+        for (set, odd) in [
+            (vec![], vec![]),
+            (vec![(GROUP, None)], vec![Oddity::MeshGroupMasks { meshes: 2, masks: 0, groups: 1 }]),
+            (vec![(GROUP, None), no_groups.clone()], vec![Oddity::MeshGroupMasks { meshes: 2, masks: 0, groups: 0 }]),
+            (vec![(GROUP, masks(&[1]))], vec![Oddity::MeshGroupMasks { meshes: 2, masks: 1, groups: 1 }]),
+            (vec![(LOD, None)], vec![Oddity::LodMasks { meshes: 2, masks: 0 }]),
+            (vec![(LOD, masks(&[1]))], vec![Oddity::LodMasks { meshes: 2, masks: 1 }]),
+            (vec![(LOD, masks(&[0, 0]))], vec![Oddity::NoLod]),
+            // One hidden mesh is Valve's own practice.
+            (vec![(LOD, masks(&[1, 0]))], vec![]),
+            (vec![(DEFAULT, zero.clone())], vec![Oddity::NoDefaultGroups]),
+            (vec![(DEFAULT, None)], vec![Oddity::NoDefaultGroups]),
+            // Without body groups the default is not applied.
+            (vec![(DEFAULT, zero.clone()), no_groups.clone()], vec![]),
+            (
+                vec![(GROUP, None), (LOD, None), (DEFAULT, None)],
+                vec![Oddity::MeshGroupMasks { meshes: 2, masks: 0, groups: 1 }, Oddity::LodMasks { meshes: 2, masks: 0 }, Oddity::NoDefaultGroups],
+            ),
+        ] {
+            let f = with_masks(v, &set);
+            assert_eq!(Model::parse(&f).unwrap().oddities(), odd, "{set:?}");
+        }
+        // A model of physics or animation alone needs none of them.
+        let d = doc(v, &Value::Object(vec![("m_name".into(), Value::String("models/t/t.vmdl".into()))]));
+        let f = file(vec![(FourCC::CTRL, ctrl(v, vec![], vec![])), (FourCC::DATA, d.encode().unwrap())]);
+        assert_eq!(Model::parse(&f).unwrap().oddities(), []);
+    }
+}
+
+#[test]
+fn names_the_meshes_the_masks_hide() {
+    let v = Version::V5;
+    let none = Some(Value::Array(vec![]));
+    for (set, hidden) in [
+        (vec![], vec![]),
+        (vec![(LOD, masks(&[1, 0]))], vec![1]),
+        (vec![(GROUP, masks(&[0, 1]))], vec![0]),
+        (vec![(LOD, masks(&[2, 1]))], vec![]),
+        // Without switch distances the engine never leaves LOD 0.
+        (vec![(LOD, masks(&[2, 1])), ("m_lodGroupSwitchDistances", none.clone())], vec![0]),
+        // The engine draws a mesh without a group mask in every group, and what it does without a LOD mask is not known.
+        (vec![(GROUP, None), (LOD, None)], vec![]),
+        (vec![(GROUP, masks(&[0, 0])), (LOD, masks(&[0, 0]))], vec![0, 1]),
+    ] {
+        assert_eq!(Model::parse(&with_masks(v, &set)).unwrap().undrawn_meshes().unwrap(), hidden, "{set:?}");
+    }
+}
+
 #[test]
 fn typed_views_read_the_model() {
     for v in VERSIONS {
