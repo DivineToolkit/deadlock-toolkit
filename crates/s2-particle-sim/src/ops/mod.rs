@@ -18,6 +18,7 @@ mod initializer {
     pub mod random_yaw_flip;
     pub mod remap_initial_direction;
     pub mod remap_particle_count_to_scalar;
+    pub mod velocity_random;
 }
 
 mod operator {
@@ -55,6 +56,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::random_yaw_flip::CLASS,
     &initializer::remap_initial_direction::CLASS,
     &initializer::remap_particle_count_to_scalar::CLASS,
+    &initializer::velocity_random::CLASS,
     &operator::basic_movement::CLASS,
     &operator::clamp_scalar::CLASS,
     &operator::color_interpolate::CLASS,
