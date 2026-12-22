@@ -98,6 +98,8 @@ pub struct StartPoint {
     pub entity: String,
     /// Relative to the anchor; [`StartPoint::at`] puts it there.
     pub place: ControlPoint,
+    /// Pitch, yaw and roll of `place`, in degrees.
+    pub angles: Vec3,
     /// What the functions that read it take it for, each once. Empty when none does.
     pub kinds: Vec<PointKind>,
 }
@@ -201,7 +203,14 @@ pub(crate) fn start(systems: &[System<'_>], name: Option<&str>) -> Start {
     for d in configuration.and_then(|i| configurations.get(i)).iter().flat_map(|c| &c.drivers) {
         let Some(point) = points.get_mut(d.point) else { continue };
         let place = ControlPoint::at(d.offset).turned(math::from_angles(d.angles));
-        *point = Some(StartPoint { anchor: d.anchor.clone(), follows: d.follows, entity: d.entity.clone(), place, ..point_of(d.point, Origin::File) });
+        *point = Some(StartPoint {
+            anchor: d.anchor.clone(),
+            follows: d.follows,
+            entity: d.entity.clone(),
+            place,
+            angles: d.angles,
+            ..point_of(d.point, Origin::File)
+        });
     }
     if let [first @ None, ..] = &mut points {
         *first = Some(StartPoint { anchor: Anchor::Model, follows: true, ..point_of(0, Origin::Default) });
@@ -210,7 +219,8 @@ pub(crate) fn start(systems: &[System<'_>], name: Option<&str>) -> Start {
     for (program, parent) in systems {
         let above = parent.and_then(|p| Some((set.get(p)?, systems.get(p)?)));
         let mut own = above.map_or([Parts::default(); POINTS], |(set, _)| *set);
-        let from_above = above.into_iter().flat_map(|(_, (p, _))| p.report().points()).filter(|u| u.of_children);
+        let from_above =
+            above.into_iter().flat_map(|(_, (p, _))| p.report().points()).filter(|u| u.of_children && u.group.is_none_or(|g| g == program.definition().group));
         for u in from_above.chain(program.report().points().filter(|u| !u.of_children)).filter(|u| u.sets) {
             if let Some(parts) = own.get_mut(u.point) {
                 parts.add(u);
@@ -233,7 +243,16 @@ pub(crate) fn start(systems: &[System<'_>], name: Option<&str>) -> Start {
 }
 
 fn point_of(point: usize, origin: Origin) -> StartPoint {
-    StartPoint { point, origin, anchor: Anchor::Scene, follows: false, entity: String::new(), place: ControlPoint::default(), kinds: Vec::new() }
+    StartPoint {
+        point,
+        origin,
+        anchor: Anchor::Scene,
+        follows: false,
+        entity: String::new(),
+        place: ControlPoint::default(),
+        angles: [0.0; 3],
+        kinds: Vec::new(),
+    }
 }
 
 /// What of a point the effect sets by itself.

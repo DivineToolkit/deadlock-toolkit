@@ -35,7 +35,7 @@ mod usage;
 pub mod value;
 
 pub use attribute::{Attribute, AttributeKind, AttributeSet, ATTRIBUTES};
-pub use effect::{Effect, EffectLimits, EffectSystem};
+pub use effect::{ChildPoint, Effect, EffectLimits, EffectSystem};
 pub use error::{Limits, SimError};
 pub use math::Reciprocal;
 pub use ops::REGISTRY;

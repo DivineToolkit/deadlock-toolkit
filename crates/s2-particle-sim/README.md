@@ -51,6 +51,14 @@ after the parent's frame, and emitters that answer to a birth or death emit in t
 systems in the order of `effect.systems()`; `draw` and `count` are of one system, so a picture is all of their batches and
 each can be hidden or shown alone.
 
+The engine draws a system before its children, and those in the file's order, each with its own children right after it:
+the order of `systems()`. Inside a system it goes by renderer. One thing can differ in the game: sprites and trails of a
+system that has one such renderer, or only ones that add, may be set aside and drawn after all else of the effect, those of
+the topmost systems first; whether the main view does that is not known. Whole effects are drawn far to near.
+
+`effect.child_points()` lists the control points a system sets for one child and not for itself. A point a system sets for
+itself reaches everything below it.
+
 `Sim::new` plays one system without its children, which its report names.
 
 `src/ops/mod.rs` lists the classes there are so far; `coverage` below tells which are missing most.

@@ -75,6 +75,10 @@ pub struct PointUse {
     pub sets: bool,
     /// The point is one of the children's, not the system's own.
     pub of_children: bool,
+    /// The only children it is for: those of this `m_nGroupID`.
+    pub group: Option<i32>,
+    /// The number of those that get it, the first in the file's order.
+    pub at_most: Option<usize>,
     /// The field, with those it is inside of: `m_InputValue`, `m_PathParams.m_nStartControlPointNumber`.
     pub field: String,
     /// The engine counts it as a value; inputs always name places to it.
@@ -138,7 +142,7 @@ impl Found<'_> {
         };
         let Does { reads, sets, of_children } = does;
         let point = point.min(POINTS - 1);
-        let new = PointUse { point, component, kind, reads, sets, of_children, field: field.to_owned(), value: !kind.is_place() };
+        let new = PointUse { point, component, kind, reads, sets, of_children, group: None, at_most: None, field: field.to_owned(), value: !kind.is_place() };
         if !self.uses.contains(&new) {
             self.uses.push(new);
         }
@@ -264,6 +268,16 @@ pub(crate) fn of_function(object: ObjectRef<'_>, behavior_version: i64) -> Vec<P
     let mut found = Found { object, uses: Vec::new() };
     classes::add(&mut found, behavior_version);
     found.inputs();
+    let group = object.field("m_nChildGroupID").is_ok().then(|| found.int("m_nChildGroupID") as i32);
+    let at_most = match object.class().name {
+        "C_OP_SetPerChildControlPoint" | "C_OP_SetPerChildControlPointFromAttribute" if !found.is("m_bNumBasedOnParticleCount") => Some("m_nNumControlPoints"),
+        "C_OP_SetParentControlPointsToChildCP" => Some("m_nNumControlPoints"),
+        _ => None,
+    }
+    .map(|field| found.int(field).max(0) as usize);
+    for u in found.uses.iter_mut().filter(|u| u.of_children) {
+        (u.group, u.at_most) = (group, at_most);
+    }
     found.uses
 }
 

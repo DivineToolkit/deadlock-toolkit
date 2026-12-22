@@ -302,7 +302,10 @@ fn conditional(f: &mut Found<'_>, class: &str, behavior_version: i64) {
             } else {
                 f.add("m_nControlPointNumber", point, None, Position, READS);
             }
-            f.range("m_nChildCP", f.int("m_nChildCP")..f.int("m_nChildCP") + 2, Position, SETS_CHILDREN);
+            // The engine names point 0 too when there is none.
+            if f.int("m_nChildCP") >= 0 {
+                f.range("m_nChildCP", f.int("m_nChildCP")..f.int("m_nChildCP") + 2, Position, SETS_CHILDREN);
+            }
         }
         "C_INIT_NormalOffset" if f.is("m_bLocalCoords") => f.whole("m_nControlPointNumber", Placement, READS),
         "C_INIT_PointList" | "C_OP_LockToPointList" | "C_OP_ConstrainDistanceToUserSpecifiedPath" => points(f),

@@ -484,3 +484,26 @@ fn a_class_can_raise_an_event_of_its_own() {
     assert_eq!(after(&mut sim, 1), [4, 0, 0, 4]);
     assert_eq!(after(&mut sim, 2), [3, 1, 1, 4]);
 }
+
+// 281BF0
+#[test]
+fn the_points_set_for_children_name_the_child() {
+    let grouped = |group| effect(vec![("m_nGroupID", int(group))]);
+    let set = |class_name: &str, more: Vec<(&'static str, Node)>| {
+        let mut m = vec![("m_nChildGroupID", int(4))];
+        m.extend(more);
+        class(class_name, m)
+    };
+    let points = |list: &'static str, function: Node| {
+        let root = effect(vec![(list, arr(vec![function])), children(&["other", "a", "b"])]);
+        let files = vec![("root", root), ("other", grouped(0)), ("a", grouped(4)), ("b", grouped(4))];
+        let effect = load_effect(&files, EffectLimits::default()).unwrap();
+        effect.child_points().iter().map(|p| (p.system, p.child, p.point)).collect::<Vec<_>>()
+    };
+    let all = set("C_OP_SetChildControlPoints", vec![("m_nFirstControlPoint", int(5)), ("m_nNumControlPoints", int(2))]);
+    assert_eq!(points("m_Operators", all), [(0, 2, 5), (0, 3, 5), (0, 2, 6), (0, 3, 6)]);
+    let first = set("C_OP_SetParentControlPointsToChildCP", vec![("m_nChildControlPoint", int(7))]);
+    assert_eq!(points("m_PreEmissionOperators", first), [(0, 2, 7)]);
+    let any = class("C_OP_ConnectParentParticleToNearest", vec![]);
+    assert_eq!(points("m_Operators", any).iter().filter(|p| p.2 == 0).map(|p| p.1).collect::<Vec<_>>(), [1, 2, 3]);
+}

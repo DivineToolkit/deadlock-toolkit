@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use s2_kv3::Path;
 use s2_particle::typed::Value;
 use s2_particle::{Child as Stored, List, ParticleFile};
 
@@ -17,6 +18,7 @@ use crate::start::{self, Start};
 use crate::step::{Options, Seed, Sim};
 use crate::tables::Tables;
 use crate::tree::{Child, Place};
+use crate::usage::PointKind;
 
 /// How far [`Effect::load`] goes. The engine has no such limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +124,28 @@ impl Effect {
         start::start(&systems, configuration)
     }
 
+    /// Which control points systems set for their children, and for which of them. A point a system sets for itself
+    /// reaches all systems below it too and is not listed: `reads` and `sets` of the reports tell.
+    pub fn child_points(&self) -> Vec<ChildPoint> {
+        let mut out = Vec::new();
+        for (system, s) in self.systems.iter().enumerate() {
+            let children = || self.systems.iter().enumerate().filter(move |(_, c)| c.parent == Some(system));
+            for f in s.program.report().functions.iter().filter(|f| !f.disabled) {
+                for u in f.points.iter().filter(|u| u.of_children && u.sets) {
+                    let of_group = children().filter(|(_, c)| u.group.is_none_or(|g| g == c.program.definition().group));
+                    out.extend(of_group.take(u.at_most.unwrap_or(usize::MAX)).map(|(child, _)| ChildPoint {
+                        system,
+                        function: f.path.clone(),
+                        child,
+                        point: u.point,
+                        kind: u.kind,
+                    }));
+                }
+            }
+        }
+        out
+    }
+
     /// A simulation of the whole effect. [`Sim::systems`] gives each system in the order of [`systems`](Effect::systems).
     pub fn play(&self, tables: Arc<Tables>, options: Options) -> Result<Sim, SimError> {
         self.create(0, &tables, options, options.seed)
@@ -183,6 +207,18 @@ struct Entry {
     delay: f32,
     endcap_only: bool,
     disabled: bool,
+}
+
+/// A control point one system sets for one of its children.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildPoint {
+    /// Positions in [`Effect::systems`], as is `child`.
+    pub system: usize,
+    /// The function that sets it: `m_Operators[2]`.
+    pub function: Path,
+    pub child: usize,
+    pub point: usize,
+    pub kind: PointKind,
 }
 
 struct Loader<'a, F> {
