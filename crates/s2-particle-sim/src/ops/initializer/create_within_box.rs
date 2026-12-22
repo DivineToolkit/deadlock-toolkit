@@ -28,24 +28,14 @@ fn inside(min: Vec3, max: Vec3, r: Vec3) -> Vec3 {
 }
 
 impl WithinBox {
-    /// Where the box is when the particle is born: the point between the last frame and this one, and in local space
-    /// its axes, which are the last frame's only for a birth at its very end (`C23E0`).
+    /// Where the box is when the particle is born, in local space with the axes of the point.
     fn place(&self, cx: &StepCx, born: f32, offset: Vec3) -> Vec3 {
-        let time = cx.time;
-        let now = cx.points.get(self.point);
-        let before = cx.points.previous(self.point);
-        let at: Vec3 = if time.dt == 0.0 {
-            now.position
-        } else {
-            let t = ((time.dt - (time.current - born)) / time.dt).max(0.0);
-            std::array::from_fn(|k| (now.position[k] - before.position[k]) * t + before.position[k])
-        };
+        let ControlPoint { position: at, forward, left, up, .. } = cx.points.born_at_frame(self.point, &cx.time, born);
         if !self.local {
             return math::add(at, offset);
         }
-        let axes = if time.dt != 0.0 && born == time.current - time.dt { before } else { now };
         let [x, y, z] = offset;
-        std::array::from_fn(|k| (axes.forward[k] * x + axes.up[k] * z) + (axes.left[k] * y + at[k]))
+        std::array::from_fn(|k| (forward[k] * x + up[k] * z) + (left[k] * y + at[k]))
     }
 
     fn set(&self, cx: &mut StepCx, new: Range<usize>) {
