@@ -2,7 +2,8 @@
 //! reports by name what it cannot run, [`Sim::step`] simulates frames of any length as the game does, and
 //! [`Sim::draw`] gives one record per sprite in the engine's layout.
 //!
-//! The engine's random table is not part of this crate: [`Tables::from_particles_dll`] reads it from an installed game.
+//! The engine's random and noise tables are not part of this crate: [`Tables::from_particles_dll`] reads them from an
+//! installed game.
 
 #![forbid(unsafe_code)]
 
@@ -15,6 +16,7 @@ pub mod draw;
 mod error;
 mod gate;
 pub mod math;
+pub mod noise;
 pub mod op;
 mod ops;
 mod point;

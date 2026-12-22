@@ -10,7 +10,8 @@ use common::*;
 use s2_particle::ParticleFile;
 use s2_particle_sim::coverage::{coverage, file_name, FileCoverage, Share};
 use s2_particle_sim::draw::DrawList;
-use s2_particle_sim::tables::{find_random, RANDOM_FILE_OFFSET};
+use s2_particle_sim::noise;
+use s2_particle_sim::tables::{find_noise, find_random, RANDOM_FILE_OFFSET};
 use s2_particle_sim::{Attribute, Options, Program, Reciprocal, Sim, Source, State, Tables};
 use s2_testkit::{Corpus, Filter, Report};
 
@@ -41,6 +42,28 @@ fn the_random_table_is_found_by_its_shape() {
     assert_eq!(at(208), [0.346436, 0.250732, 0.094482, 0.900146, 0.185547, 0.317139]);
     assert_eq!(at(217), [0.774902, 0.978027, 0.819580, 0.967773, 0.811523, 0.038574]);
     assert_eq!(at(225), [0.543701, 0.705566, 0.586426, 0.585449, 0.016846, 0.413086]);
+}
+
+// The expected values come from a separate transcription of the engine's code.
+#[test]
+#[ignore = "reads the installed game"]
+fn the_noise_tables_are_found_by_their_shape() {
+    let Some(corpus) = Corpus::open() else { return };
+    let image = library(&corpus);
+    let t = Tables::from_particles_dll(&image);
+    println!("found at {:x?}, {:?}", find_noise(&image), t.noise_source());
+    assert_eq!(t.noise_source(), Source::Verified, "another build: check the noise again, then move the hash on");
+    let close = |got: [f32; 3], want: [f32; 3]| assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-6), "{got:?} is not {want:?}");
+    for (p, table, curl) in [
+        ([0.0; 3], [0.132631, 0.979299, 0.755432], [-0.545940, 1.161494, -1.362672]),
+        ([0.5; 3], [-0.271645, 0.064603, -0.046639], [0.895602, 0.010790, 0.152525]),
+        ([1.25, 2.5, 3.75], [0.181914, -0.176029, -0.447912], [-0.657574, -0.103357, 0.095430]),
+        ([-0.3, 10.7, 100.1], [-0.134690, -0.055456, -0.720515], [-0.937506, -0.745886, -0.298440]),
+        ([123.456, -7.89, 0.001], [0.001578, -0.617857, -0.419984], [-0.002083, 0.181306, 0.473724]),
+    ] {
+        close(noise::table(&t, p), table);
+        close(noise::curl(&t, p), curl);
+    }
 }
 
 fn game_effect(corpus: &Corpus, name: &str) -> ParticleFile {
