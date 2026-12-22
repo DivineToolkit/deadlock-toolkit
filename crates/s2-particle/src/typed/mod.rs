@@ -16,6 +16,6 @@ pub(crate) use colors::ColorIndex;
 pub use colors::{ColorSite, ColorValue, TINT_RGB};
 pub use defaults::{default_node, DefaultSource};
 pub use error::ValueError;
-pub use input::{FloatInput, FloatMap, FloatSource, ModelInput, TransformInput, VecInput};
+pub use input::{Bias, FloatInput, FloatMap, FloatSource, ModelInput, Noise, TransformInput, VecInput};
 pub use object::{Effective, FieldRef, ObjectMut, ObjectRef};
 pub use value::{Color, Curve, CurveKey, EnumValue, Gradient, GradientStop, Value};

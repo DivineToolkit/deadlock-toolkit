@@ -8,6 +8,33 @@ use super::value::{set, vector, vector_kv};
 use super::{Color, Curve, EnumValue, Gradient, Value, ValueError};
 use crate::schema::schema;
 
+/// A bias curve applied to a 0..1 value (`m_nBiasType`, `m_flBiasParameter`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Bias {
+    pub kind: EnumValue,
+    pub parameter: f64,
+}
+
+/// The fields of `PF_TYPE_PARTICLE_NOISE`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Noise {
+    /// The per-particle vector the noise is sampled at.
+    pub position_attribute: i64,
+    /// Sampled at this control point's position when there is no particle.
+    pub control_point: i64,
+    /// `m_flNoiseOutputMin` and `m_flNoiseOutputMax`.
+    pub output: [f64; 2],
+    pub scale: f64,
+    pub offset_rate: [f64; 3],
+    pub offset: f64,
+    pub octaves: i64,
+    pub turbulence: EnumValue,
+    pub turbulence_scale: f64,
+    pub turbulence_mix: f64,
+    pub noise_type: EnumValue,
+    pub modifier: EnumValue,
+}
+
 /// Where a float input's value comes from (`m_nType`).
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -18,16 +45,82 @@ pub enum FloatSource {
     Random { min: f64, max: f64, mode: EnumValue, seed: i64, sign_flip: bool },
     /// `PF_TYPE_CONTROL_POINT_COMPONENT`: one component of a control point's value.
     ControlPoint { control_point: i64, component: i64 },
-    /// Any other type; its members are reached through the object view.
+    /// `PF_TYPE_INVALID`: not set.
+    Invalid,
+    /// `PF_TYPE_RANDOM_BIASED`.
+    RandomBiased { min: f64, max: f64, mode: EnumValue, seed: i64, sign_flip: bool, bias: Bias },
+    /// `PF_TYPE_COLLECTION_AGE`.
+    CollectionAge,
+    /// `PF_TYPE_ENDCAP_AGE`.
+    EndcapAge,
+    /// `PF_TYPE_CONTROL_POINT_CHANGE_AGE`.
+    ControlPointChangeAge { control_point: i64 },
+    /// `PF_TYPE_CONTROL_POINT_SPEED`.
+    ControlPointSpeed { control_point: i64 },
+    /// `PF_TYPE_CONTROL_POINT_DISTANCE`.
+    ControlPointDistance { control_point: i64 },
+    /// `PF_TYPE_PARTICLE_NOISE`.
+    Noise(Box<Noise>),
+    /// `PF_TYPE_PARTICLE_AGE`.
+    ParticleAge,
+    /// `PF_TYPE_PARTICLE_AGE_NORMALIZED`.
+    ParticleAgeNormalized,
+    /// `PF_TYPE_PARTICLE_FLOAT`: a scalar attribute.
+    ParticleFloat { attribute: i64 },
+    /// `PF_TYPE_PARTICLE_INITIAL_FLOAT`: a scalar attribute as it was at birth.
+    ParticleInitialFloat { attribute: i64 },
+    /// `PF_TYPE_PARTICLE_VECTOR_COMPONENT`.
+    ParticleVectorComponent { attribute: i64, component: i64 },
+    /// `PF_TYPE_PARTICLE_SPEED`.
+    ParticleSpeed,
+    /// `PF_TYPE_PARTICLE_NUMBER`.
+    ParticleNumber { reverse: bool },
+    /// `PF_TYPE_PARTICLE_NUMBER_NORMALIZED`.
+    ParticleNumberNormalized,
+    /// `PF_TYPE_PARTICLE_ROPE_SEGMENT_NORMALIZED`.
+    RopeSegmentNormalized,
+    /// A type no game file uses; its members are reached through the object view.
     Other(EnumValue),
 }
 
-/// How the source is mapped to the output (`m_nMapType`).
+/// How the source is mapped to the output (`m_nMapType`). The engine ignores it for literal and random sources.
+/// `mode` is `m_nInputMode`: whether the value wraps first.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum FloatMap {
     Direct,
-    Curve(Curve),
+    Mult {
+        factor: f64,
+    },
+    /// `input` is `m_flInput0`/`m_flInput1`, `output` `m_flOutput0`/`m_flOutput1`.
+    Remap {
+        input: [f64; 2],
+        output: [f64; 2],
+        mode: EnumValue,
+    },
+    RemapBiased {
+        input: [f64; 2],
+        output: [f64; 2],
+        mode: EnumValue,
+        bias: Bias,
+    },
+    Curve {
+        curve: Curve,
+        mode: EnumValue,
+    },
+    Notched {
+        range: [f64; 2],
+        outside: f64,
+        inside: f64,
+    },
+    Round {
+        kind: EnumValue,
+    },
+    /// The divisor is `m_flCompareValue`.
+    Mod {
+        divisor: f64,
+    },
+    /// A map no game file uses.
     Other(EnumValue),
 }
 
@@ -56,66 +149,217 @@ impl FloatInput {
             };
             return Ok(FloatInput::literal(v));
         }
-        let ty = enum_member(n, FLOAT, "m_nType")?;
+        let number = |k: &'static str| float_member(n, FLOAT, k);
+        let int = |k: &'static str| int_member(n, FLOAT, k);
+        let flag = |k: &'static str| bool_member(n, FLOAT, k);
+        let choice = |k: &'static str| enum_member(n, FLOAT, k);
+        let pair = |a: &'static str, b: &'static str| Ok::<_, ValueError>([number(a)?, number(b)?]);
+        let bias = || Ok::<_, ValueError>(Bias { kind: choice("m_nBiasType")?, parameter: number("m_flBiasParameter")? });
+        let ty = choice("m_nType")?;
         let source = match ty.value {
-            0 => FloatSource::Literal(float_member(n, FLOAT, "m_flLiteralValue")?),
+            -1 => FloatSource::Invalid,
+            0 => FloatSource::Literal(number("m_flLiteralValue")?),
             2 => FloatSource::Random {
-                min: float_member(n, FLOAT, "m_flRandomMin")?,
-                max: float_member(n, FLOAT, "m_flRandomMax")?,
-                mode: enum_member(n, FLOAT, "m_nRandomMode")?,
-                seed: int_member(n, FLOAT, "m_nRandomSeed")?,
-                sign_flip: bool_member(n, FLOAT, "m_bHasRandomSignFlip")?,
+                min: number("m_flRandomMin")?,
+                max: number("m_flRandomMax")?,
+                mode: choice("m_nRandomMode")?,
+                seed: int("m_nRandomSeed")?,
+                sign_flip: flag("m_bHasRandomSignFlip")?,
             },
-            6 => FloatSource::ControlPoint { control_point: int_member(n, FLOAT, "m_nControlPoint")?, component: int_member(n, FLOAT, "m_nVectorComponent")? },
+            3 => FloatSource::RandomBiased {
+                min: number("m_flRandomMin")?,
+                max: number("m_flRandomMax")?,
+                mode: choice("m_nRandomMode")?,
+                seed: int("m_nRandomSeed")?,
+                sign_flip: flag("m_bHasRandomSignFlip")?,
+                bias: bias()?,
+            },
+            4 => FloatSource::CollectionAge,
+            5 => FloatSource::EndcapAge,
+            6 => FloatSource::ControlPoint { control_point: int("m_nControlPoint")?, component: int("m_nVectorComponent")? },
+            7 => FloatSource::ControlPointChangeAge { control_point: int("m_nControlPoint")? },
+            8 => FloatSource::ControlPointSpeed { control_point: int("m_nControlPoint")? },
+            9 => FloatSource::ControlPointDistance { control_point: int("m_nControlPoint")? },
+            18 => FloatSource::Noise(Box::new(Noise {
+                position_attribute: int("m_nNoiseInputVectorAttribute")?,
+                control_point: int("m_nControlPoint")?,
+                output: pair("m_flNoiseOutputMin", "m_flNoiseOutputMax")?,
+                scale: number("m_flNoiseScale")?,
+                offset_rate: vector_member(n, FLOAT, "m_vecNoiseOffsetRate")?,
+                offset: number("m_flNoiseOffset")?,
+                octaves: int("m_nNoiseOctaves")?,
+                turbulence: choice("m_nNoiseTurbulence")?,
+                turbulence_scale: number("m_flNoiseTurbulenceScale")?,
+                turbulence_mix: number("m_flNoiseTurbulenceMix")?,
+                noise_type: choice("m_nNoiseType")?,
+                modifier: choice("m_nNoiseModifier")?,
+            })),
+            19 => FloatSource::ParticleAge,
+            20 => FloatSource::ParticleAgeNormalized,
+            21 => FloatSource::ParticleFloat { attribute: int("m_nScalarAttribute")? },
+            22 => FloatSource::ParticleInitialFloat { attribute: int("m_nScalarAttribute")? },
+            23 => FloatSource::ParticleVectorComponent { attribute: int("m_nVectorAttribute")?, component: int("m_nVectorComponent")? },
+            25 => FloatSource::ParticleSpeed,
+            26 => FloatSource::ParticleNumber { reverse: flag("m_bReverseOrder")? },
+            27 => FloatSource::ParticleNumberNormalized,
+            29 => FloatSource::RopeSegmentNormalized,
             _ => FloatSource::Other(ty),
         };
-        let map_ty = enum_member(n, FLOAT, "m_nMapType")?;
+        let map_ty = choice("m_nMapType")?;
+        let remap = || Ok::<_, ValueError>((pair("m_flInput0", "m_flInput1")?, pair("m_flOutput0", "m_flOutput1")?, choice("m_nInputMode")?));
         let map = match map_ty.value {
             0 => FloatMap::Direct,
+            1 => FloatMap::Mult { factor: number("m_flMultFactor")? },
+            2 => {
+                let (input, output, mode) = remap()?;
+                FloatMap::Remap { input, output, mode }
+            }
+            3 => {
+                let (input, output, mode) = remap()?;
+                FloatMap::RemapBiased { input, output, mode, bias: bias()? }
+            }
             4 => match effective(n, FLOAT, "m_Curve")? {
-                Value::Curve(c) => FloatMap::Curve(c),
+                Value::Curve(curve) => FloatMap::Curve { curve, mode: choice("m_nInputMode")? },
                 _ => return Err(shape("a curve", n)),
             },
+            5 => FloatMap::Notched {
+                range: pair("m_flNotchedRangeMin", "m_flNotchedRangeMax")?,
+                outside: number("m_flNotchedOutputOutside")?,
+                inside: number("m_flNotchedOutputInside")?,
+            },
+            6 => FloatMap::Round { kind: choice("m_nRoundType")? },
+            9 => FloatMap::Mod { divisor: number("m_flCompareValue")? },
             _ => FloatMap::Other(map_ty),
         };
         Ok(FloatInput { source, map })
     }
 
     fn type_name(&self) -> Result<EnumValue, ValueError> {
-        match &self.source {
-            FloatSource::Literal(_) => EnumValue::named("ParticleFloatType_t", "PF_TYPE_LITERAL"),
-            FloatSource::Random { .. } => EnumValue::named("ParticleFloatType_t", "PF_TYPE_RANDOM_UNIFORM"),
-            FloatSource::ControlPoint { .. } => EnumValue::named("ParticleFloatType_t", "PF_TYPE_CONTROL_POINT_COMPONENT"),
-            FloatSource::Other(e) => Ok(*e),
-        }
+        use FloatSource as S;
+        let name = match &self.source {
+            S::Invalid => "PF_TYPE_INVALID",
+            S::Literal(_) => "PF_TYPE_LITERAL",
+            S::Random { .. } => "PF_TYPE_RANDOM_UNIFORM",
+            S::RandomBiased { .. } => "PF_TYPE_RANDOM_BIASED",
+            S::CollectionAge => "PF_TYPE_COLLECTION_AGE",
+            S::EndcapAge => "PF_TYPE_ENDCAP_AGE",
+            S::ControlPoint { .. } => "PF_TYPE_CONTROL_POINT_COMPONENT",
+            S::ControlPointChangeAge { .. } => "PF_TYPE_CONTROL_POINT_CHANGE_AGE",
+            S::ControlPointSpeed { .. } => "PF_TYPE_CONTROL_POINT_SPEED",
+            S::ControlPointDistance { .. } => "PF_TYPE_CONTROL_POINT_DISTANCE",
+            S::Noise(_) => "PF_TYPE_PARTICLE_NOISE",
+            S::ParticleAge => "PF_TYPE_PARTICLE_AGE",
+            S::ParticleAgeNormalized => "PF_TYPE_PARTICLE_AGE_NORMALIZED",
+            S::ParticleFloat { .. } => "PF_TYPE_PARTICLE_FLOAT",
+            S::ParticleInitialFloat { .. } => "PF_TYPE_PARTICLE_INITIAL_FLOAT",
+            S::ParticleVectorComponent { .. } => "PF_TYPE_PARTICLE_VECTOR_COMPONENT",
+            S::ParticleSpeed => "PF_TYPE_PARTICLE_SPEED",
+            S::ParticleNumber { .. } => "PF_TYPE_PARTICLE_NUMBER",
+            S::ParticleNumberNormalized => "PF_TYPE_PARTICLE_NUMBER_NORMALIZED",
+            S::RopeSegmentNormalized => "PF_TYPE_PARTICLE_ROPE_SEGMENT_NORMALIZED",
+            S::Other(e) => return Ok(*e),
+        };
+        EnumValue::named("ParticleFloatType_t", name)
     }
 
     fn update(&self, m: &mut Members, version: Version) -> Result<(), ValueError> {
-        set(m, FLOAT, "m_nType", &Value::Enum(self.type_name()?), version)?;
+        use FloatSource as S;
+        let mut put = |k: &str, v: Value| set(m, FLOAT, k, &v, version);
+        put("m_nType", Value::Enum(self.type_name()?))?;
         match &self.source {
-            FloatSource::Literal(v) => set(m, FLOAT, "m_flLiteralValue", &Value::Float(*v), version)?,
-            FloatSource::Random { min, max, mode, seed, sign_flip } => {
-                set(m, FLOAT, "m_flRandomMin", &Value::Float(*min), version)?;
-                set(m, FLOAT, "m_flRandomMax", &Value::Float(*max), version)?;
-                set(m, FLOAT, "m_nRandomMode", &Value::Enum(*mode), version)?;
-                set(m, FLOAT, "m_nRandomSeed", &Value::Int(*seed), version)?;
-                set(m, FLOAT, "m_bHasRandomSignFlip", &Value::Bool(*sign_flip), version)?;
+            S::Literal(v) => put("m_flLiteralValue", Value::Float(*v))?,
+            S::Random { min, max, mode, seed, sign_flip } | S::RandomBiased { min, max, mode, seed, sign_flip, .. } => {
+                put("m_flRandomMin", Value::Float(*min))?;
+                put("m_flRandomMax", Value::Float(*max))?;
+                put("m_nRandomMode", Value::Enum(*mode))?;
+                put("m_nRandomSeed", Value::Int(*seed))?;
+                put("m_bHasRandomSignFlip", Value::Bool(*sign_flip))?;
+                if let S::RandomBiased { bias, .. } = &self.source {
+                    put("m_nBiasType", Value::Enum(bias.kind))?;
+                    put("m_flBiasParameter", Value::Float(bias.parameter))?;
+                }
             }
-            FloatSource::ControlPoint { control_point, component } => {
-                set(m, FLOAT, "m_nControlPoint", &Value::Int(*control_point), version)?;
-                set(m, FLOAT, "m_nVectorComponent", &Value::Int(*component), version)?;
+            S::ControlPoint { control_point, component } => {
+                put("m_nControlPoint", Value::Int(*control_point))?;
+                put("m_nVectorComponent", Value::Int(*component))?;
             }
-            FloatSource::Other(_) => {}
+            S::ControlPointChangeAge { control_point } | S::ControlPointSpeed { control_point } | S::ControlPointDistance { control_point } => {
+                put("m_nControlPoint", Value::Int(*control_point))?;
+            }
+            S::Noise(x) => {
+                put("m_nNoiseInputVectorAttribute", Value::Int(x.position_attribute))?;
+                put("m_nControlPoint", Value::Int(x.control_point))?;
+                put("m_flNoiseOutputMin", Value::Float(x.output[0]))?;
+                put("m_flNoiseOutputMax", Value::Float(x.output[1]))?;
+                put("m_flNoiseScale", Value::Float(x.scale))?;
+                put("m_vecNoiseOffsetRate", Value::Vector(x.offset_rate))?;
+                put("m_flNoiseOffset", Value::Float(x.offset))?;
+                put("m_nNoiseOctaves", Value::Int(x.octaves))?;
+                put("m_nNoiseTurbulence", Value::Enum(x.turbulence))?;
+                put("m_flNoiseTurbulenceScale", Value::Float(x.turbulence_scale))?;
+                put("m_flNoiseTurbulenceMix", Value::Float(x.turbulence_mix))?;
+                put("m_nNoiseType", Value::Enum(x.noise_type))?;
+                put("m_nNoiseModifier", Value::Enum(x.modifier))?;
+            }
+            S::ParticleFloat { attribute } | S::ParticleInitialFloat { attribute } => put("m_nScalarAttribute", Value::Int(*attribute))?,
+            S::ParticleVectorComponent { attribute, component } => {
+                put("m_nVectorAttribute", Value::Int(*attribute))?;
+                put("m_nVectorComponent", Value::Int(*component))?;
+            }
+            S::ParticleNumber { reverse } => put("m_bReverseOrder", Value::Bool(*reverse))?,
+            S::Invalid
+            | S::CollectionAge
+            | S::EndcapAge
+            | S::ParticleAge
+            | S::ParticleAgeNormalized
+            | S::ParticleSpeed
+            | S::ParticleNumberNormalized
+            | S::RopeSegmentNormalized
+            | S::Other(_) => {}
         }
         let map = match &self.map {
-            FloatMap::Direct => EnumValue::named("ParticleFloatMapType_t", "PF_MAP_TYPE_DIRECT")?,
-            FloatMap::Curve(c) => {
-                set(m, FLOAT, "m_Curve", &Value::Curve(c.clone()), version)?;
-                EnumValue::named("ParticleFloatMapType_t", "PF_MAP_TYPE_CURVE")?
+            FloatMap::Direct => "PF_MAP_TYPE_DIRECT",
+            FloatMap::Mult { factor } => {
+                put("m_flMultFactor", Value::Float(*factor))?;
+                "PF_MAP_TYPE_MULT"
             }
-            FloatMap::Other(e) => *e,
+            FloatMap::Remap { input, output, mode } | FloatMap::RemapBiased { input, output, mode, .. } => {
+                put("m_flInput0", Value::Float(input[0]))?;
+                put("m_flInput1", Value::Float(input[1]))?;
+                put("m_flOutput0", Value::Float(output[0]))?;
+                put("m_flOutput1", Value::Float(output[1]))?;
+                put("m_nInputMode", Value::Enum(*mode))?;
+                if let FloatMap::RemapBiased { bias, .. } = &self.map {
+                    put("m_nBiasType", Value::Enum(bias.kind))?;
+                    put("m_flBiasParameter", Value::Float(bias.parameter))?;
+                    "PF_MAP_TYPE_REMAP_BIASED"
+                } else {
+                    "PF_MAP_TYPE_REMAP"
+                }
+            }
+            FloatMap::Curve { curve, mode } => {
+                put("m_Curve", Value::Curve(curve.clone()))?;
+                put("m_nInputMode", Value::Enum(*mode))?;
+                "PF_MAP_TYPE_CURVE"
+            }
+            FloatMap::Notched { range, outside, inside } => {
+                put("m_flNotchedRangeMin", Value::Float(range[0]))?;
+                put("m_flNotchedRangeMax", Value::Float(range[1]))?;
+                put("m_flNotchedOutputOutside", Value::Float(*outside))?;
+                put("m_flNotchedOutputInside", Value::Float(*inside))?;
+                "PF_MAP_TYPE_NOTCHED"
+            }
+            FloatMap::Round { kind } => {
+                put("m_nRoundType", Value::Enum(*kind))?;
+                "PF_MAP_TYPE_ROUND"
+            }
+            FloatMap::Mod { divisor } => {
+                put("m_flCompareValue", Value::Float(*divisor))?;
+                "PF_MAP_TYPE_MOD"
+            }
+            FloatMap::Other(e) => return put("m_nMapType", Value::Enum(*e)),
         };
-        set(m, FLOAT, "m_nMapType", &Value::Enum(map), version)
+        put("m_nMapType", Value::Enum(EnumValue::named("ParticleFloatMapType_t", map)?))
     }
 
     pub(super) fn to_node(&self, current: Option<&Node>, version: Version) -> Result<Node, ValueError> {
@@ -172,10 +416,7 @@ impl VecInput {
             return vector(n).map(VecInput::Literal);
         }
         let ty = enum_member(n, VEC, "m_nType")?;
-        let vec_member = |k: &'static str| match effective(n, VEC, k)? {
-            Value::Vector(v) => Ok(v),
-            _ => Err(shape("a vector", n)),
-        };
+        let vec_member = |k: &'static str| vector_member(n, VEC, k);
         let float = |k: &'static str| match effective(n, VEC, k)? {
             Value::FloatInput(f) => Ok(f),
             _ => Err(shape("a float input", n)),
@@ -359,6 +600,13 @@ fn float_member(n: NodeRef<'_>, class: &str, field: &str) -> Result<f64, ValueEr
     match effective(n, class, field)? {
         Value::Float(v) => Ok(v),
         _ => Err(shape("a number", n)),
+    }
+}
+
+fn vector_member(n: NodeRef<'_>, class: &str, field: &str) -> Result<[f64; 3], ValueError> {
+    match effective(n, class, field)? {
+        Value::Vector(v) => Ok(v),
+        _ => Err(shape("a vector", n)),
     }
 }
 

@@ -150,23 +150,24 @@ mod typed_gate {
         }
     }
 
+    /// The variant's name, without what it holds.
+    fn variant(v: &impl std::fmt::Debug) -> String {
+        format!("{v:?}").split([' ', '(', '{']).next().unwrap_or_default().to_owned()
+    }
+
     fn form(v: &Value, n: NodeRef<'_>) -> String {
         let table = if matches!(n.value, Val::Object(_)) { "table" } else { "bare" };
         let e = |e: &s2_particle::typed::EnumValue| e.name.map_or_else(|| e.value.to_string(), str::to_owned);
         match v {
             Value::FloatInput(f) => {
                 let src = match &f.source {
-                    FloatSource::Literal(_) => "literal".to_owned(),
-                    FloatSource::Random { .. } => "random".to_owned(),
-                    FloatSource::ControlPoint { .. } => "control point".to_owned(),
-                    FloatSource::Other(x) => e(x),
-                    _ => "?".to_owned(),
+                    FloatSource::Other(x) => format!("other {}", e(x)),
+                    x => variant(x),
                 };
                 let map = match &f.map {
                     FloatMap::Direct => String::new(),
-                    FloatMap::Curve(_) => " + curve".to_owned(),
-                    FloatMap::Other(x) => format!(" + {}", e(x)),
-                    _ => " + ?".to_owned(),
+                    FloatMap::Other(x) => format!(" + other {}", e(x)),
+                    x => format!(" + {}", variant(x)),
                 };
                 format!("{table} {src}{map}")
             }
