@@ -137,3 +137,22 @@ fn a_parent_without_particles_leaves_nothing_to_live_for() {
     alone.step(STEP);
     assert_eq!((alone.particles().vector(Attribute::POSITION, 1), alone.particles().float(Attribute::LIFETIME, 1)), ([0.0; 3], 50.0));
 }
+
+#[test]
+fn an_effect_older_than_version_9_keeps_no_parent() {
+    for (version, want) in [(8, [(-1f32).to_bits() as i32; 3]), (9, [0, 1, 0])] {
+        let old = file(class(
+            "CParticleSystemDefinition",
+            vec![
+                ("m_nBehaviorVersion", int(version)),
+                ("m_nMaxParticles", int(16)),
+                ("m_flConstantLifespan", num(50.0)),
+                ("m_Emitters", arr(vec![burst(3.0)])),
+                ("m_Initializers", arr(vec![class("C_INIT_CreateFromParentParticles", vec![])])),
+            ],
+        ));
+        let mut sim = play(&vec![("root", parent(2.0)), ("a", old)]);
+        sim.step(STEP);
+        assert_eq!(whole(&sim, Attribute::PARENT_INDEX), want, "{version}");
+    }
+}

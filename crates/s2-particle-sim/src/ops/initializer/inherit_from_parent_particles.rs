@@ -9,7 +9,7 @@ struct Inherit {
     increment: i32,
     random: bool,
     seed: i32,
-    /// From behavior version 6 on the parent particle of each is kept.
+    /// From behavior version 9 on the parent particle of each is kept.
     keep: bool,
 }
 
@@ -21,7 +21,7 @@ struct Cursor {
 }
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
-    let keep = b.definition().behavior_version >= 6;
+    let keep = b.definition().behavior_version >= 9;
     Ok(Built::initializer(Inherit {
         field: b.attribute("m_nFieldOutput")?,
         scale: b.float("m_flScale")?,

@@ -10,7 +10,7 @@ struct FromParent {
     seed: i32,
     sub_frame: bool,
     rope: bool,
-    /// From behavior version 6 on the parent particle of each is kept.
+    /// From behavior version 9 on the parent particle of each is kept.
     keep: bool,
 }
 
@@ -25,7 +25,7 @@ struct Cursor {
 const ROPE_SEGMENT_ID: i64 = 47;
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
-    let keep = b.definition().behavior_version >= 6;
+    let keep = b.definition().behavior_version >= 9;
     Ok(Built::initializer(FromParent {
         velocity_scale: b.float("m_flVelocityScale")?,
         increment: b.float("m_flIncrement")?,
