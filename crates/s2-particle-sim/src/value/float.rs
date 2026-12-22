@@ -2,11 +2,15 @@ use std::ops::Range;
 
 use s2_particle::typed::{EnumValue, FloatInput, FloatSource};
 
+use super::bias::Bias;
 use super::kinds::float_source_name;
+use super::map::{Between, Map};
+use super::noise::Noise;
 use super::scope::{Now, Scope, Setup};
 use crate::attribute::Attribute;
-use crate::math::finite;
+use crate::math::{finite, sub, Vec3};
 use crate::random::Random;
+use crate::store::Cell;
 
 /// A float input, ready to evaluate. Whether it is a number, a draw or follows the particle is its own business.
 #[derive(Debug, Clone, PartialEq)]
@@ -18,6 +22,48 @@ pub struct FloatValue {
 enum Kind {
     Literal(f32),
     Random(Draw),
+    Mapped(Box<(Source, Map)>),
+}
+
+/// Where a number comes from that goes through a map.
+#[derive(Debug, Clone, PartialEq)]
+enum Source {
+    Age,
+    /// The engine's clock of a stopped effect, which nothing here stops.
+    EndcapAge,
+    PointComponent {
+        point: usize,
+        component: usize,
+    },
+    PointChangeAge(usize),
+    PointSpeed(usize),
+    Noise(Noise),
+    Particle(OfParticle),
+}
+
+/// What only a particle has.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum OfParticle {
+    PointDistance(usize),
+    Age,
+    AgeNormalized,
+    Float(Option<Attribute>),
+    InitialFloat(Option<Attribute>),
+    Component {
+        attribute: Option<Attribute>,
+        component: usize,
+    },
+    Speed,
+    /// Its number among all; one being initialized counts on from those emitted before.
+    Number {
+        reverse: bool,
+        initializing: bool,
+    },
+    /// 0 for the first, 1 for the last; before version 12 the last stayed below 1.
+    NumberNormalized {
+        below_one: bool,
+    },
+    RopeSegment,
 }
 
 impl From<f32> for FloatValue {
@@ -29,30 +75,92 @@ impl From<f32> for FloatValue {
 impl FloatValue {
     /// The error names the kind not evaluated.
     pub(crate) fn new(input: &FloatInput, setup: &mut Setup) -> Result<FloatValue, String> {
-        let kind = match &input.source {
-            FloatSource::Literal(v) => Kind::Literal(finite(*v)),
+        let name = || float_source_name(&input.source);
+        let source = match &input.source {
+            FloatSource::Literal(v) => return Ok(finite(*v).into()),
+            FloatSource::Invalid => {
+                setup.unproven.push("PF_TYPE_INVALID counts as 0");
+                return Ok(0.0.into());
+            }
             FloatSource::Random { min, max, mode, sign_flip, .. } => {
-                let mode = Mode::new(mode, setup).ok_or_else(|| format!("{} in mode {}", float_source_name(&input.source), mode.value))?;
-                Kind::Random(Draw { min: finite(*min), max: finite(*max), sign_flip: *sign_flip, mode })
+                return Draw::value([*min, *max], None, *sign_flip, mode, setup).map_err(|e| name().to_owned() + &e)
+            }
+            FloatSource::RandomBiased { min, max, mode, sign_flip, bias, .. } => {
+                return Draw::value([*min, *max], Some(Bias::new(bias)), *sign_flip, mode, setup).map_err(|e| name().to_owned() + &e)
+            }
+            FloatSource::CollectionAge => Source::Age,
+            FloatSource::EndcapAge => Source::EndcapAge,
+            FloatSource::ControlPoint { control_point, component } => {
+                if *component > 2 {
+                    setup.unproven.push("a control point's fourth component is the x it had before");
+                }
+                Source::PointComponent { point: Setup::point(*control_point), component: (*component).clamp(0, 3) as usize }
+            }
+            FloatSource::ControlPointChangeAge { control_point } => Source::PointChangeAge(Setup::point(*control_point)),
+            FloatSource::ControlPointSpeed { control_point } => Source::PointSpeed(Setup::point(*control_point)),
+            FloatSource::ControlPointDistance { control_point } => Source::Particle(OfParticle::PointDistance(Setup::point(*control_point))),
+            FloatSource::Noise(n) => {
+                let noise = Noise::new(n);
+                setup.reads |= noise.reads();
+                Source::Noise(noise)
+            }
+            FloatSource::ParticleAge => {
+                setup.reads |= Attribute::CREATION_TIME.set();
+                Source::Particle(OfParticle::Age)
+            }
+            FloatSource::ParticleAgeNormalized => {
+                setup.reads |= Attribute::CREATION_TIME.set() | Attribute::LIFETIME.set();
+                Source::Particle(OfParticle::AgeNormalized)
+            }
+            FloatSource::ParticleInitialFloat { attribute } if !setup.initializing() => {
+                Source::Particle(OfParticle::InitialFloat(setup.attribute(*attribute, true)))
+            }
+            FloatSource::ParticleFloat { attribute } | FloatSource::ParticleInitialFloat { attribute } => {
+                Source::Particle(OfParticle::Float(setup.attribute(*attribute, false)))
+            }
+            FloatSource::ParticleVectorComponent { attribute, component } => {
+                Source::Particle(OfParticle::Component { attribute: setup.attribute(*attribute, false), component: (*component).clamp(0, 2) as usize })
+            }
+            FloatSource::ParticleSpeed => {
+                setup.reads |= Attribute::POSITION.set() | Attribute::PREVIOUS_POSITION.set();
+                Source::Particle(OfParticle::Speed)
+            }
+            FloatSource::ParticleNumber { reverse } => Source::Particle(OfParticle::Number { reverse: *reverse, initializing: setup.initializing() }),
+            FloatSource::ParticleNumberNormalized => Source::Particle(OfParticle::NumberNormalized { below_one: setup.behavior_version < 12 }),
+            FloatSource::RopeSegmentNormalized => {
+                setup.unproven.push("rope segments are not numbered");
+                setup.reads |= Attribute::ROPE_SEGMENT.set();
+                Source::Particle(OfParticle::RopeSegment)
             }
             other => return Err(float_source_name(other).to_owned()),
         };
-        Ok(FloatValue { kind })
+        Ok(FloatValue { kind: Kind::Mapped(Box::new((source, Map::new(&input.map)?))) })
     }
 
     /// The value of an input that is a plain number.
     pub fn literal(&self) -> Option<f32> {
         match self.kind {
             Kind::Literal(v) => Some(v),
-            Kind::Random(_) => None,
+            _ => None,
         }
     }
 
-    /// The value for the system as a whole.
+    /// The value for the system as a whole; what only a particle has is 0 (`59880`).
     pub fn collection(&self, cx: &mut impl Scope) -> f32 {
         match &self.kind {
             Kind::Literal(v) => *v,
             Kind::Random(d) => d.collection(cx.random()),
+            Kind::Mapped(m) => {
+                let now = cx.now();
+                let (source, map) = m.as_ref();
+                match source {
+                    Source::Noise(n) => map.apply(n.collection(&now)),
+                    // The engine measures from the first particle.
+                    Source::Particle(p @ OfParticle::PointDistance(_)) => map.apply(p.at(&now, 0)),
+                    Source::Particle(_) => 0.0,
+                    s => map.apply(s.at(&now, 0)),
+                }
+            }
         }
     }
 
@@ -66,7 +174,8 @@ impl FloatValue {
                 let blocks = if particles.start < end { (end - 1) / 4 - particles.start / 4 + 1 } else { 0 };
                 Reading::Varying { draw: d, block: particles.start / 4, query: cx.random().reserve(blocks * d.queries()) }
             }
-            Kind::Random(_) => Reading::Each(self),
+            Kind::Mapped(m) if !matches!(m.0, Source::Noise(_) | Source::Particle(_)) => Reading::Same(m.1.apply(m.0.at(&cx.now(), 0))),
+            _ => Reading::Each(self),
         })
     }
 
@@ -74,6 +183,7 @@ impl FloatValue {
         match &self.kind {
             Kind::Literal(v) => *v,
             Kind::Random(d) => d.constant(now.random, now.particles.int(Attribute::ID, i)),
+            Kind::Mapped(m) => m.1.apply(m.0.at(now, i)),
         }
     }
 }
@@ -108,11 +218,81 @@ impl FloatReader<'_> {
     }
 }
 
-/// An even draw between `min` and `max`; the engine ignores the input's map (`908E0`).
+// z first, as the engine adds the squares up.
+fn length([x, y, z]: Vec3) -> f32 {
+    ((z * z + y * y) + x * x).sqrt()
+}
+
+/// Speeds divide by the step, or by 0.1 s when there is none.
+fn per_second(dt: f32) -> f32 {
+    1.0 / if dt == 0.0 { 0.1 } else { dt }
+}
+
+impl Source {
+    fn at(&self, now: &Now<'_>, i: usize) -> f32 {
+        let (points, time) = (now.points, now.time);
+        match self {
+            Source::Age => time.current,
+            Source::EndcapAge => 0.0,
+            Source::PointComponent { point, component } => {
+                let [x, y, z] = points.get(*point).position;
+                [x, y, z, points.previous(*point).position[0]][*component]
+            }
+            Source::PointChangeAge(point) => time.current - points.changed(*point),
+            Source::PointSpeed(point) => length(sub(points.get(*point).position, points.previous(*point).position)) * per_second(time.dt),
+            Source::Noise(n) => n.particle(now, i),
+            Source::Particle(p) => p.at(now, i),
+        }
+    }
+}
+
+impl OfParticle {
+    fn at(self, now: &Now<'_>, i: usize) -> f32 {
+        let (particles, time) = (now.particles, now.time);
+        // Files and maps have degrees, particles radians.
+        let number = |a: Option<Attribute>, get: &dyn Fn(Attribute) -> Cell| {
+            a.map_or(0.0, |a| match get(a) {
+                Cell::Float(v) if a.is_angle() => v * 57.29578,
+                Cell::Float(v) => v,
+                Cell::Vector([x, ..]) => x,
+                Cell::Int(v) => v as f32,
+            })
+        };
+        let position = |a| particles.vector(a, i);
+        let age = || time.current - particles.float(Attribute::CREATION_TIME, i);
+        match self {
+            OfParticle::PointDistance(point) => length(sub(position(Attribute::POSITION), now.points.get(point).position)),
+            OfParticle::Age => age(),
+            OfParticle::AgeNormalized => match particles.float(Attribute::LIFETIME, i) {
+                life if life > 0.0 => age() / life,
+                _ => 0.0,
+            },
+            OfParticle::Float(a) => number(a, &|a| particles.get(a, i)),
+            OfParticle::InitialFloat(a) => number(a, &|a| particles.initial(a, i)),
+            OfParticle::Component { attribute, component } => attribute.map_or(0.0, |a| position(a)[component]),
+            OfParticle::Speed => length(sub(position(Attribute::POSITION), position(Attribute::PREVIOUS_POSITION))) * per_second(time.dt),
+            OfParticle::Number { reverse, initializing } => {
+                // Numbers start at the group of four the first new particle is in.
+                let i = if initializing { i.saturating_sub(now.birth.first & !3) as i32 } else { i as i32 };
+                if reverse {
+                    particles.len() as f32 - i as f32
+                } else if initializing {
+                    now.birth.emitted.wrapping_add(i) as f32
+                } else {
+                    i as f32
+                }
+            }
+            OfParticle::NumberNormalized { below_one } => i as f32 * (1.0 / (particles.len() - usize::from(!below_one && !particles.is_empty())).max(1) as f32),
+            OfParticle::RopeSegment => position(Attribute::ROPE_SEGMENT)[1],
+        }
+    }
+}
+
+/// A draw between two numbers; the engine ignores the input's map (`908E0`).
 #[derive(Debug, Clone, PartialEq)]
 struct Draw {
-    min: f32,
-    max: f32,
+    between: Between,
+    bias: Option<Bias>,
     sign_flip: bool,
     mode: Mode,
 }
@@ -125,22 +305,20 @@ enum Mode {
     Varying,
 }
 
-impl Mode {
-    fn new(mode: &EnumValue, setup: &mut Setup) -> Option<Mode> {
+impl Draw {
+    fn value(range: [f64; 2], bias: Option<Bias>, sign_flip: bool, mode: &EnumValue, setup: &mut Setup) -> Result<FloatValue, String> {
         let mode = match mode.value {
             0 => {
                 setup.slot += 1;
                 Mode::Constant { slot: setup.slot - 1 }
             }
             1 => Mode::Varying,
-            _ => return None,
+            v => return Err(format!(" in mode {v}")),
         };
         setup.reads |= Attribute::ID.set();
-        Some(mode)
+        Ok(FloatValue { kind: Kind::Random(Draw { between: Between::new(range), bias, sign_flip, mode }) })
     }
-}
 
-impl Draw {
     /// What one varying draw moves the query counter by.
     fn queries(&self) -> usize {
         1 + usize::from(self.sign_flip)
@@ -167,8 +345,7 @@ impl Draw {
     }
 
     fn map(&self, r: f32, flip: bool) -> f32 {
-        let (min, max) = (self.min, self.max);
-        let v = (r * (max - min) + min).max(min.min(max)).min(min.max(max));
+        let v = self.between.at(self.bias.map_or(r, |b| b.apply(r.min(1.0))));
         if flip {
             0.0 - v
         } else {
@@ -180,11 +357,16 @@ impl Draw {
 #[cfg(test)]
 mod tests {
     use super::super::scope::testing::Still;
+    use super::super::scope::Birth;
     use super::*;
-    use crate::store::Cell;
+    use crate::attribute::AttributeSet;
+    use crate::point::ControlPoint;
+    use crate::step::Time;
+    use s2_particle::typed::FloatMap;
+    use s2_particle::List;
 
     fn uniform(min: f32, max: f32, sign_flip: bool, mode: Mode) -> FloatValue {
-        FloatValue { kind: Kind::Random(Draw { min, max, sign_flip, mode }) }
+        FloatValue { kind: Kind::Random(Draw { between: Between(min, max), bias: None, sign_flip, mode }) }
     }
 
     #[test]
@@ -244,5 +426,150 @@ mod tests {
             let v = uniform(5.0, -1.0, false, Mode::Varying).collection(&mut s);
             assert!((-1.0..=5.0).contains(&v));
         }
+    }
+
+    fn setup(list: List) -> Setup {
+        Setup::new(list, 14, 0)
+    }
+
+    fn read(source: FloatSource) -> FloatValue {
+        FloatValue::new(&FloatInput { source, map: FloatMap::Direct }, &mut setup(List::Operators)).unwrap()
+    }
+
+    /// The value for particle 0, and for the system.
+    fn both(s: &mut Still, source: FloatSource) -> [f32; 2] {
+        let v = read(source);
+        let reader = v.reader(s, 0..1);
+        [reader.at(s, 0), v.collection(s)]
+    }
+
+    #[test]
+    fn biased_draws_bend_the_random_number() {
+        let mut s = Still::new(1);
+        let bias = super::super::bias::stored(0, -0.5);
+        let mode = EnumValue { value: 1, name: None };
+        let v = read(FloatSource::RandomBiased { min: 10.0, max: 20.0, mode, seed: 0, sign_flip: false, bias });
+        let r = s.random.at(7);
+        assert_eq!(v.collection(&mut s), r / ((1.0 - r) * 2.0 + 1.0) * 10.0 + 10.0);
+    }
+
+    #[test]
+    fn clocks_and_control_points() {
+        let mut s = Still::new(1);
+        s.time = Time { current: 3.0, dt: 0.5, ..Time::default() };
+        assert_eq!(both(&mut s, FloatSource::CollectionAge), [3.0; 2]);
+        assert_eq!(both(&mut s, FloatSource::EndcapAge), [0.0; 2]);
+        s.points.set(2, ControlPoint::at([1.0, 2.0, 3.0]), 0.0);
+        s.points.end_frame();
+        s.points.set(2, ControlPoint::at([1.0, 5.0, 7.0]), 2.25);
+        let component = |component| FloatSource::ControlPoint { control_point: 2, component };
+        assert_eq!([0, 1, 2, -4].map(|c| both(&mut s, component(c))), [[1.0; 2], [5.0; 2], [7.0; 2], [1.0; 2]]);
+        assert_eq!(both(&mut s, FloatSource::ControlPointChangeAge { control_point: 2 }), [0.75; 2]);
+        // Never set counts as set a second before the start.
+        assert_eq!(both(&mut s, FloatSource::ControlPointChangeAge { control_point: 5 }), [4.0; 2]);
+        // It moved by 3 and 4.
+        assert_eq!(both(&mut s, FloatSource::ControlPointSpeed { control_point: 2 }), [10.0; 2]);
+        s.particles.set(Attribute::POSITION, 0, Cell::Vector([1.0, 5.0, 19.0]));
+        assert_eq!(both(&mut s, FloatSource::ControlPointDistance { control_point: 2 }), [12.0; 2]);
+        s.time.dt = 0.0;
+        assert_eq!(both(&mut s, FloatSource::ControlPointSpeed { control_point: 2 }), [50.0; 2]);
+    }
+
+    #[test]
+    fn what_a_particle_has_is_0_for_the_system() {
+        let mut s = Still::new(1);
+        s.time = Time { current: 3.0, dt: 0.25, ..Time::default() };
+        s.particles.set_float(Attribute::CREATION_TIME, 0, 1.0);
+        s.particles.set_float(Attribute::LIFETIME, 0, 1.6);
+        assert_eq!(both(&mut s, FloatSource::ParticleAge), [2.0, 0.0]);
+        // Past its life it goes on past 1.
+        assert_eq!(both(&mut s, FloatSource::ParticleAgeNormalized), [1.25, 0.0]);
+        s.particles.set_float(Attribute::LIFETIME, 0, 0.0);
+        assert_eq!(both(&mut s, FloatSource::ParticleAgeNormalized), [0.0; 2]);
+        s.particles.set_float(Attribute::RADIUS, 0, 6.5);
+        s.particles.set_float(Attribute::ROTATION, 0, 2.0);
+        s.particles.set(Attribute::ID, 0, Cell::Int(12));
+        assert_eq!([3, 4, 11].map(|attribute| both(&mut s, FloatSource::ParticleFloat { attribute })), [[6.5, 0.0], [114.59156, 0.0], [12.0, 0.0]]);
+        s.particles.set_vector(Attribute::POSITION, 0, [3.0, 0.0, 4.0]);
+        assert_eq!(both(&mut s, FloatSource::ParticleSpeed), [20.0, 0.0]);
+        assert_eq!(both(&mut s, FloatSource::ParticleVectorComponent { attribute: 0, component: 2 }), [4.0, 0.0]);
+        assert_eq!(both(&mut s, FloatSource::ParticleFloat { attribute: 77 }), [0.0; 2]);
+    }
+
+    #[test]
+    fn what_a_particle_was_created_with() {
+        let mut s = Still::new(1);
+        s.particles.set_float(Attribute::RADIUS, 0, 5.0);
+        s.particles.keep_initial(0..1);
+        s.particles.set_float(Attribute::RADIUS, 0, 8.0);
+        let source = FloatSource::ParticleInitialFloat { attribute: 3 };
+        assert_eq!(both(&mut s, source.clone()), [5.0, 0.0]);
+        // An initializer reads the particle as it is.
+        let mut initializer = setup(List::Initializers);
+        let v = FloatValue::new(&FloatInput { source: source.clone(), map: FloatMap::Direct }, &mut initializer).unwrap();
+        let reader = v.reader(&mut s, 0..1);
+        assert_eq!(reader.at(&s, 0), 8.0);
+        assert_eq!((initializer.reads, initializer.initial), (Attribute::RADIUS.set(), AttributeSet::EMPTY));
+        let mut operator = setup(List::Operators);
+        FloatValue::new(&FloatInput { source, map: FloatMap::Direct }, &mut operator).unwrap();
+        assert_eq!((operator.reads, operator.initial), (AttributeSet::EMPTY, Attribute::RADIUS.set()));
+    }
+
+    #[test]
+    fn numbers_count_on_from_those_emitted_before() {
+        let mut s = Still::new(10);
+        let numbers = |s: &mut Still, list, reverse, first: usize| {
+            let input = FloatInput { source: FloatSource::ParticleNumber { reverse }, map: FloatMap::Direct };
+            let v = FloatValue::new(&input, &mut setup(list)).unwrap();
+            let reader = v.reader(s, first..10);
+            [first, 9].map(|i| reader.at(s, i))
+        };
+        assert_eq!(numbers(&mut s, List::Operators, false, 0), [0.0, 9.0]);
+        assert_eq!(numbers(&mut s, List::Operators, true, 0), [10.0, 1.0]);
+        s.birth = Birth { first: 8, emitted: 100 };
+        assert_eq!(numbers(&mut s, List::Initializers, false, 8), [100.0, 101.0]);
+        assert_eq!(numbers(&mut s, List::Initializers, true, 8), [10.0, 9.0]);
+        // Four at a time: the numbers of a batch start with its first group.
+        s.birth.first = 6;
+        assert_eq!(numbers(&mut s, List::Initializers, false, 6), [102.0, 105.0]);
+    }
+
+    #[test]
+    fn normalized_numbers_reach_1_from_version_12_on() {
+        let last = |version, count| {
+            let mut s = Still::new(count);
+            let input = FloatInput { source: FloatSource::ParticleNumberNormalized, map: FloatMap::Direct };
+            let v = FloatValue::new(&input, &mut Setup::new(List::Operators, version, 0)).unwrap();
+            let reader = v.reader(&mut s, 0..count);
+            reader.at(&s, count - 1)
+        };
+        assert_eq!([last(12, 5), last(11, 5), last(12, 1), last(11, 1)], [1.0, 0.8, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn maps_follow_the_source_but_not_a_number_or_a_draw() {
+        let mut s = Still::new(1);
+        s.time.current = 2.0;
+        let times = |source| FloatInput { source, map: FloatMap::Mult { factor: 10.0 } };
+        let mut at = |source| FloatValue::new(&times(source), &mut setup(List::Operators)).unwrap().collection(&mut s);
+        assert_eq!([at(FloatSource::CollectionAge), at(FloatSource::Literal(3.0))], [20.0, 3.0]);
+        let mode = EnumValue { value: 1, name: None };
+        assert_eq!(at(FloatSource::Random { min: 4.0, max: 4.0, mode, seed: 0, sign_flip: false }), 4.0);
+        // What only a particle has is 0 whatever the map.
+        let add = FloatMap::Remap { input: [0.0, 1.0], output: [5.0, 6.0], mode: EnumValue { value: 0, name: None } };
+        let input = FloatInput { source: FloatSource::ParticleAge, map: add };
+        assert_eq!(FloatValue::new(&input, &mut setup(List::Operators)).unwrap().collection(&mut s), 0.0);
+    }
+
+    #[test]
+    fn unknown_kinds_are_named() {
+        let other = |source, map| FloatValue::new(&FloatInput { source, map }, &mut setup(List::Operators)).unwrap_err();
+        let count = EnumValue::named("ParticleFloatType_t", "PF_TYPE_SNAPSHOT_COUNT").unwrap();
+        let max = EnumValue::named("ParticleFloatMapType_t", "PF_MAP_TYPE_MAX").unwrap();
+        assert_eq!(other(FloatSource::Other(count), FloatMap::Direct), "PF_TYPE_SNAPSHOT_COUNT");
+        assert_eq!(other(FloatSource::ParticleAge, FloatMap::Other(max)), "PF_MAP_TYPE_MAX");
+        let mut b = setup(List::Operators);
+        FloatValue::new(&FloatInput { source: FloatSource::Invalid, map: FloatMap::Direct }, &mut b).unwrap();
+        assert_eq!(b.unproven, ["PF_TYPE_INVALID counts as 0"]);
     }
 }

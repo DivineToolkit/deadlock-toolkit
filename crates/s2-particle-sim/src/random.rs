@@ -20,6 +20,10 @@ impl Random {
         Random { tables, seed: seed as i32, query: 0, ids: 0, slots: Vec::new(), salt: 0 }
     }
 
+    pub(crate) fn tables(&self) -> &Tables {
+        &self.tables
+    }
+
     pub fn seed(&self) -> i32 {
         self.seed
     }

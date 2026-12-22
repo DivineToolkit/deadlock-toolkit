@@ -16,7 +16,7 @@ use crate::point::ControlPoints;
 use crate::program::Definition;
 use crate::random::Random;
 use crate::report::Reason;
-use crate::step::Time;
+use crate::step::{Emitted, Time};
 use crate::store::Particles;
 use crate::value::{Birth, FloatValue, Now, Scope, Setup, TransformValue, VectorValue};
 
@@ -74,6 +74,7 @@ pub struct StepCx {
     pub random: Random,
     pub reciprocal: Reciprocal,
     pub(crate) birth: Birth,
+    pub(crate) emitted: Emitted,
     pub(crate) pending: AttributeSet,
     pub(crate) killed: Vec<usize>,
 }
@@ -411,9 +412,8 @@ impl<'a> Build<'a> {
     }
 
     fn checked<T>(&mut self, field: &str, value: Result<T, String>) -> Result<T, Reason> {
-        if let Some(why) = self.setup.unproven.take() {
-            self.reasons.push(Reason::UnprovenInput { field: field.to_owned(), why });
-        }
+        let unproven: BTreeSet<_> = self.setup.unproven.drain(..).collect();
+        self.reasons.extend(unproven.into_iter().map(|why| Reason::UnprovenInput { field: field.to_owned(), why }));
         value.map_err(|kind| Reason::Kind { field: field.to_owned(), kind })
     }
 

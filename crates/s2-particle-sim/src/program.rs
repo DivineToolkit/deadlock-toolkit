@@ -12,7 +12,7 @@ use crate::op::{Access, Build, BuildError, Built, ClassDef, Note, Role};
 use crate::ops::REGISTRY;
 use crate::report::{FunctionReport, Reason, State, SystemReport};
 use crate::store::{Cell, Masks, MAX_PARTICLES};
-use crate::value::{constant_random_inputs, reads_random, Setup};
+use crate::value::{constant_random_inputs, input_reads, Setup};
 
 /// The system's own fields.
 #[derive(Debug, Clone, PartialEq)]
@@ -244,9 +244,9 @@ fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&C
             (Some(f), if reasons.is_empty() { State::Implemented } else { State::Approximate(reasons) }, access)
         }
         Err(e) => {
-            // A class that does not run still makes the engine hand out ids for its random inputs.
-            let reads = if reads_random(object) { Attribute::ID.set() } else { AttributeSet::EMPTY };
-            (None, State::Missing(e.0), Access { reads, ..Access::default() })
+            // A class that does not run still makes the engine fill what its inputs read, new ids for one.
+            let (reads, initial) = input_reads(object, Setup::new(stored.list, version, 0));
+            (None, State::Missing(e.0), Access { reads, initial, ..Access::default() })
         }
     };
     if gate.is_disabled() && version >= 5 {

@@ -11,8 +11,34 @@ use crate::program::Program;
 use crate::report::{FunctionReport, State};
 use crate::value::{walk_kinds, Kinds};
 
-/// Value kinds beyond stored literals that float and vector inputs evaluate.
-pub const VALUE_KINDS: &[&str] = &["PF_TYPE_RANDOM_UNIFORM", "PVEC_TYPE_FLOAT_COMPONENTS"];
+/// Value kinds beyond stored literals that inputs evaluate as the engine does.
+pub const VALUE_KINDS: &[&str] = &[
+    "PF_TYPE_RANDOM_UNIFORM",
+    "PF_TYPE_RANDOM_BIASED",
+    "PF_TYPE_COLLECTION_AGE",
+    "PF_TYPE_ENDCAP_AGE",
+    "PF_TYPE_CONTROL_POINT_COMPONENT",
+    "PF_TYPE_CONTROL_POINT_CHANGE_AGE",
+    "PF_TYPE_CONTROL_POINT_SPEED",
+    "PF_TYPE_CONTROL_POINT_DISTANCE",
+    "PF_TYPE_PARTICLE_NOISE",
+    "PF_TYPE_PARTICLE_AGE",
+    "PF_TYPE_PARTICLE_AGE_NORMALIZED",
+    "PF_TYPE_PARTICLE_FLOAT",
+    "PF_TYPE_PARTICLE_INITIAL_FLOAT",
+    "PF_TYPE_PARTICLE_VECTOR_COMPONENT",
+    "PF_TYPE_PARTICLE_SPEED",
+    "PF_TYPE_PARTICLE_NUMBER",
+    "PF_TYPE_PARTICLE_NUMBER_NORMALIZED",
+    "PF_MAP_TYPE_MULT",
+    "PF_MAP_TYPE_REMAP",
+    "PF_MAP_TYPE_REMAP_BIASED",
+    "PF_MAP_TYPE_CURVE",
+    "PF_MAP_TYPE_NOTCHED",
+    "PF_MAP_TYPE_ROUND",
+    "PF_MAP_TYPE_MOD",
+    "PVEC_TYPE_FLOAT_COMPONENTS",
+];
 
 /// What one file needs.
 #[derive(Debug, Clone, PartialEq, Eq)]

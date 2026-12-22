@@ -42,6 +42,15 @@ impl Default for Time {
     }
 }
 
+/// Particles emitted, which number new ones (`474F0`, `1A2C0`).
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Emitted {
+    /// In the frames before.
+    before: i32,
+    frame: i32,
+    step: i32,
+}
+
 /// What the random numbers start from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -100,6 +109,7 @@ impl Sim {
             random,
             reciprocal: options.reciprocal,
             birth: Birth::default(),
+            emitted: Emitted::default(),
             pending: AttributeSet::EMPTY,
             killed: Vec::new(),
         };
@@ -129,7 +139,7 @@ impl Sim {
 
     /// Moves a control point from the next frame on; false past the last one.
     pub fn set_point(&mut self, index: usize, point: ControlPoint) -> bool {
-        self.cx.points.set(index, point)
+        self.cx.points.set(index, point, self.cx.time.current)
     }
 
     /// Whether nothing is alive and nothing will be emitted any more.
@@ -147,6 +157,7 @@ impl Sim {
     pub fn restart(&mut self) {
         self.cx.particles.clear();
         self.cx.time = Time::default();
+        self.cx.emitted = Emitted::default();
         self.cx.random.draw_slots(self.program.slots);
         self.states = new_states(&self.program);
         (self.first_frame, self.frozen, self.ahead) = (true, false, false);
@@ -189,6 +200,7 @@ impl Sim {
         } else {
             self.ahead = false;
         }
+        self.cx.emitted.frame = 0;
         let mut steps = 0;
         // Ten full steps use a frame up; rounding can leave one more, tiny.
         while remaining > 0.0 && steps < 12 {
@@ -203,6 +215,7 @@ impl Sim {
             self.run_step(&program, step);
             steps += 1;
         }
+        self.cx.emitted.before = self.cx.emitted.before.wrapping_add(self.cx.emitted.frame);
         steps
     }
 
@@ -221,6 +234,7 @@ impl Sim {
         }
         if program.definition.initial_particles > 0 {
             let new = self.cx.particles.create(program.definition.initial_particles);
+            self.cx.birth.emitted = 0;
             self.initialize(&program, new, AttributeSet::EMPTY, -1);
         }
     }
@@ -246,12 +260,17 @@ impl Sim {
                 self.cx.random.salt += SALT;
             }
         }
+        self.cx.emitted.step = 0;
         for (i, f) in program.list(List::Emitters) {
             let Some(strength) = f.gate.strength(&mut self.cx) else { continue };
             let (Some(Role::Emitter(e)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) else { continue };
             let new = e.emit_with(state, &mut self.cx, strength);
             if !new.is_empty() {
+                let count = new.len() as i32;
+                self.cx.birth.emitted = self.cx.emitted.before.wrapping_add(self.cx.emitted.step);
                 self.initialize(program, new, f.writes, f.emitter);
+                self.cx.emitted.step = self.cx.emitted.step.wrapping_add(count);
+                self.cx.emitted.frame = self.cx.emitted.frame.wrapping_add(count);
             }
         }
         self.cx.random.salt = 0;
@@ -286,6 +305,7 @@ impl Sim {
     // `1A2C0`
     fn initialize(&mut self, program: &Program, new: Range<usize>, emitter_written: AttributeSet, emitter: i32) {
         let live = program.masks.live;
+        self.cx.birth.first = new.start;
         self.cx.pending = !emitter_written & (live | program.masks.written);
         for (i, f) in program.list(List::Initializers) {
             let gated = f.gate.strength(&mut self.cx).is_none();

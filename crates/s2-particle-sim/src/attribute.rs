@@ -100,6 +100,7 @@ impl Attribute {
     pub const EXTRA_DATA1: Attribute = Attribute(39);
     pub const EXTRA_DATA2: Attribute = Attribute(40);
     pub const PARENT_ID: Attribute = Attribute(46);
+    pub const ROPE_SEGMENT: Attribute = Attribute(48);
 
     /// `None` for an index the engine has no attribute for.
     pub fn new(index: i64) -> Option<Attribute> {

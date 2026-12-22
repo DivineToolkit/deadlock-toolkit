@@ -3,14 +3,18 @@
 //! A class reads an input by its field's name when it is built and evaluates it while it runs, either once for the system
 //! (`collection`) or through a reader for a range of particles. It never asks where the value comes from.
 
+mod bias;
+mod curve;
 mod float;
 mod kinds;
+mod map;
+mod noise;
 mod scope;
 mod transform;
 mod vector;
 
 pub use float::{FloatReader, FloatValue};
-pub(crate) use kinds::{constant_random_inputs, reads_random, walk_kinds, Kinds};
+pub(crate) use kinds::{constant_random_inputs, input_reads, walk_kinds, Kinds};
 pub(crate) use scope::Setup;
 pub use scope::{Birth, Now, Scope};
 pub use transform::TransformValue;

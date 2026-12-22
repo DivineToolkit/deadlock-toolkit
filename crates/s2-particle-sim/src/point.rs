@@ -48,11 +48,12 @@ impl Transform {
 pub struct ControlPoints {
     current: Vec<ControlPoint>,
     previous: Vec<ControlPoint>,
+    changed: Vec<f32>,
 }
 
 impl Default for ControlPoints {
     fn default() -> Self {
-        ControlPoints { current: vec![ControlPoint::default(); POINTS], previous: vec![ControlPoint::default(); POINTS] }
+        ControlPoints { current: vec![ControlPoint::default(); POINTS], previous: vec![ControlPoint::default(); POINTS], changed: vec![-1.0; POINTS] }
     }
 }
 
@@ -66,8 +67,17 @@ impl ControlPoints {
         self.previous.get(index).copied().unwrap_or_default()
     }
 
-    pub(crate) fn set(&mut self, index: usize, point: ControlPoint) -> bool {
-        self.current.get_mut(index).map(|p| *p = point).is_some()
+    /// When the point last moved or turned; -1 when it never did.
+    pub fn changed(&self, index: usize) -> f32 {
+        self.changed.get(index).copied().unwrap_or(-1.0)
+    }
+
+    pub(crate) fn set(&mut self, index: usize, point: ControlPoint, now: f32) -> bool {
+        let (Some(p), Some(changed)) = (self.current.get_mut(index), self.changed.get_mut(index)) else { return false };
+        if *p != point {
+            (*p, *changed) = (point, now);
+        }
+        true
     }
 
     pub(crate) fn end_frame(&mut self) {
@@ -96,13 +106,15 @@ mod tests {
     #[test]
     fn between_two_frames() {
         let mut p = ControlPoints::default();
-        assert!(p.set(3, ControlPoint::at([10.0, 0.0, -4.0])));
-        assert!(!p.set(64, ControlPoint::default()));
+        assert!(p.set(3, ControlPoint::at([10.0, 0.0, -4.0]), 0.5));
+        assert!(!p.set(64, ControlPoint::default(), 0.5));
         let time = Time { current: 2.0, previous: 1.5, dt: 0.5, ..Time::default() };
         assert_eq!(p.transform_at(3, &time, 2.0).position, [10.0, 0.0, -4.0]);
         assert_eq!(p.transform_at(3, &time, 1.75).position, [5.0, 0.0, -2.0]);
         assert_eq!(p.transform_at(3, &time, 0.0).position, [0.0; 3]);
         assert_eq!(p.transform_at(3, &time, 1.75).rotation, IDENTITY);
+        assert!(p.set(3, ControlPoint::at([10.0, 0.0, -4.0]), 0.75));
+        assert_eq!([p.changed(3), p.changed(4)], [0.5, -1.0]);
         p.end_frame();
         assert_eq!(p.transform_at(3, &time, 1.5).position, [10.0, 0.0, -4.0]);
     }

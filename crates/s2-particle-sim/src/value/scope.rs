@@ -1,7 +1,7 @@
 use s2_particle::List;
 
-use crate::attribute::AttributeSet;
-use crate::point::ControlPoints;
+use crate::attribute::{Attribute, AttributeSet};
+use crate::point::{ControlPoints, POINTS};
 use crate::random::Random;
 use crate::step::Time;
 use crate::store::Particles;
@@ -34,9 +34,7 @@ pub struct Birth {
 /// What reading a function's inputs needs and finds out.
 #[derive(Debug, Clone)]
 pub(crate) struct Setup {
-    #[expect(dead_code, reason = "for the kinds that read differently in an initializer")]
     pub(crate) list: List,
-    #[expect(dead_code, reason = "for the kinds that changed with a version")]
     pub(crate) behavior_version: i64,
     /// The next free random integer; an input that needs one takes it.
     pub(crate) slot: usize,
@@ -44,12 +42,37 @@ pub(crate) struct Setup {
     /// Read as the value at creation.
     pub(crate) initial: AttributeSet,
     /// What the input read last does that is not proven.
-    pub(crate) unproven: Option<&'static str>,
+    pub(crate) unproven: Vec<&'static str>,
 }
 
 impl Setup {
+    /// An initializer reads what a particle was created with from the particle itself.
+    pub(crate) fn initializing(&self) -> bool {
+        self.list == List::Initializers
+    }
+
+    /// An attribute an input names, noted as read; `None` for one the engine does not have.
+    pub(crate) fn attribute(&mut self, index: i64, initial: bool) -> Option<Attribute> {
+        let a = Attribute::new(index);
+        let set = a.map_or(AttributeSet::EMPTY, Attribute::set);
+        if initial {
+            self.initial |= set;
+        } else {
+            self.reads |= set;
+        }
+        if a.is_none() {
+            self.unproven.push("an attribute the engine does not have counts as 0");
+        }
+        a
+    }
+
+    /// The engine does not check a control point's number (`BB2D0`).
+    pub(crate) fn point(index: i64) -> usize {
+        index.clamp(0, POINTS as i64 - 1) as usize
+    }
+
     pub(crate) fn new(list: List, behavior_version: i64, slot: usize) -> Setup {
-        Setup { list, behavior_version, slot, reads: AttributeSet::EMPTY, initial: AttributeSet::EMPTY, unproven: None }
+        Setup { list, behavior_version, slot, reads: AttributeSet::EMPTY, initial: AttributeSet::EMPTY, unproven: Vec::new() }
     }
 }
 
@@ -58,7 +81,6 @@ pub(crate) mod testing {
     use std::sync::Arc;
 
     use super::*;
-    use crate::attribute::Attribute;
     use crate::store::{Cell, Masks};
     use crate::tables::Tables;
 

@@ -20,13 +20,13 @@ fn a_missing_class_does_not_stop_the_rest() {
 
 #[test]
 fn a_value_kind_is_named() {
-    let age = obj(vec![("m_nType", s("PF_TYPE_COLLECTION_AGE"))]);
-    let e = effect(vec![("m_Initializers", arr(vec![class("C_INIT_InitFloat", vec![("m_InputValue", age.clone())])]))]);
-    let kind = Reason::Kind { field: "m_InputValue".to_owned(), kind: "PF_TYPE_COLLECTION_AGE".to_owned() };
+    let count = obj(vec![("m_nType", s("PF_TYPE_SNAPSHOT_COUNT"))]);
+    let e = effect(vec![("m_Initializers", arr(vec![class("C_INIT_InitFloat", vec![("m_InputValue", count.clone())])]))]);
+    let kind = Reason::Kind { field: "m_InputValue".to_owned(), kind: "PF_TYPE_SNAPSHOT_COUNT".to_owned() };
     assert_eq!(reasons(&e), std::slice::from_ref(&kind));
-    assert_eq!(kind.to_string(), "m_InputValue is a PF_TYPE_COLLECTION_AGE, which is not evaluated");
+    assert_eq!(kind.to_string(), "m_InputValue is a PF_TYPE_SNAPSHOT_COUNT, which is not evaluated");
     // A renderer goes on with the default.
-    let e = effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_flOverbrightFactor", age)])]))]);
+    let e = effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_flOverbrightFactor", count)])]))]);
     let p = program(&e);
     assert!(matches!(&p.report().functions[0].state, State::Approximate(r) if r.len() == 1));
     assert_eq!(p.renderers().count(), 1);

@@ -5,6 +5,9 @@ use std::collections::BTreeSet;
 use s2_particle::schema::Type;
 use s2_particle::typed::{FloatInput, FloatMap, FloatSource, ObjectRef, Value, VecInput};
 
+use super::{FloatValue, Setup, VectorValue};
+use crate::attribute::AttributeSet;
+
 /// Kinds other than plain stored values.
 pub(crate) type Kinds = BTreeSet<String>;
 
@@ -17,6 +20,8 @@ pub(crate) fn float_source_name(s: &FloatSource) -> &'static str {
         FloatSource::RandomBiased { .. } => "PF_TYPE_RANDOM_BIASED",
         FloatSource::CollectionAge => "PF_TYPE_COLLECTION_AGE",
         FloatSource::EndcapAge => "PF_TYPE_ENDCAP_AGE",
+        FloatSource::ControlPointChangeAge { .. } => "PF_TYPE_CONTROL_POINT_CHANGE_AGE",
+        FloatSource::ControlPointSpeed { .. } => "PF_TYPE_CONTROL_POINT_SPEED",
         FloatSource::ControlPointDistance { .. } => "PF_TYPE_CONTROL_POINT_DISTANCE",
         FloatSource::Noise(_) => "PF_TYPE_PARTICLE_NOISE",
         FloatSource::ParticleAge => "PF_TYPE_PARTICLE_AGE",
@@ -33,7 +38,7 @@ pub(crate) fn float_source_name(s: &FloatSource) -> &'static str {
     }
 }
 
-fn map_name(m: &FloatMap) -> &'static str {
+pub(super) fn map_name(m: &FloatMap) -> &'static str {
     match m {
         FloatMap::Direct => "PF_MAP_TYPE_DIRECT",
         FloatMap::Mult { .. } => "PF_MAP_TYPE_MULT",
@@ -163,9 +168,13 @@ pub(crate) fn constant_random_inputs(object: ObjectRef<'_>) -> usize {
     n
 }
 
-/// Whether a float input of the function draws random numbers, so that it reads the particle id (`38CC90`, `3962C0`).
-pub(crate) fn reads_random(object: ObjectRef<'_>) -> bool {
-    let mut found = false;
-    walk(object, &mut |v| found |= floats(v).iter().any(|f| matches!(f.source, FloatSource::Random { .. } | FloatSource::RandomBiased { .. })));
-    found
+/// The attributes a function's inputs read now and as created (`38CC90`, `3962C0`).
+pub(crate) fn input_reads(object: ObjectRef<'_>, mut setup: Setup) -> (AttributeSet, AttributeSet) {
+    walk(object, &mut |v| match v {
+        // What a kind not evaluated reads is not known.
+        Value::FloatInput(f) => drop(FloatValue::new(f, &mut setup)),
+        Value::VecInput(i) => drop(VectorValue::new(i, &mut setup)),
+        _ => {}
+    });
+    (setup.reads, setup.initial)
 }
