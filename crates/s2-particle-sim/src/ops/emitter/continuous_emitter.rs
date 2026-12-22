@@ -1,0 +1,141 @@
+// Emits particles all the time, at a rate.
+use s2_particle_sim::op::prelude::*;
+
+pub static CLASS: ClassDef =
+    ClassDef { name: "C_OP_ContinuousEmitter", list: List::Emitters, engine: &[0x107890, 0x107730, 0x105870, 0x1057C0, 0x105A50, 0x38CF90], notes: &[], build };
+
+struct Stream {
+    rate: FloatValue,
+    duration: FloatValue,
+    start: FloatValue,
+    /// How long after the start the rate stops changing, when that is known.
+    settled: Option<f32>,
+    /// Whether the rate may stay above 0 for ever.
+    endless: bool,
+    factor: f32,
+    per_update: i32,
+    force_first: bool,
+}
+
+#[derive(Clone)]
+struct Flow {
+    /// Particles due since the start, with the fraction not born yet.
+    due: f64,
+    /// Those taken out of it, also when there was no room for them.
+    taken: i32,
+    /// `NOT_YET` before the first run.
+    start: f32,
+    duration: f32,
+}
+
+const NOT_YET: f32 = -1.0;
+
+impl Default for Flow {
+    fn default() -> Flow {
+        Flow { due: 0.0, taken: 0, start: NOT_YET, duration: 0.0 }
+    }
+}
+
+fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
+    let rate = b.float_input("m_flEmitRate")?;
+    let duration = b.float_input("m_flEmissionDuration")?;
+    let start = b.float_input("m_flStartTime")?;
+    // From version 2 on the engine sets it to 0.
+    let scale = b.float_or("m_flEmissionScale", 0.0)?;
+    let old = b.definition().behavior_version < 2;
+    b.expect("m_flEmissionScale", !old || scale <= 0.0);
+    let per_parent = b.float("m_flScalePerParentParticle")?;
+    // A child counts its parent's particles; without a parent it is a plain factor.
+    b.expect("m_flScalePerParentParticle", per_parent <= 0.0);
+    b.expect_false("m_bInitFromKilledParentParticles")?;
+    let snapshot = b.int("m_nSnapshotControlPoint")?;
+    b.expect("m_nSnapshotControlPoint", snapshot < 0);
+    // Two qualify those above, and the last update is the one after a stop.
+    b.ignore(&["m_nEventType", "m_strSnapshotSubset", "m_bForceEmitOnLastUpdate"]);
+    let settled = rate.settles();
+    Ok(Built::emitter(Stream {
+        settled: settled.map(|[end, _]| end),
+        endless: settled.is_none_or(|[_, last]| last > 0.0),
+        rate,
+        duration,
+        start,
+        factor: if per_parent > 0.0 { per_parent } else { 1.0 },
+        per_update: b.int("m_nLimitPerUpdate")?,
+        force_first: b.bool("m_bForceEmitOnFirstUpdate")?,
+    }))
+}
+
+impl Emitter for Stream {
+    type State = Flow;
+
+    fn access(&self) -> Access {
+        Access { writes: Attribute::CREATION_TIME.set(), ..Access::default() }
+    }
+
+    fn emit(&self, flow: &mut Flow, cx: &mut StepCx, strength: f32) -> Range<usize> {
+        let none = cx.particles.len()..cx.particles.len();
+        let start = self.start.collection(cx);
+        flow.duration = self.duration.collection(cx);
+        flow.start = start;
+        if start > cx.time.current {
+            return none;
+        }
+        let rate = strength * self.rate.collection(cx) * self.factor;
+        // The gate has seen to the fade out.
+        if rate <= 0.0 || self.finished(flow, &cx.time, false) {
+            return none;
+        }
+
+        let lasting = match self.settled {
+            Some(end) if !self.endless && flow.duration == 0.0 => end,
+            Some(end) if !self.endless => flow.duration.min(end),
+            _ => flow.duration,
+        };
+        let (mut from, mut to) = (f64::from(cx.time.previous), f64::from(cx.time.current));
+        // Without an end the whole step counts, even the part before the start.
+        if flow.duration != 0.0 || !self.endless {
+            from = from.max(start.into());
+            to = to.min((start + lasting).into());
+        }
+        let elapsed = (to - from).min(cx.time.dt.into());
+        flow.due += (f64::from(rate) * elapsed).max(0.0);
+
+        let mut n = ((flow.due + f64::from(0.001_f32)).floor() as i64 as i32).wrapping_sub(flow.taken).max(0);
+        if self.force_first && cx.time.current - cx.time.dt == 0.0 {
+            n = n.max(1);
+        }
+        if self.per_update > 0 {
+            n = n.min(self.per_update);
+        }
+        flow.taken = flow.taken.wrapping_add(n);
+        let n = usize::try_from(n).unwrap_or(0).min(cx.particles.capacity() - cx.particles.len());
+        if n == 0 {
+            return none;
+        }
+
+        let step = (elapsed / n as f64) as f32;
+        let mut born = (f64::from(step) + from) as f32;
+        let new = cx.create(n, born);
+        for i in new.clone() {
+            cx.particles.set_float(Attribute::CREATION_TIME, i, born.min(to as f32));
+            born += step;
+        }
+        new
+    }
+
+    fn finished(&self, flow: &Flow, time: &Time, faded: bool) -> bool {
+        if flow.start == NOT_YET {
+            return false;
+        }
+        let over = flow.duration != 0.0 && time.current - time.dt > flow.duration + flow.start;
+        over || faded || !self.endless && self.settled.is_some_and(|end| time.current > end + flow.start)
+    }
+
+    fn restart(&self, flow: &mut Flow, cx: &mut StepCx) {
+        // An endless one goes on where it was, its fraction too.
+        if flow.duration != 0.0 || !self.endless {
+            let start = cx.time.current + self.start.collection(cx);
+            *flow = Flow { start, duration: self.duration.collection(cx), ..Flow::default() };
+        }
+    }
+}

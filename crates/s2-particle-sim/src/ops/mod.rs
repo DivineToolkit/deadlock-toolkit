@@ -3,6 +3,7 @@
 use crate::op::ClassDef;
 
 mod emitter {
+    pub mod continuous_emitter;
     pub mod instantaneous_emitter;
 }
 
@@ -51,6 +52,7 @@ mod renderer {
 /// Every class this crate runs.
 #[rustfmt::skip]
 pub static REGISTRY: &[&ClassDef] = &[
+    &emitter::continuous_emitter::CLASS,
     &emitter::instantaneous_emitter::CLASS,
     &initializer::create_sequential_path_v2::CLASS,
     &initializer::create_within_box::CLASS,
