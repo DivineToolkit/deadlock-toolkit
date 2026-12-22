@@ -20,10 +20,10 @@ Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game
     current format, so it refuses an older file (`ValueError::NotCurrent`): upgrade it first.
   - `Value` reads every shared type as the engine does: numbers, enums (name, decimal string or number), vectors,
     colours (3 or 4; three equal the same colour with alpha 255), strings, resources (flag required), float inputs (bare
-    literal or table: literal, random, control-point component, curve map, other types by name), vector inputs (bare
-    `[x, y, z]`, the two colour names, literal, colour, control point, random, components, gradient), transform inputs (a
-    bare number is a control point clamped to 0..=63 after `(int)`), model inputs, curves and gradients; `Value::to_node`
-    writes it back in the form already stored.
+    literal or table: every source and map type the game's files use, with the fields it reads), vector inputs (bare
+    `[x, y, z]`, the two colour names, or a table of any type the files use), transform inputs (a bare number is a control
+    point clamped to 0..=63 after `(int)`), model inputs, curves and gradients; `Value::to_node` writes it back in the form
+    already stored. Types only the schema has read as `Other` with their name. Nothing is evaluated.
   - `ParticleFile::function_mut`, `definition_mut`, `insert_function`, `remove_function` edit through `ObjectMut`. Every
     write the engine would refuse or misread is an error: unknown class, class of another list or dropped by the
     behavior version, unknown field, wrong type, unknown enum value, unflagged resource, out-of-range integer, string

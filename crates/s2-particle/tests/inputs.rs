@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use s2_kv3::{Node, NodeRef, Version, WireType};
 use s2_particle::schema::Type;
-use s2_particle::typed::{Bias, Curve, CurveKey, EnumValue, FloatInput, FloatMap, FloatSource, Noise, Value};
+use s2_particle::typed::{Bias, Color, Curve, CurveKey, EnumValue, FloatInput, FloatMap, FloatSource, Noise, TransformInput, Value, VecInput};
 
 const FLOAT: Type = Type::FloatInput("CParticleFloatInput");
 
@@ -177,4 +177,70 @@ fn every_float_map_the_game_uses_is_typed() {
 fn a_literal_keeps_the_map_stored_with_it() {
     let f = float(vec![("m_nType", s("PF_TYPE_LITERAL")), ("m_flLiteralValue", dbl(2.0)), ("m_nMapType", s("PF_MAP_TYPE_MULT"))]);
     assert_eq!(f, FloatInput { source: FloatSource::Literal(2.0), map: FloatMap::Mult { factor: 1.0 } });
+}
+
+const VEC: Type = Type::VecInput("CParticleVecInput");
+
+fn vector(ty: &str, mut members: Vec<(&str, Node)>) -> VecInput {
+    members.insert(0, ("m_nType", s(ty)));
+    match read(VEC, &obj(members)) {
+        Value::VecInput(v) => v,
+        v => panic!("{v:?}"),
+    }
+}
+
+#[test]
+fn every_vector_type_the_game_uses_is_typed() {
+    use VecInput as V;
+    let scale = [2.0, 3.0, 4.0];
+    let attribute = || vec![("m_nVectorAttribute", int(2)), ("m_vVectorAttributeScale", vec3(scale))];
+    assert_eq!(vector("PVEC_TYPE_INVALID", vec![]), V::Invalid);
+    assert_eq!(vector("PVEC_TYPE_PARTICLE_VECTOR", attribute()), V::ParticleVector { attribute: 2, scale });
+    assert_eq!(vector("PVEC_TYPE_PARTICLE_INITIAL_VECTOR", attribute()), V::ParticleInitialVector { attribute: 2, scale });
+    assert_eq!(vector("PVEC_TYPE_PARTICLE_VELOCITY", vec![("m_vVectorAttributeScale", vec3(scale))]), V::ParticleVelocity { scale });
+    let position = vec![("m_nControlPoint", int(5)), ("m_vCPRelativePosition", vec3(scale))];
+    assert_eq!(vector("PVEC_TYPE_CP_RELATIVE_POSITION", position), V::ControlPointRelativePosition { control_point: 5, position: scale });
+    let direction = vec![("m_nControlPoint", int(5)), ("m_vCPRelativeDir", vec3(scale))];
+    assert_eq!(vector("PVEC_TYPE_CP_RELATIVE_DIR", direction), V::ControlPointRelativeDir { control_point: 5, direction: scale });
+    let delta = vec![("m_nControlPoint", int(5)), ("m_nDeltaControlPoint", int(6))];
+    assert_eq!(vector("PVEC_TYPE_CP_DELTA", delta), V::ControlPointDelta { control_point: 5, delta_control_point: 6 });
+    let mut offset = attribute();
+    offset.extend([("m_vRandomMin", vec3([1.0; 3])), ("m_vRandomMax", vec3([5.0; 3]))]);
+    assert_eq!(vector("PVEC_TYPE_RANDOM_UNIFORM_OFFSET", offset), V::RandomOffset { min: [1.0; 3], max: [5.0; 3], attribute: 2, scale });
+    let interp = || {
+        vec![
+            ("m_FloatInterp", obj(vec![("m_nType", s("PF_TYPE_PARTICLE_AGE"))])),
+            ("m_flInterpInput0", dbl(1.0)),
+            ("m_flInterpInput1", dbl(2.0)),
+            ("m_vInterpOutput0", vec3([3.0; 3])),
+            ("m_vInterpOutput1", vec3(scale)),
+        ]
+    };
+    let age = || Box::new(FloatInput { source: FloatSource::ParticleAge, map: FloatMap::Direct });
+    let output = [[3.0; 3], scale];
+    assert_eq!(vector("PVEC_TYPE_FLOAT_INTERP_CLAMPED", interp()), V::InterpClamped { input: age(), range: [1.0, 2.0], output });
+    assert_eq!(vector("PVEC_TYPE_FLOAT_INTERP_OPEN", interp()), V::InterpOpen { input: age(), range: [1.0, 2.0], output });
+    let gravity = en("ParticleVecType_t", "PVEC_TYPE_PARTICLE_GRAVITY");
+    assert_eq!(vector("PVEC_TYPE_PARTICLE_GRAVITY", vec![]), V::Other(gravity));
+    // A literal colour inside a table stays as it was.
+    let colour = vec![("m_LiteralColor", arr(vec![int(1), int(2), int(3)]))];
+    assert_eq!(vector("PVEC_TYPE_LITERAL_COLOR", colour), V::LiteralColor(Color::rgb(1, 2, 3)));
+}
+
+#[test]
+fn transform_inputs_keep_the_fields_of_each_type() {
+    let transform = |ty: &str, mut members: Vec<(&str, Node)>| {
+        members.insert(0, ("m_nType", s(ty)));
+        match read(Type::TransformInput, &obj(members)) {
+            Value::Transform(t) => t,
+            v => panic!("{v:?}"),
+        }
+    };
+    let range = vec![("m_nControlPoint", int(2)), ("m_nControlPointRangeMax", int(9)), ("m_flEndCPGrowthTime", dbl(1.5))];
+    let got = transform("PT_TYPE_CONTROL_POINT_RANGE", range);
+    assert_eq!((got.control_point, got.range_max, got.growth_time), (2, 9, 1.5));
+    let got = transform("PT_TYPE_NAMED_VALUE", vec![("m_NamedValue", s("muzzle"))]);
+    assert_eq!((got.kind, got.name.as_str()), (en("ParticleTransformType_t", "PT_TYPE_NAMED_VALUE"), "muzzle"));
+    let plain = TransformInput::control_point(4).unwrap_or_else(|e| panic!("{e}"));
+    assert_eq!((plain.control_point, plain.range_max, plain.growth_time, plain.name.as_str()), (4, 0, 0.0, ""));
 }

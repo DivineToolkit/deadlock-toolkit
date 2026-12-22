@@ -395,7 +395,27 @@ pub enum VecInput {
     Components(Box<[FloatInput; 3]>),
     /// `PVEC_TYPE_FLOAT_INTERP_GRADIENT`: a float input mapped from `range` onto a gradient.
     Gradient { input: Box<FloatInput>, range: [f64; 2], gradient: Gradient },
-    /// Any other type; its members are reached through the object view.
+    /// `PVEC_TYPE_INVALID`: not set.
+    Invalid,
+    /// `PVEC_TYPE_PARTICLE_VECTOR`: a vector attribute times a scale.
+    ParticleVector { attribute: i64, scale: [f64; 3] },
+    /// `PVEC_TYPE_PARTICLE_INITIAL_VECTOR`.
+    ParticleInitialVector { attribute: i64, scale: [f64; 3] },
+    /// `PVEC_TYPE_PARTICLE_VELOCITY`.
+    ParticleVelocity { scale: [f64; 3] },
+    /// `PVEC_TYPE_CP_RELATIVE_POSITION`: a point in a control point's space.
+    ControlPointRelativePosition { control_point: i64, position: [f64; 3] },
+    /// `PVEC_TYPE_CP_RELATIVE_DIR`: a direction turned by a control point.
+    ControlPointRelativeDir { control_point: i64, direction: [f64; 3] },
+    /// `PVEC_TYPE_FLOAT_INTERP_CLAMPED`: a float input mapped from `range` to between the two outputs.
+    InterpClamped { input: Box<FloatInput>, range: [f64; 2], output: [[f64; 3]; 2] },
+    /// `PVEC_TYPE_FLOAT_INTERP_OPEN`: the same without the clamp.
+    InterpOpen { input: Box<FloatInput>, range: [f64; 2], output: [[f64; 3]; 2] },
+    /// `PVEC_TYPE_RANDOM_UNIFORM_OFFSET`: a random vector added to a scaled attribute.
+    RandomOffset { min: [f64; 3], max: [f64; 3], attribute: i64, scale: [f64; 3] },
+    /// `PVEC_TYPE_CP_DELTA`: from one control point to another.
+    ControlPointDelta { control_point: i64, delta_control_point: i64 },
+    /// A type no game file uses; its members are reached through the object view.
     Other(EnumValue),
 }
 
@@ -417,71 +437,138 @@ impl VecInput {
         }
         let ty = enum_member(n, VEC, "m_nType")?;
         let vec_member = |k: &'static str| vector_member(n, VEC, k);
+        let int = |k: &'static str| int_member(n, VEC, k);
+        let number = |k: &'static str| float_member(n, VEC, k);
         let float = |k: &'static str| match effective(n, VEC, k)? {
-            Value::FloatInput(f) => Ok(f),
+            Value::FloatInput(f) => Ok(Box::new(f)),
             _ => Err(shape("a float input", n)),
         };
+        let attribute = || Ok::<_, ValueError>((int("m_nVectorAttribute")?, vec_member("m_vVectorAttributeScale")?));
+        let range = || Ok::<_, ValueError>([number("m_flInterpInput0")?, number("m_flInterpInput1")?]);
+        let output = || Ok::<_, ValueError>([vec_member("m_vInterpOutput0")?, vec_member("m_vInterpOutput1")?]);
         Ok(match ty.value {
+            -1 => VecInput::Invalid,
             0 => VecInput::Literal(vec_member("m_vLiteralValue")?),
             1 => match effective(n, VEC, "m_LiteralColor")? {
                 Value::Color(c) => VecInput::LiteralColor(c),
                 _ => return Err(shape("a colour", n)),
             },
-            7 => VecInput::ControlPoint { control_point: int_member(n, VEC, "m_nControlPoint")?, scale: vec_member("m_vCPValueScale")? },
-            11 => VecInput::Components(Box::new([float("m_FloatComponentX")?, float("m_FloatComponentY")?, float("m_FloatComponentZ")?])),
+            3 => {
+                let (attribute, scale) = attribute()?;
+                VecInput::ParticleVector { attribute, scale }
+            }
+            4 => {
+                let (attribute, scale) = attribute()?;
+                VecInput::ParticleInitialVector { attribute, scale }
+            }
+            5 => VecInput::ParticleVelocity { scale: vec_member("m_vVectorAttributeScale")? },
+            7 => VecInput::ControlPoint { control_point: int("m_nControlPoint")?, scale: vec_member("m_vCPValueScale")? },
+            8 => VecInput::ControlPointRelativePosition { control_point: int("m_nControlPoint")?, position: vec_member("m_vCPRelativePosition")? },
+            9 => VecInput::ControlPointRelativeDir { control_point: int("m_nControlPoint")?, direction: vec_member("m_vCPRelativeDir")? },
+            11 => VecInput::Components(Box::new([*float("m_FloatComponentX")?, *float("m_FloatComponentY")?, *float("m_FloatComponentZ")?])),
+            12 => VecInput::InterpClamped { input: float("m_FloatInterp")?, range: range()?, output: output()? },
+            13 => VecInput::InterpOpen { input: float("m_FloatInterp")?, range: range()?, output: output()? },
             14 => VecInput::Gradient {
-                input: Box::new(float("m_FloatInterp")?),
-                range: [float_member(n, VEC, "m_flInterpInput0")?, float_member(n, VEC, "m_flInterpInput1")?],
+                input: float("m_FloatInterp")?,
+                range: range()?,
                 gradient: match effective(n, VEC, "m_Gradient")? {
                     Value::Gradient(g) => g,
                     _ => return Err(shape("a gradient", n)),
                 },
             },
             15 => VecInput::Random { min: vec_member("m_vRandomMin")?, max: vec_member("m_vRandomMax")? },
+            16 => {
+                let (attribute, scale) = attribute()?;
+                VecInput::RandomOffset { min: vec_member("m_vRandomMin")?, max: vec_member("m_vRandomMax")?, attribute, scale }
+            }
+            17 => VecInput::ControlPointDelta { control_point: int("m_nControlPoint")?, delta_control_point: int("m_nDeltaControlPoint")? },
             _ => VecInput::Other(ty),
         })
     }
 
     fn type_name(&self) -> Result<EnumValue, ValueError> {
+        use VecInput as V;
         let name = match self {
-            VecInput::Literal(_) => "PVEC_TYPE_LITERAL",
-            VecInput::LiteralColor(_) => "PVEC_TYPE_LITERAL_COLOR",
-            VecInput::ControlPoint { .. } => "PVEC_TYPE_CP_VALUE",
-            VecInput::Random { .. } => "PVEC_TYPE_RANDOM_UNIFORM",
-            VecInput::Components(_) => "PVEC_TYPE_FLOAT_COMPONENTS",
-            VecInput::Gradient { .. } => "PVEC_TYPE_FLOAT_INTERP_GRADIENT",
-            VecInput::Other(e) => return Ok(*e),
+            V::Invalid => "PVEC_TYPE_INVALID",
+            V::Literal(_) => "PVEC_TYPE_LITERAL",
+            V::LiteralColor(_) => "PVEC_TYPE_LITERAL_COLOR",
+            V::ParticleVector { .. } => "PVEC_TYPE_PARTICLE_VECTOR",
+            V::ParticleInitialVector { .. } => "PVEC_TYPE_PARTICLE_INITIAL_VECTOR",
+            V::ParticleVelocity { .. } => "PVEC_TYPE_PARTICLE_VELOCITY",
+            V::ControlPoint { .. } => "PVEC_TYPE_CP_VALUE",
+            V::ControlPointRelativePosition { .. } => "PVEC_TYPE_CP_RELATIVE_POSITION",
+            V::ControlPointRelativeDir { .. } => "PVEC_TYPE_CP_RELATIVE_DIR",
+            V::Components(_) => "PVEC_TYPE_FLOAT_COMPONENTS",
+            V::InterpClamped { .. } => "PVEC_TYPE_FLOAT_INTERP_CLAMPED",
+            V::InterpOpen { .. } => "PVEC_TYPE_FLOAT_INTERP_OPEN",
+            V::Gradient { .. } => "PVEC_TYPE_FLOAT_INTERP_GRADIENT",
+            V::Random { .. } => "PVEC_TYPE_RANDOM_UNIFORM",
+            V::RandomOffset { .. } => "PVEC_TYPE_RANDOM_UNIFORM_OFFSET",
+            V::ControlPointDelta { .. } => "PVEC_TYPE_CP_DELTA",
+            V::Other(e) => return Ok(*e),
         };
         EnumValue::named("ParticleVecType_t", name)
     }
 
     fn update(&self, m: &mut Members, version: Version) -> Result<(), ValueError> {
-        set(m, VEC, "m_nType", &Value::Enum(self.type_name()?), version)?;
+        use VecInput as V;
+        let mut put = |k: &str, v: Value| set(m, VEC, k, &v, version);
+        put("m_nType", Value::Enum(self.type_name()?))?;
         match self {
-            VecInput::Literal(v) => set(m, VEC, "m_vLiteralValue", &Value::Vector(*v), version),
-            VecInput::LiteralColor(c) => set(m, VEC, "m_LiteralColor", &Value::Color(*c), version),
-            VecInput::ControlPoint { control_point, scale } => {
-                set(m, VEC, "m_nControlPoint", &Value::Int(*control_point), version)?;
-                set(m, VEC, "m_vCPValueScale", &Value::Vector(*scale), version)
+            V::Literal(v) => put("m_vLiteralValue", Value::Vector(*v))?,
+            V::LiteralColor(c) => put("m_LiteralColor", Value::Color(*c))?,
+            V::ParticleVector { attribute, scale } | V::ParticleInitialVector { attribute, scale } => {
+                put("m_nVectorAttribute", Value::Int(*attribute))?;
+                put("m_vVectorAttributeScale", Value::Vector(*scale))?;
             }
-            VecInput::Random { min, max } => {
-                set(m, VEC, "m_vRandomMin", &Value::Vector(*min), version)?;
-                set(m, VEC, "m_vRandomMax", &Value::Vector(*max), version)
+            V::ParticleVelocity { scale } => put("m_vVectorAttributeScale", Value::Vector(*scale))?,
+            V::ControlPoint { control_point, scale } => {
+                put("m_nControlPoint", Value::Int(*control_point))?;
+                put("m_vCPValueScale", Value::Vector(*scale))?;
             }
-            VecInput::Components(c) => {
+            V::ControlPointRelativePosition { control_point, position } => {
+                put("m_nControlPoint", Value::Int(*control_point))?;
+                put("m_vCPRelativePosition", Value::Vector(*position))?;
+            }
+            V::ControlPointRelativeDir { control_point, direction } => {
+                put("m_nControlPoint", Value::Int(*control_point))?;
+                put("m_vCPRelativeDir", Value::Vector(*direction))?;
+            }
+            V::Components(c) => {
                 for (k, f) in ["m_FloatComponentX", "m_FloatComponentY", "m_FloatComponentZ"].into_iter().zip(c.iter()) {
-                    set(m, VEC, k, &Value::FloatInput(f.clone()), version)?;
+                    put(k, Value::FloatInput(f.clone()))?;
                 }
-                Ok(())
             }
-            VecInput::Gradient { input, range, gradient } => {
-                set(m, VEC, "m_FloatInterp", &Value::FloatInput((**input).clone()), version)?;
-                set(m, VEC, "m_flInterpInput0", &Value::Float(range[0]), version)?;
-                set(m, VEC, "m_flInterpInput1", &Value::Float(range[1]), version)?;
-                set(m, VEC, "m_Gradient", &Value::Gradient(gradient.clone()), version)
+            V::InterpClamped { input, range, output } | V::InterpOpen { input, range, output } => {
+                put("m_FloatInterp", Value::FloatInput((**input).clone()))?;
+                put("m_flInterpInput0", Value::Float(range[0]))?;
+                put("m_flInterpInput1", Value::Float(range[1]))?;
+                put("m_vInterpOutput0", Value::Vector(output[0]))?;
+                put("m_vInterpOutput1", Value::Vector(output[1]))?;
             }
-            VecInput::Other(_) => Ok(()),
+            V::Gradient { input, range, gradient } => {
+                put("m_FloatInterp", Value::FloatInput((**input).clone()))?;
+                put("m_flInterpInput0", Value::Float(range[0]))?;
+                put("m_flInterpInput1", Value::Float(range[1]))?;
+                put("m_Gradient", Value::Gradient(gradient.clone()))?;
+            }
+            V::Random { min, max } => {
+                put("m_vRandomMin", Value::Vector(*min))?;
+                put("m_vRandomMax", Value::Vector(*max))?;
+            }
+            V::RandomOffset { min, max, attribute, scale } => {
+                put("m_vRandomMin", Value::Vector(*min))?;
+                put("m_vRandomMax", Value::Vector(*max))?;
+                put("m_nVectorAttribute", Value::Int(*attribute))?;
+                put("m_vVectorAttributeScale", Value::Vector(*scale))?;
+            }
+            V::ControlPointDelta { control_point, delta_control_point } => {
+                put("m_nControlPoint", Value::Int(*control_point))?;
+                put("m_nDeltaControlPoint", Value::Int(*delta_control_point))?;
+            }
+            V::Invalid | V::Other(_) => {}
         }
+        Ok(())
     }
 
     pub(super) fn to_node(&self, current: Option<&Node>, version: Version) -> Result<Node, ValueError> {
@@ -501,14 +588,20 @@ impl VecInput {
     }
 }
 
-/// A transform input: in the game always a control point's position and orientation.
-#[derive(Debug, Clone, Copy, PartialEq)]
+/// A transform input: nearly always a control point's position and orientation.
+#[derive(Debug, Clone, PartialEq)]
 pub struct TransformInput {
     /// `m_nType`; `PT_TYPE_CONTROL_POINT` when absent.
     pub kind: EnumValue,
     pub control_point: i64,
     /// `m_bUseOrientation`; true when absent.
     pub use_orientation: bool,
+    /// `m_nControlPointRangeMax`: the last control point `PT_TYPE_CONTROL_POINT_RANGE` picks from.
+    pub range_max: i64,
+    /// `m_flEndCPGrowthTime`: how long that range keeps growing.
+    pub growth_time: f64,
+    /// `m_NamedValue`, for `PT_TYPE_NAMED_VALUE`.
+    pub name: String,
 }
 
 const TRANSFORM: &str = "CParticleTransformInput";
@@ -516,7 +609,8 @@ const TRANSFORM: &str = "CParticleTransformInput";
 impl TransformInput {
     /// The control point form: what a bare number means.
     pub fn control_point(control_point: i64) -> Result<TransformInput, ValueError> {
-        Ok(TransformInput { kind: EnumValue::named("ParticleTransformType_t", "PT_TYPE_CONTROL_POINT")?, control_point, use_orientation: true })
+        let kind = EnumValue::named("ParticleTransformType_t", "PT_TYPE_CONTROL_POINT")?;
+        Ok(TransformInput { kind, control_point, use_orientation: true, range_max: 0, growth_time: 0.0, name: String::new() })
     }
 
     /// `sub_1803970B0`: a bare bool, number or numeric string is a control point clamped to 0..=63, with defaults for
@@ -537,16 +631,25 @@ impl TransformInput {
             kind: enum_member(n, TRANSFORM, "m_nType")?,
             control_point: int_member(n, TRANSFORM, "m_nControlPoint")?,
             use_orientation: bool_member(n, TRANSFORM, "m_bUseOrientation")?,
+            range_max: int_member(n, TRANSFORM, "m_nControlPointRangeMax")?,
+            growth_time: float_member(n, TRANSFORM, "m_flEndCPGrowthTime")?,
+            name: match effective(n, TRANSFORM, "m_NamedValue")? {
+                Value::String(s) => s,
+                _ => return Err(shape("a string", n)),
+            },
         })
     }
 
-    fn update(self, m: &mut Members, version: Version) -> Result<(), ValueError> {
+    fn update(&self, m: &mut Members, version: Version) -> Result<(), ValueError> {
         set(m, TRANSFORM, "m_nType", &Value::Enum(self.kind), version)?;
         set(m, TRANSFORM, "m_nControlPoint", &Value::Int(self.control_point), version)?;
-        set(m, TRANSFORM, "m_bUseOrientation", &Value::Bool(self.use_orientation), version)
+        set(m, TRANSFORM, "m_bUseOrientation", &Value::Bool(self.use_orientation), version)?;
+        set(m, TRANSFORM, "m_nControlPointRangeMax", &Value::Int(self.range_max), version)?;
+        set(m, TRANSFORM, "m_flEndCPGrowthTime", &Value::Float(self.growth_time), version)?;
+        set(m, TRANSFORM, "m_NamedValue", &Value::String(self.name.clone()), version)
     }
 
-    pub(super) fn to_node(self, current: Option<&Node>, version: Version) -> Result<Node, ValueError> {
+    pub(super) fn to_node(&self, current: Option<&Node>, version: Version) -> Result<Node, ValueError> {
         let mut m = match current {
             Some(Node { value: s2_kv3::Val::Object(m), .. }) => m.clone(),
             _ => Members::new(),
