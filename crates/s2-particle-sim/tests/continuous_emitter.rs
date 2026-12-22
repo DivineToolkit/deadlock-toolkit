@@ -196,9 +196,8 @@ fn its_inputs_draw_in_the_engine_s_order() {
 fn what_it_does_not_do_is_reported() {
     let told = |field: &'static str, v: Node| reasons(&effect(vec![("m_Emitters", arr(vec![class(EMITTER, vec![(field, v)])]))]));
     assert_eq!(told("m_nSnapshotControlPoint", int(2)), [Reason::Field { field: "m_nSnapshotControlPoint".into() }]);
-    for (field, v) in [("m_flScalePerParentParticle", num(1.0)), ("m_bInitFromKilledParentParticles", yes())] {
-        assert_eq!(told(field, v), []);
-    }
+    assert_eq!(told("m_flScalePerParentParticle", num(1.0)), []);
+    assert_eq!(told("m_bInitFromKilledParentParticles", yes()), []);
     // Without a parent it is a factor: 64 a second for 0.0625 s, halved.
     assert_eq!(counts(&mut stream(vec![("m_flEmitRate", num(64.0)), ("m_flScalePerParentParticle", num(0.5))]), [0.0625]), [2]);
     assert_eq!(told("m_bForceEmitOnLastUpdate", yes()), []);
