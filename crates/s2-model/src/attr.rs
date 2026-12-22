@@ -5,6 +5,8 @@
 
 use std::f32::consts::TAU;
 
+use crate::budget::Budget;
+use crate::buffer::BufferInfo;
 use crate::error::{Error, Result};
 use crate::layout::{Format, VertexElement};
 use crate::model::{BufferAt, BufferList, Model};
@@ -243,12 +245,17 @@ impl Model<'_> {
     /// Decodes every element of a vertex buffer's layout. Elements whose format the crate does not decode are
     /// returned as [`Values::Raw`]. The output counts against the buffer limit.
     pub fn attributes(&self, at: BufferAt) -> Result<VertexData> {
-        let bad = |semantic: &'static str, reason: &'static str| Error::Vertex { at, semantic, reason };
         let mesh = match at {
             BufferAt::List { mesh, list: BufferList::Vertex, .. } | BufferAt::Vbib { mesh, index: false, .. } => mesh,
-            _ => return Err(bad("POSITION", "is in no render vertex buffer")),
+            _ => return Err(Error::Vertex { at, semantic: "POSITION", reason: "is in no render vertex buffer" }),
         };
         let info = self.mesh_infos(mesh)?.into_iter().find(|b| b.at == at).ok_or(Error::NoBuffer(at))?;
+        self.attributes_of(&info, &mut Budget::new(self.limits.buffer_limit()))
+    }
+
+    // The attributes of a render vertex buffer, their decoded size counted first.
+    pub(crate) fn attributes_of(&self, info: &BufferInfo, budget: &mut Budget) -> Result<VertexData> {
+        let bad = |semantic: &'static str, reason: &'static str| Error::Vertex { at: info.at, semantic, reason };
         let layout = info.layout.as_ref().ok_or(bad("POSITION", "missing: the buffer has no layout"))?;
         if !layout.fits() {
             return Err(bad("POSITION", "an element lies outside the vertex"));
@@ -283,12 +290,9 @@ impl Model<'_> {
             })
             .collect();
         let per_vertex = plans.iter().map(Plan::cost).fold(0u64, u64::saturating_add);
-        let need = u64::from(info.count).saturating_mul(per_vertex);
-        let limit = self.limits.buffer_limit();
-        if need > limit {
-            return Err(Error::TooLarge { need, limit });
-        }
-        let raw = self.decode_buffer(at)?;
+        budget.charge(u64::from(info.count).saturating_mul(per_vertex))?;
+        let limit = budget.limit();
+        let raw = self.decode_info(info)?;
         let stride = info.stride as usize;
         let count = raw.len().checked_div(stride).unwrap_or(0);
         let short = || bad("POSITION", "an element lies outside the vertex");

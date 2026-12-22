@@ -6,6 +6,8 @@ mod assemble;
 #[cfg(feature = "mesh")]
 mod attr;
 #[cfg(feature = "mesh")]
+mod budget;
+#[cfg(feature = "mesh")]
 mod buffer;
 mod ctrl;
 mod diff;

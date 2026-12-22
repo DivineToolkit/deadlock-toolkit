@@ -128,3 +128,66 @@ fn hostile_layouts_never_panic_or_overallocate() {
         }
     }
 }
+
+/// Bytes this thread has allocated and their peak, for the tests that bound memory.
+#[cfg(feature = "mesh")]
+mod heap {
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    thread_local!(static HELD: Cell<(isize, isize)> = const { Cell::new((0, 0)) });
+
+    struct Counting;
+
+    fn add(n: isize) {
+        let _ = HELD.try_with(|h| {
+            let (now, peak) = h.get();
+            h.set((now + n, peak.max(now + n)));
+        });
+    }
+
+    // SAFETY: every call goes to the system allocator unchanged.
+    unsafe impl GlobalAlloc for Counting {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            add(l.size() as isize);
+            System.alloc(l)
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            add(-(l.size() as isize));
+            System.dealloc(p, l)
+        }
+    }
+
+    #[global_allocator]
+    static COUNTING: Counting = Counting;
+
+    /// What `f` returns, and the most bytes it held at once.
+    pub(super) fn peak<T>(f: impl FnOnce() -> T) -> (T, usize) {
+        let base = HELD.with(|h| {
+            let (now, _) = h.get();
+            h.set((now, now));
+            now
+        });
+        let out = f();
+        (out, usize::try_from(HELD.with(Cell::get).1 - base).unwrap())
+    }
+}
+
+/// 64 vertex buffers over one block, each decoding to 8 MB through 2,000 overlapping elements.
+#[cfg(feature = "mesh")]
+#[test]
+fn decoded_vertex_buffers_count_together() {
+    use crate::testutil::{buffer, field, field_at, one_mesh};
+    let mut fields = vec![field("POSITION", 6, 0)];
+    fields.extend((0..2000).map(|i| field_at("X", i, 2, 0)));
+    let codec = crate::Codec { coded: true, zstd: true, vertex: true, other: false };
+    let vertices = crate::encode_stored(&[0; 256 * 16], 16, codec).unwrap();
+    let buffers = (0..64).map(|_| buffer(0, 256, 16, (true, true), fields.clone())).collect();
+    let draws: Vec<_> = (0..64).map(|b| (b, 0, 3)).collect();
+    let f = one_mesh(vertices, vec![0, 0, 1, 0, 2, 0], buffers, buffer(1, 3, 2, (false, false), vec![]), &draws);
+    let limit = 9 << 20;
+    let m = Model::parse_with(&f, crate::Limits::default().with_max_buffer_bytes(limit)).unwrap();
+    let (parts, held) = heap::peak(|| m.default_parts().map(|p| p.len()));
+    assert!(matches!(parts, Err(crate::Error::TooLarge { .. })), "{parts:?}, {} bytes held for a {} byte file", held, f.len());
+    assert!(held < 4 * limit as usize, "{held} bytes held");
+}

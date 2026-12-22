@@ -4,6 +4,8 @@
 //! weights per vertex and the largest index, the weight format follows the weights per vertex. 16-bit weights
 //! (format 11 with 4 indices, 3 with 8) and R16G16_SINT indices (38) come from the packer only: no game file uses them.
 
+use crate::budget::Budget;
+use crate::buffer::BufferInfo;
 use crate::error::{Error, Result};
 use crate::layout::{VertexElement, VertexLayout};
 use crate::model::{BufferAt, BufferList, Model};
@@ -93,12 +95,19 @@ impl Model<'_> {
     /// [`Vertices::bones`] maps them through the mesh's run of `m_remappingTable` (by `CTRL` order, which is
     /// `m_nMeshIndex` in every game file).
     pub fn vertices(&self, at: BufferAt) -> Result<Vertices> {
-        let bad = |semantic: &'static str, reason: &'static str| Error::Vertex { at, semantic, reason };
         let mesh = match at {
             BufferAt::List { mesh, list: BufferList::Vertex, .. } | BufferAt::Vbib { mesh, index: false, .. } => mesh,
-            _ => return Err(bad("POSITION", "is in no render vertex buffer")),
+            _ => return Err(Error::Vertex { at, semantic: "POSITION", reason: "is in no render vertex buffer" }),
         };
         let info = self.mesh_infos(mesh)?.into_iter().find(|b| b.at == at).ok_or(Error::NoBuffer(at))?;
+        let mut out = self.vertices_of(&info, &mut Budget::new(self.limits.buffer_limit()))?;
+        out.bones = self.mesh_remap(mesh)?;
+        Ok(out)
+    }
+
+    // The positions and skinning of a render vertex buffer without `bones`, their decoded size counted first.
+    pub(crate) fn vertices_of(&self, info: &BufferInfo, budget: &mut Budget) -> Result<Vertices> {
+        let bad = |semantic: &'static str, reason: &'static str| Error::Vertex { at: info.at, semantic, reason };
         let layout = info.layout.as_ref().ok_or(bad("POSITION", "missing: the buffer has no layout"))?;
         if !layout.fits() {
             return Err(bad("POSITION", "an element lies outside the vertex"));
@@ -125,19 +134,15 @@ impl Model<'_> {
         };
         // The output counts against the buffer limit too: 12 bytes a position, 2 + 4 a slot.
         let slots = u64::from(info.count).saturating_mul(influences as u64);
-        let need = u64::from(info.count).saturating_mul(12).saturating_add(slots.saturating_mul(6));
-        let limit = self.limits.buffer_limit();
-        if need > limit {
-            return Err(Error::TooLarge { need, limit });
-        }
-        let raw = self.decode_buffer(at)?;
+        budget.charge(u64::from(info.count).saturating_mul(12).saturating_add(slots.saturating_mul(6)))?;
+        let raw = self.decode_info(info)?;
         let stride = info.stride as usize;
         let count = raw.len().checked_div(stride).unwrap_or(0);
         let mut out = Vertices { influences, ..Vertices::default() };
-        out.positions.try_reserve_exact(count).map_err(|_| Error::TooLarge { need: count as u64, limit: self.limits.buffer_limit() })?;
+        out.positions.try_reserve_exact(count).map_err(|_| Error::TooLarge { need: count as u64, limit: budget.limit() })?;
         let slots = count.saturating_mul(influences);
-        out.joints.try_reserve_exact(slots).map_err(|_| Error::TooLarge { need: slots as u64, limit: self.limits.buffer_limit() })?;
-        out.weights.try_reserve_exact(slots).map_err(|_| Error::TooLarge { need: slots as u64, limit: self.limits.buffer_limit() })?;
+        out.joints.try_reserve_exact(slots).map_err(|_| Error::TooLarge { need: slots as u64, limit: budget.limit() })?;
+        out.weights.try_reserve_exact(slots).map_err(|_| Error::TooLarge { need: slots as u64, limit: budget.limit() })?;
         let short = || bad("POSITION", "an element lies outside the vertex");
         for v in raw.chunks_exact(stride.max(1)).take(count) {
             let o = pos.offset as usize;
@@ -166,12 +171,11 @@ impl Model<'_> {
                 }
             }
         }
-        out.bones = self.mesh_remap(mesh)?;
         Ok(out)
     }
 
     // The mesh's run of the remapping table, each entry checked against the skeleton.
-    fn mesh_remap(&self, mesh: usize) -> Result<Vec<Option<usize>>> {
+    pub(crate) fn mesh_remap(&self, mesh: usize) -> Result<Vec<Option<usize>>> {
         let (table, starts) = self.remapping()?;
         let bones = self.skeleton()?.len();
         let Some(start) = starts.get(mesh).and_then(|&s| usize::try_from(s).ok()) else { return Ok(Vec::new()) };

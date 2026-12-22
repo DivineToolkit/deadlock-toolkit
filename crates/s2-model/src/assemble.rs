@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use crate::attr::VertexData;
+use crate::budget::Budget;
 use crate::error::{Error, Result};
 use crate::model::{BufferAt, Model};
 use crate::skin::Vertices;
@@ -49,13 +50,17 @@ impl Model<'_> {
     pub fn default_parts(&self) -> Result<Vec<Part>> {
         let mut builds: Vec<Build> = Vec::new();
         let mut cache: HashMap<BufferAt, (VertexData, Vertices)> = HashMap::new();
-        let limit = self.limits.buffer_limit();
-        let mut used = 0u64;
+        let mut budget = Budget::new(self.limits.buffer_limit());
         for d in self.default_draws()? {
             let tris = self.triangles(&d)?;
             let at = *d.vertex_buffers.first().ok_or(Error::DrawCall { mesh: d.mesh, object: d.object, draw: d.draw, reason: "binds no vertex buffer" })?;
             if let std::collections::hash_map::Entry::Vacant(e) = cache.entry(at) {
-                e.insert((self.attributes(at)?, self.vertices(at)?));
+                let info = self.mesh_infos(d.mesh)?.into_iter().find(|b| b.at == at).ok_or(Error::NoBuffer(at))?;
+                let data = self.attributes_of(&info, &mut budget)?;
+                let mut skin = self.vertices_of(&info, &mut budget)?;
+                skin.bones = self.mesh_remap(d.mesh)?;
+                budget.charge((skin.bones.len() * size_of::<Option<usize>>()) as u64)?;
+                e.insert((data, skin));
             }
             let (data, skin) = &cache[&at];
             let b = match builds.iter().position(|b| b.part.material == d.material) {
@@ -65,11 +70,8 @@ impl Model<'_> {
                     builds.last_mut().ok_or(Error::NoMeshes)?
                 }
             };
+            budget.charge(tris.len() as u64 * 12 + data.count as u64 * VERTEX_BYTES)?;
             add(b, data, skin, &tris, at)?;
-            used = used.saturating_add(tris.len() as u64 * 12 + data.count as u64 * VERTEX_BYTES);
-            if used > limit {
-                return Err(Error::TooLarge { need: used, limit });
-            }
         }
         Ok(builds.into_iter().map(finish).collect())
     }

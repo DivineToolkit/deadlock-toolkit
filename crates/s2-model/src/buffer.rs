@@ -274,8 +274,12 @@ impl Model<'_> {
 
     /// A buffer's bytes as the engine has them after loading: exactly `count * stride`.
     pub fn decode_buffer(&self, at: BufferAt) -> Result<Vec<u8>> {
-        let info = self.buffer_info(at)?;
-        decode_stored(self.stored(&info)?, info.count, info.stride, info.codec, self.limits.buffer_limit()).map_err(|source| Error::Buffer { at, source })
+        self.decode_info(&self.buffer_info(at)?)
+    }
+
+    pub(crate) fn decode_info(&self, info: &BufferInfo) -> Result<Vec<u8>> {
+        decode_stored(self.stored(info)?, info.count, info.stride, info.codec, self.limits.buffer_limit())
+            .map_err(|source| Error::Buffer { at: info.at, source })
     }
 
     // Every draw call of a mesh, with its object and draw position.

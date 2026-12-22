@@ -306,3 +306,64 @@ pub(crate) fn skinned(stride: u64, fields: Vec<Value>, vertices: Vec<u8>) -> Vec
         (FourCC::DATA, data(v, 1)),
     ])
 }
+
+#[cfg(feature = "mesh")]
+/// A buffer description for [`one_mesh`]: the stream codec with ZSTD, ZSTD alone, or raw.
+pub(crate) fn buffer(block: i64, count: u64, size: u64, (coded, zstd): (bool, bool), layout: Vec<Value>) -> Value {
+    obj(vec![
+        ("m_nBlockIndex", Value::Int(block)),
+        ("m_nElementCount", Value::UInt(count)),
+        ("m_nElementSizeInBytes", Value::UInt(size)),
+        ("m_bMeshoptCompressed", Value::Bool(coded)),
+        ("m_bMeshoptIndexSequence", Value::Bool(false)),
+        ("m_bCompressedZSTD", Value::Bool(zstd)),
+        ("m_inputLayoutFields", Value::Array(layout)),
+    ])
+}
+
+#[cfg(feature = "mesh")]
+/// One mesh over a vertex block (0) and an index block (1), with a draw call per (vertex buffer, start index, index count).
+pub(crate) fn one_mesh(vertices: Vec<u8>, indices: Vec<u8>, vertex_buffers: Vec<Value>, index_buffer: Value, draws: &[(u64, i64, i64)]) -> Vec<u8> {
+    let v = Version::V5;
+    let bind = |h: u64| obj(vec![("m_hBuffer", Value::UInt(h)), ("m_nBindOffsetBytes", Value::UInt(0))]);
+    let draws = draws
+        .iter()
+        .map(|&(vb, start, count)| {
+            obj(vec![
+                ("m_nPrimitiveType", s("RENDER_PRIM_TRIANGLES")),
+                ("m_nBaseVertex", Value::Int(0)),
+                ("m_nVertexCount", Value::Int(3)),
+                ("m_nStartIndex", Value::Int(start)),
+                ("m_nIndexCount", Value::Int(count)),
+                ("m_indexBuffer", bind(0)),
+                ("m_material", s(MAT)),
+                ("m_vertexBuffers", Value::Array(vec![bind(vb)])),
+            ])
+        })
+        .collect();
+    let object = obj(vec![("m_vMinBounds", d(&[0.0; 3])), ("m_vMaxBounds", d(&[0.0; 3])), ("m_drawCalls", Value::Array(draws))]);
+    let mesh = obj(vec![
+        ("_class", s("CRenderMesh")),
+        ("m_sceneObjects", Value::Array(vec![object])),
+        ("m_skeleton", obj(vec![("m_bones", Value::Array(vec![])), ("m_nBoneWeightCount", Value::Int(4))])),
+        ("m_attachments", Value::Array(vec![])),
+        ("m_morphSet", s("")),
+    ]);
+    let entry = obj(vec![
+        ("m_Name", s("mesh0")),
+        ("m_nMeshIndex", Value::Int(0)),
+        ("m_nDataBlock", Value::Int(2)),
+        ("m_nMorphBlock", Value::Int(-1)),
+        ("m_vertexBuffers", Value::Array(vertex_buffers)),
+        ("m_indexBuffers", Value::Array(vec![index_buffer])),
+        ("m_toolsBuffers", Value::Array(vec![])),
+    ]);
+    file(vec![
+        (FourCC::MVTX, vertices),
+        (FourCC::MIDX, indices),
+        (FourCC::MDAT, doc(v, &mesh).encode().unwrap()),
+        (FourCC::CTRL, ctrl(v, vec![entry], vec![])),
+        (FourCC::RERL, refs()),
+        (FourCC::DATA, data(v, 1)),
+    ])
+}
