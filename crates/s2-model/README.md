@@ -20,7 +20,14 @@ Feature `mesh`: buffers decoded as `meshsystem.dll` decodes them (vertex stream 
 
 Also with `mesh`: `Model::vertices` decodes a vertex buffer's positions, blend indices and blend weights in every packing the engine's mesh packer writes (4 or 8 indices of 8 or 16 bits, 8- or 16-bit weights, no weights for one bone per vertex); 16-bit weights and 2 x 16-bit indices (R16G16_SINT) come from the packer only, no game file has them. Joints stay mesh-local and `Vertices::bones` maps them through the mesh's run of the remapping table, taken by the mesh's place in `CTRL` (equal to `m_nMeshIndex` in all 8,417 game meshes; the engine's use of the table was not read). The output counts against the buffer limit.
 
-Normals, tangents, texture coordinates and colours are not decoded; mesh import and physics generation are not in this version.
+Also with `mesh`, the rest of the geometry:
+
+- `Model::attributes` decodes every element of a vertex buffer to `Values`: plain formats as DXGI reads them (float, half, unorm, snorm, uint, sint), `NORMAL` in R32_UINT as the packed tangent frame unpacked as `meshsystem.dll` `sub_1800328D0` does (`unpack_tangent_frame`: octahedral normal in two 10-bit fields, tangent as an 11-bit angle about the normal from the basis of `sub_180030EA0`, handedness in bit 0), blend elements as the mesh packer stores them, anything else raw with its format. `VertexData` gives positions, normals, tangents, UV sets and colours. Formats in the game: normals packed (10,038 buffers) or float with a float tangent (83); UVs R16G16_SNORM, R16G16_FLOAT, R32G32_FLOAT, read as stored with no scale or flip; colours R8G8B8A8_UNORM. Packer or reader only, in no game file: an 8-bit octahedral normal (returned raw), R16G16_UNORM lightmap UVs.
+- `Model::draws` resolves every draw call against its buffers (index size, base vertex, range, material, `m_bUseCompressedNormalTangent`) with its mesh's LOD and body group masks; `Draw::drawn(lod, groups)` is the test `scenesystem.dll` makes (`sub_18017C700`), `Model::default_mesh_groups` is `m_nDefaultMeshGroupMask`, `Model::default_draws` what the game draws at LOD 0 by default, `Model::triangles` a draw call's triangles checked against its vertex buffers.
+- `Model::default_parts` gathers those triangles by material, with positions, normals, tangents, UV 0, joints mapped to model bones and weights, in model space as stored (Z up, inches). Triangles are counter-clockwise seen from outside and the bitangent is `w * cross(N, T)` along growing V.
+- All output counts against the buffer limit. Meshes in other files (models without flag `0x800000`) are not read; no game model has them.
+
+Mesh import and physics generation are not in this version.
 
 Corpus test (reads the installed game):
 
@@ -31,4 +38,6 @@ cargo test -p s2-model --release --test fe -- --ignored --nocapture
 cargo test -p s2-model --release --test pose -- --ignored --nocapture
 cargo test -p s2-model --features mesh --release --test skin -- --ignored --nocapture
 cargo test -p s2-model --release --test attach -- --ignored --nocapture
+cargo test -p s2-model --features mesh --release --test attributes -- --ignored --nocapture
+cargo test -p s2-model --features mesh --release --test draws -- --ignored --nocapture
 ```
