@@ -131,13 +131,14 @@ fn check_widths(frames: &[Vec<Transform>], n: usize, other: &'static str) -> Res
     }
 }
 
-// Offsets count words in a `u32`.
-fn check_words(words: usize, frames: usize) -> Result<()> {
+// The words of one frame; offsets count the words of all in a `u32`.
+fn frame_words(tracks: &[Track], frames: usize) -> Result<usize> {
+    let words = tracks.iter().map(Track::words).sum();
     let len = (words as u64).saturating_mul(frames as u64);
     if len > u64::from(u32::MAX) {
         return Err(Error::TooLarge { what: "pose words", len, max: u64::from(u32::MAX) });
     }
-    Ok(())
+    Ok(words)
 }
 
 // Smallest and largest value, as the compiler keeps them (`fminf`, `fmaxf`).
@@ -248,7 +249,7 @@ pub fn check_tracks(frames: &[Vec<Transform>], tracks: &[Track]) -> Result<()> {
             }
         }
     }
-    check_words(tracks.iter().map(Track::words).sum(), frames.len())
+    frame_words(tracks, frames.len()).map(drop)
 }
 
 /// Encodes every frame back to back (rotation, translation, scale per animated channel, track after track).
@@ -257,8 +258,7 @@ pub fn check_tracks(frames: &[Vec<Transform>], tracks: &[Track]) -> Result<()> {
 /// without one transform per track, or more words than a `u32` offset counts, is an error.
 pub fn encode_frames(frames: &[Vec<Transform>], tracks: &[Track], keep: impl Fn(usize, usize) -> Option<[u16; 3]>) -> Result<(Vec<u8>, Vec<u32>)> {
     check_widths(frames, tracks.len(), "the settings")?;
-    let words: usize = tracks.iter().map(Track::words).sum();
-    check_words(words, frames.len())?;
+    let words = frame_words(tracks, frames.len())?;
     let mut data = Vec::with_capacity(words * frames.len() * 2);
     let mut offsets = Vec::with_capacity(frames.len());
     for (f, pose) in frames.iter().enumerate() {
@@ -459,6 +459,14 @@ mod tests {
     }
 
     #[test]
+    fn a_static_channel_holds_still_within_1e_4() {
+        let tracks = compress(&[pose(0.0, 0.0, 1.0)]).unwrap();
+        for (z, scale, still) in [(9e-5, 1.0, true), (0.0, 1.00009, true), (2e-4, 1.0, false), (0.0, 1.0002, false)] {
+            assert_eq!(check_tracks(&[pose(0.0, 0.0, 1.0), pose(z, 0.0, scale)], &tracks).is_ok(), still, "{z} {scale}");
+        }
+    }
+
+    #[test]
     fn a_static_rotation_must_be_a_rotation() {
         let frames = [pose(0.0, 0.5, 1.0)];
         let good = compress(&frames).unwrap();
@@ -477,9 +485,12 @@ mod tests {
 
     #[test]
     fn more_words_than_an_offset_counts_are_an_error() {
-        check_words(3, 0x5555_5555).unwrap();
-        assert!(matches!(check_words(3, 0x5555_5556), Err(Error::TooLarge { len: 0x1_0000_0002, .. })));
-        assert!(check_words(usize::MAX, usize::MAX).is_err());
+        // One still track and one with a moving translation: 3 words a frame.
+        let tracks = compress(&[pose(0.0, 0.0, 1.0), pose(5.0, 0.0, 1.0)]).unwrap();
+        assert_eq!(frame_words(&tracks, 0x5555_5555).unwrap(), 3);
+        assert!(matches!(frame_words(&tracks, 0x5555_5556), Err(Error::TooLarge { len: 0x1_0000_0002, .. })));
+        assert!(frame_words(&tracks, usize::MAX).is_err());
+        assert_eq!(frame_words(&tracks[..1], usize::MAX).unwrap(), 0);
     }
 
     #[test]
