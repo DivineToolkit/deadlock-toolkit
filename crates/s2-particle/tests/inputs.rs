@@ -244,3 +244,31 @@ fn transform_inputs_keep_the_fields_of_each_type() {
     let plain = TransformInput::control_point(4).unwrap_or_else(|e| panic!("{e}"));
     assert_eq!((plain.control_point, plain.range_max, plain.growth_time, plain.name.as_str()), (4, 0, 0.0, ""));
 }
+
+#[test]
+fn a_transform_input_keeps_what_its_type_does_not_use() {
+    let odd = || vec![("m_nControlPoint", int(1)), ("m_NamedValue", int(5)), ("m_flEndCPGrowthTime", s("soon")), ("m_nControlPointRangeMax", s("x"))];
+    let stored = obj(odd());
+    let Ok(Value::Transform(mut t)) = Value::read(Type::TransformInput, nref(&stored)) else { panic!("does not read") };
+    assert_eq!(t, TransformInput::control_point(1).unwrap());
+    let write = |t: &TransformInput| Value::Transform(t.clone()).to_node(Type::TransformInput, Some(&stored), Version::V5).unwrap();
+    assert_eq!(write(&t), stored);
+    // Only the changed fields change.
+    t.control_point = 2;
+    t.growth_time = 1.5;
+    let mut want = odd();
+    want[0].1 = int(2);
+    want[2].1 = dbl(1.5);
+    assert_eq!(write(&t), obj(want));
+    // The type that uses a field reads and replaces it.
+    for (ty, field, bad) in [
+        ("PT_TYPE_NAMED_VALUE", "m_NamedValue", int(5)),
+        ("PT_TYPE_CONTROL_POINT_RANGE", "m_flEndCPGrowthTime", s("soon")),
+        ("PT_TYPE_CONTROL_POINT_RANGE", "m_nControlPointRangeMax", s("x")),
+    ] {
+        assert!(Value::read(Type::TransformInput, nref(&obj(vec![("m_nType", s(ty)), (field, bad)]))).is_err(), "{field}");
+    }
+    t.kind = en("ParticleTransformType_t", "PT_TYPE_NAMED_VALUE");
+    let Ok(Value::Transform(named)) = Value::read(Type::TransformInput, nref(&write(&t))) else { panic!("does not read") };
+    assert_eq!(named.name, "");
+}

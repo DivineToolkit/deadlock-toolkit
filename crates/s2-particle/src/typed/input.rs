@@ -627,26 +627,47 @@ impl TransformInput {
             };
             return TransformInput::control_point(i64::from(cp.clamp(0, 63)));
         }
-        Ok(TransformInput {
+        let mut t = TransformInput {
             kind: enum_member(n, TRANSFORM, "m_nType")?,
-            control_point: int_member(n, TRANSFORM, "m_nControlPoint")?,
             use_orientation: bool_member(n, TRANSFORM, "m_bUseOrientation")?,
-            range_max: int_member(n, TRANSFORM, "m_nControlPointRangeMax")?,
-            growth_time: float_member(n, TRANSFORM, "m_flEndCPGrowthTime")?,
-            name: match effective(n, TRANSFORM, "m_NamedValue")? {
-                Value::String(s) => s,
-                _ => return Err(shape("a string", n)),
-            },
-        })
+            ..TransformInput::control_point(int_member(n, TRANSFORM, "m_nControlPoint")?)?
+        };
+        // A field the type does not use may hold anything; what does not read counts as the default.
+        match int_member(n, TRANSFORM, "m_nControlPointRangeMax") {
+            Err(e) if t.is_range() => return Err(e),
+            v => t.range_max = v.unwrap_or_default(),
+        }
+        match float_member(n, TRANSFORM, "m_flEndCPGrowthTime") {
+            Err(e) if t.is_range() => return Err(e),
+            v => t.growth_time = v.unwrap_or_default(),
+        }
+        match effective(n, TRANSFORM, "m_NamedValue") {
+            Ok(Value::String(s)) => t.name = s,
+            Err(e) if t.is_named() => return Err(e),
+            _ => {}
+        }
+        Ok(t)
+    }
+
+    fn is_range(&self) -> bool {
+        self.kind.name == Some("PT_TYPE_CONTROL_POINT_RANGE")
+    }
+
+    fn is_named(&self) -> bool {
+        self.kind.name == Some("PT_TYPE_NAMED_VALUE")
     }
 
     fn update(&self, m: &mut Members, version: Version) -> Result<(), ValueError> {
         set(m, TRANSFORM, "m_nType", &Value::Enum(self.kind), version)?;
         set(m, TRANSFORM, "m_nControlPoint", &Value::Int(self.control_point), version)?;
         set(m, TRANSFORM, "m_bUseOrientation", &Value::Bool(self.use_orientation), version)?;
-        set(m, TRANSFORM, "m_nControlPointRangeMax", &Value::Int(self.range_max), version)?;
-        set(m, TRANSFORM, "m_flEndCPGrowthTime", &Value::Float(self.growth_time), version)?;
-        set(m, TRANSFORM, "m_NamedValue", &Value::String(self.name.clone()), version)
+        let put = |m: &mut Members, used: bool, field: &str, value: &Value| match used {
+            true => set(m, TRANSFORM, field, value, version),
+            false => set_unused(m, TRANSFORM, field, value, version),
+        };
+        put(m, self.is_range(), "m_nControlPointRangeMax", &Value::Int(self.range_max))?;
+        put(m, self.is_range(), "m_flEndCPGrowthTime", &Value::Float(self.growth_time))?;
+        put(m, self.is_named(), "m_NamedValue", &Value::String(self.name.clone()))
     }
 
     pub(super) fn to_node(&self, current: Option<&Node>, version: Version) -> Result<Node, ValueError> {
@@ -687,6 +708,17 @@ impl ModelInput {
         set(&mut m, MODEL, "m_nControlPoint", &Value::Int(self.control_point), version)?;
         Ok(Node::new(WireType::Object, s2_kv3::Val::Object(m)))
     }
+}
+
+/// Sets a field the input's type does not use: a stored value that does not read stays, unless there is one to replace it.
+fn set_unused(m: &mut Members, class: &str, field: &str, value: &Value, version: Version) -> Result<(), ValueError> {
+    if let Some((owner, f)) = schema().field(class, field) {
+        let unread = m.iter().any(|(k, n)| k == field && Value::read(f.ty, kv::node_ref(n)).is_err());
+        if unread && default_value(owner, f).as_ref() == Ok(value) {
+            return Ok(());
+        }
+    }
+    set(m, class, field, value, version)
 }
 
 /// A member of a table-shaped input: as stored, else its class default.
