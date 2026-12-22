@@ -167,6 +167,19 @@ impl ControlPoints {
             scale: (now.scale - before.scale) * t + before.scale,
         }
     }
+
+    /// The point a particle born at `born` is placed by: between the last frame and this one, with the last frame's
+    /// axes only for a birth at its very end (`C23E0`).
+    pub fn born_at_frame(&self, index: usize, time: &Time, born: f32) -> ControlPoint {
+        let (now, before) = (self.get(index), self.previous(index));
+        if time.dt == 0.0 {
+            return now;
+        }
+        let t = ((time.dt - (time.current - born)) / time.dt).max(0.0);
+        let position = std::array::from_fn(|k| (now.position[k] - before.position[k]) * t + before.position[k]);
+        let axes = if born == time.current - time.dt { before } else { now };
+        ControlPoint { position, ..axes }
+    }
 }
 
 #[cfg(test)]

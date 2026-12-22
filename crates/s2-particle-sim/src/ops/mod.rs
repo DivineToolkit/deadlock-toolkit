@@ -20,6 +20,7 @@ mod initializer {
     pub mod init_vec;
     pub mod initial_velocity_noise;
     pub mod normal_align_to_cp;
+    pub mod normal_offset;
     pub mod position_offset;
     pub mod random_color;
     pub mod random_sequence;
@@ -80,6 +81,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::init_vec::CLASS,
     &initializer::initial_velocity_noise::CLASS,
     &initializer::normal_align_to_cp::CLASS,
+    &initializer::normal_offset::CLASS,
     &initializer::position_offset::CLASS,
     &initializer::random_color::CLASS,
     &initializer::random_sequence::CLASS,
