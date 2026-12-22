@@ -50,7 +50,7 @@ impl Operator for ColorInterpolate {
     type State = ();
 
     fn access(&self) -> Access {
-        Access { reads: Attribute::LIFETIME.set() | Attribute::CREATION_TIME.set(), writes: self.field.set(), initial: self.field.set(), keep_order: false }
+        Access { reads: Attribute::LIFETIME.set() | Attribute::CREATION_TIME.set(), writes: self.field.set(), initial: self.field.set(), ..Access::default() }
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, strength: f32) {

@@ -1,4 +1,4 @@
-//! The step loop: one frame of one system.
+//! The step loop: one frame of a system and of those below it.
 
 mod stop;
 
@@ -19,6 +19,7 @@ use crate::program::{Function, Program};
 use crate::random::Random;
 use crate::store::Particles;
 use crate::tables::Tables;
+use crate::tree::{Child, Events, Place};
 use crate::value::Span;
 
 /// Added to the salt after each function that ran.
@@ -27,7 +28,7 @@ const SALT: i32 = 17;
 /// A system's clocks, in seconds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Time {
-    /// Simulated time.
+    /// Simulated time. Below 0 a child still waits: for its delay, or without end when it is asleep.
     pub current: f32,
     /// Before the last step.
     pub previous: f32,
@@ -41,11 +42,13 @@ pub struct Time {
     pub in_endcap: bool,
     /// When it was, if the stop also started the endcap's clock; otherwise the start of an earlier endcap, or 0.
     pub endcap_start: f32,
+    /// Where the clock of the functions' fades starts: when an operator of the parent made them begin anew, or 0.
+    pub restarted: f32,
 }
 
 impl Default for Time {
     fn default() -> Self {
-        Time { current: 0.0, previous: f32::MAX, dt: 0.0, previous_dt: 0.05, target: 0.0, in_endcap: false, endcap_start: 0.0 }
+        Time { current: 0.0, previous: f32::MAX, dt: 0.0, previous_dt: 0.05, target: 0.0, in_endcap: false, endcap_start: 0.0, restarted: 0.0 }
     }
 }
 
@@ -105,11 +108,12 @@ impl Options {
     }
 }
 
-/// One running particle system. A clone runs on exactly as the original does.
+/// One running particle system, with its children when it comes from [`Effect::play`](crate::Effect::play). A clone runs on
+/// exactly as the original does.
 #[derive(Debug, Clone)]
 pub struct Sim {
     program: Arc<Program>,
-    cx: StepCx,
+    pub(crate) cx: StepCx,
     states: Vec<State>,
     /// Whether initializers take one particle at a time.
     single: bool,
@@ -119,10 +123,24 @@ pub struct Sim {
     frames: i32,
     /// Asked for since the last frame.
     stops: Vec<Stop>,
+    place: Place,
+    /// The events of its particles that the children answer.
+    answered: Events,
+    /// Put to sleep by an operator of the parent.
+    asleep: bool,
+    /// Starts running inside each other.
+    starting: u8,
+    /// Whether the points' last places are to be set to the present ones before the next frame.
+    settle: bool,
 }
 
 impl Sim {
+    /// One system without its children.
     pub fn new(program: Arc<Program>, tables: Arc<Tables>, options: Options) -> Result<Sim, SimError> {
+        Sim::with_children(program, tables, options, Place::default(), Vec::new())
+    }
+
+    pub(crate) fn with_children(program: Arc<Program>, tables: Arc<Tables>, options: Options, place: Place, children: Vec<Child>) -> Result<Sim, SimError> {
         let (wanted, limit) = (program.definition.max_particles, options.limits.max_particles);
         if wanted > limit {
             return Err(SimError::TooManyParticles { wanted, limit });
@@ -133,7 +151,15 @@ impl Sim {
         };
         let mut random = Random::new(tables, seed);
         let states = new_states(&program, &mut random);
-        let particles = Particles::new(wanted, program.masks, |a| program.definition.default(a));
+        let mut masks = program.masks;
+        let (mut answered, below) = (Events::NONE, children.iter().filter_map(Child::sim).map(Sim::program));
+        for child in below {
+            answered = answered | child.events;
+            if child.parent_ids {
+                masks.live |= Attribute::ID.set();
+            }
+        }
+        let particles = Particles::new(wanted, masks, |a| program.definition.default(a));
         let cx = StepCx {
             particles,
             points: ControlPoints::default(),
@@ -148,12 +174,55 @@ impl Sim {
             forces: None,
             stopped: false,
             stop: None,
+            parent: None,
+            children,
+            event: Vec::new(),
+            per_event: 1.0,
+            endcap_only: place.endcap_only,
         };
-        Ok(Sim { program, cx, states, single, first_frame: true, frozen: false, ahead: false, frames: 0, stops: Vec::new() })
+        Ok(Sim {
+            program,
+            cx,
+            states,
+            single,
+            first_frame: true,
+            frozen: false,
+            ahead: false,
+            frames: 0,
+            stops: Vec::new(),
+            place,
+            answered,
+            asleep: false,
+            starting: 0,
+            settle: false,
+        })
     }
 
     pub fn program(&self) -> &Arc<Program> {
         &self.program
+    }
+
+    /// This system and all below it, in the order of [`Effect::systems`](crate::Effect::systems). Draw each on its own, so
+    /// that one can be left out.
+    pub fn systems(&self) -> Vec<&Sim> {
+        let mut all = vec![self];
+        self.cx.children().for_each(|c| all.extend(c.systems()));
+        all
+    }
+
+    /// Which of [`Effect::systems`](crate::Effect::systems) it is.
+    pub fn system(&self) -> usize {
+        self.place.system
+    }
+
+    /// `m_nGroupID`, by which operators of the parent pick their children.
+    pub fn group(&self) -> i32 {
+        self.program.definition.group
+    }
+
+    /// Whether it starts only when its parent is stopped with an endcap.
+    pub fn is_endcap_only(&self) -> bool {
+        self.place.endcap_only
     }
 
     /// Whether the program runs everything by the game's rules, with the game's own tables. The numbers of one match can
@@ -179,9 +248,9 @@ impl Sim {
         &self.cx.random
     }
 
-    /// Moves a control point from the next frame on; false past the last one.
+    /// Moves a control point from the next frame on, of the systems below too; false past the last one.
     pub fn set_point(&mut self, index: usize, point: ControlPoint) -> bool {
-        self.cx.points.set(index, point, self.cx.time.current)
+        self.cx.set_point(index, point)
     }
 
     /// Simulates one frame of `dt` seconds (`474F0`) and returns the number of steps it took. The result depends on the
@@ -194,13 +263,24 @@ impl Sim {
             return 0;
         }
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
+        if self.cx.time.current < 0.0 {
+            // The frame that crosses 0 is not simulated.
+            if dt >= 1e-22 {
+                self.cx.time.current += dt;
+                self.cx.points.end_frame();
+            }
+            return 0;
+        }
         if self.first_frame {
             self.start();
+        } else if std::mem::take(&mut self.settle) {
+            self.cx.points.end_frame();
         }
         if dt < 1e-22 {
             return 0;
         }
         let steps = self.run_frame(dt);
+        self.cx.each_child(|c| _ = c.step(dt));
         self.cx.points.end_frame();
         self.frozen = self.cx.time.current > self.program.definition.stop_after;
         steps
@@ -225,6 +305,7 @@ impl Sim {
             self.ahead = false;
         }
         self.cx.emitted.frame = 0;
+        self.cx.per_event = 1.0;
         let mut steps = 0;
         // Ten full steps use a frame up; rounding can leave one more, tiny.
         while remaining > 0.0 && steps < 12 {
@@ -245,8 +326,12 @@ impl Sim {
 
     // `442C0`
     fn start(&mut self) {
+        // An operator that stops its system meanwhile makes the engine do all of this once more inside (`4C63B`).
+        if self.starting > 1 {
+            return;
+        }
+        self.starting += 1;
         let program = Arc::clone(&self.program);
-        self.first_frame = false;
         self.frames = 0;
         self.cx.points.end_frame();
         self.cx.random.salt = 0;
@@ -259,10 +344,13 @@ impl Sim {
             self.cx.random.salt += SALT;
         }
         if program.definition.initial_particles > 0 {
+            self.cx.particles.remove_all();
             let new = self.cx.particles.create(program.definition.initial_particles);
             self.cx.span.number = 0;
-            self.initialize(&program, new, AttributeSet::EMPTY, -1);
+            self.initialize(&program, new, AttributeSet::EMPTY, -1, false);
         }
+        self.first_frame = false;
+        self.starting -= 1;
     }
 
     fn run_step(&mut self, program: &Program, dt: f32) {
@@ -286,19 +374,7 @@ impl Sim {
                 self.cx.random.salt += SALT;
             }
         }
-        self.cx.emitted.step = 0;
-        for (i, f) in program.list(List::Emitters) {
-            let Some(strength) = f.gate.strength(&mut self.cx) else { continue };
-            let (Some(Role::Emitter(e)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) else { continue };
-            let new = e.emit_with(state, &mut self.cx, strength);
-            if !new.is_empty() {
-                let count = new.len() as i32;
-                self.cx.span.number = self.cx.emitted.before.wrapping_add(self.cx.emitted.step);
-                self.initialize(program, new, f.writes, f.emitter);
-                self.cx.emitted.step = self.cx.emitted.step.wrapping_add(count);
-                self.cx.emitted.frame = self.cx.emitted.frame.wrapping_add(count);
-            }
-        }
+        self.emit(program, Events::NONE);
         self.cx.random.salt = 0;
         for (i, f) in program.list(List::Operators) {
             if self.cx.particles.is_empty() {
@@ -312,6 +388,47 @@ impl Sim {
                 self.cx.random.salt += SALT;
             }
         }
+    }
+
+    /// Emits for the step, or for an event of the parent's particles (`44500`).
+    fn emit(&mut self, program: &Program, event: Events) {
+        self.cx.emitted.step = 0;
+        for (i, f) in program.list(List::Emitters) {
+            let answers = f.events();
+            if answers != event && !answers.has_any(event) {
+                continue;
+            }
+            let Some(strength) = f.gate.strength(&mut self.cx) else { continue };
+            let (Some(Role::Emitter(e)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) else { continue };
+            let new = e.emit_with(state, &mut self.cx, strength);
+            if !new.is_empty() {
+                let count = new.len() as i32;
+                self.cx.span.number = self.cx.emitted.before.wrapping_add(self.cx.emitted.step);
+                self.initialize(program, new.clone(), f.writes, f.emitter, !event.is_empty());
+                self.cx.emitted.step = self.cx.emitted.step.wrapping_add(count);
+                self.cx.emitted.frame = self.cx.emitted.frame.wrapping_add(count);
+                if self.answered.has_any(Events::SPAWNED | Events::CULLED_ON_SPAWN) {
+                    let (alive, culled): (Vec<_>, Vec<_>) = new.partition(|i| self.cx.particles.float(Attribute::LIFETIME, *i) > 0.0);
+                    self.tell(Events::CULLED_ON_SPAWN, &culled);
+                    self.tell(Events::SPAWNED, &alive);
+                }
+            }
+        }
+    }
+
+    /// Makes the children that answer an event of these particles emit.
+    fn tell(&mut self, event: Events, particles: &[usize]) {
+        if self.answered.has_any(event) && !particles.is_empty() {
+            self.cx.each_child(|c| c.answer(event, particles));
+        }
+    }
+
+    // Neither the time nor the first frame is asked for.
+    fn answer(&mut self, event: Events, particles: &[usize]) {
+        self.cx.event = particles.to_vec();
+        let program = Arc::clone(&self.program);
+        self.emit(&program, event);
+        self.cx.event = Vec::new();
     }
 
     fn operate(&mut self, program: &Program, i: usize, strength: f32) {
@@ -335,7 +452,11 @@ impl Sim {
             killed.sort_unstable();
             killed.dedup();
             killed.retain(|k| *k < self.cx.particles.len());
+            self.tell(Events::KILLED, &killed);
             self.cx.particles.remove(&killed, program.keep_order);
+            if !killed.is_empty() {
+                self.cx.tell_places();
+            }
         }
         if let Some(stop) = self.cx.stop.take() {
             self.stop_now(stop);
@@ -343,10 +464,14 @@ impl Sim {
     }
 
     // `1A2C0`
-    fn initialize(&mut self, program: &Program, new: Range<usize>, emitter_written: AttributeSet, emitter: i32) {
-        let live = program.masks.live;
+    fn initialize(&mut self, program: &Program, new: Range<usize>, emitter_written: AttributeSet, emitter: i32, for_event: bool) {
+        let live = self.cx.particles.live();
         self.cx.pending = !emitter_written & (live | program.masks.written);
         for (i, f) in program.list(List::Initializers) {
+            let waits = matches!(f.built.as_ref().map(|b| &b.role), Some(Role::Initializer(i)) if i.waits_for_events());
+            if waits && !for_event {
+                continue;
+            }
             let gated = f.gate.strength(&mut self.cx).is_none();
             if gated || (f.emitter != -1 && f.emitter != emitter) || program.is_overridden(f, self.cx.pending) {
                 continue;
@@ -368,7 +493,8 @@ impl Sim {
         self.cx.particles.fill_defaults(set, new.clone(), self.cx.time.current, &mut self.cx.random);
     }
 
-    /// Replaces `out` with what the renderers show now, one batch per renderer that draws, in drawing order.
+    /// Replaces `out` with what the renderers of this system show now, without those below it: one batch per renderer that
+    /// draws, in drawing order.
     pub fn draw(&self, out: &mut DrawList) {
         let mut spare = std::mem::take(&mut out.sprites);
         // Drawing must not move the simulation's own counters.

@@ -1,5 +1,6 @@
 //! Particle storage: one column per attribute some function touches, constants for the rest.
 
+use std::collections::HashMap;
 use std::ops::Range;
 
 use crate::attribute::{Attribute, AttributeKind, AttributeSet, ATTRIBUTES};
@@ -7,6 +8,9 @@ use crate::random::Random;
 
 /// The most particles a system can hold (`m_nMaxParticles` is limited to this on load).
 pub const MAX_PARTICLES: usize = 20_000;
+
+/// The id kept of a particle of the parent that is gone.
+pub const PARENT_GONE: i32 = i32::MIN;
 
 /// One particle's value of an attribute.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -130,7 +134,7 @@ pub struct Masks {
 }
 
 /// The particles of one system.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Particles {
     count: usize,
     capacity: usize,
@@ -155,6 +159,11 @@ impl Particles {
             initial: Attribute::all().map(|a| column(masks.live & masks.written & masks.initial, a)).collect(),
             ahead: None,
         }
+    }
+
+    /// The attributes that have columns from creation on.
+    pub(crate) fn live(&self) -> AttributeSet {
+        self.masks.live
     }
 
     /// Particles alive.
@@ -366,6 +375,25 @@ impl Particles {
     pub(crate) fn before(&self, a: Attribute, i: usize) -> Option<Cell> {
         let columns = self.ahead.as_ref()?;
         Some(columns.get(a.index()).and_then(Option::as_ref).map_or(self.default(a, i), |d| d.get(i).unwrap_or(Cell::zero(a.kind()))))
+    }
+
+    /// Finds the parent's particles again by the ids kept of them. One that is gone leaves its last index (`3712C`).
+    pub(crate) fn follow(&mut self, parent: &Particles) {
+        if self.is_empty() || !self.is_stored(Attribute::PARENT_ID) || !self.is_stored(Attribute::PARENT_INDEX) {
+            return;
+        }
+        // Ids repeat; the first counts.
+        let places: HashMap<i32, usize> = (0..parent.len()).rev().map(|i| (parent.int(Attribute::ID, i), i)).collect();
+        for i in 0..self.count {
+            let id = self.int(Attribute::PARENT_ID, i);
+            if id == PARENT_GONE {
+                continue;
+            }
+            match places.get(&id) {
+                Some(place) => self.set(Attribute::PARENT_INDEX, i, Cell::Int(*place as i32)),
+                None => self.set(Attribute::PARENT_ID, i, Cell::Int(PARENT_GONE)),
+            }
+        }
     }
 
     pub(crate) fn remove_all(&mut self) {

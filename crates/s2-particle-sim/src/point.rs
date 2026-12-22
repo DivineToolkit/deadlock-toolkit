@@ -94,6 +94,11 @@ impl Default for ControlPoints {
 }
 
 impl ControlPoints {
+    /// What stands in for the points while they are lent.
+    pub(crate) fn none() -> ControlPoints {
+        ControlPoints { current: Vec::new(), previous: Vec::new(), changed: Vec::new(), given: Vec::new() }
+    }
+
     pub fn get(&self, index: usize) -> ControlPoint {
         self.current.get(index).copied().unwrap_or_default()
     }
@@ -145,6 +150,12 @@ impl ControlPoints {
             *changed = now;
         }
         true
+    }
+
+    /// What a restart does: nothing moved yet (`3FCF0`).
+    pub(crate) fn restart(&mut self) {
+        self.previous.clone_from(&self.current);
+        self.changed.fill(-1.0);
     }
 
     // `43DA0`

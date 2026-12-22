@@ -44,12 +44,12 @@ impl Sim {
         self.stop(Stop { wake_on_stop: true, play_endcap: true, ..Stop::default() });
     }
 
-    /// Stops the system now and returns what the engine passes on to its children (`4C590`), which a caller that plays
-    /// a whole effect does itself, right after this call:
+    /// Stops the system and all below it at once (`4C590`) and returns what the engine passes on to children: a caller
+    /// that plays them as systems of their own does this itself, right after the call. A system from
+    /// [`Effect::play`](crate::Effect::play) has seen to it.
     ///
     /// - a child that is not only for the endcap gets `stop_now` with what was returned, and so do the children below
-    ///   it. Each counts from its own time, not from its parent's. One still waiting for its delay goes on waiting, and
-    ///   its time is below 0 meanwhile, which a `Sim` alone does not do;
+    ///   it. Each counts from its own time, not from its parent's. One still waiting for its delay goes on waiting;
     /// - a child [only for the endcap](crate::ChildReport::endcap_only) is not stepped until a stop returns
     ///   `play_endcap`; then it gets [`start_endcap`](Sim::start_endcap) from 0, again at every further one. The
     ///   children below it get the same but keep their time, except those only for the endcap, which never start.
@@ -58,24 +58,42 @@ impl Sim {
             (stop.remove_all, stop.play_endcap) = (true, false);
         }
         self.cx.stopped = true;
-        if !stop.remove_all && self.first_frame {
+        if !stop.remove_all && self.first_frame && !self.asleep {
             self.start();
         }
         self.stop_emitters(stop);
         if stop.remove_all {
             self.cx.particles.remove_all();
+            self.cx.tell_places();
         }
-        self.cx.time.in_endcap = true;
+        self.enter_endcap(stop.play_endcap);
         if stop.play_endcap {
             self.cx.time.endcap_start = self.cx.time.current;
         } else {
             stop.wake_on_stop = false;
         }
+        self.cx.each_child(|c| {
+            if stop.play_endcap && c.place.endcap_only {
+                c.cx.time.current = 0.0;
+                c.start_emitters(stop.infinite_only);
+            } else {
+                c.stop_now(stop);
+            }
+        });
         stop
     }
 
+    /// Marks the system and all below it, except those that wait for a stop with an endcap (`4C510`).
+    fn enter_endcap(&mut self, with_endcap: bool) {
+        if with_endcap || !self.place.endcap_only {
+            self.cx.time.in_endcap = true;
+            self.cx.each_child(|c| c.enter_endcap(with_endcap));
+        }
+    }
+
     /// Starts a system that is a child only for the endcap once its parent is stopped, with the stop's `infinite_only`:
-    /// it emits, and is in the endcap for as long as it runs. `from_zero` sets its time to 0.
+    /// it emits, and is in the endcap for as long as it runs. `from_zero` sets its time to 0. For systems played on their
+    /// own; in an effect the stop of the parent does this.
     pub fn start_endcap(&mut self, infinite_only: bool, from_zero: bool) {
         self.cx.time.in_endcap = true;
         if from_zero {
@@ -89,13 +107,24 @@ impl Sim {
         self.cx.stopped
     }
 
-    /// Whether nothing is alive and nothing will be emitted any more, when the game removes the effect (`4C430`). One
-    /// whose emitters go on for ever is never finished unless stopped, nor is one whose particles nothing kills.
+    /// Whether nothing is alive and nothing will be emitted any more, here and below, when the game removes the effect
+    /// (`4C430`). One whose emitters go on for ever is never finished unless stopped, nor is one whose particles nothing
+    /// kills.
     pub fn is_finished(&self) -> bool {
-        !self.first_frame
-            && self.cx.particles.is_empty()
-            && self.cx.time.current > 0.0
-            && self.program.list(List::Emitters).all(|(i, f)| match (f.built.as_ref().map(|b| &b.role), self.states.get(i)) {
+        let idle = if self.asleep { self.living() == 0 } else { !self.first_frame && self.cx.time.current > 0.0 && self.living() == 0 };
+        idle && self.emitters_finished()
+            && (self.asleep && self.cx.time.current == f32::MIN || self.cx.children().all(|c| c.is_finished() || c.place.endcap_only && !c.cx.time.in_endcap))
+    }
+
+    /// Particles alive here and below.
+    fn living(&self) -> usize {
+        self.count() + self.cx.children().map(Sim::living).sum::<usize>()
+    }
+
+    /// Whether no emitter will emit again (`4C370`).
+    pub fn emitters_finished(&self) -> bool {
+        self.asleep && self.cx.time.current == f32::MIN
+            || self.program.list(List::Emitters).all(|(i, f)| match (f.built.as_ref().map(|b| &b.role), self.states.get(i)) {
                 (Some(Role::Emitter(e)), Some(s)) if !f.gate.is_disabled() => e.finished_with(s, &self.cx.time, f.gate.has_faded(self.cx.now())),
                 _ => true,
             })
@@ -106,25 +135,58 @@ impl Sim {
         self.is_finished()
     }
 
-    /// Starts over at time 0 without particles, and out of the endcap (`3FCB0`). The random counters run on, as in the
-    /// engine, so the result differs.
+    pub(crate) fn sleep(&mut self) {
+        self.asleep = true;
+        self.cx.time.current = f32::MIN;
+    }
+
+    /// Starts over at time 0 without particles, and out of the endcap (`3FCB0`), with all below it. The random counters run
+    /// on, as in the engine, so the result differs; so does it with a child that has a delay, which does not come back.
     pub fn restart(&mut self) {
         self.stops.clear();
-        self.stop_emitters(Stop { remove_all: true, ..Stop::default() });
+        self.stop_now(Stop { remove_all: true, ..Stop::default() });
+        self.reset();
+        self.start_emitters(false);
+    }
+
+    // `3FCF0`, mode 2
+    fn reset(&mut self) {
         self.cx.particles.clear();
         self.cx.time = Time::default();
+        if self.place.endcap_only {
+            self.cx.time.current = f32::MIN;
+        }
+        self.cx.points.restart();
         self.cx.emitted = Emitted::default();
+        (self.first_frame, self.frozen, self.ahead, self.settle) = (true, false, false, false);
+        self.reset_functions();
+        self.cx.each_child(Sim::reset);
+    }
+
+    /// Makes the functions begin anew here and below; time and particles stay (`3FCF0`, mode 0).
+    pub(crate) fn restart_functions(&mut self) {
+        let time = &mut self.cx.time;
+        if self.place.endcap_only {
+            time.current = f32::MIN;
+        }
+        time.restarted = if time.current == f32::MIN { 0.0 } else { time.current };
+        time.in_endcap = false;
+        self.cx.emitted = Emitted::default();
+        self.frames = 0;
+        self.settle = true;
+        self.reset_functions();
+        self.cx.each_child(Sim::restart_functions);
+    }
+
+    fn reset_functions(&mut self) {
         self.cx.random.draw_slots(0);
         let program = Arc::clone(&self.program);
-        // `3FCF0`
         for (f, state) in program.functions.iter().zip(&mut self.states) {
             self.cx.random.draw_slots_to(f.slots);
             if let Some(built) = &f.built {
                 built.restart(state, &mut self.cx);
             }
         }
-        (self.first_frame, self.frozen, self.ahead) = (true, false, false);
-        self.start_emitters(false);
     }
 
     // The engine asks no gate here: one that is shut stops too.
@@ -146,5 +208,10 @@ impl Sim {
                 e.start_with(state, &mut self.cx, infinite_only);
             }
         }
+        self.cx.each_child(|c| {
+            if !c.place.endcap_only {
+                c.start_emitters(infinite_only);
+            }
+        });
     }
 }

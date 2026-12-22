@@ -86,7 +86,7 @@ impl Gate {
             return ((1.0 / self.oscillate) * time.current) % 1.0;
         }
         let pick = |seed: i32, [min, max]: [f32; 2]| (max - min) * random.at(random.seed().wrapping_add(seed)) + min;
-        let mut t = time.current.max(0.0);
+        let mut t = (time.current - time.restarted).max(0.0);
         if self.from_stop && self.is_endcap_only() {
             t = (t - time.endcap_start).max(0.0);
         }

@@ -20,4 +20,10 @@ pub enum SimError {
     Value(#[from] s2_particle::typed::ValueError),
     #[error("the system may hold {wanted} particles, more than the limit of {limit}")]
     TooManyParticles { wanted: usize, limit: usize },
+    #[error("there is no file for {0}")]
+    NoFile(String),
+    #[error("the effect starts more than {0} systems")]
+    TooManySystems(usize),
+    #[error("the effect's children go down more than {0} systems")]
+    TooDeep(usize),
 }

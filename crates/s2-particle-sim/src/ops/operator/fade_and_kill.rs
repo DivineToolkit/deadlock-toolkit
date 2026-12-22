@@ -78,6 +78,7 @@ impl Operator for FadeAndKill {
             writes: Attribute::ALPHA.set(),
             initial: Attribute::ALPHA.set(),
             keep_order: self.keep_order,
+            ..Access::default()
         }
     }
 

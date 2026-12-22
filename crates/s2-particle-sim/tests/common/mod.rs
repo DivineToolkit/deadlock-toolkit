@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use s2_kv3::{Compression, Document, Flag, Guid, Header, Node, Val, Version, WireType};
 use s2_particle::{Format, ParticleFile, LATEST};
-use s2_particle_sim::{Attribute, Options, Program, Reason, Sim, State, Tables};
+use s2_particle_sim::op::ClassDef;
+use s2_particle_sim::{Attribute, Effect, EffectLimits, Options, Program, Reason, Sim, SimError, State, Tables};
 use s2_resource::{FourCC, ResourceBuf};
 
 pub fn s(v: &str) -> Node {
@@ -116,6 +117,32 @@ pub fn sim(file: &ParticleFile, seed: u32) -> Sim {
 /// As the game plays it, with this number for the address and the clock.
 pub fn unseeded(file: &ParticleFile, number: u32) -> Sim {
     Sim::new(program(file), Arc::new(Tables::substitute()), Options::unseeded(number)).unwrap()
+}
+
+/// Files by the names children are given by; the one that plays is `root`.
+pub type Files = Vec<(&'static str, ParticleFile)>;
+
+fn find(files: &Files) -> impl FnMut(&str) -> Option<ParticleFile> + '_ {
+    |name| files.iter().find(|(n, _)| *n == name).map(|(_, f)| f.clone())
+}
+
+pub fn load_effect(files: &Files, limits: EffectLimits) -> Result<Effect, SimError> {
+    Effect::load("root", find(files), limits)
+}
+
+pub fn play_with(files: &Files, options: Options) -> Sim {
+    load_effect(files, EffectLimits::default()).unwrap().play(Arc::new(Tables::substitute()), options).unwrap()
+}
+
+pub fn play(files: &Files) -> Sim {
+    play_with(files, Options::seeded(100))
+}
+
+/// The same with this class in place of the crate's own.
+pub fn play_class(files: &Files, class: &'static ClassDef, options: Options) -> Sim {
+    let registry: Vec<_> = s2_particle_sim::REGISTRY.iter().copied().filter(|d| d.name != class.name).chain([class]).collect();
+    let effect = Effect::load_with("root", find(files), EffectLimits::default(), &registry).unwrap();
+    effect.play(Arc::new(Tables::substitute()), options).unwrap()
 }
 
 /// The reasons of the first function that has some.

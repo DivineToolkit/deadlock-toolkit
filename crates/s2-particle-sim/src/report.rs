@@ -71,7 +71,7 @@ pub struct FunctionReport {
     pub endcap_only: bool,
 }
 
-/// A system the file names as a child. This crate does not play it with its parent.
+/// A system the file names as a child. Only an [`Effect`](crate::Effect) plays it with its parent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChildReport {
     pub name: String,
@@ -93,7 +93,12 @@ impl SystemReport {
     /// Whether everything the engine would run runs as in the game. The numbers are the game's only with its tables too:
     /// [`Sim::is_exact`](crate::Sim::is_exact).
     pub fn is_exact(&self) -> bool {
-        self.system.is_empty() && self.active().all(|f| f.state == State::Implemented)
+        self.system.is_empty() && self.runs_exactly()
+    }
+
+    /// The same without what the system asks for beyond its functions.
+    pub(crate) fn runs_exactly(&self) -> bool {
+        self.active().all(|f| f.state == State::Implemented)
     }
 
     /// The functions the engine would run and this program does not.

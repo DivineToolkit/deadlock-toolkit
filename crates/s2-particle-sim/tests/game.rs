@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use common::*;
@@ -12,7 +12,7 @@ use s2_particle_sim::coverage::{coverage, file_name, FileCoverage, Probe, Share,
 use s2_particle_sim::draw::DrawList;
 use s2_particle_sim::noise;
 use s2_particle_sim::tables::{find_noise, find_random, RANDOM_FILE_OFFSET};
-use s2_particle_sim::{Attribute, AttributeKind, Options, Program, Reciprocal, Sim, Source, State, Stop, Tables};
+use s2_particle_sim::{Attribute, AttributeKind, Effect, EffectLimits, Options, Program, Reciprocal, Sim, Source, State, Stop, Tables};
 use s2_testkit::{Corpus, Filter, Report};
 
 /// `S2_PARTICLES_DLL` names another copy of the library.
@@ -346,6 +346,84 @@ fn every_effect_can_be_stopped() {
     });
     counts.iter().for_each(|(what, n)| println!("{n:>6} {what}"));
     println!("the longest endcap that ended: {} frames, {}", slowest.0, slowest.1);
+    report.print();
+    report.assert_all_pass();
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn every_effect_plays_with_its_children() {
+    let Some(corpus) = Corpus::open() else { return };
+    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)).unwrap());
+    let mut files = HashMap::new();
+    let filter = Filter { extensions: vec!["vpcf_c".into()], every_nth: 1, max_per_extension: None };
+    corpus.for_each(&filter, |item| _ = files.insert(file_name(item.path), item.bytes.to_vec()));
+    let read = |name: &str| files.get(&file_name(name)).map(|bytes| ParticleFile::read(bytes).unwrap());
+    let mut names: Vec<_> = files.keys().collect();
+    names.sort_unstable();
+    let mut report = Report::default();
+    let mut counts = BTreeMap::<&str, usize>::new();
+    let (mut most, mut deepest) = ((0, ""), (0, ""));
+    for name in names {
+        let mut count = |what: &'static str| *counts.entry(what).or_default() += 1;
+        let effect = match Effect::load(name, read, EffectLimits::default()) {
+            Ok(e) => e,
+            Err(e) => {
+                report.fail("load", name, &e.to_string());
+                continue;
+            }
+        };
+        report.pass("load");
+        let systems = effect.systems();
+        if systems[0].name != *name {
+            count("replaced by another");
+        }
+        if !effect.missing().is_empty() {
+            count("with a child that is not there");
+        }
+        if systems.len() == 1 {
+            continue;
+        }
+        count("with children");
+        let depth = |mut i: usize| std::iter::from_fn(|| systems[i].parent.map(|p| i = p)).count();
+        most = most.max((systems.len(), name));
+        deepest = deepest.max(((0..systems.len()).map(depth).max().unwrap_or(0), name));
+        if effect.is_exact() {
+            count("exact in everything");
+        }
+        let run = |copied: bool| {
+            let mut sim = effect.play(tables.clone(), Options::unseeded(1)).unwrap();
+            assert!(sim.systems().iter().enumerate().all(|(i, s)| s.system() == i));
+            let (mut list, mut bytes) = (DrawList::default(), Vec::new());
+            for k in 0..60 {
+                if copied && k == 30 {
+                    sim = sim.clone();
+                }
+                sim.step(FRAME);
+            }
+            for s in sim.systems() {
+                s.draw(&mut list);
+                list.sprites.iter().for_each(|b| b.write(&mut bytes));
+            }
+            (bytes, sim)
+        };
+        let ((bytes, mut sim), (again, _)) = (run(false), run(true));
+        if bytes == again {
+            report.pass("two runs");
+        } else {
+            report.fail("two runs", name, "they differ");
+        }
+        sim.stop(Stop { play_endcap: true, ..Stop::default() });
+        for frame in 0..600 {
+            if frame > 0 && sim.is_finished() {
+                break;
+            }
+            sim.step(FRAME);
+        }
+        count(if sim.is_finished() { "finished after the stop" } else { "never finished" });
+    }
+    counts.iter().for_each(|(what, n)| println!("{n:>6} {what}"));
+    println!("most systems: {most:?}, deepest: {deepest:?}");
     report.print();
     report.assert_all_pass();
 }

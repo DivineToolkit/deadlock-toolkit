@@ -79,7 +79,7 @@ impl Operator for InterpolateRadius {
             reads: Attribute::LIFETIME.set() | Attribute::CREATION_TIME.set(),
             writes: Attribute::RADIUS.set(),
             initial: Attribute::RADIUS.set(),
-            keep_order: false,
+            ..Access::default()
         }
     }
 

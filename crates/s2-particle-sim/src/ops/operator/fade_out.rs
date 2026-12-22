@@ -70,7 +70,7 @@ impl Operator for FadeOut {
             reads: Attribute::LIFETIME.set() | Attribute::CREATION_TIME.set() | Attribute::ID.set(),
             writes: Attribute::ALPHA.set(),
             initial: Attribute::ALPHA.set(),
-            keep_order: false,
+            ..Access::default()
         }
     }
 

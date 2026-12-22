@@ -14,6 +14,8 @@ Plays Source 2 particle systems (`vpcf_c`, read by `s2-particle`) by the rules o
 - `Sim::new(program, tables, options)` runs it. `step(dt)` simulates one frame as the engine does: in steps of at most the
   system's maximum time step, at most ten of them, or one longer step when it has a minimum. The result depends on the
   frame length, as in the game; feed a fixed `dt` for a repeatable picture. `Sim` is `Clone`: a copy is a saved state.
+- `Effect::load(name, |name| .., limits)` compiles an effect with everything it starts, and `effect.play(tables, options)` is
+  the `Sim` of all of it; see below.
 - `draw(&mut list)` gives one `SpriteBatch` per renderer that draws: its values of this moment (`SpriteParams`,
   `TextureParams`) and one `SpriteRecord` per particle; `SpriteBatch::write` appends the records as 76 bytes each. What
   does not change over time (blend mode, textures, sorting, orientation) is in `program.renderers()`.
@@ -22,8 +24,20 @@ Plays Source 2 particle systems (`vpcf_c`, read by `s2-particle`) by the rules o
   ending: functions marked for the endcap run, those marked for before it do not. Keep stepping until `is_finished()`;
   `restart()` plays the effect again from 0. An effect without anything that kills its particles never finishes.
 
-One system at a time: children are named in the report and are left to the caller. A caller that plays them stops each
-child with what `stop_now` returned for the parent, and starts those marked `endcap_only` with `start_endcap` only then.
+## Children
+
+`Effect::load` asks its closure for each file once, by the name the parent gives it. `systems()` lists the systems, the effect
+first and each child after its parent, with name, program, delay and place; `missing()` names the files the closure did not
+have. A file's reference replacement or fallback plays in its place where the engine would pick it. `EffectLimits` ends
+effects that start themselves.
+
+The `Sim` steps, stops, restarts and finishes as a whole, and `set_point` reaches every system, as in the game. A child starts
+after its delay, or with a stop that plays the endcap when it is only for that. It reads the parent's particles as they are
+after the parent's frame, and emitters that answer to a birth or death emit in the middle of it. `sim.systems()` gives the
+systems in the order of `effect.systems()`; `draw` and `count` are of one system, so a picture is all of their batches and
+each can be hidden or shown alone.
+
+`Sim::new` plays one system without its children, which its report names.
 
 `src/ops/mod.rs` lists the classes there are so far; `coverage` below tells which are missing most.
 
@@ -83,12 +97,18 @@ what the instructions give on one maker's processors, bit for bit, on every mach
    answers yes in slot 23 returns true from `stays_whole`. An emitter also states what a start (slot 35) and a stop
    (slot 36) do to its state, and when it is finished; both are called whatever its endcap state is.
 2. Test it alone: `S2_SIM_CLASS=<absolute path> cargo test -p s2-particle-sim --features one-class --test one_class`.
+   A class that needs the parent's particles or points finds them in `cx.parent()`, which is `None` in a system that plays
+   alone. One that reads the parent's ids says so in `Access::parent_ids`. An emitter that answers events names them in
+   `events`, and then finds the particles in `cx.event()`; it says with `set_per_event` how many it makes for each. The
+   children are `cx.children()`, with `Sim::group` to pick by, and `place_child_point`, `put_child_to_sleep`, `wake_child`,
+   `restart_child` and `stop_child` to act on them.
 3. `cargo run -p s2-particle-sim --example gen-registry` rewrites `src/ops/mod.rs`.
 
 ## Checks against the game
 
 - `cargo test -p s2-particle-sim --release --test game -- --ignored --nocapture`: the tables, two effects worked by hand, every
   input of every effect evaluated at four ages, every effect built and run for two seconds
-  twice, without and with a seed, and every effect stopped after 60 frames and played to its end. `S2_PARTICLES_DLL` names another copy of the library.
+  twice, without and with a seed, every effect stopped after 60 frames and played to its end, and every effect with
+  children played whole. `S2_PARTICLES_DLL` names another copy of the library.
 - `cargo run -p s2-particle-sim --release --example coverage`: how many files and whole effects are covered, and what is
   missing most. With part of a name, what one file lacks.

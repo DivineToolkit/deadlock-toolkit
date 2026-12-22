@@ -13,14 +13,15 @@ use s2_particle::List;
 
 use crate::attribute::{Attribute, AttributeKind, AttributeSet};
 use crate::draw::{DrawCx, RendererSettings, SpriteBatch};
-use crate::math::{finite, Quat, Reciprocal, Vec3};
-use crate::point::{ControlPoint, ControlPoints};
+use crate::math::{finite, Reciprocal, Vec3};
+use crate::point::ControlPoints;
 use crate::program::{Definition, Program};
 use crate::random::Random;
 use crate::report::Reason;
 use crate::slots::Slots;
 use crate::step::{Emitted, Stop, Time};
 use crate::store::Particles;
+use crate::tree::{Child, Events, Parent};
 use crate::value::{texels, FloatValue, Now, Scope, Setup, Span, TransformValue, VectorValue};
 
 /// Everything a class file needs.
@@ -32,7 +33,8 @@ pub mod prelude {
     pub use crate::random::Random;
     pub use crate::report::Reason;
     pub use crate::step::{Stop, Time};
-    pub use crate::store::{Cell, MAX_PARTICLES};
+    pub use crate::store::{Cell, MAX_PARTICLES, PARENT_GONE};
+    pub use crate::tree::{Events, Parent};
     pub use crate::value::{FloatReader, FloatValue, Scope, TransformValue, VectorReader, VectorValue};
     pub use s2_particle::List;
     pub use std::ops::Range;
@@ -69,6 +71,8 @@ pub struct Access {
     pub initial: AttributeSet,
     /// Whether removing particles must keep their order.
     pub keep_order: bool,
+    /// Whether the parent's particles must have ids, the class's slot 24, bit 8.
+    pub parent_ids: bool,
 }
 
 /// A program and the memory of its force generators, by function.
@@ -92,6 +96,12 @@ pub struct StepCx {
     /// Whether the system was stopped and not started again since.
     pub(crate) stopped: bool,
     pub(crate) stop: Option<Stop>,
+    /// The system above, there only while this one runs.
+    pub(crate) parent: Option<Box<Parent>>,
+    pub(crate) children: Vec<Child>,
+    pub(crate) event: Vec<usize>,
+    pub(crate) per_event: f32,
+    pub(crate) endcap_only: bool,
 }
 
 impl StepCx {
@@ -117,21 +127,6 @@ impl StepCx {
     /// Whether the system was stopped and not started again since.
     pub fn is_stopped(&self) -> bool {
         self.stopped
-    }
-
-    /// Moves a control point; false past the last one.
-    pub fn set_point(&mut self, index: usize, point: ControlPoint) -> bool {
-        self.points.set(index, point, self.time.current)
-    }
-
-    /// Moves a control point and leaves its axes alone.
-    pub fn place_point(&mut self, index: usize, position: Vec3) -> bool {
-        self.points.place(index, position, self.time.current)
-    }
-
-    /// Turns a control point where it is.
-    pub fn turn_point(&mut self, index: usize, rotation: Quat) -> bool {
-        self.points.turn(index, rotation, self.time.current)
     }
 
     /// The number an initializer counts the first particle it is called for as, where it asks for one: those of earlier
@@ -193,9 +188,14 @@ pub trait Emitter: Send + Sync + 'static {
     fn stop(&self, state: &mut Self::State, cx: &mut StepCx, stop: &Stop);
     /// Takes the emission up again, the class's slot 35; a new system starts without it.
     fn start(&self, state: &mut Self::State, cx: &mut StepCx, infinite_only: bool);
-    /// What a restart does to its memory, the class's slot 21.
+    /// What a restart does to its memory, the class's slot 21. One without its own keeps the memory and must say so here.
     fn restart(&self, state: &mut Self::State, _cx: &mut StepCx) {
         *state = Self::State::default();
+    }
+    /// The events of the parent's particles it answers, the class's slot 13. One that answers any emits only then, once
+    /// for each batch in [`StepCx::event`].
+    fn events(&self) -> Events {
+        Events::NONE
     }
 }
 
@@ -210,7 +210,7 @@ pub trait Initializer: Send + Sync + 'static {
         Self::State::default()
     }
 
-    /// What a restart does to its memory, the class's slot 21.
+    /// What a restart does to its memory, the class's slot 21. One without its own keeps the memory and must say so here.
     fn restart(&self, state: &mut Self::State, _cx: &mut StepCx) {
         *state = Self::State::default();
     }
@@ -230,6 +230,11 @@ pub trait Initializer: Send + Sync + 'static {
     fn stays_whole(&self) -> bool {
         false
     }
+
+    /// The class's slot 18: whether it runs only for particles emitted for an event of the parent.
+    fn only_for_events(&self) -> bool {
+        false
+    }
 }
 
 /// A pre-emission operator or an operator.
@@ -241,7 +246,7 @@ pub trait Operator: Send + Sync + 'static {
     fn create(&self, _random: &mut Random) -> Self::State {
         Self::State::default()
     }
-    /// What a restart does to its memory, the class's slot 21.
+    /// What a restart does to its memory, the class's slot 21. One without its own keeps the memory and must say so here.
     fn restart(&self, state: &mut Self::State, _cx: &mut StepCx) {
         *state = Self::State::default();
     }
@@ -329,9 +334,14 @@ pub(crate) trait AnyEmitter: Send + Sync {
     fn stop_with(&self, state: &mut State, cx: &mut StepCx, stop: &Stop);
     fn start_with(&self, state: &mut State, cx: &mut StepCx, infinite_only: bool);
     fn restart_with(&self, state: &mut State, cx: &mut StepCx);
+    fn answers(&self) -> Events;
 }
 
 impl<T: Emitter> AnyEmitter for T {
+    fn answers(&self) -> Events {
+        self.events()
+    }
+
     fn new_state(&self) -> State {
         State::new(T::State::default())
     }
@@ -369,12 +379,17 @@ pub(crate) trait AnyInitializer: Send + Sync {
     fn restart_with(&self, state: &mut State, cx: &mut StepCx);
     /// Initializes a batch, one particle at a time when `single`.
     fn run_with(&self, state: &mut State, cx: &mut StepCx, new: Range<usize>, single: bool);
+    fn waits_for_events(&self) -> bool;
 }
 
 /// A batch at least this long is split into groups of four.
 const GROUPED: usize = 16;
 
 impl<T: Initializer> AnyInitializer for T {
+    fn waits_for_events(&self) -> bool {
+        self.only_for_events()
+    }
+
     fn new_state(&self, random: &mut Random) -> State {
         State::new(self.create(random))
     }

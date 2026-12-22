@@ -1,5 +1,7 @@
 //! A particle file compiled into functions that run.
 
+use std::borrow::Cow;
+
 use s2_particle::typed::{Color, ObjectRef, Value};
 use s2_particle::{Child, Entry, Format, Function as Stored, List, ParticleFile, System, LATEST};
 
@@ -13,6 +15,7 @@ use crate::ops::REGISTRY;
 use crate::report::{ChildReport, FunctionReport, Reason, State, SystemReport};
 use crate::slots::Slots;
 use crate::store::{Cell, Masks, MAX_PARTICLES};
+use crate::tree::Events;
 use crate::value::{input_reads, Setup};
 
 /// The system's own fields.
@@ -38,6 +41,8 @@ pub struct Definition {
     pub min_frames: i32,
     /// Added to the distance the effect is sorted by among others.
     pub sort_bias: f32,
+    /// By which operators of the parent pick their children.
+    pub group: i32,
     first_override: i32,
 }
 
@@ -80,6 +85,7 @@ impl Definition {
             min_sim_time: float("m_flMinimumSimTime")?,
             min_frames: int("m_nMinimumFrames")?,
             sort_bias: float("m_flDepthSortBias")?,
+            group: int("m_nGroupID")?,
             first_override: int("m_nFirstMultipleOverride_BackwardCompat")?,
         })
     }
@@ -127,12 +133,28 @@ pub(crate) struct Function {
     pub(crate) slots: usize,
 }
 
+impl Function {
+    /// The events of the parent's particles this emitter answers.
+    pub(crate) fn events(&self) -> Events {
+        match self.built.as_ref().map(|b| &b.role) {
+            Some(Role::Emitter(e)) => e.answers(),
+            _ => Events::NONE,
+        }
+    }
+}
+
 /// One particle system, ready to simulate.
 pub struct Program {
     pub(crate) definition: Definition,
     pub(crate) functions: Vec<Function>,
     pub(crate) masks: Masks,
     pub(crate) keep_order: bool,
+    /// The events of its parent's particles that make it emit.
+    pub(crate) events: Events,
+    /// Whether its parent's particles must have ids.
+    pub(crate) parent_ids: bool,
+    /// Whether children without a delay miss the first frame (`38B80`, slot 37).
+    pub(crate) delays_children: bool,
     report: SystemReport,
 }
 
@@ -140,6 +162,16 @@ impl std::fmt::Debug for Program {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Program").field("definition", &self.definition).field("report", &self.report).finish_non_exhaustive()
     }
+}
+
+/// The file in the format the engine converts it to on load.
+pub(crate) fn latest(file: &ParticleFile) -> Result<Cow<'_, ParticleFile>, SimError> {
+    if file.format() == Format::Vpcf(LATEST) {
+        return Ok(Cow::Borrowed(file));
+    }
+    let mut file = file.clone();
+    file.upgrade()?;
+    Ok(Cow::Owned(file))
 }
 
 impl Program {
@@ -151,12 +183,7 @@ impl Program {
 
     /// The same with other classes.
     pub fn build_with(file: &ParticleFile, registry: &[&ClassDef]) -> Result<Program, SimError> {
-        if file.format() == Format::Vpcf(LATEST) {
-            return Program::compile(&file.system(), registry);
-        }
-        let mut file = file.clone();
-        file.upgrade()?;
-        Program::compile(&file.system(), registry)
+        Program::compile(&latest(file)?.system(), registry)
     }
 
     fn compile(system: &System<'_>, registry: &[&ClassDef]) -> Result<Program, SimError> {
@@ -165,7 +192,7 @@ impl Program {
         let child = |c: Child<'_>| ChildReport { name: c.name().unwrap_or_default().to_owned(), endcap_only: c.end_cap() };
         let mut report =
             SystemReport { functions: Vec::new(), system: system_reasons(system, object), children: system.children().into_iter().map(child).collect() };
-        let (mut functions, mut slots, mut keep_order) = (Vec::new(), 0, false);
+        let (mut functions, mut slots, mut keep_order, mut parent_ids, mut delays_children) = (Vec::new(), 0, false, false, false);
         for stored in List::ALL.into_iter().flat_map(|l| system.functions(l)).filter_map(Entry::function) {
             let (function, state, access) = compile_function(&stored, &definition, registry, &mut slots);
             // From version 5 on the engine removes disabled functions on load.
@@ -174,12 +201,15 @@ impl Program {
             report.functions.push(FunctionReport { path: stored.path(), class: stored.class().to_owned(), state, disabled, endcap_only });
             if let Some(f) = function {
                 keep_order |= access.keep_order;
+                parent_ids |= access.parent_ids;
+                delays_children |= stored.class() == "C_OP_SetControlPointsToModelParticles";
                 functions.push((f, access));
             }
         }
         let masks = masks(&functions);
-        let functions = functions.into_iter().map(|(f, _)| f).collect();
-        Ok(Program { definition, functions, masks, keep_order, report })
+        let functions: Vec<Function> = functions.into_iter().map(|(f, _)| f).collect();
+        let events = functions.iter().map(Function::events).fold(Events::NONE, |a, b| a | b);
+        Ok(Program { definition, functions, masks, keep_order, events, parent_ids, delays_children, report })
     }
 
     pub fn definition(&self) -> &Definition {
