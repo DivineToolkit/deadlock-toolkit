@@ -5,9 +5,9 @@
 #![cfg(feature = "mesh")]
 #![expect(clippy::unwrap_used, reason = "setup failures should fail the test")]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
-use s2_model::{BufferAt, Model};
+use s2_model::{BufferAt, BufferInfo, Draw, Model};
 use s2_testkit::{Corpus, Filter, Item, Report};
 
 #[derive(Default)]
@@ -19,6 +19,9 @@ struct Gate {
     parts: Report,
     flag: Report,
     masks: Report,
+    colors: Report,
+    // Default draw calls per archive: all, with `COLOR` 0, with `COLOR` 1 alone, with the tint under its own semantic name.
+    coloured: BTreeMap<String, [u64; 4]>,
     n: BTreeMap<String, u64>,
     // Default triangles whose face normal agrees with the vertex normals, and those against them.
     facing: [u64; 2],
@@ -47,6 +50,34 @@ fn facing(p: &s2_model::Part) -> [u64; 2] {
         }
     }
     n
+}
+
+// The colours of a draw call's part against the bytes its layout points at, read here from the unpacked buffer.
+fn colours(g: &mut Gate, item: &Item<'_>, m: &Model<'_>, d: &Draw, info: &BufferInfo) {
+    let layout = info.layout.as_ref().unwrap();
+    let find = |semantic: &str, index: u32| layout.elements.iter().find(|e| e.semantic_index == index && e.semantic.eq_ignore_ascii_case(semantic));
+    let (tint, baked, named) = (find("COLOR", 0), find("COLOR", 1), find("VertexPaintTintColor", 0));
+    let archive = item.archive.parent().and_then(|p| p.file_name()).unwrap().to_string_lossy().into_owned();
+    let n = g.coloured.entry(archive).or_default();
+    for (k, yes) in [true, tint.is_some(), tint.is_none() && baked.is_some(), named.is_some()].into_iter().enumerate() {
+        n[k] += u64::from(yes);
+    }
+    let part = m.parts(std::slice::from_ref(d)).unwrap().remove(0);
+    let Some(e) = tint else {
+        return if part.colors.is_empty() { g.colors.pass("none") } else { g.colors.fail("none", item.path, "colours without COLOR 0") };
+    };
+    g.count(format!("default draw calls with COLOR 0 as {} {:?}", e.format.name().unwrap(), e.shader_semantic), 1);
+    let raw = m.decode_buffer(info.at).unwrap();
+    let mut seen = std::collections::HashSet::new();
+    let used: Vec<u32> = m.triangles(d).unwrap().into_iter().flatten().filter(|v| seen.insert(*v)).collect();
+    let want = used.iter().map(|&v| {
+        let at = v as usize * info.stride as usize + e.offset as usize;
+        [0, 1, 2, 3].map(|k| f32::from(raw[at + k]) / 255.0)
+    });
+    match part.colors.len() == used.len() && want.eq(part.colors.iter().copied()) {
+        true => g.colors.pass("COLOR 0"),
+        false => g.colors.fail("COLOR 0", item.path, "other values than the stored bytes"),
+    }
 }
 
 fn model(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
@@ -97,8 +128,29 @@ fn model(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
     match m.default_parts() {
         Ok(parts) => {
             g.parts.pass("model");
+            let infos: HashMap<BufferAt, BufferInfo> = m.buffers().unwrap().into_iter().map(|b| (b.at, b)).collect();
+            let shown = m.default_draws().unwrap();
+            for d in &shown {
+                colours(g, item, m, d, &infos[&d.vertex_buffers[0]]);
+            }
             for p in &parts {
                 g.count("default parts", 1);
+                let mut with = [0; 2];
+                for d in shown.iter().filter(|d| d.material == p.material) {
+                    let layout = infos[&d.vertex_buffers[0]].layout.as_ref().unwrap();
+                    with[usize::from(layout.elements.iter().any(|e| e.semantic_index == 0 && e.semantic.eq_ignore_ascii_case("COLOR")))] += 1;
+                }
+                g.count(format!("default parts with colours {}", !p.colors.is_empty()), 1);
+                match with {
+                    [0, _] | [_, 0] => {}
+                    [no, yes] => {
+                        println!("mixed part: {} {}: {yes} draw calls with COLOR 0, {no} without", item.path, p.material);
+                        g.count("default parts mixing draw calls with and without colours", 1);
+                    }
+                }
+                if p.colors.is_empty() != (with[0] > 0) {
+                    g.parts.fail("colours", item.path, "a part keeps colours exactly when all its draw calls have them");
+                }
                 let [along, against] = facing(p);
                 g.facing[0] += along;
                 g.facing[1] += against;
@@ -177,6 +229,9 @@ fn every_draw_call_resolves_and_draws_triangles() {
         model(&mut g, item, &Model::parse(item.bytes).unwrap());
     });
     println!("{files} models");
+    for (archive, [all, tint, baked, named]) in &g.coloured {
+        println!("{archive}: {all} default draw calls, {tint} with COLOR 0, {baked} with COLOR 1 only, {named} with VertexPaintTintColor");
+    }
     for (k, n) in &g.n {
         println!("{n:>10}  {k}");
     }
@@ -187,15 +242,22 @@ fn every_draw_call_resolves_and_draws_triangles() {
         ("something drawn at LOD 0 with the default body groups (counted, not asserted)", &g.shown),
         ("packed normals drawn with the compressed flag", &g.flag),
         ("default parts assemble, weights summing to 1", &g.parts),
+        ("vertex colours are the stored bytes", &g.colors),
         ("drawn at LOD 0 to 7 as the model's masks say", &g.masks),
     ] {
         println!("\n## {name}\n");
         r.print();
     }
-    for r in [&g.draws, &g.ranges, &g.triangles, &g.flag, &g.parts, &g.masks] {
+    for r in [&g.draws, &g.ranges, &g.triangles, &g.flag, &g.parts, &g.masks, &g.colors] {
         r.assert_all_pass();
     }
     let [along, against] = g.facing;
+    // Game build 27545739. Its 27 tints under their own semantic name are all drawn with materials the game does not ship.
+    let coloured: Vec<_> = g.coloured.iter().map(|(a, n)| (a.as_str(), *n)).collect();
+    assert_eq!(coloured, [("citadel", [10_124, 4_344, 36, 27]), ("core", [76, 0, 0, 0])]);
+    let n = |k: &str| g.n.get(k).copied().unwrap_or(0);
+    assert_eq!(["default parts", "default part vertices", "default part triangles"].map(n), [9_993, 30_200_403, 34_461_337]);
+    assert_eq!(["default parts with colours true", "default parts mixing draw calls with and without colours"].map(n), [4_303, 0]);
     let share = along as f64 / (along + against).max(1) as f64;
     println!("default triangles wound along their normals: {along} of {}, {:.2} %", along + against, share * 100.0);
     assert!(share >= 0.98, "triangles wound against their normals: {:.2} %", (1.0 - share) * 100.0);
