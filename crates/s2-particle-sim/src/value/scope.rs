@@ -56,6 +56,8 @@ pub(crate) struct Setup {
     pub(crate) reads: AttributeSet,
     /// Read as the value at creation.
     pub(crate) initial: AttributeSet,
+    /// The attributes an initializer's float inputs point at without any map (`5AE40`).
+    pub(crate) plain: AttributeSet,
     /// What the input read last does that is not proven.
     pub(crate) unproven: Vec<&'static str>,
 }
@@ -90,6 +92,6 @@ impl Setup {
     }
 
     pub(crate) fn new(list: List, behavior_version: i64, slot: usize) -> Setup {
-        Setup { list, behavior_version, slot, reads: AttributeSet::EMPTY, initial: AttributeSet::EMPTY, unproven: Vec::new() }
+        Setup { list, behavior_version, slot, reads: AttributeSet::EMPTY, initial: AttributeSet::EMPTY, plain: AttributeSet::EMPTY, unproven: Vec::new() }
     }
 }

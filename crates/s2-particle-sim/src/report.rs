@@ -4,6 +4,8 @@ use std::fmt;
 
 use s2_kv3::Path;
 
+use crate::attribute::Attribute;
+
 /// One thing that is not run as in the game.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -20,6 +22,9 @@ pub enum Reason {
     Unproven(&'static str),
     /// The value of the field is evaluated by an unproven rule.
     UnprovenInput { field: String, why: &'static str },
+    /// An initializer's input reads an attribute nothing stores. For later particles the engine then reads past the
+    /// default, whatever its memory holds there; here it stays the default.
+    Unstored(Attribute),
     /// The field cannot be read.
     Unreadable(String),
 }
@@ -44,6 +49,7 @@ impl fmt::Display for Reason {
             Reason::Kind { field, kind } => write!(f, "{field} is a {kind}, which is not evaluated"),
             Reason::Unproven(what) => write!(f, "not proven: {what}"),
             Reason::UnprovenInput { field, why } => write!(f, "{field} is not proven: {why}"),
+            Reason::Unstored(a) => write!(f, "an input reads {a}, which nothing stores, and the engine reads past its memory"),
             Reason::Unreadable(why) => f.write_str(why),
         }
     }
@@ -57,6 +63,17 @@ pub enum State {
     Approximate(Vec<Reason>),
     /// Does not run; the rest of the system does. With [`Reason::Dropped`] it does not run in the game either.
     Missing(Reason),
+}
+
+impl State {
+    /// Adds a difference to a function that runs.
+    pub(crate) fn differs(&mut self, reason: Reason) {
+        match self {
+            State::Implemented => *self = State::Approximate(vec![reason]),
+            State::Approximate(all) => all.push(reason),
+            State::Missing(_) => {}
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

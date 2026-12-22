@@ -129,6 +129,8 @@ pub(crate) struct Function {
     /// The emitter this one is, or the one an initializer belongs to; -1 for any.
     pub(crate) emitter: i32,
     pub(crate) run_once: bool,
+    /// The attributes its inputs point at when it is an initializer.
+    plain: AttributeSet,
     /// How many random integers this function and those before it keep.
     pub(crate) slots: usize,
 }
@@ -193,6 +195,7 @@ impl Program {
         let mut report =
             SystemReport { functions: Vec::new(), system: system_reasons(system, object), children: system.children().into_iter().map(child).collect() };
         let (mut functions, mut slots, mut keep_order, mut parent_ids, mut delays_children) = (Vec::new(), 0, false, false, false);
+        let mut places = Vec::new();
         for stored in List::ALL.into_iter().flat_map(|l| system.functions(l)).filter_map(Entry::function) {
             let (function, state, access) = compile_function(&stored, &definition, registry, &mut slots);
             // From version 5 on the engine removes disabled functions on load.
@@ -204,10 +207,18 @@ impl Program {
                 parent_ids |= access.parent_ids;
                 delays_children |= stored.class() == "C_OP_SetControlPointsToModelParticles";
                 functions.push((f, access));
+                places.push(report.functions.len() - 1);
             }
         }
         let masks = masks(&functions);
         let functions: Vec<Function> = functions.into_iter().map(|(f, _)| f).collect();
+        for (f, place) in functions.iter().zip(places) {
+            // The default is 24 numbers long, one for each particle.
+            let unstored = if definition.max_particles > 24 { f.plain & !(masks.live | masks.written) } else { AttributeSet::EMPTY };
+            if let Some(r) = report.functions.get_mut(place) {
+                unstored.iter().for_each(|a| r.state.differs(Reason::Unstored(a)));
+            }
+        }
         let events = functions.iter().map(Function::events).fold(Events::NONE, |a, b| a | b);
         Ok(Program { definition, functions, masks, keep_order, events, parent_ids, delays_children, report })
     }
@@ -292,8 +303,18 @@ fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&C
         return (None, state, Access::default());
     }
     *slots = next;
-    let function =
-        Function { list: stored.list, index: stored.index, gate, built, reads: access.reads, writes: access.writes, emitter, run_once, slots: *slots };
+    let function = Function {
+        list: stored.list,
+        index: stored.index,
+        gate,
+        built,
+        reads: access.reads,
+        writes: access.writes,
+        emitter,
+        run_once,
+        plain: b.setup.plain,
+        slots: *slots,
+    };
     (Some(function), state, access)
 }
 

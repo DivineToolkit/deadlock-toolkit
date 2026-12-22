@@ -132,7 +132,13 @@ impl FloatValue {
             }
             other => return Err(float_source_name(other).to_owned()),
         };
-        Ok(FloatValue { kind: Kind::Mapped(Box::new((source, Map::new(&input.map)?))) })
+        let map = Map::new(&input.map)?;
+        if let (true, Source::Particle(OfParticle::Float(Some(a))), Map::Direct) = (setup.initializing(), &source, &map) {
+            if a.kind() == AttributeKind::Float && !a.is_angle() {
+                setup.plain |= a.set();
+            }
+        }
+        Ok(FloatValue { kind: Kind::Mapped(Box::new((source, map))) })
     }
 
     /// The value of an input that is a plain number.

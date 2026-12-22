@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use s2_particle_sim::{Limits, Options, Program, Reason, Sim, SimError, State, Tables};
+use s2_particle_sim::{Attribute, Limits, Options, Program, Reason, Sim, SimError, State, Tables};
 use std::sync::Arc;
 
 #[test]
@@ -75,4 +75,17 @@ fn a_limit_is_an_error() {
     let options = Options { limits: Limits { max_particles: 499 }, ..Options::default() };
     let e = Sim::new(p, Arc::new(Tables::substitute()), options).unwrap_err();
     assert!(matches!(e, SimError::TooManyParticles { wanted: 500, limit: 499 }));
+}
+
+#[test]
+fn an_input_that_reads_what_nothing_stores_is_named() {
+    let read = obj(vec![("m_nType", s("PF_TYPE_PARTICLE_FLOAT")), ("m_nScalarAttribute", int(Attribute::ALPHA.index() as i64))]);
+    let with = |limit: i64, mut more: Vec<s2_kv3::Node>| {
+        more.push(init(Attribute::RADIUS, read.clone()));
+        reasons(&effect(vec![("m_nMaxParticles", int(limit)), ("m_Initializers", arr(more))]))
+    };
+    assert_eq!(with(25, vec![]), [Reason::Unstored(Attribute::ALPHA)]);
+    // The default is long enough for this many.
+    assert_eq!(with(24, vec![]), []);
+    assert_eq!(with(25, vec![init(Attribute::ALPHA, num(0.5))]), []);
 }
