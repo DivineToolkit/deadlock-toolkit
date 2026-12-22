@@ -67,7 +67,7 @@ fn a_spin_keeps_the_angle_whole_when_the_step_runs_ahead() {
 
 #[test]
 fn the_classes_run_with_every_field_left_out() {
-    for name in ["C_OP_FadeInSimple", "C_OP_FadeOut", "C_OP_SpinUpdate", "C_OP_Spin"] {
+    for name in ["C_OP_FadeInSimple", "C_OP_FadeOut", "C_OP_SpinUpdate", "C_OP_Spin", "C_OP_ColorInterpolate"] {
         assert_eq!(reasons(&effect(vec![("m_Operators", arr(vec![class(name, vec![])]))])), [], "{name}");
     }
 }

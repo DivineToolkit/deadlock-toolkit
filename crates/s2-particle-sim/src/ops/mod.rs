@@ -21,6 +21,7 @@ mod initializer {
 mod operator {
     pub mod basic_movement;
     pub mod clamp_scalar;
+    pub mod color_interpolate;
     pub mod decay;
     pub mod fade_and_kill;
     pub mod fade_in_simple;
@@ -51,6 +52,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::remap_particle_count_to_scalar::CLASS,
     &operator::basic_movement::CLASS,
     &operator::clamp_scalar::CLASS,
+    &operator::color_interpolate::CLASS,
     &operator::decay::CLASS,
     &operator::fade_and_kill::CLASS,
     &operator::fade_in_simple::CLASS,
