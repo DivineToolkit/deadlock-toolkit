@@ -45,6 +45,7 @@ mod operator {
     pub mod position_lock;
     pub mod ramp_scalar_linear;
     pub mod ramp_scalar_linear_simple;
+    pub mod remap_velocity_to_vector;
     pub mod set_float;
     pub mod set_vec;
     pub mod spin;
@@ -97,6 +98,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::position_lock::CLASS,
     &operator::ramp_scalar_linear::CLASS,
     &operator::ramp_scalar_linear_simple::CLASS,
+    &operator::remap_velocity_to_vector::CLASS,
     &operator::set_float::CLASS,
     &operator::set_vec::CLASS,
     &operator::spin::CLASS,
