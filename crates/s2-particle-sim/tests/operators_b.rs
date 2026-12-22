@@ -233,3 +233,18 @@ fn an_angle_reads_back_as_degrees() {
     let s = system(1.0, 1.0, vec![yaw(), class("C_OP_SetFloat", vec![("m_InputValue", read)])]);
     assert_eq!(s.particles().float(Attribute::RADIUS, 0), 63.999996);
 }
+
+// 208A64, 20ADBB, 209EB0
+#[test]
+fn expressions_set_the_empty_places_too() {
+    let float = |a: Attribute, op: Node| {
+        let s = system(1.0, 1.0, vec![op]);
+        [0, 3].map(|i| s.particles().float(a, i))
+    };
+    let scalar = class("C_OP_SetAttributeToScalarExpression", vec![("m_flInput1", num(2.0)), ("m_flInput2", num(1.0))]);
+    assert_eq!(float(Attribute::RADIUS, scalar), [3.0; 2]);
+    let ends = |name| class(name, vec![("m_vInput1", nums(&[2.0, 0.0, 0.0])), ("m_vInput2", nums(&[1.0, 0.0, 0.0]))]);
+    assert_eq!(float(Attribute::RADIUS, ends("C_OP_SetFloatAttributeToVectorExpression")), [2.0; 2]);
+    let s = system(1.0, 1.0, vec![ends("C_OP_SetVectorAttributeToVectorExpression")]);
+    assert_eq!([0, 3].map(|i| s.particles().vector(Attribute::NORMAL, i)), [[3.0, 0.0, 0.0]; 2]);
+}

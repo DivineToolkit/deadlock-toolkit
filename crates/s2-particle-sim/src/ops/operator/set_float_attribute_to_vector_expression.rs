@@ -58,7 +58,7 @@ impl Operator for Set {
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, strength: f32) {
-        let count = cx.particles.len();
+        let count = cx.particles.lanes();
         let mut a = self.a.reader(cx);
         let mut b = self.b.reader(cx);
         for i in 0..count {
