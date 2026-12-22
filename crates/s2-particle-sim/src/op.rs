@@ -178,6 +178,16 @@ pub trait Initializer: Send + Sync + 'static {
     type State: Clone + Default + Send + 'static;
     fn access(&self) -> Access;
 
+    /// Its memory when the effect is created, the class's slot 11; see [`Operator::create`].
+    fn create(&self, _random: &mut Random) -> Self::State {
+        Self::State::default()
+    }
+
+    /// What a restart does to its memory, the class's slot 21.
+    fn restart(&self, state: &mut Self::State, _cx: &mut StepCx) {
+        *state = Self::State::default();
+    }
+
     /// The class's slot 34.
     fn run(&self, state: &mut Self::State, cx: &mut StepCx, new: Range<usize>);
 
@@ -314,7 +324,8 @@ impl<T: Emitter> AnyEmitter for T {
 }
 
 pub(crate) trait AnyInitializer: Send + Sync {
-    fn new_state(&self) -> State;
+    fn new_state(&self, random: &mut Random) -> State;
+    fn restart_with(&self, state: &mut State, cx: &mut StepCx);
     /// Initializes a batch, one particle at a time when `single`.
     fn run_with(&self, state: &mut State, cx: &mut StepCx, new: Range<usize>, single: bool);
 }
@@ -323,8 +334,14 @@ pub(crate) trait AnyInitializer: Send + Sync {
 const GROUPED: usize = 16;
 
 impl<T: Initializer> AnyInitializer for T {
-    fn new_state(&self) -> State {
-        State::new(T::State::default())
+    fn new_state(&self, random: &mut Random) -> State {
+        State::new(self.create(random))
+    }
+
+    fn restart_with(&self, state: &mut State, cx: &mut StepCx) {
+        if let Some(s) = state.get_mut() {
+            self.restart(s, cx);
+        }
     }
 
     // `1A551`, `A0F50`
@@ -445,7 +462,7 @@ impl Built {
     pub(crate) fn new_state(&self, random: &mut Random) -> State {
         match &self.role {
             Role::Emitter(f) => f.new_state(),
-            Role::Initializer(f) => f.new_state(),
+            Role::Initializer(f) => f.new_state(random),
             Role::Operator(f) => f.new_state(random),
             Role::Renderer(_) => State::empty(),
             Role::Force(f) => f.new_state(),
@@ -455,7 +472,7 @@ impl Built {
     pub(crate) fn restart(&self, state: &mut State, cx: &mut StepCx) {
         match &self.role {
             Role::Emitter(f) => f.restart_with(state, cx),
-            Role::Initializer(f) => *state = f.new_state(),
+            Role::Initializer(f) => f.restart_with(state, cx),
             Role::Operator(f) => f.restart_with(state, cx),
             Role::Renderer(_) => {}
             Role::Force(f) => *state = f.new_state(),

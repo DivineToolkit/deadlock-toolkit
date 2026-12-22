@@ -81,6 +81,9 @@ impl Initializer for Ring {
         Access { reads: Attribute::CREATION_TIME.set(), writes: Attribute::POSITION.set() | Attribute::PREVIOUS_POSITION.set(), ..Access::default() }
     }
 
+    /// The ring goes on where it was.
+    fn restart(&self, _: &mut u32, _: &mut StepCx) {}
+
     fn run(&self, placed: &mut u32, cx: &mut StepCx, new: Range<usize>) {
         if *placed >= !(new.len() as u32) {
             *placed = 0;

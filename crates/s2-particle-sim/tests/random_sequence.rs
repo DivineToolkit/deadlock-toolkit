@@ -103,9 +103,21 @@ fn a_list_without_weight_gives_zero_and_draws_nothing() {
     assert_eq!((sequences(&sim), sim.random().queries()), (vec![0.0; 2], 0));
 }
 
+// 146060: the engine shuffles when it makes the system, and a restart leaves the numbers and the place in them alone.
 #[test]
-fn shuffling_is_reported() {
-    let effect = |shuffle: Vec<(&'static str, Node)>| effect(vec![("m_Initializers", arr(vec![class("C_INIT_RandomSequence", shuffle)]))]);
-    assert!(reasons(&effect(vec![])).is_empty());
-    assert_eq!(reasons(&effect(vec![("m_bShuffle", yes())])).len(), 1);
+fn the_shuffle_comes_with_the_effect_and_outlives_a_restart() {
+    let mut fields = range(0, 3);
+    fields.push(("m_bShuffle", yes()));
+    let file = effect(vec![("m_Emitters", arr(vec![burst(2.0)])), ("m_Initializers", arr(vec![class("C_INIT_RandomSequence", fields)]))]);
+    assert!(reasons(&file).is_empty());
+    let mut sim = sim(&file, SEED);
+    assert_eq!(sim.random().queries(), 3);
+    sim.step(FRAME);
+    let mut all = sequences(&sim);
+    sim.restart();
+    sim.step(FRAME);
+    assert_eq!(sim.random().queries(), 3);
+    all.extend(sequences(&sim));
+    all.sort_by(f32::total_cmp);
+    assert_eq!(all, [0.0, 1.0, 2.0, 3.0]);
 }

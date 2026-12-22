@@ -19,7 +19,6 @@ struct RandomSequence {
 
 #[derive(Clone, Default)]
 struct Walk {
-    ready: bool,
     cursor: i32,
     order: Vec<i32>,
 }
@@ -38,31 +37,15 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     if (shuffle || linear) && (min < 0 || max >= TABLE || min >= TABLE) {
         return Err(BuildError(Reason::Field { field: format!("m_nSequenceMax = {max}") }));
     }
-    // The game shuffles when it makes the system, which moves the draws of everything after; here it waits for the first
-    // particle.
-    b.expect("m_bShuffle", !shuffle);
     Ok(Built::initializer(RandomSequence { min, max, shuffle, linear, list, total }))
 }
 
 impl RandomSequence {
-    /// The function's memory as the engine starts it (`146060`).
-    fn start(&self, cx: &mut StepCx) -> Walk {
-        let mut walk = Walk { ready: true, cursor: 0, order: Vec::new() };
-        if self.shuffle || self.linear {
-            walk.cursor = self.min;
-            walk.order = (0..TABLE).map(|n| if (self.min..=self.max).contains(&n) { n } else { 0 }).collect();
-            if self.shuffle {
-                self.mix(&mut walk.order, cx);
-            }
-        }
-        walk
-    }
-
     /// One draw for each number but the lowest, from the top down.
-    fn mix(&self, order: &mut [i32], cx: &mut StepCx) {
+    fn mix(&self, order: &mut [i32], random: &mut Random) {
         let mut top = self.max;
         while top > self.min {
-            let other = self.min + truncate((top - self.min + 1) as f32 * cx.random.query());
+            let other = self.min + truncate((top - self.min + 1) as f32 * random.query());
             let other = other.clamp(self.min, top);
             order.swap(top as usize, other as usize);
             top -= 1;
@@ -79,7 +62,7 @@ impl RandomSequence {
         }
         if walk.cursor > self.max {
             if self.shuffle {
-                self.mix(&mut walk.order, cx);
+                self.mix(&mut walk.order, &mut cx.random);
             }
             walk.cursor = self.min;
         }
@@ -120,11 +103,23 @@ impl Initializer for RandomSequence {
         Access { writes: Attribute::SEQUENCE.set(), ..Access::default() }
     }
 
+    // `146060`
+    fn create(&self, random: &mut Random) -> Walk {
+        if !(self.shuffle || self.linear) {
+            return Walk::default();
+        }
+        let mut order: Vec<i32> = (0..TABLE).map(|n| if (self.min..=self.max).contains(&n) { n } else { 0 }).collect();
+        if self.shuffle {
+            self.mix(&mut order, random);
+        }
+        Walk { cursor: self.min, order }
+    }
+
+    /// It goes on where it was.
+    fn restart(&self, _: &mut Walk, _: &mut StepCx) {}
+
     // No own form for groups.
     fn run(&self, walk: &mut Walk, cx: &mut StepCx, new: Range<usize>) {
-        if !walk.ready {
-            *walk = self.start(cx);
-        }
         for i in new {
             let v = self.next(walk, cx);
             cx.particles.set_float(Attribute::SEQUENCE, i, v);

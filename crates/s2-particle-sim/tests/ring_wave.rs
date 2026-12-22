@@ -63,6 +63,18 @@ fn the_count_round_the_ring_is_kept_between_batches() {
 }
 
 // 12644A: a fourth draw, times the particle's number.
+// Slot 21 does nothing.
+#[test]
+fn a_restart_goes_on_round_the_ring() {
+    let mut fields = ring(10.0, vec![]);
+    fields.push(("m_flParticlesPerOrbit", literal(4.0)));
+    let mut sim = run(vec![burst(1.0)], fields, 1);
+    near(at(&sim, 0), [0.0, 10.0, 0.0]);
+    sim.restart();
+    sim.step(FRAME);
+    near(at(&sim, 0), [-10.0, 0.0, 0.0]);
+}
+
 #[test]
 fn an_uneven_ring_draws_each_step() {
     let sim = run(vec![burst(2.0)], vec![("m_flInitialRadius", literal(10.0))], 1);
