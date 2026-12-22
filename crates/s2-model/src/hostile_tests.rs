@@ -279,3 +279,14 @@ fn wide_vertex_buffers_count_as_stored() {
     assert!(matches!(parts, Err(crate::Error::TooLarge { .. })), "{parts:?}, {allocated} bytes allocated");
     assert!(allocated < 4 * limit as usize, "{allocated} bytes allocated");
 }
+
+/// One unpacked copy and one decoded copy of a vertex buffer, whatever is read from it.
+#[cfg(feature = "mesh")]
+#[test]
+fn a_vertex_buffer_is_unpacked_once() {
+    let f = wide_vertices(1);
+    let m = Model::parse(&f).unwrap();
+    let (parts, _, allocated) = heap::measure(|| m.default_parts().unwrap().len());
+    assert_eq!(parts, 1);
+    assert!(allocated < 3 * (12 << 20), "{allocated} bytes allocated");
+}

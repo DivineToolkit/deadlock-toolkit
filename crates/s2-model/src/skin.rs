@@ -4,6 +4,8 @@
 //! weights per vertex and the largest index, the weight format follows the weights per vertex. 16-bit weights
 //! (format 11 with 4 indices, 3 with 8) and R16G16_SINT indices (38) come from the packer only: no game file uses them.
 
+use std::borrow::Cow;
+
 use crate::budget::Budget;
 use crate::buffer::BufferInfo;
 use crate::error::{Error, Result};
@@ -100,77 +102,8 @@ impl Model<'_> {
             _ => return Err(Error::Vertex { at, semantic: "POSITION", reason: "is in no render vertex buffer" }),
         };
         let info = self.mesh_infos(mesh)?.into_iter().find(|b| b.at == at).ok_or(Error::NoBuffer(at))?;
-        let mut out = self.vertices_of(&info, &mut Budget::new(self.limits.buffer_limit()))?;
+        let mut out = vertices_of(&info, || self.decode_info(&info).map(Cow::Owned), &mut Budget::new(self.limits.buffer_limit()))?;
         out.bones = self.mesh_remap(mesh)?;
-        Ok(out)
-    }
-
-    // The positions and skinning of a render vertex buffer without `bones`, their decoded size counted first.
-    pub(crate) fn vertices_of(&self, info: &BufferInfo, budget: &mut Budget) -> Result<Vertices> {
-        let bad = |semantic: &'static str, reason: &'static str| Error::Vertex { at: info.at, semantic, reason };
-        let layout = info.layout.as_ref().ok_or(bad("POSITION", "missing: the buffer has no layout"))?;
-        if !layout.fits() {
-            return Err(bad("POSITION", "an element lies outside the vertex"));
-        }
-        let pos = element(layout, &["POSITION"]).ok_or(bad("POSITION", "missing"))?;
-        if pos.format.0 != 6 {
-            return Err(bad("POSITION", "in a format other than R32G32B32_FLOAT"));
-        }
-        let blend = element(layout, &["BLENDINDICES"]);
-        let weight = element(layout, &["BLENDWEIGHT", "BLENDWEIGHTS"]);
-        let packed = match blend {
-            Some(e) => Some(indices(e.format.0).ok_or(bad("BLENDINDICES", "in a format the packer does not write"))?),
-            None if weight.is_some() => return Err(bad("BLENDWEIGHT", "without BLENDINDICES")),
-            None => None,
-        };
-        let wide = match (packed, weight) {
-            (Some(p), Some(w)) => Some(wide_weights(w.format.0, p.group).ok_or(bad("BLENDWEIGHT", "in a format that does not go with the indices"))?),
-            _ => None,
-        };
-        let influences = match (packed, wide) {
-            (None, _) => 0,
-            (Some(_), None) => 1,
-            (Some(p), Some(_)) => p.slots,
-        };
-        // The output counts against the buffer limit too: 12 bytes a position, 2 + 4 a slot.
-        let slots = u64::from(info.count).saturating_mul(influences as u64);
-        budget.charge(u64::from(info.count).saturating_mul(12).saturating_add(slots.saturating_mul(6)))?;
-        let raw = self.decode_info(info)?;
-        let stride = info.stride as usize;
-        let count = raw.len().checked_div(stride).unwrap_or(0);
-        let mut out = Vertices { influences, ..Vertices::default() };
-        out.positions.try_reserve_exact(count).map_err(|_| Error::TooLarge { need: count as u64, limit: budget.limit() })?;
-        let slots = count.saturating_mul(influences);
-        out.joints.try_reserve_exact(slots).map_err(|_| Error::TooLarge { need: slots as u64, limit: budget.limit() })?;
-        out.weights.try_reserve_exact(slots).map_err(|_| Error::TooLarge { need: slots as u64, limit: budget.limit() })?;
-        let short = || bad("POSITION", "an element lies outside the vertex");
-        for v in raw.chunks_exact(stride.max(1)).take(count) {
-            let o = pos.offset as usize;
-            let f = |k: usize| bytes::<4>(v, o + 4 * k).map(f32::from_le_bytes).ok_or_else(short);
-            out.positions.push([f(0)?, f(1)?, f(2)?]);
-            let (Some(p), Some(e)) = (packed, blend) else { continue };
-            let o = e.offset as usize;
-            let joint = |k: usize| if p.wide { bytes::<2>(v, o + 2 * k).map(u16::from_le_bytes) } else { v.get(o + k).map(|&b| u16::from(b)) };
-            match (weight, wide) {
-                (Some(w), Some(wide)) => {
-                    let wo = w.offset as usize;
-                    for k in 0..p.slots {
-                        out.joints.push(joint(k).ok_or_else(short)?);
-                        let x = if wide {
-                            bytes::<2>(v, wo + 2 * k).map(|b| f32::from(u16::from_le_bytes(b)) / 65535.0)
-                        } else {
-                            v.get(wo + k).map(|&b| f32::from(b) / 255.0)
-                        };
-                        out.weights.push(x.ok_or_else(short)?);
-                    }
-                }
-                _ => {
-                    // Without weights the vertex follows its first index alone.
-                    out.joints.push(joint(0).ok_or_else(short)?);
-                    out.weights.push(1.0);
-                }
-            }
-        }
         Ok(out)
     }
 
@@ -182,6 +115,75 @@ impl Model<'_> {
         let end = starts.get(mesh + 1).and_then(|&s| usize::try_from(s).ok()).unwrap_or(table.len()).min(table.len());
         Ok(table.get(start..end).unwrap_or_default().iter().map(|&b| usize::try_from(b).ok().filter(|&b| b < bones)).collect())
     }
+}
+
+// The positions and skinning of a render vertex buffer without `bones`, their decoded size counted before `unpacked` gives its bytes.
+pub(crate) fn vertices_of<'b>(info: &BufferInfo, unpacked: impl FnOnce() -> Result<Cow<'b, [u8]>>, budget: &mut Budget) -> Result<Vertices> {
+    let bad = |semantic: &'static str, reason: &'static str| Error::Vertex { at: info.at, semantic, reason };
+    let layout = info.layout.as_ref().ok_or(bad("POSITION", "missing: the buffer has no layout"))?;
+    if !layout.fits() {
+        return Err(bad("POSITION", "an element lies outside the vertex"));
+    }
+    let pos = element(layout, &["POSITION"]).ok_or(bad("POSITION", "missing"))?;
+    if pos.format.0 != 6 {
+        return Err(bad("POSITION", "in a format other than R32G32B32_FLOAT"));
+    }
+    let blend = element(layout, &["BLENDINDICES"]);
+    let weight = element(layout, &["BLENDWEIGHT", "BLENDWEIGHTS"]);
+    let packed = match blend {
+        Some(e) => Some(indices(e.format.0).ok_or(bad("BLENDINDICES", "in a format the packer does not write"))?),
+        None if weight.is_some() => return Err(bad("BLENDWEIGHT", "without BLENDINDICES")),
+        None => None,
+    };
+    let wide = match (packed, weight) {
+        (Some(p), Some(w)) => Some(wide_weights(w.format.0, p.group).ok_or(bad("BLENDWEIGHT", "in a format that does not go with the indices"))?),
+        _ => None,
+    };
+    let influences = match (packed, wide) {
+        (None, _) => 0,
+        (Some(_), None) => 1,
+        (Some(p), Some(_)) => p.slots,
+    };
+    // The output counts against the buffer limit too: 12 bytes a position, 2 + 4 a slot.
+    let slots = u64::from(info.count).saturating_mul(influences as u64);
+    budget.charge(u64::from(info.count).saturating_mul(12).saturating_add(slots.saturating_mul(6)))?;
+    let raw = unpacked()?;
+    let stride = info.stride as usize;
+    let count = raw.len().checked_div(stride).unwrap_or(0);
+    let mut out = Vertices { influences, ..Vertices::default() };
+    out.positions.try_reserve_exact(count).map_err(|_| Error::TooLarge { need: count as u64, limit: budget.limit() })?;
+    let slots = count.saturating_mul(influences);
+    out.joints.try_reserve_exact(slots).map_err(|_| Error::TooLarge { need: slots as u64, limit: budget.limit() })?;
+    out.weights.try_reserve_exact(slots).map_err(|_| Error::TooLarge { need: slots as u64, limit: budget.limit() })?;
+    let short = || bad("POSITION", "an element lies outside the vertex");
+    for v in raw.chunks_exact(stride.max(1)).take(count) {
+        let o = pos.offset as usize;
+        let f = |k: usize| bytes::<4>(v, o + 4 * k).map(f32::from_le_bytes).ok_or_else(short);
+        out.positions.push([f(0)?, f(1)?, f(2)?]);
+        let (Some(p), Some(e)) = (packed, blend) else { continue };
+        let o = e.offset as usize;
+        let joint = |k: usize| if p.wide { bytes::<2>(v, o + 2 * k).map(u16::from_le_bytes) } else { v.get(o + k).map(|&b| u16::from(b)) };
+        match (weight, wide) {
+            (Some(w), Some(wide)) => {
+                let wo = w.offset as usize;
+                for k in 0..p.slots {
+                    out.joints.push(joint(k).ok_or_else(short)?);
+                    let x = if wide {
+                        bytes::<2>(v, wo + 2 * k).map(|b| f32::from(u16::from_le_bytes(b)) / 65535.0)
+                    } else {
+                        v.get(wo + k).map(|&b| f32::from(b) / 255.0)
+                    };
+                    out.weights.push(x.ok_or_else(short)?);
+                }
+            }
+            _ => {
+                // Without weights the vertex follows its first index alone.
+                out.joints.push(joint(0).ok_or_else(short)?);
+                out.weights.push(1.0);
+            }
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

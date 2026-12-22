@@ -4,6 +4,7 @@
 //! form as `sub_18002CE90` does; plain formats read as DXGI defines them; blend elements as the mesh packer stores
 //! them (see [`Model::vertices`]).
 
+use std::borrow::Cow;
 use std::f32::consts::TAU;
 
 use crate::budget::Budget;
@@ -271,57 +272,59 @@ impl Model<'_> {
             _ => return Err(Error::Vertex { at, semantic: "POSITION", reason: "is in no render vertex buffer" }),
         };
         let info = self.mesh_infos(mesh)?.into_iter().find(|b| b.at == at).ok_or(Error::NoBuffer(at))?;
-        self.attributes_of(&info, &mut Budget::new(self.limits.buffer_limit()))
+        attributes_of(&info, || self.decode_info(&info).map(Cow::Owned), &mut Budget::new(self.limits.buffer_limit()))
     }
+}
 
-    // The attributes of a render vertex buffer, their decoded size counted first.
-    pub(crate) fn attributes_of(&self, info: &BufferInfo, budget: &mut Budget) -> Result<VertexData> {
-        let bad = |semantic: &'static str, reason: &'static str| Error::Vertex { at: info.at, semantic, reason };
-        let layout = info.layout.as_ref().ok_or(bad("POSITION", "missing: the buffer has no layout"))?;
-        if !layout.fits() {
-            return Err(bad("POSITION", "an element lies outside the vertex"));
-        }
-        let blend = layout.elements.iter().find(|e| e.semantic_index == 0 && is(e, &["BLENDINDICES"])).and_then(|e| skin::indices(e.format.0));
-        let plans: Vec<Plan> = layout
-            .elements
-            .iter()
-            .map(|e| {
-                let size = e.format.size().unwrap_or(0) as usize;
-                if is(e, &["BLENDINDICES"]) && e.semantic_index == 0 {
-                    if let Some(p) = skin::indices(e.format.0) {
-                        return Plan::Joints(p);
-                    }
-                } else if is(e, &["BLENDWEIGHT", "BLENDWEIGHTS"]) && e.semantic_index == 0 {
-                    if let Some(wide) = blend.and_then(|p| skin::wide_weights(e.format.0, p.group)) {
-                        return Plan::Weights { slots: blend.map_or(0, |p| p.slots), wide };
-                    }
-                } else if is(e, &["NORMAL"]) && matches!(e.format.0, 28 | 42) {
-                    // The 8-bit form (28) is in no game file.
-                    return Plan::Frame { bytes: e.format.0 == 28 };
-                } else if e.format.0 == 87 {
-                    return Plan::Bgra;
-                } else if e.format.0 == 24 {
-                    return Plan::Rgb10a2;
-                } else if let Some((n, s, k)) = plain(e.format) {
-                    return Plan::Plain(n, s, k);
+// The attributes of a render vertex buffer, their decoded size counted before `unpacked` gives its bytes.
+pub(crate) fn attributes_of<'b>(info: &BufferInfo, unpacked: impl FnOnce() -> Result<Cow<'b, [u8]>>, budget: &mut Budget) -> Result<VertexData> {
+    let bad = |semantic: &'static str, reason: &'static str| Error::Vertex { at: info.at, semantic, reason };
+    let layout = info.layout.as_ref().ok_or(bad("POSITION", "missing: the buffer has no layout"))?;
+    if !layout.fits() {
+        return Err(bad("POSITION", "an element lies outside the vertex"));
+    }
+    let blend = layout.elements.iter().find(|e| e.semantic_index == 0 && is(e, &["BLENDINDICES"])).and_then(|e| skin::indices(e.format.0));
+    let plans: Vec<Plan> = layout
+        .elements
+        .iter()
+        .map(|e| {
+            let size = e.format.size().unwrap_or(0) as usize;
+            if is(e, &["BLENDINDICES"]) && e.semantic_index == 0 {
+                if let Some(p) = skin::indices(e.format.0) {
+                    return Plan::Joints(p);
                 }
-                Plan::Raw(size)
-            })
-            .collect();
-        let per_vertex = plans.iter().map(Plan::cost).fold(0u64, u64::saturating_add);
-        budget.charge(u64::from(info.count).saturating_mul(per_vertex))?;
-        let limit = budget.limit();
-        let raw = self.decode_info(info)?;
-        let stride = info.stride as usize;
-        let count = raw.len().checked_div(stride).unwrap_or(0);
-        let short = || bad("POSITION", "an element lies outside the vertex");
-        let reserve = |n: usize| Error::TooLarge { need: n as u64, limit };
-        let mut out = VertexData { count, attributes: Vec::with_capacity(plans.len()) };
-        for (e, plan) in layout.elements.iter().zip(&plans) {
-            let o = e.offset as usize;
-            let field = |v: &'_ [u8], len: usize| v.get(o..o + len).map(<[u8]>::to_vec);
-            let rows = raw.chunks_exact(stride.max(1)).take(count);
-            let values = match *plan {
+            } else if is(e, &["BLENDWEIGHT", "BLENDWEIGHTS"]) && e.semantic_index == 0 {
+                if let Some(wide) = blend.and_then(|p| skin::wide_weights(e.format.0, p.group)) {
+                    return Plan::Weights { slots: blend.map_or(0, |p| p.slots), wide };
+                }
+            } else if is(e, &["NORMAL"]) && matches!(e.format.0, 28 | 42) {
+                // The 8-bit form (28) is in no game file.
+                return Plan::Frame { bytes: e.format.0 == 28 };
+            } else if e.format.0 == 87 {
+                return Plan::Bgra;
+            } else if e.format.0 == 24 {
+                return Plan::Rgb10a2;
+            } else if let Some((n, s, k)) = plain(e.format) {
+                return Plan::Plain(n, s, k);
+            }
+            Plan::Raw(size)
+        })
+        .collect();
+    let per_vertex = plans.iter().map(Plan::cost).fold(0u64, u64::saturating_add);
+    budget.charge(u64::from(info.count).saturating_mul(per_vertex))?;
+    let limit = budget.limit();
+    let raw = unpacked()?;
+    let stride = info.stride as usize;
+    let count = raw.len().checked_div(stride).unwrap_or(0);
+    let short = || bad("POSITION", "an element lies outside the vertex");
+    let reserve = |n: usize| Error::TooLarge { need: n as u64, limit };
+    let mut out = VertexData { count, attributes: Vec::with_capacity(plans.len()) };
+    for (e, plan) in layout.elements.iter().zip(&plans) {
+        let o = e.offset as usize;
+        let field = |v: &'_ [u8], len: usize| v.get(o..o + len).map(<[u8]>::to_vec);
+        let rows = raw.chunks_exact(stride.max(1)).take(count);
+        let values =
+            match *plan {
                 Plan::Plain(n, size, kind) => {
                     let mut f = Vec::new();
                     let mut i = Vec::new();
@@ -415,10 +418,9 @@ impl Model<'_> {
                     Values::Raw { width, data }
                 }
             };
-            out.attributes.push(Attribute { element: e.clone(), values });
-        }
-        Ok(out)
+        out.attributes.push(Attribute { element: e.clone(), values });
     }
+    Ok(out)
 }
 
 #[cfg(test)]

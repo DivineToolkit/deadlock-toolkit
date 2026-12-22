@@ -1,13 +1,15 @@
 //! The triangles the game draws by default, gathered by material.
 
+use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
+use crate::attr::attributes_of;
 use crate::budget::Budget;
 use crate::buffer::BufferInfo;
 use crate::error::{Error, Result};
 use crate::model::{BufferAt, Model};
-use crate::skin::Vertices;
+use crate::skin::{vertices_of, Vertices};
 
 /// Most influences a vertex of a part keeps: the most the packer's index formats hold.
 const SLOTS: usize = 8;
@@ -48,7 +50,8 @@ impl Model<'_> {
     /// What the game draws at LOD 0 with the default body groups ([`Model::default_draws`]), one [`Part`] per
     /// material in first-use order. Each draw call adds the vertices its triangles use; joints become model bones
     /// through the remapping table. Coordinates stay as stored (Z up, inches); converting them is the caller's.
-    /// The unpacked bytes of each buffer, what they decode to and the output count together against the buffer limit.
+    /// Each buffer is unpacked once; its unpacked bytes, what they decode to and the output count together against the
+    /// buffer limit.
     pub fn default_parts(&self) -> Result<Vec<Part>> {
         let mut builds: Vec<Build> = Vec::new();
         let draws = self.default_draws()?;
@@ -105,13 +108,15 @@ impl Model<'_> {
     // Everything a vertex buffer holds is decoded and counted, its unpacked bytes too; what no part takes is dropped here.
     fn source(&self, info: &BufferInfo, budget: &mut Budget) -> Result<Source> {
         budget.charge(u64::from(info.count) * u64::from(info.stride))?;
-        let data = self.attributes_of(info, budget)?;
+        let raw = self.decode_info(info)?;
+        let unpacked = || Ok(Cow::Borrowed(raw.as_slice()));
+        let data = attributes_of(info, unpacked, budget)?;
         Ok(Source {
             positions: data.positions().ok_or(Error::Vertex { at: info.at, semantic: "POSITION", reason: "missing" })?,
             normals: data.normals(),
             tangents: data.tangents(),
             uv0: data.uv(0),
-            skin: self.vertices_of(info, budget)?,
+            skin: vertices_of(info, unpacked, budget)?,
         })
     }
 }
