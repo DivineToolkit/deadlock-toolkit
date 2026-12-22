@@ -4,6 +4,7 @@
 mod clip;
 mod decode;
 mod doc;
+mod encode;
 mod error;
 mod skeleton;
 #[cfg(test)]
@@ -14,6 +15,10 @@ mod write;
 pub use clip::{Clip, Event, EventKind, ParticleEvent, Range, RootMotion, SyncEvent, SyncTrack, Track};
 pub use decode::{blend, decode_rotation, decode_value, FrameTime};
 pub use doc::Limits;
+pub use encode::{
+    additive_delta, check_frames, check_tracks, compress, dropped_component, encode_frames, encode_rotation, encode_rotation_dropping, encode_value,
+    largest_component, rotation_difference, FLAT_LENGTH, UNIT_TOLERANCE,
+};
 pub use error::{Error, Result};
 pub use skeleton::{Bone, BoneMask, Skeleton, WeightList, MAX_BONES};
 pub use transform::Transform;
