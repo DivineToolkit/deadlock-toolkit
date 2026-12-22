@@ -47,6 +47,9 @@ fn a_middle_point_bends_the_path() {
     let sim = played(&chain(3.0, path, vec![("m_flNumToAssign", num(3.0))]), &[[0.0; 3], [1.0, 6.0, 0.0], [4.0, 0.0, 0.0]]);
     near(position(&sim, 1), [1.0, 6.0, 0.0]);
     near(position(&sim, 2), [4.0, 0.0, 2.0]);
+    // The offset has its place even where it is not saved.
+    assert!(sim.particles().is_stored(Attribute::HITBOX_RELATIVE));
+    assert_eq!(sim.particles().vector(Attribute::HITBOX_RELATIVE, 1), [0.0; 3]);
 }
 
 // Two legs for points 0, 1 and 2; the offset inside the leg and its ends are saved.

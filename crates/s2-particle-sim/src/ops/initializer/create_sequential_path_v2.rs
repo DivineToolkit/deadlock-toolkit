@@ -154,10 +154,8 @@ impl Initializer for Path {
     type State = Progress;
 
     fn access(&self) -> Access {
-        let mut writes = Attribute::POSITION.set() | Attribute::PREVIOUS_POSITION.set();
-        if self.save {
-            writes |= Attribute::HITBOX_RELATIVE.set();
-        }
+        // The last one is named even where nothing is saved in it (`14AC50`).
+        let writes = Attribute::POSITION.set() | Attribute::PREVIOUS_POSITION.set() | Attribute::HITBOX_RELATIVE.set();
         Access { reads: Attribute::CREATION_TIME.set(), writes, ..Access::default() }
     }
 
