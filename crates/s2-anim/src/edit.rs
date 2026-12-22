@@ -139,7 +139,8 @@ impl Clip {
     /// A new clip for `skeleton` from poses (`[frame][bone]`), with settings and encoding as the compiler's.
     /// `template` is any clip compiled against the same skeleton: its `RERL` and `RED2` blocks (skeleton reference and
     /// dependency hash) are kept; nothing else of it is. Events start empty, the sync track is the one event the
-    /// compiler writes by default (0 to 1), root motion one identity transform with no motion (as 9,295 game clips without root motion have, within float noise).
+    /// compiler writes by default (0 to 1), root motion one identity transform with no motion (as 9,295 game clips
+    /// without root motion have, within float noise).
     pub fn from_poses(template: &Clip, skeleton: &Skeleton, frames: &[Vec<Transform>], duration: f32, additive: bool) -> Result<Clip> {
         if template.skeleton != skeleton.id() || template.tracks.len() != skeleton.bones().len() {
             return Err(Error::Count { what: "template tracks", len: template.tracks.len(), other: "the skeleton", expected: skeleton.bones().len() });

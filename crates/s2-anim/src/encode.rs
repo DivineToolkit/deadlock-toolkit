@@ -205,8 +205,9 @@ pub(crate) fn settings(frames: &[Vec<Transform>]) -> Vec<Track> {
 }
 
 /// Checks settings against poses: every frame as wide as the first, one setting per track, finite ranges, non-zero
-/// lengths where animated, a unit constant for a static rotation, read offsets the running sums, every animated value inside its range, and every value of a static channel at its constant
-/// within what the compiler calls static (0.01 degrees, 1e-4), so no motion is lost.
+/// lengths where animated, a unit constant for a static rotation, read offsets the running sums, every animated value
+/// inside its range, and every value of a static channel at its constant within what the compiler calls static
+/// (0.01 degrees, 1e-4), so no motion is lost.
 pub fn check_tracks(frames: &[Vec<Transform>], tracks: &[Track]) -> Result<()> {
     let n = frames.first().map_or(0, Vec::len);
     if tracks.len() != n {
@@ -255,7 +256,8 @@ pub fn check_tracks(frames: &[Vec<Transform>], tracks: &[Track]) -> Result<()> {
 /// Encodes every frame back to back (rotation, translation, scale per animated channel, track after track).
 /// `keep(frame, track)` may give the words a rotation had before: they are kept when they decode to exactly the
 /// rotation given, so an unchanged sample keeps its bytes. Returns the pose data and the frame offsets; a frame
-/// without one transform per track, or more words than a `u32` offset counts, is an error.
+/// without one transform per track, or more words than a `u32` offset counts, is an error. Nothing else is checked: pass
+/// the poses through [`check_frames`] and [`check_tracks`] first, or a value outside its range wraps to a wrong word.
 pub fn encode_frames(frames: &[Vec<Transform>], tracks: &[Track], keep: impl Fn(usize, usize) -> Option<[u16; 3]>) -> Result<(Vec<u8>, Vec<u32>)> {
     check_widths(frames, tracks.len(), "the settings")?;
     let words = frame_words(tracks, frames.len())?;

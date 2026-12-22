@@ -104,8 +104,7 @@ pub struct EmbeddedAnimation {
 }
 
 impl EmbeddedAnimation {
-    // The block the engine reads a frame from and the frame's place in it (`sub_18047DCF0`, `sub_18047E230`): a frame
-    // two blocks hold comes from the later one, and with several blocks the last frame has one of its own.
+    // The block the engine reads a frame from and the frame's place in it (`sub_18047DCF0`, `sub_18047E230`).
     fn place(&self, frame: u32) -> (usize, usize) {
         let (per, n) = (self.frames_per_block, self.frame_count);
         if per == 0 {
@@ -460,7 +459,9 @@ impl EmbeddedAnimations {
     }
 
     /// Every decode-key bone's samples at `frame` of animation `anim`: the block the engine reads the frame from, each of its
-    /// segments decoded at the frame's place in the block, elements put on bones by name.
+    /// segments decoded at the frame's place in the block, elements put on bones by name. Between two frames the engine
+    /// blends places `p` and `p + 1` of the first frame's block; blending this with the next frame's result instead differs
+    /// only where that frame opens another block, by at most 0.0033 units and 0.000005 degrees in the game's files.
     pub fn frame(&self, anim: usize, frame: u32) -> Result<Vec<BoneSample>> {
         let a = self.animations.get(anim).ok_or(Error::Track { track: anim, tracks: self.animations.len() })?;
         if frame >= a.frame_count {
