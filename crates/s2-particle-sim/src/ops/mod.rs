@@ -64,6 +64,7 @@ mod operator {
     pub mod maintain_sequential_path;
     pub mod movement_rotate_particle_around_axis;
     pub mod normal_lock;
+    pub mod orient_2d_rel_to_cp;
     pub mod oscillate_scalar;
     pub mod oscillate_scalar_simple;
     pub mod oscillate_vector;
@@ -155,6 +156,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::maintain_sequential_path::CLASS,
     &operator::movement_rotate_particle_around_axis::CLASS,
     &operator::normal_lock::CLASS,
+    &operator::orient_2d_rel_to_cp::CLASS,
     &operator::oscillate_scalar::CLASS,
     &operator::oscillate_scalar_simple::CLASS,
     &operator::oscillate_vector::CLASS,
