@@ -115,6 +115,118 @@ fn every_texture_reads_and_writes_back() {
     }
 }
 
+#[derive(Debug, Default, PartialEq)]
+struct Sheets {
+    sheets: usize,
+    sequences: usize,
+    images: usize,
+    clamped: usize,
+    single_frame: usize,
+    uneven: usize,
+    /// Clamped sequences whose last frame lasts no time: the picture the pass ends on.
+    timeless_ends: usize,
+    cropped: usize,
+    /// Images whose uncropped rect reaches slightly outside the texture.
+    outside: usize,
+    /// Images cropped to nothing.
+    blank: usize,
+    /// Frames no slot shows.
+    unseen: usize,
+    /// Slots with a rect that wrapped round the 16-bit store.
+    wrapped: usize,
+}
+
+/// What the engine relies on when it bakes a sheet.
+fn sheet_faults(sheet: &s2_texture::Sheet, n: &mut Sheets) -> Vec<String> {
+    let mut faults = Vec::new();
+    if sheet.version != 8 {
+        faults.push(format!("version {}", sheet.version));
+    }
+    n.sheets += 1;
+    for (index, s) in sheet.sequences.iter().enumerate() {
+        let mut fault = |what: &str| faults.push(format!("sequence {index}: {what}"));
+        n.sequences += 1;
+        n.clamped += usize::from(s.clamps());
+        n.single_frame += usize::from(s.frames.len() == 1);
+        n.uneven += usize::from(s.frames.iter().any(|f| f.display_time != s.frames[0].display_time));
+        if s.id as usize != index {
+            fault("id is not the index");
+        }
+        for (at, f) in s.frames.iter().enumerate() {
+            if f.display_time == 0.0 && s.clamps() && at > 0 && at + 1 == s.frames.len() {
+                n.timeless_ends += 1;
+            } else if !(f.display_time > 0.0 && f.display_time.is_finite()) {
+                fault("a display time is not positive");
+            }
+        }
+        let sum: f32 = s.frames.iter().map(|f| f.display_time).sum();
+        if !(s.total_time > 0.0 && s.total_time == sum) {
+            fault("the total time is not the sum of the display times");
+        }
+        let inside = |r: [f32; 4]| r.iter().all(|v| (0.0..=1.0).contains(v));
+        for image in s.frames.iter().flat_map(|f| &f.images) {
+            let (c, u) = (image.cropped, image.uncropped);
+            n.images += 1;
+            n.cropped += usize::from(c != u);
+            n.outside += usize::from(!inside(u));
+            n.blank += usize::from(c[0] == c[2] || c[1] == c[3]);
+            if !inside(c) || !u.iter().all(|v| (-0.05..=1.05).contains(v)) || !(u[0] < u[2] && u[1] < u[3] && c[0] <= c[2] && c[1] <= c[3]) {
+                fault("a rect is inverted or outside the texture");
+            }
+        }
+        let Some(slots) = s.bake() else {
+            fault("no frames, or a frame without an image");
+            continue;
+        };
+        let mut seen = vec![false; s.frames.len()];
+        for slot in 0..s2_texture::SHEET_SLOTS {
+            let at = slots.sample(slot as f32 / s2_texture::SHEET_SLOTS as f32);
+            seen[at.first] = true;
+            seen[at.second] = true;
+            let upright = |r: [f32; 4]| r[0] <= r[2] && r[1] <= r[3];
+            if !(0.0..=1.0).contains(&at.blend) {
+                fault("a slot's blend is outside 0..1");
+            }
+            n.wrapped += usize::from(!upright(at.crop) || !upright(at.first_rect) || !upright(at.second_rect));
+        }
+        n.unseen += seen.iter().filter(|s| !**s).count();
+    }
+    faults
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn every_sheet_bakes_into_slots() {
+    let Some(corpus) = Corpus::open() else { return };
+    let mut report = Report::default();
+    let mut tallies: BTreeMap<String, Sheets> = BTreeMap::new();
+    let filter = Filter { extensions: vec!["vtex_c".into()], every_nth: 1, max_per_extension: None };
+    corpus.for_each(&filter, |item| {
+        let Some(sheet) = Texture::parse(item.bytes).ok().and_then(|t| t.sheet()) else { return };
+        let game = item.archive.parent().and_then(|p| p.file_name()).map_or_else(String::new, |f| f.to_string_lossy().into_owned());
+        let n = tallies.entry(game).or_default();
+        match sheet {
+            Ok(sheet) => match sheet_faults(&sheet, n).first() {
+                None => report.pass("sheet"),
+                Some(f) => report.fail("sheet", item.path, f),
+            },
+            Err(e) => report.fail("sheet", item.path, &e.to_string()),
+        }
+    });
+    println!("{tallies:#?}");
+    report.print();
+    report.assert_all_pass();
+    let pinned = |v: [usize; 11]| {
+        let [sheets, sequences, images, clamped, single_frame, uneven, timeless_ends, cropped, outside, blank, unseen] = v;
+        Sheets { sheets, sequences, images, clamped, single_frame, uneven, timeless_ends, cropped, outside, blank, unseen, wrapped: 0 }
+    };
+    let want = [
+        ("citadel".to_owned(), pinned([175, 1378, 13217, 979, 1073, 107, 97, 10525, 0, 187, 0])),
+        ("core".to_owned(), pinned([42, 423, 1415, 344, 326, 35, 34, 827, 17, 2, 0])),
+    ];
+    assert_eq!(tallies.into_iter().collect::<Vec<_>>(), want);
+}
+
 /// Closeness of a rewritten texture to the game's own, per class.
 #[cfg(feature = "encode")]
 #[derive(Default)]
