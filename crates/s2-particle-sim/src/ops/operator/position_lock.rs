@@ -1,6 +1,7 @@
 // Carries particles along with a transform as it moves and turns, less as they age.
 use s2_particle_sim::op::prelude::*;
 
+use crate::math::{between, Matrix};
 use crate::point::Transform;
 
 pub static CLASS: ClassDef = ClassDef {
@@ -10,9 +11,6 @@ pub static CLASS: ClassDef = ClassDef {
     notes: &[Note::Rounding("the game divides by the lifetime and the end of the lock with the processor's approximate reciprocal")],
     build,
 };
-
-/// Rows of three rotation terms and a translation.
-type Matrix = [[f32; 4]; 3];
 
 struct PositionLock {
     transform: TransformValue,
@@ -74,23 +72,6 @@ fn matrix(t: Transform) -> Matrix {
     std::array::from_fn(|r| {
         let [x, y, z] = math::scale(rows[r], t.scale);
         [x, y, z, t.position[r]]
-    })
-}
-
-/// What takes a point from where `before` had it to where `now` has it (`3656C0`, `364E20`).
-fn between(now: &Matrix, before: &Matrix) -> Matrix {
-    let square = (before[1][0] * before[1][0] + before[0][0] * before[0][0]) + before[2][0] * before[2][0];
-    // The square of the scale is taken back out, unless it is near 1.
-    let part = if (square - 1.0).abs() < 0.001 || square == 0.0 { 1.0 } else { 1.0 / square };
-    let back: Matrix = std::array::from_fn(|r| {
-        let row = [before[0][r], before[1][r], before[2][r]];
-        let moved = -((before[2][3] * row[2] + before[1][3] * row[1]) + before[0][3] * row[0]);
-        [row[0] * part, row[1] * part, row[2] * part, moved * part]
-    });
-    std::array::from_fn(|r| {
-        let mut row: [f32; 4] = std::array::from_fn(|k| (now[r][2] * back[2][k] + now[r][1] * back[1][k]) + now[r][0] * back[0][k]);
-        row[3] += now[r][3];
-        row
     })
 }
 

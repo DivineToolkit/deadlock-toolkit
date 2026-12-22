@@ -43,6 +43,7 @@ mod operator {
     pub mod interpolate_radius;
     pub mod lerp_end_cap_scalar;
     pub mod movement_rotate_particle_around_axis;
+    pub mod normal_lock;
     pub mod oscillate_scalar;
     pub mod position_lock;
     pub mod ramp_scalar_linear;
@@ -98,6 +99,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::interpolate_radius::CLASS,
     &operator::lerp_end_cap_scalar::CLASS,
     &operator::movement_rotate_particle_around_axis::CLASS,
+    &operator::normal_lock::CLASS,
     &operator::oscillate_scalar::CLASS,
     &operator::position_lock::CLASS,
     &operator::ramp_scalar_linear::CLASS,
