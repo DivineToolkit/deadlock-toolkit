@@ -122,22 +122,22 @@ fn an_initializer_can_belong_to_one_emitter() {
     assert_eq!(sim.floats(Attribute::RADIUS), [5.0, 9.0, 9.0]);
 }
 
-// 1A46D
+// 1A380, 1A46D
 #[test]
 fn old_systems_skip_an_initializer_that_sets_nothing_new() {
-    for (version, radius) in [(5, 1.0), (6, 2.0)] {
-        let e = file(class(
-            "CParticleSystemDefinition",
-            vec![
-                ("m_nBehaviorVersion", int(version)),
-                ("m_nFirstMultipleOverride_BackwardCompat", int(2)),
-                ("m_Emitters", arr(vec![burst(1.0)])),
-                ("m_Initializers", arr(vec![init(Attribute::RADIUS, num(1.0)), init(Attribute::RADIUS, num(2.0))])),
-            ],
-        ));
-        let mut sim = sim(&e, 1);
+    // Without a limit, or below 0, it counts for all of them.
+    for (version, limit, radius) in
+        [(5, Some(2), 1.0), (5, Some(1), 2.0), (5, Some(0), 2.0), (5, None, 1.0), (5, Some(-7), 1.0), (6, Some(2), 2.0), (6, None, 2.0)]
+    {
+        let mut members = vec![
+            ("m_nBehaviorVersion", int(version)),
+            ("m_Emitters", arr(vec![burst(1.0)])),
+            ("m_Initializers", arr(vec![init(Attribute::RADIUS, num(1.0)), init(Attribute::RADIUS, num(2.0))])),
+        ];
+        members.extend(limit.map(|l| ("m_nFirstMultipleOverride_BackwardCompat", int(l))));
+        let mut sim = sim(&file(class("CParticleSystemDefinition", members)), 1);
         sim.step(FRAME);
-        assert_eq!(sim.floats(Attribute::RADIUS), [radius], "{version}");
+        assert_eq!(sim.floats(Attribute::RADIUS), [radius], "{version} {limit:?}");
     }
 }
 

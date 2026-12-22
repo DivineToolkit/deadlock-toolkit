@@ -199,7 +199,9 @@ impl Program {
 
     /// Whether an initializer of an old system is skipped because it sets nothing new.
     pub(crate) fn is_overridden(&self, f: &Function, pending: AttributeSet) -> bool {
-        self.definition.behavior_version < 6 && (f.index as i64) < self.definition.first_override.into() && (f.writes & pending).is_empty()
+        // A negative limit, the default, means every initializer (`1A380`).
+        let below = usize::try_from(self.definition.first_override).map_or(true, |limit| f.index < limit);
+        self.definition.behavior_version < 6 && below && (f.writes & pending).is_empty()
     }
 }
 
