@@ -66,6 +66,11 @@ impl Gate {
         (strength > 0.0).then_some(strength)
     }
 
+    /// Whether its fade out has ended for good, as an emitter asks (`107730`).
+    pub(crate) fn has_faded(&self, now: Now<'_>) -> bool {
+        self.oscillate == 0.0 && self.fade_out[1] > 0.0 && self.clock(now) > self.fade_out[1]
+    }
+
     fn clock(&self, Now { time, random, .. }: Now<'_>) -> f32 {
         if self.oscillate > 0.0 {
             return ((1.0 / self.oscillate) * time.current) % 1.0;

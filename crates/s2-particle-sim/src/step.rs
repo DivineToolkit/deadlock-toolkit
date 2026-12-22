@@ -12,11 +12,11 @@ use crate::error::{Limits, SimError};
 use crate::math::Reciprocal;
 use crate::op::{Role, State, StepCx};
 use crate::point::{ControlPoint, ControlPoints};
-use crate::program::Program;
+use crate::program::{Function, Program};
 use crate::random::Random;
 use crate::store::Particles;
 use crate::tables::Tables;
-use crate::value::Birth;
+use crate::value::{Birth, Scope};
 
 /// Added to the salt after each function that ran.
 const SALT: i32 = 17;
@@ -112,7 +112,7 @@ impl Sim {
             Seed::Explicit(seed) => (seed.get(), true),
         };
         let mut random = Random::new(tables, seed);
-        random.draw_slots(program.slots);
+        let states = new_states(&program, &mut random);
         let particles = Particles::new(wanted, program.masks, |a| program.definition.default(a));
         let cx = StepCx {
             particles,
@@ -125,7 +125,6 @@ impl Sim {
             pending: AttributeSet::EMPTY,
             killed: Vec::new(),
         };
-        let states = new_states(&program);
         Ok(Sim { program, cx, states, single, first_frame: true, frozen: false, ahead: false, frames: 0 })
     }
 
@@ -165,7 +164,7 @@ impl Sim {
             && self.cx.particles.is_empty()
             && self.cx.time.current > 0.0
             && self.program.list(List::Emitters).all(|(i, f)| match (f.built.as_ref().map(|b| &b.role), self.states.get(i)) {
-                (Some(Role::Emitter(e)), Some(s)) => e.finished_with(s),
+                (Some(Role::Emitter(e)), Some(s)) => e.finished_with(s, &self.cx.time, f.gate.has_faded(self.cx.now())),
                 _ => true,
             })
     }
@@ -175,8 +174,15 @@ impl Sim {
         self.cx.particles.clear();
         self.cx.time = Time::default();
         self.cx.emitted = Emitted::default();
-        self.cx.random.draw_slots(self.program.slots);
-        self.states = new_states(&self.program);
+        self.cx.random.draw_slots(0);
+        let program = Arc::clone(&self.program);
+        // `3FCF0`
+        for (f, state) in program.functions.iter().zip(&mut self.states) {
+            self.cx.random.draw_slots_to(f.slots);
+            if let Some(built) = &f.built {
+                built.restart(state, &mut self.cx);
+            }
+        }
         (self.first_frame, self.frozen, self.ahead) = (true, false, false);
     }
 
@@ -376,6 +382,11 @@ impl Sim {
     }
 }
 
-fn new_states(program: &Program) -> Vec<State> {
-    program.functions.iter().map(|f| f.built.as_ref().map_or_else(State::empty, |b| b.new_state())).collect()
+// `38B80`
+fn new_states(program: &Program, random: &mut Random) -> Vec<State> {
+    let state = |f: &Function| {
+        random.draw_slots_to(f.slots);
+        f.built.as_ref().map_or_else(State::empty, |b| b.new_state(random))
+    };
+    program.functions.iter().map(state).collect()
 }

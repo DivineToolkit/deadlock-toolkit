@@ -204,3 +204,59 @@ fn control_points_are_remembered_after_each_operator_at_the_start_and_then_each_
     // Two steps in one frame see the same frame before.
     assert_eq!(now(0.2), [8.0, 8.0, 4.0]);
 }
+
+/// Draws once when created, and shows on point 3 what it drew, its own constant random input and its restarts.
+struct Drawing(FloatValue);
+
+impl Operator for Drawing {
+    type State = [f32; 2];
+
+    fn access(&self) -> Access {
+        Access::default()
+    }
+
+    fn create(&self, random: &mut Random) -> [f32; 2] {
+        [random.query(), 0.0]
+    }
+
+    fn restart(&self, state: &mut [f32; 2], _cx: &mut StepCx) {
+        state[1] += 1.0;
+    }
+
+    fn run(&self, state: &mut [f32; 2], cx: &mut StepCx, _strength: f32) {
+        let own = self.0.collection(cx);
+        let index = 3 + cx.random.salt() as usize / 17;
+        cx.set_point(index, ControlPoint::at([state[0], own, state[1]]));
+    }
+}
+
+static DRAWING: ClassDef = ClassDef {
+    name: "C_OP_SetSingleControlPointPosition",
+    list: List::PreEmission,
+    engine: &[],
+    notes: &[],
+    build: |b| {
+        let own = b.float_input("m_flOpStrength")?;
+        Ok(Built::operator(Drawing(own)))
+    },
+};
+
+// 38B80, 3FCF0
+#[test]
+fn a_function_draws_after_its_own_integers_and_before_the_next_ones() {
+    // The strength is read by the gate and once more by the class: two integers each.
+    let e = effect(vec![("m_PreEmissionOperators", arr(vec![class(DRAWING.name, vec![("m_flOpStrength", uniform(1.0, 2.0))]); 2]))]);
+    let program = Arc::new(Program::build_with(&e, &[&DRAWING]).unwrap());
+    let mut sim = Sim::new(program, Arc::new(Tables::substitute()), Options::seeded(1)).unwrap();
+    let r = |i| sim.random().at(1 + i);
+    let own = |slot: i32, salt: i32| r((r(slot) * -2_147_483_648.0) as i32 + salt) + 1.0;
+    let first = [[r(2), own(1, 0), 0.0], [r(5), own(4, 17), 0.0]];
+    // The integers are drawn anew on a restart, what the functions drew themselves is not.
+    let second = [[r(2), own(7, 0), 1.0], [r(5), own(9, 17), 1.0]];
+    let now = |sim: &Sim| [3, 4].map(|i| sim.points().get(i).position);
+    sim.step(0.0);
+    assert_eq!((now(&sim), sim.random().queries()), (first, 6));
+    sim.restart();
+    sim.step(0.0);
+    assert_eq!((now(&sim), sim.random().queries()), (second, 10));
+}

@@ -26,7 +26,9 @@ pub mod prelude {
     pub use crate::attribute::{Attribute, AttributeKind, AttributeSet};
     pub use crate::math::{self, round, truncate, Reciprocal, Vec3};
     pub use crate::point::ControlPoint;
+    pub use crate::random::Random;
     pub use crate::report::Reason;
+    pub use crate::step::Time;
     pub use crate::store::{Cell, MAX_PARTICLES};
     pub use crate::value::{FloatReader, FloatValue, Scope, TransformValue, VectorReader, VectorValue};
     pub use s2_particle::List;
@@ -137,8 +139,12 @@ pub trait Emitter: Send + Sync + 'static {
     fn access(&self) -> Access;
     /// Creates this step's particles and returns them.
     fn emit(&self, state: &mut Self::State, cx: &mut StepCx, strength: f32) -> Range<usize>;
-    /// Whether it will never emit again.
-    fn finished(&self, state: &Self::State) -> bool;
+    /// Whether it will never emit again, the class's slot 37. `faded` once the function's fade out has ended.
+    fn finished(&self, state: &Self::State, time: &Time, faded: bool) -> bool;
+    /// What a restart does to its memory, the class's slot 21.
+    fn restart(&self, state: &mut Self::State, _cx: &mut StepCx) {
+        *state = Self::State::default();
+    }
 }
 
 /// Every class has a form for single particles, and many have another for groups of four, often with other draws. A
@@ -166,6 +172,15 @@ pub trait Initializer: Send + Sync + 'static {
 pub trait Operator: Send + Sync + 'static {
     type State: Clone + Default + Send + 'static;
     fn access(&self) -> Access;
+    /// Its memory when the effect is created, the class's slot 11. What this draws comes after the integers of its own
+    /// constant random inputs and before those of the next function (`38B80`).
+    fn create(&self, _random: &mut Random) -> Self::State {
+        Self::State::default()
+    }
+    /// What a restart does to its memory, the class's slot 21.
+    fn restart(&self, state: &mut Self::State, _cx: &mut StepCx) {
+        *state = Self::State::default();
+    }
     fn run(&self, state: &mut Self::State, cx: &mut StepCx, strength: f32);
 }
 
@@ -202,11 +217,11 @@ pub(crate) struct State(Box<dyn AnyState>);
 
 impl State {
     pub(crate) fn empty() -> State {
-        State::new::<()>()
+        State::new(())
     }
 
-    fn new<T: Clone + Default + Send + 'static>() -> State {
-        State(Box::new(T::default()))
+    fn new<T: Clone + Send + 'static>(state: T) -> State {
+        State(Box::new(state))
     }
 
     fn get<T: 'static>(&self) -> Option<&T> {
@@ -234,12 +249,13 @@ impl std::fmt::Debug for State {
 pub(crate) trait AnyEmitter: Send + Sync {
     fn new_state(&self) -> State;
     fn emit_with(&self, state: &mut State, cx: &mut StepCx, strength: f32) -> Range<usize>;
-    fn finished_with(&self, state: &State) -> bool;
+    fn finished_with(&self, state: &State, time: &Time, faded: bool) -> bool;
+    fn restart_with(&self, state: &mut State, cx: &mut StepCx);
 }
 
 impl<T: Emitter> AnyEmitter for T {
     fn new_state(&self) -> State {
-        State::new::<T::State>()
+        State::new(T::State::default())
     }
 
     fn emit_with(&self, state: &mut State, cx: &mut StepCx, strength: f32) -> Range<usize> {
@@ -247,8 +263,14 @@ impl<T: Emitter> AnyEmitter for T {
         state.get_mut().map_or(end..end, |s| self.emit(s, cx, strength))
     }
 
-    fn finished_with(&self, state: &State) -> bool {
-        state.get().is_none_or(|s| self.finished(s))
+    fn finished_with(&self, state: &State, time: &Time, faded: bool) -> bool {
+        state.get().is_none_or(|s| self.finished(s, time, faded))
+    }
+
+    fn restart_with(&self, state: &mut State, cx: &mut StepCx) {
+        if let Some(s) = state.get_mut() {
+            self.restart(s, cx);
+        }
     }
 }
 
@@ -263,7 +285,7 @@ const GROUPED: usize = 16;
 
 impl<T: Initializer> AnyInitializer for T {
     fn new_state(&self) -> State {
-        State::new::<T::State>()
+        State::new(T::State::default())
     }
 
     // `1A551`, `A0F50`
@@ -290,13 +312,20 @@ impl<T: Initializer> AnyInitializer for T {
 }
 
 pub(crate) trait AnyOperator: Send + Sync {
-    fn new_state(&self) -> State;
+    fn new_state(&self, random: &mut Random) -> State;
     fn run_with(&self, state: &mut State, cx: &mut StepCx, strength: f32);
+    fn restart_with(&self, state: &mut State, cx: &mut StepCx);
 }
 
 impl<T: Operator> AnyOperator for T {
-    fn new_state(&self) -> State {
-        State::new::<T::State>()
+    fn new_state(&self, random: &mut Random) -> State {
+        State::new(self.create(random))
+    }
+
+    fn restart_with(&self, state: &mut State, cx: &mut StepCx) {
+        if let Some(s) = state.get_mut() {
+            self.restart(s, cx);
+        }
     }
 
     fn run_with(&self, state: &mut State, cx: &mut StepCx, strength: f32) {
@@ -337,12 +366,21 @@ impl Built {
         Built { access: f.access(), role: Role::Renderer(Box::new(f)) }
     }
 
-    pub(crate) fn new_state(&self) -> State {
+    pub(crate) fn new_state(&self, random: &mut Random) -> State {
         match &self.role {
             Role::Emitter(f) => f.new_state(),
             Role::Initializer(f) => f.new_state(),
-            Role::Operator(f) => f.new_state(),
+            Role::Operator(f) => f.new_state(random),
             Role::Renderer(_) => State::empty(),
+        }
+    }
+
+    pub(crate) fn restart(&self, state: &mut State, cx: &mut StepCx) {
+        match &self.role {
+            Role::Emitter(f) => f.restart_with(state, cx),
+            Role::Initializer(f) => *state = f.new_state(),
+            Role::Operator(f) => f.restart_with(state, cx),
+            Role::Renderer(_) => {}
         }
     }
 
@@ -519,6 +557,19 @@ impl<'a> Build<'a> {
             }
             None => default.into(),
         })
+    }
+
+    /// Whether a transform input names something at all (`397080`).
+    pub fn transform_is_set(&mut self, field: &str) -> Result<bool, BuildError> {
+        match self.value(field)? {
+            Some(Value::Transform(t)) => Ok(match t.kind.value {
+                0 => false,
+                1 => !t.name.is_empty(),
+                _ => t.control_point >= 0,
+            }),
+            Some(_) => Err(self.shape(field)),
+            None => Ok(false),
+        }
     }
 
     pub fn transform(&mut self, field: &str) -> Result<TransformValue, BuildError> {

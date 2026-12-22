@@ -58,7 +58,7 @@ impl Emitter for Burst {
         cx.create(usize::try_from(truncate(n as f32 * strength)).unwrap_or(0), start)
     }
 
-    fn finished(&self, left: &Left) -> bool {
+    fn finished(&self, left: &Left, _time: &Time, _faded: bool) -> bool {
         left.counted && left.remaining <= 0
     }
 }

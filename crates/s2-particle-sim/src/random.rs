@@ -83,7 +83,16 @@ impl Random {
 
     /// Draws the integer each constant random input keeps for the life of the system.
     pub(crate) fn draw_slots(&mut self, count: usize) {
-        self.slots = (0..count).map(|_| (self.query() * -2_147_483_648.0) as i32).collect();
+        self.slots.clear();
+        self.draw_slots_to(count);
+    }
+
+    /// Draws those still missing up to `count`.
+    pub(crate) fn draw_slots_to(&mut self, count: usize) {
+        while self.slots.len() < count {
+            let integer = (self.query() * -2_147_483_648.0) as i32;
+            self.slots.push(integer);
+        }
     }
 
     pub(crate) fn slot(&self, index: usize) -> i32 {

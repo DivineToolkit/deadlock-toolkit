@@ -122,6 +122,8 @@ pub(crate) struct Function {
     /// The emitter this one is, or the one an initializer belongs to; -1 for any.
     pub(crate) emitter: i32,
     pub(crate) run_once: bool,
+    /// How many random integers this function and those before it keep.
+    pub(crate) slots: usize,
 }
 
 /// One particle system, ready to simulate.
@@ -130,7 +132,6 @@ pub struct Program {
     pub(crate) functions: Vec<Function>,
     pub(crate) masks: Masks,
     pub(crate) keep_order: bool,
-    pub(crate) slots: usize,
     report: SystemReport,
 }
 
@@ -174,7 +175,7 @@ impl Program {
         }
         let masks = masks(&functions);
         let functions = functions.into_iter().map(|(f, _)| f).collect();
-        Ok(Program { definition, functions, masks, keep_order, slots, report })
+        Ok(Program { definition, functions, masks, keep_order, report })
     }
 
     pub fn definition(&self) -> &Definition {
@@ -255,7 +256,8 @@ fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&C
         return (None, state, Access::default());
     }
     *slots = b.setup.slot.max(first_slot + constant_random_inputs(object));
-    let function = Function { list: stored.list, index: stored.index, gate, built, reads: access.reads, writes: access.writes, emitter, run_once };
+    let function =
+        Function { list: stored.list, index: stored.index, gate, built, reads: access.reads, writes: access.writes, emitter, run_once, slots: *slots };
     (Some(function), state, access)
 }
 
