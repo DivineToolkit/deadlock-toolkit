@@ -45,7 +45,7 @@ impl Clip {
     }
 
     /// [`Clip::set_poses`] with the settings given (ranges, static flags, constants); every animated value must lie
-    /// in its range and read offsets must be the running sums.
+    /// in its range, every static channel hold still, and read offsets be the running sums ([`crate::check_tracks`]).
     pub fn set_poses_with(&mut self, frames: &[Vec<Transform>], tracks: Vec<Track>) -> Result<()> {
         check_frames(frames, self.tracks.len())?;
         self.put_poses(frames, tracks)
@@ -53,13 +53,6 @@ impl Clip {
 
     fn put_poses(&mut self, frames: &[Vec<Transform>], tracks: Vec<Track>) -> Result<()> {
         check_tracks(frames, &tracks)?;
-        for (t, k) in tracks.iter().enumerate() {
-            // A static channel is its constant: poses that differ from it would be lost.
-            let q = k.constant_rotation;
-            if k.rotation_static && frames.iter().any(|f| crate::encode::rotation_difference(q, f[t].rotation) > 0.01) {
-                return Err(Error::Pose { frame: 0, track: t, reason: "the rotation moves but the channel is static" });
-            }
-        }
         let (data, offsets) = encode_frames(frames, &tracks, |f, t| self.rotation_words(f, t).filter(|w| decode_rotation(*w).iter().all(|c| c.is_finite())))?;
         self.frame_count = frames.len() as u32;
         self.root_motion.frame_count = i64::from(self.frame_count);
@@ -234,6 +227,17 @@ mod tests {
                 assert!(dot.abs() > 0.99999);
             }
         }
+    }
+
+    #[test]
+    fn motion_in_a_static_channel_is_refused_not_dropped() {
+        let (_, mut c) = clip();
+        let at = |x: f32| vec![Transform { translation: [x, 0.0, 0.0], ..Transform::IDENTITY }; 3];
+        let still = crate::compress(&[at(0.0)]).unwrap();
+        let before = c.pose_data().to_vec();
+        assert!(matches!(c.set_poses_with(&[at(0.0), at(5.0)], still.clone()), Err(Error::Pose { frame: 1, track: 0, .. })));
+        assert_eq!((c.pose_data(), c.frame_count()), (&before[..], 2));
+        c.set_poses_with(&[at(0.0), at(0.0)], still).unwrap();
     }
 
     #[test]

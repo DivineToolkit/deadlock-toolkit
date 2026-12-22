@@ -200,7 +200,8 @@ pub(crate) fn settings(frames: &[Vec<Transform>]) -> Vec<Track> {
 }
 
 /// Checks settings against poses: every frame as wide as the first, one setting per track, finite ranges, non-zero lengths where animated, read offsets
-/// the running sums, and every animated value inside its range.
+/// the running sums, every animated value inside its range, and every value of a static channel at its constant
+/// within what the compiler calls static (0.01 degrees, 1e-4), so no motion is lost.
 pub fn check_tracks(frames: &[Vec<Transform>], tracks: &[Track]) -> Result<()> {
     let n = frames.first().map_or(0, Vec::len);
     if tracks.len() != n {
@@ -221,6 +222,17 @@ pub fn check_tracks(frames: &[Vec<Transform>], tracks: &[Track]) -> Result<()> {
         let fits = |x: f32, r: Range| r.length != 0.0 && (0.0..=65535.0).contains(&value_word(x, r));
         for (f, pose) in frames.iter().enumerate() {
             let x = pose[t];
+            let turn = rotation_difference(k.constant_rotation, x.rotation);
+            let still = |x: f32, r: Range| (x - r.start).abs() <= FLAT;
+            if k.rotation_static && (turn.is_nan() || turn > STILL_DEGREES) {
+                return Err(bad(f, "the rotation moves but the channel is static"));
+            }
+            if k.translation_static && !(0..3).all(|i| still(x.translation[i], k.translation[i])) {
+                return Err(bad(f, "the translation moves but the channel is static"));
+            }
+            if k.scale_static && !still(x.scale, k.scale) {
+                return Err(bad(f, "the scale moves but the channel is static"));
+            }
             if !k.translation_static && !(0..3).all(|i| fits(x.translation[i], k.translation[i])) {
                 return Err(bad(f, "a translation lies outside its range"));
             }
@@ -410,6 +422,25 @@ mod tests {
         }
         assert!(compress(&[]).is_err());
         assert!(compress(&[vec![Transform { scale: f32::NAN, ..Transform::IDENTITY }]]).is_err());
+    }
+
+    #[test]
+    fn a_static_channel_whose_poses_move_is_an_error() {
+        let frames = vec![pose(0.0, 0.0, 1.0), pose(5.0, 0.5, 2.0)];
+        let good = compress(&frames).unwrap();
+        check_tracks(&frames, &good).unwrap();
+        // The channel's words go, so the running sums still hold: this is the last track.
+        let stills: [fn(&mut Track); 3] = [|t| t.rotation_static = true, |t| t.translation_static = true, |t| t.scale_static = true];
+        for still in stills {
+            let mut t = good.clone();
+            still(&mut t[1]);
+            assert!(matches!(check_tracks(&frames, &t), Err(Error::Pose { frame: 1, track: 1, .. })), "{t:?}");
+        }
+        // Within the compiler's own limits a static channel stands.
+        let near = vec![pose(0.0, 0.0, 1.0), pose(1e-4, 0.0001, 1.0 + 9e-5)];
+        let t = compress(&near).unwrap();
+        assert!(t[1].rotation_static && t[1].translation_static && t[1].scale_static);
+        check_tracks(&near, &t).unwrap();
     }
 
     #[test]
