@@ -124,3 +124,35 @@ fn a_noise_force_pushes_what_moves() {
     // The curling noise is another one.
     assert_ne!(moved(vec![force("PARTICLE_DIR_NOISE_CURL", 1.0)], true)[0], got[0]);
 }
+
+// 113526
+#[test]
+fn the_cell_noise_pulls_to_the_nearest_strewn_point() {
+    let force = |seed: f64, jitter: f64, strength: f64| {
+        class(
+            "C_OP_CurlNoiseForce",
+            vec![
+                ("m_nNoiseType", s("PARTICLE_DIR_NOISE_WORLEY_BASIC")),
+                ("m_vecNoiseFreq", nums(&[0.0; 3])),
+                ("m_vecOffset", nums(&[1.25, 2.5, 3.75])),
+                ("m_vecNoiseScale", nums(&[3600.0, 7200.0, 3600.0])),
+                ("m_flWorleySeed", num(seed)),
+                ("m_flWorleyJitter", num(jitter)),
+                ("m_flOpStrength", num(strength)),
+            ],
+        )
+    };
+    let moved = |force: Node| {
+        let movement = arr(vec![class("C_OP_BasicMovement", vec![])]);
+        let e = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Operators", movement), ("m_ForceGenerators", arr(vec![force]))]);
+        let mut s = sim(&e, 5);
+        s.step(FRAME);
+        s.particles().vector(Attribute::POSITION, 0)
+    };
+    let close = |got: [f32; 3], want: [f32; 3]| assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-5), "{got:?} {want:?}");
+    // The engine's result for this point, with y doubled; a step squared turns 3600 into 1.
+    close(moved(force(0.0, 0.5, 1.0)), [-0.200_980_4, -0.194_117_64 * 2.0, -0.514_705_9]);
+    close(moved(force(0.0, 0.5, 0.5)), [-0.100_490_2, -0.194_117_64, -0.257_352_95]);
+    // Without straying the points are the corners: x is 0.25 away, z 0.25, and of the two along y the lower comes first.
+    close(moved(force(3.0, 0.0, 1.0)), [-0.25, -1.0, 0.25]);
+}

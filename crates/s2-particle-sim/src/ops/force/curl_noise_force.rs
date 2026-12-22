@@ -4,11 +4,13 @@ use s2_particle_sim::op::prelude::*;
 
 pub static CLASS: ClassDef = ClassDef { name: "C_OP_CurlNoiseForce", list: List::Forces, engine: &[0x112DF0, 0x112AE0], notes: &[], build };
 
-/// Which of the engine's noises pushes; the third, a cell noise, is not one this crate has.
+/// Which of the engine's noises pushes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Plain,
     Curl,
+    /// Pulls towards the nearest of points strewn over space.
+    Cells,
 }
 
 struct CurlNoise {
@@ -18,7 +20,8 @@ struct CurlNoise {
     offset: VectorValue,
     offset_rate: VectorValue,
     /// Only the cell noise uses them, but the engine sets them up for every kind, and a varying one draws then.
-    worley: [FloatValue; 2],
+    seed: FloatValue,
+    jitter: FloatValue,
 }
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
@@ -26,13 +29,13 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let scale = b.vector_input("m_vecNoiseScale")?;
     let offset = b.vector_input("m_vecOffset")?;
     let offset_rate = b.vector_input("m_vecOffsetRate")?;
-    let worley = [b.float_input("m_flWorleySeed")?, b.float_input("m_flWorleyJitter")?];
+    let (seed, jitter) = (b.float_input("m_flWorleySeed")?, b.float_input("m_flWorleyJitter")?);
     let kind = match b.choice("m_nNoiseType")? {
-        0 => Kind::Plain,
         1 => Kind::Curl,
-        other => return Err(BuildError(Reason::Field { field: format!("m_nNoiseType = {other}") })),
+        2 => Kind::Cells,
+        _ => Kind::Plain,
     };
-    Ok(Built::force(CurlNoise { kind, frequency, scale, offset, offset_rate, worley }))
+    Ok(Built::force(CurlNoise { kind, frequency, scale, offset, offset_rate, seed, jitter }))
 }
 
 /// Where the noise is taken: the offset has moved on by its rate, and the frequency stretches the position.
@@ -52,9 +55,7 @@ impl Force for CurlNoise {
         let mut scale = self.scale.reader(cx);
         let mut offset = self.offset.reader(cx);
         let mut offset_rate = self.offset_rate.reader(cx);
-        for v in &self.worley {
-            v.reader(cx);
-        }
+        let (seed, jitter) = (self.seed.reader(cx), self.jitter.reader(cx));
         let time = cx.time.current;
         for (i, total) in total.iter_mut().enumerate() {
             // The engine reads the rate before the offset, which shows when both draw.
@@ -65,6 +66,7 @@ impl Force for CurlNoise {
             let noise = match self.kind {
                 Kind::Plain => noise::vector(p),
                 Kind::Curl => noise::curl(cx.random.tables(), p),
+                Kind::Cells => noise::nearest_cell(p, jitter.at(cx, i), seed.at(cx, i)),
             };
             *total = math::add(math::scale(math::mul(noise, s), strength), *total);
         }
