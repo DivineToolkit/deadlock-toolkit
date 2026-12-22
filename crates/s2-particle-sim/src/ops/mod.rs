@@ -82,6 +82,7 @@ mod operator {
 }
 
 mod preemission {
+    pub mod remap_speed_to_cp;
     pub mod set_control_point_field_from_vector_expression;
     pub mod set_control_point_field_to_scalar_expression;
     pub mod set_control_point_orientation;
@@ -165,6 +166,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::spin::CLASS,
     &operator::spin_update::CLASS,
     &operator::vector_noise::CLASS,
+    &preemission::remap_speed_to_cp::CLASS,
     &preemission::set_control_point_field_from_vector_expression::CLASS,
     &preemission::set_control_point_field_to_scalar_expression::CLASS,
     &preemission::set_control_point_orientation::CLASS,
