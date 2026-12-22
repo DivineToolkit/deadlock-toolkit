@@ -31,6 +31,7 @@ mod initializer {
     pub mod position_offset;
     pub mod position_warp_scalar;
     pub mod random_color;
+    pub mod random_second_sequence;
     pub mod random_sequence;
     pub mod random_yaw_flip;
     pub mod remap_initial_direction;
@@ -123,6 +124,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::position_offset::CLASS,
     &initializer::position_warp_scalar::CLASS,
     &initializer::random_color::CLASS,
+    &initializer::random_second_sequence::CLASS,
     &initializer::random_sequence::CLASS,
     &initializer::random_yaw_flip::CLASS,
     &initializer::remap_initial_direction::CLASS,
