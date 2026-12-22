@@ -181,8 +181,8 @@ fn remainder(x: f32, y: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
-    use super::super::scope::testing::Still;
     use super::super::scope::Scope;
+    use super::super::still::Still;
     use super::*;
     use crate::store::Cell;
     use s2_particle::typed::EnumValue;

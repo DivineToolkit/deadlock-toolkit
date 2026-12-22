@@ -104,7 +104,7 @@ fn floats(v: &Value) -> Vec<&FloatInput> {
 }
 
 /// Adds the kinds a value needs beyond stored literals.
-fn kinds(v: &Value, out: &mut Kinds) {
+pub(super) fn kinds(v: &Value, out: &mut Kinds) {
     floats(v).into_iter().for_each(|f| float_kinds(f, out));
     match v {
         Value::VecInput(VecInput::Literal(_) | VecInput::LiteralColor(_)) => {}
@@ -128,7 +128,7 @@ fn kinds(v: &Value, out: &mut Kinds) {
 }
 
 /// Every stored value of an object and of the objects inside it, a repeated key once.
-fn walk(object: ObjectRef<'_>, visit: &mut dyn FnMut(&Value)) {
+pub(super) fn walk(object: ObjectRef<'_>, visit: &mut dyn FnMut(&Value)) {
     let mut seen = BTreeSet::new();
     for (name, _) in object.stored() {
         if !seen.insert(name) {

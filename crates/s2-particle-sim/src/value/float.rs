@@ -356,8 +356,8 @@ impl Draw {
 
 #[cfg(test)]
 mod tests {
-    use super::super::scope::testing::Still;
     use super::super::scope::Birth;
+    use super::super::still::Still;
     use super::*;
     use crate::attribute::AttributeSet;
     use crate::point::ControlPoint;

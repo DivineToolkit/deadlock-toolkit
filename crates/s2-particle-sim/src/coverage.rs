@@ -1,6 +1,8 @@
 //! How much of a set of files the classes and value kinds of this crate cover.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use s2_particle::{Entry, Format, List, ParticleFile, LATEST};
 
@@ -9,7 +11,8 @@ use crate::op::ClassDef;
 use crate::ops::REGISTRY;
 use crate::program::Program;
 use crate::report::{FunctionReport, State};
-use crate::value::{walk_kinds, Kinds};
+use crate::tables::Tables;
+use crate::value::{probe_values, walk_kinds, Kinds};
 
 /// Value kinds beyond stored literals that inputs evaluate as the engine does.
 pub const VALUE_KINDS: &[&str] = &[
@@ -69,10 +72,7 @@ pub struct FileCoverage {
 
 impl FileCoverage {
     pub fn read(path: &str, file: &ParticleFile) -> Result<FileCoverage, SimError> {
-        let mut file = std::borrow::Cow::Borrowed(file);
-        if file.format() != Format::Vpcf(LATEST) {
-            file.to_mut().upgrade()?;
-        }
+        let file = latest(file)?;
         let program = Program::build(&file)?;
         let system = file.system();
         let mut kinds = Kinds::new();
@@ -98,6 +98,36 @@ impl FileCoverage {
     /// The same, and every value kind is evaluated.
     pub fn is_covered(&self, registry: &[&ClassDef]) -> bool {
         self.has_classes(registry) && self.kinds.iter().all(|k| VALUE_KINDS.contains(&k.as_str()))
+    }
+}
+
+fn latest(file: &ParticleFile) -> Result<Cow<'_, ParticleFile>, SimError> {
+    let mut file = Cow::Borrowed(file);
+    if file.format() != Format::Vpcf(LATEST) {
+        file.to_mut().upgrade()?;
+    }
+    Ok(file)
+}
+
+/// What came of evaluating the inputs of files without their classes.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Probe {
+    /// Float, vector and transform inputs seen.
+    pub inputs: usize,
+    /// Inputs evaluated that use a kind beyond stored literals.
+    pub kinds: BTreeMap<String, usize>,
+    /// Inputs of a kind this crate does not evaluate.
+    pub not_evaluated: BTreeMap<String, usize>,
+    /// Inputs evaluated by a rule that is not proven.
+    pub unproven: BTreeMap<String, usize>,
+    /// Inputs that gave infinity or no number.
+    pub not_finite: usize,
+}
+
+impl Probe {
+    /// Evaluates every input of a file, for the system and for a few made-up particles, at each of these ages.
+    pub fn add(&mut self, file: &ParticleFile, tables: &Arc<Tables>, ages: &[f32]) -> Result<(), SimError> {
+        probe_values(latest(file)?.as_ref(), tables, ages, self)
     }
 }
 

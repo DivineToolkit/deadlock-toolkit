@@ -152,3 +152,20 @@ fn a_restart_draws_new_integers_and_keeps_counting_ids() {
     assert_eq!((ids(&sim), sim.random().queries()), (vec![112], 2));
     assert_ne!(sim.floats(SCRATCH[0]), first);
 }
+
+// 6F5A0, 1A2C0
+#[test]
+fn particle_numbers_count_on_from_group_to_group() {
+    let number = obj(vec![("m_nType", s("PF_TYPE_PARTICLE_NUMBER"))]);
+    let late = class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(2.0)), ("m_flStartTime", num(0.09))]);
+    let e = effect(vec![("m_Emitters", arr(vec![burst(2.0), burst(3.0), late])), ("m_Initializers", arr(vec![init(Attribute::RADIUS, number)]))]);
+    let mut sim = sim(&e, 1);
+    sim.step(0.05);
+    // The second batch starts in the middle of a group of four and counts from that group's start: 2 + 2.
+    assert_eq!(sim.floats(Attribute::RADIUS), [0.0, 1.0, 4.0, 5.0, 6.0]);
+    sim.step(0.05);
+    assert_eq!(sim.floats(Attribute::RADIUS)[5..], [6.0, 7.0]);
+    sim.restart();
+    sim.step(0.05);
+    assert_eq!(sim.floats(Attribute::RADIUS)[..2], [0.0, 1.0]);
+}

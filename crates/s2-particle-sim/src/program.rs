@@ -41,7 +41,7 @@ pub struct Definition {
 }
 
 impl Definition {
-    fn read(o: ObjectRef<'_>) -> Result<Definition, SimError> {
+    pub(crate) fn read(o: ObjectRef<'_>) -> Result<Definition, SimError> {
         let float = |name: &str| match o.effective(name)?.value() {
             Some(Value::Float(v)) => Ok::<f32, SimError>(finite(*v)),
             _ => Ok(0.0),

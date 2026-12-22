@@ -304,7 +304,7 @@ mod tests {
     use s2_particle::typed::{Color, FloatInput, FloatMap, FloatSource};
     use s2_particle::List;
 
-    use super::super::scope::testing::Still;
+    use super::super::still::Still;
     use super::*;
     use crate::attribute::AttributeSet;
     use crate::point::ControlPoint;

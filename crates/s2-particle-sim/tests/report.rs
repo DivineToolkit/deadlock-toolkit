@@ -33,6 +33,15 @@ fn a_value_kind_is_named() {
 }
 
 #[test]
+fn an_unproven_kind_runs_and_is_named() {
+    let invalid = obj(vec![("m_nType", s("PF_TYPE_INVALID"))]);
+    let e = effect(vec![("m_Initializers", arr(vec![class("C_INIT_InitFloat", vec![("m_InputValue", invalid)])]))]);
+    let why = Reason::UnprovenInput { field: "m_InputValue".to_owned(), why: "PF_TYPE_INVALID counts as 0" };
+    assert_eq!(why.to_string(), "m_InputValue is not proven: PF_TYPE_INVALID counts as 0");
+    assert_eq!(program(&e).report().functions[0].state, State::Approximate(vec![why]));
+}
+
+#[test]
 fn classes_the_engine_drops_are_said_to_be() {
     let wrong_list = effect(vec![("m_Operators", arr(vec![class("C_INIT_InitFloat", vec![])]))]);
     assert_eq!(reasons(&wrong_list), [Reason::Dropped]);

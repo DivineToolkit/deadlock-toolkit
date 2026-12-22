@@ -1,4 +1,4 @@
-//! Checks against the installed game. The engine's table and files are read at run time and never stored here.
+//! Checks against the installed game. The engine's tables and files are read at run time and never stored here.
 //! cargo test -p s2-particle-sim --release --test game -- --ignored --nocapture
 
 mod common;
@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use common::*;
 use s2_particle::ParticleFile;
-use s2_particle_sim::coverage::{coverage, file_name, FileCoverage, Share};
+use s2_particle_sim::coverage::{coverage, file_name, FileCoverage, Probe, Share, VALUE_KINDS};
 use s2_particle_sim::draw::DrawList;
 use s2_particle_sim::noise;
 use s2_particle_sim::tables::{find_noise, find_random, RANDOM_FILE_OFFSET};
@@ -148,6 +148,26 @@ fn the_second_effect_falls_and_is_lit() {
 
 #[test]
 #[ignore = "reads the installed game"]
+fn every_input_gives_a_number() {
+    let Some(corpus) = Corpus::open() else { return };
+    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)));
+    let mut probe = Probe::default();
+    effects(&corpus, |path, file| probe.add(&file, &tables, &[0.0, 0.1, 1.0, 12.5]).unwrap_or_else(|e| panic!("{path}: {e}")));
+    println!("{} inputs, {} not finite", probe.inputs, probe.not_finite);
+    for (what, counts) in [("evaluated", &probe.kinds), ("not proven", &probe.unproven), ("not evaluated", &probe.not_evaluated)] {
+        println!("{what}:");
+        counts.iter().for_each(|(kind, n)| println!("  {n:>7} {kind}"));
+    }
+    assert_eq!(probe.not_finite, 0);
+    assert!(probe.not_evaluated.keys().all(|k| !VALUE_KINDS.contains(&k.as_str())));
+    let unseen: Vec<_> = VALUE_KINDS.iter().filter(|k| !probe.kinds.contains_key(**k)).collect();
+    assert!(unseen.is_empty(), "no file uses {unseen:?}");
+    // Only the two transform kinds five inputs use may be missing.
+    assert!(probe.not_evaluated.values().sum::<usize>() <= 5, "{:?}", probe.not_evaluated);
+}
+
+#[test]
+#[ignore = "reads the installed game"]
 fn every_effect_builds_and_runs() {
     let Some(corpus) = Corpus::open() else { return };
     let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)));
@@ -208,7 +228,7 @@ fn every_effect_builds_and_runs() {
     report.assert_all_pass();
     // Coverage may only grow.
     let at_least = |s: Share, percent: f64| assert!(s.percent() >= percent, "{s:?} is below {percent} %");
-    at_least(c.files.by_class, 8.5);
-    at_least(c.files.with_kinds, 8.4);
-    at_least(c.effects.with_kinds, 0.6);
+    at_least(c.files.by_class, 8.6);
+    at_least(c.files.with_kinds, 8.5);
+    at_least(c.effects.with_kinds, 0.68);
 }
