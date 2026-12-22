@@ -109,6 +109,12 @@ impl StepCx {
     pub fn age(&self, i: usize) -> f32 {
         self.time.current - self.particles.float(Attribute::CREATION_TIME, i)
     }
+
+    /// Whether this step ran past the frame, which only a minimum time step does.
+    pub fn ran_past_frame(&self) -> bool {
+        let t = &self.time;
+        self.particles.before(Attribute::POSITION, 0).is_some() && t.current > t.target && t.target >= t.previous
+    }
 }
 
 impl Scope for StepCx {

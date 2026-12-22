@@ -44,3 +44,30 @@ fn a_rotation_speed_turns_the_particle() {
     let want = 90.0_f32.to_radians() * FRAME * 2.0;
     assert!((s.floats(Attribute::ROTATION)[0] - want).abs() < 1e-6, "{:?} {want}", s.floats(Attribute::ROTATION));
 }
+
+// 1DB1F0: with a minimum step the frame is run past, and the angle is not wrapped.
+#[test]
+fn a_spin_keeps_the_angle_whole_when_the_step_runs_ahead() {
+    let angle = |min_step: f64| {
+        let spin = class("C_OP_Spin", vec![("m_nSpinRateDegrees", int(90))]);
+        let effect = effect(vec![
+            ("m_flMinimumTimeStep", num(min_step)),
+            ("m_flConstantRotation", num(350.0)),
+            ("m_Emitters", arr(vec![burst(1.0)])),
+            ("m_Operators", arr(vec![spin])),
+        ]);
+        let mut s = sim(&effect, 5);
+        s.step(FRAME);
+        s.floats(Attribute::ROTATION)[0]
+    };
+    let turned = |dt: f32| 350.0 + std::f32::consts::PI * std::f32::consts::PI * dt;
+    assert!((angle(0.0) - (turned(FRAME) - std::f32::consts::TAU)).abs() < 1e-3);
+    assert!((angle(0.05) - turned(0.05)).abs() < 1e-3);
+}
+
+#[test]
+fn the_classes_run_with_every_field_left_out() {
+    for name in ["C_OP_FadeInSimple", "C_OP_FadeOut", "C_OP_SpinUpdate", "C_OP_Spin"] {
+        assert_eq!(reasons(&effect(vec![("m_Operators", arr(vec![class(name, vec![])]))])), [], "{name}");
+    }
+}
