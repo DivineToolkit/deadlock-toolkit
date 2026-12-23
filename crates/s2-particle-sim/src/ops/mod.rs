@@ -49,6 +49,7 @@ mod initializer {
     pub mod normal_offset;
     pub mod orient_2d_rel_to_cp;
     pub mod position_offset;
+    pub mod position_place_on_ground;
     pub mod position_warp;
     pub mod position_warp_scalar;
     pub mod random_color;
@@ -187,6 +188,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::normal_offset::CLASS,
     &initializer::orient_2d_rel_to_cp::CLASS,
     &initializer::position_offset::CLASS,
+    &initializer::position_place_on_ground::CLASS,
     &initializer::position_warp::CLASS,
     &initializer::position_warp_scalar::CLASS,
     &initializer::random_color::CLASS,
