@@ -25,6 +25,7 @@ mod initializer {
     pub mod create_along_path;
     pub mod create_from_parent_particles;
     pub mod create_sequential_path_v2;
+    pub mod create_spiral_sphere;
     pub mod create_within_box;
     pub mod create_within_sphere_transform;
     pub mod creation_noise;
@@ -141,6 +142,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::create_along_path::CLASS,
     &initializer::create_from_parent_particles::CLASS,
     &initializer::create_sequential_path_v2::CLASS,
+    &initializer::create_spiral_sphere::CLASS,
     &initializer::create_within_box::CLASS,
     &initializer::create_within_sphere_transform::CLASS,
     &initializer::creation_noise::CLASS,
