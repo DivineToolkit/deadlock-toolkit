@@ -76,7 +76,7 @@ fn a_parent_without_particles_only_kills_when_told_to() {
 }
 
 /// The parent's first particle dies before the others.
-fn after_the_first_died(behavior: &str) -> Vec<f32> {
+fn after_the_first_died(behavior: &str, mut fields: Vec<(&str, Node)>) -> Vec<f32> {
     let life = obj(vec![
         ("m_nType", s("PF_TYPE_PARTICLE_NUMBER")),
         ("m_nMapType", s("PF_MAP_TYPE_REMAP")),
@@ -85,7 +85,7 @@ fn after_the_first_died(behavior: &str) -> Vec<f32> {
         ("m_flOutput0", num(0.1)),
         ("m_flOutput1", num(10.0)),
     ]);
-    let fields = vec![("m_nMissingParentBehavior", s(behavior))];
+    fields.push(("m_nMissingParentBehavior", s(behavior)));
     let mut sim = play(&vec![("root", parent(3.0, life)), ("a", child(3.0, fields))]);
     for _ in 0..4 {
         sim.step(STEP);
@@ -96,7 +96,13 @@ fn after_the_first_died(behavior: &str) -> Vec<f32> {
 
 #[test]
 fn a_gone_parent_particle_is_handled_as_told() {
-    assert_eq!(after_the_first_died("MISSING_PARENT_DO_NOTHING"), [0.0, 5.0, 10.0]);
-    assert_eq!(after_the_first_died("MISSING_PARENT_KILL"), [10.0, 5.0]);
-    assert_eq!(after_the_first_died("MISSING_PARENT_SAME_INDEX"), [10.0, 5.0, 10.0]);
+    assert_eq!(after_the_first_died("MISSING_PARENT_DO_NOTHING", vec![]), [0.0, 5.0, 10.0]);
+    assert_eq!(after_the_first_died("MISSING_PARENT_KILL", vec![]), [10.0, 5.0]);
+    assert_eq!(after_the_first_died("MISSING_PARENT_SAME_INDEX", vec![]), [10.0, 5.0, 10.0]);
+}
+
+#[test]
+fn a_particle_that_takes_nothing_does_not_use_up_a_scale() {
+    // The scales are 0, 1 and 2; the first particle keeps what it had.
+    assert_eq!(after_the_first_died("MISSING_PARENT_DO_NOTHING", vec![("m_flScale", number_times(1.0))]), [0.0, 0.0, 10.0]);
 }
