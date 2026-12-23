@@ -33,13 +33,7 @@ impl Between {
         let span = if far == near { 1.0 } else { far - near };
         let part = (distance - near) / span;
         // A broken number stays one.
-        let part = if part > 1.0 {
-            1.0
-        } else if part < 0.0 {
-            0.0
-        } else {
-            part
-        };
+        let part = part.clamp(0.0, 1.0);
         let value = (high - low) * part + low;
         let value = match self.method {
             1 => value * initial,
