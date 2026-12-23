@@ -107,8 +107,9 @@ impl Model<'_> {
         Ok(out)
     }
 
-    // The mesh's run of the remapping table, each entry checked against the skeleton.
-    pub(crate) fn mesh_remap(&self, mesh: usize) -> Result<Vec<Option<usize>>> {
+    /// The model skeleton bone of each mesh-local bone of `mesh`: its run of `m_remappingTable`, up to where the next
+    /// mesh's starts; `None` where the run holds -1 or a bone past the skeleton. Empty for a mesh the table has no run of.
+    pub fn mesh_remap(&self, mesh: usize) -> Result<Vec<Option<usize>>> {
         let (table, starts) = self.remapping()?;
         let bones = self.skeleton()?.len();
         let Some(start) = starts.get(mesh).and_then(|&s| usize::try_from(s).ok()) else { return Ok(Vec::new()) };

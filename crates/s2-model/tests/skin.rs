@@ -126,6 +126,9 @@ fn model(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
             find(&["BLENDINDICES"]).unwrap_or_else(|| "-".into()),
             find(&["BLENDWEIGHT", "BLENDWEIGHTS"]).unwrap_or_else(|| "-".into())
         );
+        if let Ok(v) = m.vertices(b.at) {
+            assert_eq!(m.mesh_remap(mesh).unwrap(), v.bones, "{}", item.path);
+        }
         buffer(g, item, m, b.at, mesh, &label);
     }
 }
