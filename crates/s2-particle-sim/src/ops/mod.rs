@@ -3,6 +3,7 @@
 use crate::op::ClassDef;
 
 mod constraint {
+    pub mod box_constraint;
     pub mod constrain_distance;
     pub mod constrain_distance_to_path;
     pub mod constrain_distance_to_user_specified_path;
@@ -136,6 +137,7 @@ mod renderer {
 /// Every class this crate runs.
 #[rustfmt::skip]
 pub static REGISTRY: &[&ClassDef] = &[
+    &constraint::box_constraint::CLASS,
     &constraint::constrain_distance::CLASS,
     &constraint::constrain_distance_to_path::CLASS,
     &constraint::constrain_distance_to_user_specified_path::CLASS,
