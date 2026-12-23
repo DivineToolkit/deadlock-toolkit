@@ -138,6 +138,38 @@ fn compare(c: &mut Compare, model: &str, e: &EmbeddedAnimations, anim: usize, cl
     }
 }
 
+/// Offsets and whole poses among the game's stored clips, which their names do not tell apart.
+#[test]
+#[ignore = "reads the installed game"]
+fn the_games_stored_offsets_are_told_from_whole_poses() {
+    let Some(corpus) = Corpus::open() else { return };
+    let game = corpus.install().game_vpk();
+    let (mut stored, mut offsets) = (0, 0);
+    let mut named = BTreeMap::new();
+    corpus.for_each(&Filter { extensions: vec!["vmdl_c".into()], every_nth: 1, max_per_extension: None }, |item| {
+        let Ok(Some(all)) = EmbeddedAnimations::parse(item.bytes) else { return };
+        if item.archive != game {
+            return;
+        }
+        for (i, a) in all.animations().iter().enumerate() {
+            let is = all.holds_offsets(i);
+            (stored, offsets) = (stored + 1, offsets + usize::from(is));
+            if item.path == "models/heroes_staging/haze/haze.vmdl_c" {
+                named.insert(a.name.trim_start_matches('@').to_owned(), is);
+            }
+        }
+    });
+    println!("{offsets} of {stored} stored clips are offsets");
+    // The game at build 27545739.
+    assert_eq!((stored, offsets), (15_066, 2_497));
+    for name in ["loco_lean_n", "zipline_swing_additive", "flinch_melee_left_add", "invis_run_lean_center"] {
+        assert_eq!(named.get(name), Some(&true), "{name}");
+    }
+    for name in ["zipline_swing_additive_overlap_center_null", "invis_run_lean_center_null", "primary_stand_idle_lean_r", "primary_idle"] {
+        assert_eq!(named.get(name), Some(&false), "{name}");
+    }
+}
+
 #[test]
 #[ignore = "reads the installed game"]
 fn every_embedded_animation_decodes_and_meets_its_clip() {

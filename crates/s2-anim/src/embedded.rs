@@ -6,7 +6,7 @@ use std::collections::{HashMap, HashSet};
 use s2_resource::{FourCC, Resource};
 
 use crate::doc::{root, At, Budget, Limits};
-use crate::transform::Transform;
+use crate::transform::{qmul, Transform};
 use crate::{Error, Result};
 
 /// A bone of the animation group's decode key (`AGRP.m_decodeKey.m_boneArray`): name, parent and reference pose.
@@ -126,6 +126,30 @@ pub struct BoneSample {
     pub rotation: Option<[f32; 4]>,
     /// From the `Scale` channel.
     pub scale: Option<f32>,
+}
+
+impl BoneSample {
+    /// A sample of an offset clip on the rest pose: turned after it, moved from it, scaled by it. A channel
+    /// without a sample changes nothing. See [`EmbeddedAnimations::holds_offsets`].
+    pub fn over(&self, rest: &Transform) -> Transform {
+        let p = self.position.unwrap_or_default();
+        Transform {
+            translation: std::array::from_fn(|k| rest.translation[k] + p[k]),
+            scale: rest.scale * self.scale.unwrap_or(1.0),
+            rotation: self.rotation.map_or(rest.rotation, |q| qmul(rest.rotation, q)),
+        }
+    }
+}
+
+// The angle between two rotations, of any length.
+fn angle(a: [f32; 4], b: [f32; 4]) -> f64 {
+    let dot = |a: [f32; 4], b: [f32; 4]| (0..4).map(|k| f64::from(a[k]) * f64::from(b[k])).sum::<f64>();
+    let long = (dot(a, a) * dot(b, b)).sqrt();
+    if long > 0.0 {
+        2.0 * (dot(a, b).abs() / long).min(1.0).acos()
+    } else {
+        0.0
+    }
 }
 
 /// The decoder classes the engine knows, by the name `m_decoderArray` gives.
@@ -458,6 +482,26 @@ impl EmbeddedAnimations {
         self.animations.iter().position(|a| a.name == name)
     }
 
+    /// Whether animation `anim` stores offsets from the rest pose, to be put on it with [`BoneSample::over`]. No
+    /// flag in the file says so: on bones that rest well away from identity, the samples of an offset lie less than
+    /// half as far from identity as from the rest rotation, over the first, middle and last frame.
+    pub fn holds_offsets(&self, anim: usize) -> bool {
+        let Some(last) = self.animations.get(anim).and_then(|a| a.frame_count.checked_sub(1)) else { return false };
+        let (mut samples, mut to_identity, mut to_rest) = (0, 0.0, 0.0);
+        for f in [0, last.div_ceil(2), last] {
+            let Ok(pose) = self.frame(anim, f) else { continue };
+            for (bone, sample) in self.bones.iter().zip(&pose) {
+                let rest = bone.pose.rotation;
+                if let Some(q) = sample.rotation.filter(|_| rest[3].abs() < 0.97) {
+                    samples += 1;
+                    to_identity += angle(q, Transform::IDENTITY.rotation);
+                    to_rest += angle(q, rest);
+                }
+            }
+        }
+        samples >= 3 && to_identity < 0.5 * to_rest
+    }
+
     /// Every decode-key bone's samples at `frame` of animation `anim`: the block the engine reads the frame from, each of its
     /// segments decoded at the frame's place in the block, elements put on bones by name. Between two frames the engine
     /// blends places `p` and `p + 1` of the first frame's block; blending this with the next frame's result instead differs
@@ -553,12 +597,18 @@ mod tests {
 
     // Two bones; positions in a full vector segment, rotations in a 48-bit segment; two frames.
     fn model() -> Vec<u8> {
+        model_resting([0.0, 0.0, 0.0, 1.0])
+    }
+
+    // The root rests turned by `root`; its samples are identity in both frames.
+    fn model_resting(root: [f64; 4]) -> Vec<u8> {
         let bone = |name: &str, parent: i64| {
+            let rest = if parent < 0 { root } else { [0.0, 0.0, 0.0, 1.0] };
             obj(vec![
                 ("m_name", s(name)),
                 ("m_parent", V::Int(parent)),
                 ("m_pos", arr(vec![d(0.0), d(0.0), d(1.0)])),
-                ("m_quat", arr(vec![d(0.0), d(0.0), d(0.0), d(1.0)])),
+                ("m_quat", arr(rest.iter().map(|&x| d(x)).collect())),
                 ("m_scale", d(1.0)),
             ])
         };
@@ -646,6 +696,26 @@ mod tests {
                 g[i] ^= x;
             }
         }
+    }
+
+    #[test]
+    fn offsets_are_told_by_the_bones_that_rest_far_from_identity() {
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let holds = |rest, anim| EmbeddedAnimations::parse(&model_resting(rest)).unwrap().unwrap().holds_offsets(anim);
+        assert!(holds([0.0, 0.0, h, h], 0));
+        assert!(!holds([0.0, 0.0, h, h], 1));
+        // A bone that rests near identity tells nothing.
+        assert!(!holds([0.0, 0.0, 0.1, 0.995], 0));
+    }
+
+    #[test]
+    fn an_offset_goes_on_the_rest_pose() {
+        let h = std::f32::consts::FRAC_1_SQRT_2;
+        let rest = Transform { translation: [1.0, 2.0, 3.0], scale: 2.0, rotation: [0.0, 0.0, h, h] };
+        let sample = BoneSample { position: Some([10.0, 0.0, 0.0]), rotation: Some([1.0, 0.0, 0.0, 0.0]), scale: Some(3.0) };
+        let on = sample.over(&rest);
+        assert_eq!((on.translation, on.scale, on.rotation), ([11.0, 2.0, 3.0], 6.0, [h, h, 0.0, 0.0]));
+        assert_eq!(BoneSample::default().over(&rest), rest);
     }
 
     // `n` bones and elements, ids in reverse order, one rotation segment the single block lists `repeat` times.
