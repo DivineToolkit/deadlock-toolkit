@@ -134,8 +134,6 @@ pub struct Sim {
     /// Asked for since the last frame.
     stops: Vec<Stop>,
     place: Place,
-    /// The events of its particles that the children answer.
-    answered: Events,
     /// Put to sleep by an operator of the parent.
     asleep: bool,
     /// Starts running inside each other.
@@ -197,6 +195,8 @@ impl Sim {
             from: None,
             unseen_before_sleep: program.definition.unseen_before_sleep,
             world: Arc::new(FlatGround::default()),
+            planes: Default::default(),
+            answered,
             models: Models::default(),
         };
         Ok(Sim {
@@ -210,7 +210,6 @@ impl Sim {
             frames: 0,
             stops: Vec::new(),
             place,
-            answered,
             asleep: false,
             starting: 0,
             settled: false,
@@ -496,7 +495,7 @@ impl Sim {
                 self.initialize(program, new.clone(), f.writes, f.emitter, !event.is_empty());
                 self.cx.emitted.step = self.cx.emitted.step.wrapping_add(count);
                 self.cx.emitted.frame = self.cx.emitted.frame.wrapping_add(count);
-                if self.answered.has_any(Events::SPAWNED | Events::CULLED_ON_SPAWN) {
+                if self.cx.answers(Events::SPAWNED | Events::CULLED_ON_SPAWN) {
                     let (alive, culled): (Vec<_>, Vec<_>) = new.partition(|i| self.cx.particles.float(Attribute::LIFETIME, *i) > 0.0);
                     self.tell(Events::CULLED_ON_SPAWN, &culled);
                     self.tell(Events::SPAWNED, &alive);
@@ -507,7 +506,7 @@ impl Sim {
 
     /// Makes the children that answer an event of these particles emit.
     fn tell(&mut self, event: Events, particles: &[usize]) {
-        if self.answered.has_any(event) && !particles.is_empty() {
+        if self.cx.answers(event) && !particles.is_empty() {
             self.cx.each_child(|c| c.answer(event, particles));
         }
     }

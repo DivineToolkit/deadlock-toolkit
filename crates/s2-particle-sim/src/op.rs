@@ -24,7 +24,7 @@ use crate::step::{Emitted, Stop, Time};
 use crate::store::Particles;
 use crate::tree::{Child, Events, Parent};
 use crate::value::{texels, AnyTransform, FloatValue, Now, OutputRemap, Scope, Setup, Span, TransformValue, VectorValue};
-use crate::world::World;
+use crate::world::{Planes, World};
 
 /// Everything a class file needs.
 pub mod prelude {
@@ -117,6 +117,10 @@ pub struct StepCx {
     pub(crate) from: Option<f32>,
     pub(crate) unseen_before_sleep: f32,
     pub(crate) world: Arc<dyn World>,
+    /// The topmost system's, with whichever system runs.
+    pub(crate) planes: [Planes; 3],
+    /// The events a child answers.
+    pub(crate) answered: Events,
     pub(crate) models: Models,
 }
 
@@ -150,6 +154,11 @@ impl StepCx {
     /// removed. The event raised first is told of first, with all its particles.
     pub fn raise(&mut self, event: Events, i: usize) {
         self.raised.push((event, i));
+    }
+
+    /// Whether a child answers one of these events.
+    pub fn answers(&self, events: Events) -> bool {
+        self.answered.has_any(events)
     }
 
     /// Stops the system once the current operator has ended. The rest of the step already runs in the endcap.

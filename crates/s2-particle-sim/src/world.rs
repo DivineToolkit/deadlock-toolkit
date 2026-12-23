@@ -7,6 +7,10 @@ use crate::math::{self, Vec3};
 use crate::op::{Build, BuildError, StepCx};
 use crate::step::Sim;
 
+mod planes;
+
+pub use planes::{Again, Look, Plane, Planes};
+
 /// The world a simulation plays in, set with [`Sim::set_world`]. The engine's classes only ever ask for lines.
 pub trait World: Debug + Send + Sync {
     /// What the line meets first; `None` when nothing.
@@ -116,6 +120,11 @@ impl StepCx {
     /// Where a line ends; one that meets nothing has a fraction of 1 and ends at its end.
     pub fn trace(&self, ray: &Ray) -> Hit {
         self.world.trace(ray).unwrap_or_else(|| Hit::miss(ray))
+    }
+
+    /// The planes of one kind, 0 to 2, that the topmost system keeps for all below it (+216).
+    pub fn planes(&mut self, kind: usize) -> &mut Planes {
+        &mut self.planes[kind.min(2)]
     }
 }
 

@@ -101,6 +101,7 @@ impl Attribute {
     pub const FORCE_SCALE: Attribute = Attribute(34);
     pub const EXTRA_DATA1: Attribute = Attribute(39);
     pub const EXTRA_DATA2: Attribute = Attribute(40);
+    pub const EVENT_STATES: Attribute = Attribute(45);
     pub const PARENT_ID: Attribute = Attribute(46);
     pub const ROPE_SEGMENT: Attribute = Attribute(48);
 

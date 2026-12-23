@@ -10,6 +10,7 @@ mod constraint {
     pub mod constrain_distance_to_user_specified_path;
     pub mod planar_constraint;
     pub mod rope_spring;
+    pub mod world_trace_constraint;
 }
 
 mod emitter {
@@ -161,6 +162,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &constraint::constrain_distance_to_user_specified_path::CLASS,
     &constraint::planar_constraint::CLASS,
     &constraint::rope_spring::CLASS,
+    &constraint::world_trace_constraint::CLASS,
     &emitter::continuous_emitter::CLASS,
     &emitter::instantaneous_emitter::CLASS,
     &emitter::maintain_emitter::CLASS,

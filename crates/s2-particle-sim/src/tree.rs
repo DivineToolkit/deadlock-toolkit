@@ -16,6 +16,11 @@ impl Events {
     pub const NONE: Events = Events(0);
     pub const SPAWNED: Events = Events(1);
     pub const KILLED: Events = Events(2);
+    pub const COLLISION: Events = Events(4);
+    pub const FIRST_COLLISION: Events = Events(8);
+    /// Stuck where it met something.
+    pub const COLLISION_STOPPED: Events = Events(16);
+    pub const KILLED_ON_COLLISION: Events = Events(32);
     /// Removed by one of the classes that cull, which raise it besides killing.
     pub const CULLED: Events = Events(1024);
     /// Born with a lifetime of 0 or less.
@@ -142,6 +147,7 @@ impl StepCx {
     /// Runs `f` on child `k`, which sees this system as its parent meanwhile.
     pub(crate) fn with_child<T>(&mut self, k: usize, f: impl FnOnce(&mut Sim) -> T) -> Option<T> {
         let mut child = self.children.get_mut(k)?.0.take()?;
+        child.cx.planes = std::mem::take(&mut self.planes);
         child.cx.parent = Some(Box::new(Parent {
             particles: std::mem::take(&mut self.particles),
             points: std::mem::replace(&mut self.points, ControlPoints::none()),
@@ -150,6 +156,7 @@ impl StepCx {
             children: std::mem::take(&mut self.children),
         }));
         let out = f(&mut child);
+        self.planes = std::mem::take(&mut child.cx.planes);
         if let Some(parent) = child.cx.parent.take() {
             Parent { particles: self.particles, points: self.points, time: _, parent: self.parent, children: self.children } = *parent;
         }
