@@ -18,6 +18,7 @@ mod edit;
 mod edit_tests;
 mod error;
 mod fe;
+mod hitbox;
 #[cfg(test)]
 mod hostile_tests;
 mod kv;
@@ -54,6 +55,7 @@ pub use fe::{
     FeAnimStrayRadius, FeCtrlOffset, FeModel, FeNodeBase, FeNodeIntegrator, FeNodeReverseOffset, FeNodeWindBase, FeRod, FeSphereRigid, FeTaperedCapsuleRigid,
     FeTransform,
 };
+pub use hitbox::{Hitbox, HitboxSet, HitboxShape};
 pub use layout::{Format, VertexElement, VertexLayout};
 pub use model::{BufferAt, BufferList, Limits, Model, Oddity, Role, MAX_BUFFER_BYTES, MAX_MODEL_HEAP};
 pub use pose::BonePose;

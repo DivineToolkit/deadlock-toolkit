@@ -15,6 +15,7 @@ Compiled Source 2 models (`vmdl_c`), read and written the way the game's files h
 - `Limits`: one heap budget for every decoded document of the model (buffer listings count against what is left); a lenient mode that reads `DATA`, `CTRL` and `MDAT` blocks with empty typed arrays and writes them mended. That is a repair: the engine refuses such a block and the model does not load.
 - `Model::to_bytes` keeps the bytes of every block that did not change; a changed KV3 block is written in its own version and compression with its strings in the saver's order.
 - Typed vertex layouts (`VertexLayout`, DXGI `Format` with sizes) for both buffer forms, and the old `MBUF`/`TBUF` layout (`vbib`), read and written in the compiler's layout.
+- `Model::hitbox_sets` (and `Mesh::hitbox_sets`): every set of `m_hitboxsets` with each hitbox's bone, bounds, shape (box, sphere, capsule), radius, group, name and the other stored fields. A box may name a bone the skeleton does not have (54 of the first meshes' 2,138 hitboxes, most of them an empty name).
 
 Feature `mesh`: buffers decoded as `meshsystem.dll` decodes them (vertex stream versions 0 and 1, index stream, ZSTD, the full-size rule) to exactly `count * size` bytes, and written back so the engine decodes them to the given bytes (`Model::buffers`, `decode_buffer`, `set_buffer`; `stream` has the codecs). An unchanged buffer keeps Valve's bytes. The encoders reproduce Valve's streams: vertices at the compiler's version 1, level 3 (or at a stream's own version), indices as version 1; every stream of the game re-encodes to its own bytes, and the corpus test checks both directions against the reference codec. A new element count is written to the buffer's description and to the draw calls that draw the whole buffer, and refused when a draw call draws only part of it; `check_draw_calls` checks index ranges and indices against the buffers.
 
@@ -36,6 +37,7 @@ cargo test -p s2-model --release --test corpus -- --ignored --nocapture
 cargo test -p s2-model --features mesh --release --test buffers -- --ignored --nocapture
 cargo test -p s2-model --release --test fe -- --ignored --nocapture
 cargo test -p s2-model --release --test pose -- --ignored --nocapture
+cargo test -p s2-model --release --test hitboxes -- --ignored --nocapture
 cargo test -p s2-model --features mesh --release --test skin -- --ignored --nocapture
 cargo test -p s2-model --release --test attach -- --ignored --nocapture
 cargo test -p s2-model --features mesh --release --test attributes -- --ignored --nocapture
