@@ -223,6 +223,7 @@ impl Standing {
             // `4DB40`
             all.truncate(1);
         }
+        // The game never sets this box's number, so particles name any hitbox there; here it is the first.
         if all.is_empty() && input.or_bounds {
             let bounds = pose.bounds.unwrap_or_else(|| around(model.hitbox_sets.iter().flat_map(|s| &s.boxes).map(place), pose.place.position));
             return vec![Placed::of(bounds, Transform { position: pose.place.position, ..Transform::IDENTITY })];
