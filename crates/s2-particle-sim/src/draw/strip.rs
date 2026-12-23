@@ -14,8 +14,10 @@ pub struct StripPoint {
 
 /// One segment of a rope or a trail, in the layout of the engine's instance buffer (`33BB20`, `3339A0`).
 ///
-/// It is drawn from `points[1]` to `points[2]`, along the Catmull-Rom curve of all four: with t from 0 to 1 the place, the
-/// radius, the colours and `v` all go from the first of their two to the second.
+/// It is drawn from `points[1]` to `points[2]`. With t from 0 to 1 the place and the radius follow the uniform Catmull-Rom
+/// curve of all four points; the linear colours and `v` go straight from the first of their two to the second. At x from -1
+/// to 1 across it, a corner is at `place + x * radius * unit(cross(the curve's direction, facing))`, where facing goes to the
+/// camera, or is what [`StripSettings::orientation`] says.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct StripRecord {
     /// As in a [sprite's record](super::SpriteRecord); always 0 for a rope.
@@ -26,17 +28,21 @@ pub struct StripRecord {
     pub extra2: f32,
     pub sequence: f32,
     pub sequence1: f32,
-    /// Where the texture is along the strip, before [`StripBatch::v`].
+    /// Where the texture is along a rope, before [`StripBatch::v`]; 0 for a trail.
     pub v: [f32; 2],
     /// sRGB red, green, blue and linear alpha.
     pub colors: [[u8; 4]; 2],
     pub points: [StripPoint; 4],
+    /// The three angles are 0 for a trail.
     pub roll: f32,
     pub yaw: f32,
     pub pitch: f32,
-    /// A trail's `m_nHorizCropField` and `m_nVertCropField`.
+    /// What is cut off the texture, of 255: a trail's `m_nHorizCropField` and `m_nVertCropField`.
     pub crop: [u8; 2],
-    /// For `m_bFlipUVBasedOnPitchYaw`: 0 mirrors a trail's texture, 255 does not. A rope has 0 and is not mirrored.
+    /// Which way the texture lies, across and along: u is `0.5 + 0.5 * x * way * kept` and v, where the records' `v` is not
+    /// used, `0.5 - 0.5 * (2 * t - 1) * way * kept`, with way = `upright / 255 * 2 - 1` and kept = `1 - crop / 255`. A trail
+    /// has 255; with `m_bFlipUVBasedOnPitchYaw` 0 across from a yaw of pi on, and 0 along from such a pitch (`34DDA0`). A
+    /// rope always has 0, so its u is mirrored against a trail's.
     pub upright: [u8; 2],
     /// Only for the orientations by normal.
     pub normals: [Vec3; 2],
@@ -65,9 +71,9 @@ impl StripRecord {
 /// Which way the texture runs along a strip.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StripTexture {
-    /// By the records' `v`: over the whole rope.
+    /// By the records' `v`, over the whole rope. With a sheet each segment has all of its frame, by `upright`.
     Along,
-    /// From 1 to 0 on every segment: trails, whose second point is the head. The records' `v` is 0.
+    /// Each segment has all of it, by `upright`: from 0 at a trail's head, the second point, to 1 at its tail.
     HeadToTail,
 }
 
@@ -85,6 +91,9 @@ pub struct StripSettings {
     pub animation_rate: f32,
     pub animate_in_fps: bool,
     pub blend_frames: bool,
+    /// Unlike a sprite, a strip fades in every orientation, by the angle between the view and its own direction: the alpha
+    /// is times `1 - smoothstep(start, end, |dot(d, unit(camera - q))|)`, from the first of two such values to the second.
+    /// d and q are unit(p0 - p1) and p0, then unit(p1 - p2) and p1; with [`Orientation::ParticleNormal`] d is the normal.
     pub start_fade_dot: f32,
     pub end_fade_dot: f32,
     pub feathering: Feathering,
@@ -93,7 +102,9 @@ pub struct StripSettings {
     pub limits_size: bool,
     pub clamp_v: bool,
     pub texture: StripTexture,
-    /// The least and most steps of a segment's curve, and the factor on the number that the size on screen asks for.
+    /// The least and most steps of a segment's curve (`2E1FA0`). Between them it has
+    /// `sqrt(min(size, 1)) * 1024 / particles * step_scale * 0.1`, cut to a whole number and then raised to a power of two,
+    /// where size is the radius of the system's box times the focal length over its distance. A trail is straight.
     pub steps: [i32; 2],
     pub step_scale: f32,
 }
@@ -110,7 +121,7 @@ pub struct StripBatch {
     pub lit: bool,
     /// One per entry of [`StripSettings::textures`].
     pub textures: Vec<TextureParams>,
-    /// In drawing order for a rope, in storage order for trails.
+    /// A rope's are drawn as they are, trails are sorted as sprites are.
     pub records: Vec<StripRecord>,
 }
 
