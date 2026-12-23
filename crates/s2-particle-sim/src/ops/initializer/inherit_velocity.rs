@@ -15,9 +15,9 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
 }
 
 /// How far the point goes in a step as long as the last one; a jump of 100 or more is not taken over.
-fn carried(now: Vec3, before: Vec3, time: Time) -> Option<Vec3> {
+fn carried(moved: Vec3, time: Time) -> Option<Vec3> {
     let per_step = 1.0 / time.dt;
-    let v: Vec3 = std::array::from_fn(|k| ((now[k] - before[k]) * time.previous_dt) * per_step);
+    let v: Vec3 = moved.map(|v| (v * time.previous_dt) * per_step);
     (((v[2] * v[2] + v[1] * v[1]) + v[0] * v[0]).sqrt() < 100.0).then_some(v)
 }
 
@@ -33,7 +33,7 @@ impl Initializer for InheritVelocity {
         if cx.time.dt <= 0.0 {
             return;
         }
-        let Some(v) = carried(cx.points.get(self.point).position, cx.points.previous(self.point).position, cx.time) else { return };
+        let Some(v) = carried(cx.points.moved(self.point), cx.time) else { return };
         let v = math::scale(v, self.scale);
         for i in new {
             let previous = math::sub(cx.particles.vector(Attribute::PREVIOUS_POSITION, i), v);
@@ -53,16 +53,16 @@ mod tests {
     // 14D9B6 to 14DA5E
     #[test]
     fn the_move_is_counted_in_the_last_step() {
-        assert_eq!(carried([3.0, 2.0, 1.0], [1.0, 2.0, 2.0], time(0.5, 0.5)), Some([2.0, 0.0, -1.0]));
-        assert_eq!(carried([3.0, 2.0, 1.0], [1.0, 2.0, 2.0], time(0.5, 0.25)), Some([1.0, 0.0, -0.5]));
-        assert_eq!(carried([1.0, 0.0, 0.0], [0.0; 3], time(0.25, 1.0)), Some([4.0, 0.0, 0.0]));
+        assert_eq!(carried([2.0, 0.0, -1.0], time(0.5, 0.5)), Some([2.0, 0.0, -1.0]));
+        assert_eq!(carried([2.0, 0.0, -1.0], time(0.5, 0.25)), Some([1.0, 0.0, -0.5]));
+        assert_eq!(carried([1.0, 0.0, 0.0], time(0.25, 1.0)), Some([4.0, 0.0, 0.0]));
     }
 
     // 14DA9E: the length must be under 100.
     #[test]
     fn a_jump_is_left_out() {
-        assert_eq!(carried([60.0, 80.0, 0.0], [0.0; 3], time(0.5, 0.5)), None);
-        assert_eq!(carried([60.0, 79.0, 0.0], [0.0; 3], time(0.5, 0.5)), Some([60.0, 79.0, 0.0]));
-        assert_eq!(carried([f32::NAN; 3], [0.0; 3], time(0.5, 0.5)), None);
+        assert_eq!(carried([60.0, 80.0, 0.0], time(0.5, 0.5)), None);
+        assert_eq!(carried([60.0, 79.0, 0.0], time(0.5, 0.5)), Some([60.0, 79.0, 0.0]));
+        assert_eq!(carried([f32::NAN; 3], time(0.5, 0.5)), None);
     }
 }

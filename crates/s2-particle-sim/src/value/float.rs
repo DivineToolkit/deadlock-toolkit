@@ -283,7 +283,7 @@ impl Source {
             // `5CBC5`: a fourth is outside the copy the engine makes.
             Source::PointComponent { point, component } => points.get(*point).position.get(*component).copied().unwrap_or(0.0),
             Source::PointChangeAge(point) => time.current - points.changed(*point),
-            Source::PointSpeed(point) => length(sub(points.get(*point).position, points.previous(*point).position)) * per_second(time.dt),
+            Source::PointSpeed(point) => length(points.moved(*point)) * per_second(time.dt),
             Source::Noise(n) => n.particle(now, i),
             Source::Particle(p) => p.at(now, i, span),
         }
