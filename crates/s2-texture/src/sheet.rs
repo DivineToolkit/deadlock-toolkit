@@ -15,9 +15,6 @@ pub struct Sequence {
     pub flags: [u8; 4],
     /// The time one pass takes: the sum of the frames' display times, not a rate.
     pub total_time: f32,
-    /// The same value; changing it does nothing.
-    #[deprecated(note = "it is a time, not a rate: use `total_time`")]
-    pub fps: f32,
     pub frames: Vec<SheetFrame>,
 }
 
@@ -193,8 +190,7 @@ pub(crate) fn parse(data: &[u8], base: usize) -> Result<Sheet> {
         }
         let flags = data.get(h + 4..h + 8).and_then(|b| b.try_into().ok()).ok_or(Error::Sheet("runs past the DATA block"))?;
         let total_time = float(h + 16)?;
-        #[expect(deprecated, reason = "the field stays until its readers have moved")]
-        sequences.push(Sequence { id: word(h)?, flags, total_time, fps: total_time, frames });
+        sequences.push(Sequence { id: word(h)?, flags, total_time, frames });
     }
     Ok(Sheet { version: word(base)?, sequences })
 }
@@ -243,9 +239,7 @@ mod tests {
         assert_eq!((sheet.version, sheet.sequences.len()), (1, 2));
         let (a, b) = (&sheet.sequences[0], &sheet.sequences[1]);
         assert_eq!((a.id, a.flags, a.total_time, a.frames.len()), (7, [1, 0, 1, 0], 30.0, 1));
-        #[expect(deprecated, reason = "the field stays until its readers have moved")]
-        let old = a.fps;
-        assert_eq!((a.clamps(), old), (true, a.total_time));
+        assert!(a.clamps());
         assert_eq!((b.id, b.total_time, b.frames[0].display_time, b.frames[0].images.len()), (8, 12.5, 0.5, 2));
         assert_eq!(b.frames[0].images[1].cropped, [0.5, 0.5, 0.75, 1.0]);
         assert_eq!(a.frames[0].images[0].uncropped, [0.0, 0.0, 0.5, 1.0]);
@@ -254,8 +248,7 @@ mod tests {
 
     #[test]
     fn a_sequence_clamps_when_the_first_flag_byte_is_set() {
-        #[expect(deprecated, reason = "the field stays until its readers have moved")]
-        let s = |flags| Sequence { id: 0, flags, total_time: 1.0, fps: 1.0, frames: Vec::new() };
+        let s = |flags| Sequence { id: 0, flags, total_time: 1.0, frames: Vec::new() };
         assert!(s([1, 0, 0, 0]).clamps());
         assert!(!s([0, 0, 1, 1]).clamps());
     }
@@ -265,11 +258,10 @@ mod tests {
     }
 
     /// A sequence of full-texture frames with these display times.
-    #[expect(deprecated, reason = "the field stays until its readers have moved")]
     fn sequence(clamp: bool, times: &[f32]) -> Sequence {
         let total_time = times.iter().sum();
         let frames = times.iter().map(|&t| frame(t, [0.0, 0.0, 1.0, 1.0], [0.0, 0.0, 1.0, 1.0])).collect();
-        Sequence { id: 0, flags: [u8::from(clamp), 0, 0, 0], total_time, fps: total_time, frames }
+        Sequence { id: 0, flags: [u8::from(clamp), 0, 0, 0], total_time, frames }
     }
 
     /// First frame, second frame and the blend as the engine's 16-bit value.
