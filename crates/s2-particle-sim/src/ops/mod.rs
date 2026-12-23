@@ -94,6 +94,7 @@ mod operator {
     pub mod interpolate_radius;
     pub mod lerp_end_cap_scalar;
     pub mod lerp_scalar;
+    pub mod lock_to_bone;
     pub mod lock_to_saved_sequential_path_v2;
     pub mod maintain_sequential_path;
     pub mod max_velocity;
@@ -235,6 +236,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::interpolate_radius::CLASS,
     &operator::lerp_end_cap_scalar::CLASS,
     &operator::lerp_scalar::CLASS,
+    &operator::lock_to_bone::CLASS,
     &operator::lock_to_saved_sequential_path_v2::CLASS,
     &operator::maintain_sequential_path::CLASS,
     &operator::max_velocity::CLASS,

@@ -1,4 +1,4 @@
-//! `C_INIT_CreateOnModel` with a small model, and without one.
+//! `C_INIT_CreateOnModel` and `C_OP_LockToBone` with a small model, and without one.
 
 mod common;
 
@@ -76,6 +76,10 @@ fn middle() -> Vec<(&'static str, Node)> {
     vec![(HAND.0, num(HAND.1)), ("m_vecHitBoxScale", nums(&[0.0; 3]))]
 }
 
+fn lock(fields: Vec<(&str, Node)>) -> Node {
+    class("C_OP_LockToBone", fields)
+}
+
 #[test]
 fn without_a_model_the_bounds_are_a_point_at_the_origin() {
     let mut sim = two(vec![], vec![], vec![]);
@@ -141,4 +145,94 @@ fn particles_take_over_the_speed_of_the_bone() {
     // 6 in each frame, and at most 60 in a second.
     let (all, most) = (run(0.0), run(60.0));
     assert!((all[0] - 6.0).abs() < 1e-3 && (most[0] - 1.0).abs() < 1e-3, "{all:?} {most:?}");
+}
+
+#[test]
+fn locked_particles_move_and_turn_with_the_hitbox() {
+    let mut sim = with_model(hand(), vec![lock(vec![])]);
+    stand(&mut sim, [0.0; 3], [0.0, 0.0, 0.0, 1.0]);
+    sim.step(FRAME);
+    let start = [position(&sim, 0), position(&sim, 1)];
+    stand(&mut sim, [5.0, 0.0, 1.0], TURNED);
+    sim.step(FRAME);
+    for (i, [x, y, z]) in start.into_iter().enumerate() {
+        close(position(&sim, i), [5.0 - y, x, z + 1.0]);
+    }
+}
+
+#[test]
+fn the_lock_loosens_with_age() {
+    let mut sim = with_model(middle(), vec![lock(vec![("m_flLifeTimeFadeEnd", num(1.0))])]);
+    for k in 0..16 {
+        stand(&mut sim, [8.0 * k as f32, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]);
+        sim.step(1.0 / 16.0);
+    }
+    // 8 in each step but the first, at whose end it is a sixteenth old already.
+    let moved: f32 = (2..=16).map(|k| 8.0 * (1.0 - k as f32 / 16.0)).sum();
+    close(position(&sim, 0), [10.0 + moved, 0.0, 0.0]);
+}
+
+#[test]
+fn a_rigid_lock_puts_particles_where_they_belong() {
+    let away = class("C_OP_BasicMovement", vec![("m_Gravity", nums(&[0.0, 0.0, -9000.0]))]);
+    let mut sim = with_model(middle(), vec![away, lock(vec![("m_bRigid", yes())])]);
+    for k in 0..5 {
+        stand(&mut sim, [3.0 * k as f32, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]);
+        sim.step(FRAME);
+    }
+    close(position(&sim, 0), [22.0, 0.0, 0.0]);
+}
+
+/// The lock takes over what the hitboxes moved, wherever other operators have put the particle.
+#[test]
+fn the_order_of_lock_and_movement_shows() {
+    let set = || class("C_OP_SetVec", vec![("m_nOutputField", int(0)), ("m_InputValue", nums(&[1.0, 2.0, 3.0]))]);
+    let run = |operators| {
+        let mut sim = with_model(middle(), operators);
+        for k in 0..3 {
+            stand(&mut sim, [3.0 * k as f32, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0]);
+            sim.step(FRAME);
+        }
+        position(&sim, 0)
+    };
+    close(run(vec![set(), lock(vec![])]), [4.0, 2.0, 3.0]);
+    close(run(vec![lock(vec![]), set()]), [1.0, 2.0, 3.0]);
+}
+
+#[test]
+fn a_normal_turns_with_the_hitbox() {
+    let normal = class("C_INIT_InitVec", vec![("m_nOutputField", int(Attribute::NORMAL.index() as i64)), ("m_InputValue", nums(&[0.0, 1.0, 0.0]))]);
+    let turns = lock(vec![("m_nRotationSetType", s("PARTICLE_ROTATION_LOCK_NORMAL"))]);
+    let inits = vec![init(Attribute::LIFETIME, num(9.0)), normal, on_model(middle())];
+    let file = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", arr(inits)), ("m_Operators", arr(vec![turns]))]);
+    let mut sim = sim(&file, 1);
+    sim.set_model(0, Some(model()));
+    stand(&mut sim, [0.0; 3], [0.0, 0.0, 0.0, 1.0]);
+    sim.step(FRAME);
+    stand(&mut sim, [0.0; 3], TURNED);
+    sim.step(FRAME);
+    close(sim.particles().vector(Attribute::NORMAL, 0), [-1.0, 0.0, 0.0]);
+}
+
+#[test]
+fn without_a_model_the_lock_does_nothing() {
+    let mut sim = two(vec![], vec![], vec![lock(vec![])]);
+    for k in 0..4 {
+        sim.set_point(0, ControlPoint::at([k as f32, 0.0, 0.0]));
+        sim.step(FRAME);
+    }
+    assert_eq!(position(&sim, 0), [0.0; 3]);
+}
+
+#[test]
+fn a_clone_goes_on_like_the_original() {
+    let mut sim = with_model(hand(), vec![lock(vec![])]);
+    stand(&mut sim, [0.0; 3], [0.0, 0.0, 0.0, 1.0]);
+    sim.step(FRAME);
+    let mut other = sim.clone();
+    for sim in [&mut sim, &mut other] {
+        stand(sim, [7.0, 0.0, 0.0], TURNED);
+        sim.step(FRAME);
+    }
+    assert_eq!(position(&sim, 1), position(&other, 1));
 }
