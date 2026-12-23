@@ -1,6 +1,8 @@
 //! What the engine does with a file that the editor should tell a modder: the whole file refused, part of it dropped
 //! or read differently, references that do not resolve (feature `schema`).
 
+mod effect;
+
 use std::fmt;
 
 use s2_kv3::{NodeRef, Path, Val};
@@ -9,6 +11,8 @@ use crate::schema::{schema, Type};
 use crate::typed::{ObjectRef, Value, ValueError};
 use crate::view::List;
 use crate::{Error, ParticleFile, System};
+
+pub use effect::{validate_effect, EffectFile, EffectProblem, EffectReport, EffectRule, Steering, MAX_EFFECT_DEPTH};
 
 /// How bad a problem is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -62,6 +66,13 @@ pub struct Problem {
     pub message: String,
 }
 
+impl Problem {
+    /// The function it is in; `None` for one of the definition itself.
+    pub fn function(&self) -> Option<(List, usize)> {
+        List::at(&self.path)
+    }
+}
+
 impl fmt::Display for Problem {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let s = match self.severity {
@@ -90,6 +101,13 @@ impl Report {
     /// No error: the engine loads the file and runs every function in it.
     pub fn is_clean(&self) -> bool {
         self.errors().next().is_none()
+    }
+
+    /// The problems `before` does not have, such as those a change made. Where one is does not matter, as functions move.
+    pub fn new_since<'a>(&'a self, before: &Report) -> Vec<&'a Problem> {
+        let mut old: Vec<_> = before.problems.iter().map(|p| (p.rule, &p.message)).collect();
+        let is_new = |p: &&Problem| old.iter().position(|o| *o == (p.rule, &p.message)).map(|i| old.swap_remove(i)).is_none();
+        self.problems.iter().filter(is_new).collect()
     }
 
     fn push(&mut self, rule: Rule, path: Path, message: impl Into<String>) {

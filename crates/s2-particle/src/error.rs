@@ -24,6 +24,8 @@ pub enum Error {
     Unconvertible(crate::Format),
     #[error("converting vpcf{from} at {path}: {reason}")]
     Conversion { from: u8, path: Path, reason: &'static str },
+    #[error("there is no file {0}")]
+    NoFile(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

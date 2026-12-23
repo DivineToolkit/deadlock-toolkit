@@ -53,6 +53,12 @@ Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game
   nesting past 64) or drops or misreads part of it (class in the wrong list, behavior-version gates, non-GPU functions in a
   GPU system, control points past 63, values of the wrong shape or enum names it does not know, references the caller's
   resolver does not find), warnings for stale keys, disabled functions and negative control points.
+  `Report::new_since` gives the problems an earlier report did not have, and `Problem::function` the function one is in.
+- `validate::validate_effect` (feature `schema`) checks a file with everything it starts: files that are missing or cannot be
+  read, files that start themselves (the engine crashes on one that is its own child), chains past 64, and functions that
+  steer a group no child is in, or one with more children than they reach. `EffectReport` also has the number of systems, the
+  depth, the functions that steer each group and a free group number. Gate:
+  `cargo test -p s2-particle --all-features --release --test effect_check -- --ignored --nocapture`.
 
 ## Snapshots
 

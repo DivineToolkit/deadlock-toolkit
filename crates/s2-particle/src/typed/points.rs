@@ -39,8 +39,13 @@ pub struct PointUse {
 impl PointUse {
     /// The function that names the point; `None` when the definition does.
     pub fn function(&self) -> Option<(List, usize)> {
+        List::at(&self.path)
+    }
+
+    /// The configuration that sets the point, by position in the file: what the effect starts with, not a use of it.
+    pub fn configuration(&self) -> Option<usize> {
         match self.path.segs() {
-            [Seg::Key(k), Seg::Index(i), ..] => List::from_key(k).map(|l| (l, *i)),
+            [Seg::Key(k), Seg::Index(i), ..] if k == "m_controlPointConfigurations" => Some(*i),
             _ => None,
         }
     }
@@ -373,6 +378,9 @@ impl ParticleFile {
     /// Gives control points other numbers, all at once (so two can trade places), and returns how many places changed.
     /// `to` pairs an old number with its new one; the others stay. Children see their parent's points by number: change
     /// the files of a whole effect alike.
+    ///
+    /// The game's code sets points of an effect it starts by number too, over what the configuration says, and no file
+    /// tells which. So only the files of a child are safe to renumber, not those of an effect the game asks for itself.
     ///
     /// Nothing changes when a use cannot follow ([`ValueError::PointsStay`] names each): a point a function always
     /// takes, or points of a range that would no longer be consecutive.

@@ -2,7 +2,7 @@
 
 use std::fmt;
 
-use s2_kv3::{Flag, Node, NodeRef, Path, Val, WireType};
+use s2_kv3::{Flag, Node, NodeRef, Path, Seg, Val, WireType};
 
 use crate::{Error, Format, Result};
 
@@ -55,6 +55,14 @@ impl List {
 
     pub fn from_key(key: &str) -> Option<List> {
         List::ALL.into_iter().find(|l| l.key() == key)
+    }
+
+    /// The list and position a path starts with.
+    pub fn at(path: &Path) -> Option<(List, usize)> {
+        match path.segs() {
+            [Seg::Key(k), Seg::Index(i), ..] => List::from_key(k).map(|l| (l, *i)),
+            _ => None,
+        }
     }
 
     pub fn from_base(base: &str) -> Option<List> {
