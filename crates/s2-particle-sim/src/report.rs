@@ -83,6 +83,8 @@ pub struct FunctionReport {
     pub path: Path,
     pub class: String,
     pub state: State,
+    /// Why its results can differ from the game's in the last digits. This does not make it approximate.
+    pub rounding: Vec<&'static str>,
     /// Off in the file, so the engine never runs it either.
     pub disabled: bool,
     /// Set to run only once the system is stopped. Classes that wait for the stop by themselves are not marked.
@@ -113,7 +115,8 @@ pub struct SystemReport {
 
 impl SystemReport {
     /// Whether everything the engine would run runs as in the game. The numbers are the game's only with its tables too:
-    /// [`Sim::is_exact`](crate::Sim::is_exact).
+    /// [`Sim::is_exact`](crate::Sim::is_exact). Exact means the same rules: the functions of [`rounding`](Self::rounding)
+    /// can still differ in the last digits.
     pub fn is_exact(&self) -> bool {
         self.system.is_empty() && self.runs_exactly()
     }
@@ -126,6 +129,11 @@ impl SystemReport {
     /// The functions the engine would run and this program does not.
     pub fn missing(&self) -> impl Iterator<Item = &FunctionReport> {
         self.active().filter(|f| matches!(f.state, State::Missing(_)))
+    }
+
+    /// The functions that run and whose results can differ from the game's in the last digits.
+    pub fn rounding(&self) -> impl Iterator<Item = &FunctionReport> {
+        self.active().filter(|f| !f.rounding.is_empty())
     }
 
     /// Every use of a control point by the system and the functions the engine would run.

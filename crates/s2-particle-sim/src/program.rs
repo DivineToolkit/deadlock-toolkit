@@ -242,7 +242,8 @@ impl Program {
             if !disabled || definition.behavior_version < 5 {
                 values |= points.iter().filter(|u| u.value && !u.of_children).fold(0, |all, u| all | 1 << u.point);
             }
-            report.functions.push(FunctionReport { path: stored.path(), class: stored.class().to_owned(), state, disabled, endcap_only, points });
+            let rounding = if matches!(state, State::Missing(_)) { Vec::new() } else { rounding(stored.class(), registry) };
+            report.functions.push(FunctionReport { path: stored.path(), class: stored.class().to_owned(), state, rounding, disabled, endcap_only, points });
             if let Some(f) = function {
                 keep_order |= access.keep_order;
                 parent_ids |= access.parent_ids;
@@ -331,6 +332,15 @@ const KEEP_ORDER: [&str; 11] = [
 
 fn is_disabled(f: &Stored<'_>) -> bool {
     f.get("m_bDisableOperator").and_then(|n| n.as_bool()).unwrap_or(false)
+}
+
+fn rounding(class: &str, registry: &[&ClassDef]) -> Vec<&'static str> {
+    let notes = registry.iter().find(|d| d.name == class).map_or(&[][..], |d| d.notes);
+    let why = |n: &Note| match n {
+        Note::Rounding(why) => Some(*why),
+        Note::Unproven(_) => None,
+    };
+    notes.iter().filter_map(why).collect()
 }
 
 fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&ClassDef], slots: &mut usize) -> (Option<Function>, State, Access) {

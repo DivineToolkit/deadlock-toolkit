@@ -19,6 +19,15 @@ fn a_missing_class_does_not_stop_the_rest() {
 }
 
 #[test]
+fn last_digits_are_named_beside_the_state() {
+    let e = effect(vec![("m_Operators", arr(vec![class("C_OP_BasicMovement", vec![]), decay()]))]);
+    let p = program(&e);
+    let named: Vec<_> = p.report().rounding().map(|f| (f.class.as_str(), f.rounding.len(), &f.state)).collect();
+    assert_eq!(named, [("C_OP_BasicMovement", 1, &State::Implemented)]);
+    assert!(p.report().is_exact());
+}
+
+#[test]
 fn a_value_kind_is_named() {
     let count = obj(vec![("m_nType", s("PF_TYPE_SNAPSHOT_COUNT"))]);
     let e = effect(vec![("m_Initializers", arr(vec![class("C_INIT_InitFloat", vec![("m_InputValue", count.clone())])]))]);

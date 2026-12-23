@@ -110,7 +110,8 @@ impl Effect {
         reasons.into_iter().flatten().filter(|r| !matches!(r, Reason::Field { field } if PLAYED.contains(&field.as_str())))
     }
 
-    /// Whether every system runs as in the game; see [`Sim::is_exact`] for the tables.
+    /// Whether every system runs as in the game; see [`Sim::is_exact`] for the tables, and
+    /// [`SystemReport::rounding`](crate::SystemReport::rounding) for the last digits.
     pub fn is_exact(&self) -> bool {
         self.missing.is_empty() && self.systems.iter().enumerate().all(|(i, s)| s.program.report().runs_exactly() && self.reasons(i).next().is_none())
     }
