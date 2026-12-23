@@ -90,7 +90,7 @@ impl FloatValue {
             FloatSource::EndcapAge => Source::EndcapAge,
             FloatSource::ControlPoint { control_point, component } => {
                 if *component > 2 {
-                    setup.unproven.push("a control point's fourth component is the x it had before");
+                    setup.unproven.push("a control point has no fourth component and the game reads what was in memory");
                 }
                 Source::PointComponent { point: Setup::point(*control_point), component: (*component).clamp(0, 3) as usize }
             }
@@ -280,10 +280,8 @@ impl Source {
         match self {
             Source::Age => time.current,
             Source::EndcapAge => time.endcap_age(),
-            Source::PointComponent { point, component } => {
-                let [x, y, z] = points.get(*point).position;
-                [x, y, z, points.previous(*point).position[0]][*component]
-            }
+            // `5CBC5`: a fourth is outside the copy the engine makes.
+            Source::PointComponent { point, component } => points.get(*point).position.get(*component).copied().unwrap_or(0.0),
             Source::PointChangeAge(point) => time.current - points.changed(*point),
             Source::PointSpeed(point) => length(sub(points.get(*point).position, points.previous(*point).position)) * per_second(time.dt),
             Source::Noise(n) => n.particle(now, i),
@@ -512,7 +510,7 @@ mod tests {
         s.points.end_frame();
         s.points.set(2, ControlPoint::at([1.0, 5.0, 7.0]), 2.25);
         let component = |component| FloatSource::ControlPoint { control_point: 2, component };
-        assert_eq!([0, 1, 2, -4].map(|c| both(&mut s, component(c))), [[1.0; 2], [5.0; 2], [7.0; 2], [1.0; 2]]);
+        assert_eq!([0, 1, 2, -4, 3].map(|c| both(&mut s, component(c))), [[1.0; 2], [5.0; 2], [7.0; 2], [1.0; 2], [0.0; 2]]);
         assert_eq!(both(&mut s, FloatSource::ControlPointChangeAge { control_point: 2 }), [0.75; 2]);
         // Never set counts as set a second before the start.
         assert_eq!(both(&mut s, FloatSource::ControlPointChangeAge { control_point: 5 }), [4.0; 2]);
