@@ -54,6 +54,7 @@ mod initializer {
     pub mod set_float_attribute_to_vector_expression;
     pub mod set_vector_attribute_to_vector_expression;
     pub mod status_effect_citadel;
+    pub mod velocity_from_normal;
     pub mod velocity_random;
 }
 
@@ -166,6 +167,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::set_float_attribute_to_vector_expression::CLASS,
     &initializer::set_vector_attribute_to_vector_expression::CLASS,
     &initializer::status_effect_citadel::CLASS,
+    &initializer::velocity_from_normal::CLASS,
     &initializer::velocity_random::CLASS,
     &operator::basic_movement::CLASS,
     &operator::calculate_vector_attribute::CLASS,
