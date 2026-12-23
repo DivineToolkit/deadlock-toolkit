@@ -267,7 +267,7 @@ mod tests {
     #[test]
     fn pack_skips_stock_copies_and_never_bundles_the_open_game() {
         let root = tmp_dir("pack-defaults");
-        let dir = root.join("citadel");
+        let dir = root.join("game").join("citadel");
         let addons = dir.join("addons");
         std::fs::create_dir_all(&addons).unwrap();
         let stock = build(&dir, &[tf("ui/a.vtex_c", b"AAA"), tf("ui/b.vtex_c", b"BBB")], 2);
@@ -280,6 +280,19 @@ mod tests {
         assert_eq!(count, 0);
         let standalone = layers.with_base(None);
         assert_eq!(standalone.mod_files(Default::default(), false).unwrap().0.len(), 2);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn only_a_pak_in_game_citadel_counts_as_the_game() {
+        let root = tmp_dir("opened-game");
+        for (folders, game) in [("game/citadel", true), ("Game/Citadel", true), ("mods/citadel", false), ("citadel", false)] {
+            let dir = root.join(folders);
+            std::fs::create_dir_all(&dir).unwrap();
+            let pak = build(&dir, &[tf("ui/a.vtex_c", b"AAA")], 2);
+            assert_eq!(Layers::new(VpkArchive::open(pak).unwrap(), None).opened_game(), game, "{folders}");
+            std::fs::remove_dir_all(dir).ok();
+        }
         std::fs::remove_dir_all(root).ok();
     }
 

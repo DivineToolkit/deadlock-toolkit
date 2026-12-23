@@ -84,11 +84,11 @@ impl Layers {
     }
 
     /// Opening the installed game directly starts an empty mod. An addon can
-    /// itself be named pak01_dir.vpk, so the parent directory matters.
+    /// itself be named pak01_dir.vpk, so the folders above matter.
     pub fn opened_game(&self) -> bool {
         let path = self.top.dir_path();
         path.file_name().is_some_and(|s| s.eq_ignore_ascii_case("pak01_dir.vpk"))
-            && path.parent().and_then(Path::file_name).is_some_and(|s| s.eq_ignore_ascii_case("citadel"))
+            && path.ancestors().skip(1).zip(["citadel", "game"]).filter(|(p, name)| p.file_name().is_some_and(|s| s.eq_ignore_ascii_case(name))).count() == 2
     }
 
     /// The game supplies its own unchanged files. Only compare at the same
