@@ -111,7 +111,8 @@ pub(super) fn kinds(v: &Value, out: &mut Kinds) {
         Value::VecInput(i) => {
             out.insert(vector_kind_name(i).to_owned());
         }
-        Value::Transform(t) if !matches!(t.kind.value, 0 | 2) => {
+        // The empty name is no transform (`38B240`).
+        Value::Transform(t) if !matches!(t.kind.value, 0 | 2) && !(t.kind.value == 1 && t.name.is_empty()) => {
             out.insert(t.kind.name.unwrap_or("unnamed transform type").to_owned());
         }
         Value::Model(m) if m.kind.value != 0 => {
