@@ -14,12 +14,21 @@ pub struct Limits {
     /// 4096 bytes per byte of it plus 1 MiB, whatever this says. The poses [`crate::Clip::frames`] returns may not
     /// take more either; the largest of the game's clips needs 3.6 MB.
     pub max_kv3_heap: u64,
+    /// Also read clips and skeletons whose `DATA` holds an empty typed array, as older tools wrote them and the game
+    /// refuses; what is then written is mended.
+    pub lenient: bool,
 }
 
 impl Limits {
     /// Limits with this KV3 heap budget.
     pub const fn new(max_kv3_heap: u64) -> Self {
-        Limits { max_kv3_heap }
+        Limits { max_kv3_heap, lenient: false }
+    }
+
+    /// Sets the lenient mode.
+    pub const fn with_lenient(mut self, lenient: bool) -> Self {
+        self.lenient = lenient;
+        self
     }
 }
 
@@ -137,11 +146,14 @@ impl Data {
         // RED2 is dropped before DATA decodes, so each may use the whole budget.
         let old_saver = res
             .find(FourCC::RED2)
-            .and_then(|(_, b)| Budget::new(limits).decode(b, false).ok())
+            .and_then(|(_, b)| Budget::new(limits).decode(b, limits.lenient).ok())
             .and_then(|r| r.get(&OLD_SAVER_MARK.parse().ok()?).map(|n| n.ty == WireType::Int64Zero))
             .unwrap_or(false);
         let mut budget = Budget::new(limits);
-        let doc = budget.decode(block, false)?;
+        let mut doc = budget.decode(block, limits.lenient)?;
+        if doc.has_empty_typed() {
+            doc.normalize();
+        }
         Ok((Data { buf: res.to_buf(), index, header: doc.header, old_saver, limits }, doc, budget))
     }
 

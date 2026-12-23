@@ -378,6 +378,14 @@ mod tests {
     const WORDS: [u16; 14] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 
     #[test]
+    fn an_empty_typed_list_is_read_only_leniently_and_written_mended() {
+        let f = crate::testutil::with_empty_typed(&crate::testutil::still_clip(2, 1), "m_secondaryAnimations");
+        assert!(matches!(Clip::parse(&f), Err(crate::Error::Kv3(s2_kv3::Error::EmptyTypedArray))));
+        let read = Clip::parse_with(&f, crate::Limits::default().with_lenient(true)).unwrap();
+        Clip::parse(&read.to_bytes().unwrap()).unwrap();
+    }
+
+    #[test]
     fn reads_the_header_tracks_and_events_and_writes_the_same_bytes() {
         let f = file(&clip_value(&WORDS, 2));
         let c = Clip::parse(&f).unwrap();

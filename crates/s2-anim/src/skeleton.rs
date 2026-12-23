@@ -217,6 +217,14 @@ mod tests {
     use s2_kv3::Value;
 
     #[test]
+    fn an_empty_typed_list_is_read_only_leniently_and_written_mended() {
+        let f = crate::testutil::with_empty_typed(&file(&skeleton_value()), "m_secondarySkeletons");
+        assert!(matches!(Skeleton::parse(&f), Err(crate::Error::Kv3(s2_kv3::Error::EmptyTypedArray))));
+        let read = Skeleton::parse_with(&f, crate::Limits::default().with_lenient(true)).unwrap();
+        Skeleton::parse(&read.to_bytes().unwrap()).unwrap();
+    }
+
+    #[test]
     fn reads_bones_poses_and_masks_and_writes_the_same_bytes() {
         let f = file(&skeleton_value());
         let sk = Skeleton::parse(&f).unwrap();

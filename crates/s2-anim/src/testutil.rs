@@ -59,6 +59,28 @@ pub(crate) fn file(data: &Value) -> Vec<u8> {
     buf.encode()
 }
 
+/// `file` with `member` of its `DATA` made an empty typed array, which the encoder refuses: written with one item,
+/// then the count, the only byte two items change, is zeroed.
+pub(crate) fn with_empty_typed(file: &[u8], member: &str) -> Vec<u8> {
+    let res = s2_resource::Resource::parse(file).unwrap();
+    let block = |count| {
+        let mut doc = s2_kv3::decode(res.find(FourCC::DATA).unwrap().1).unwrap();
+        doc.header.compression = Compression::None;
+        let Val::Object(m) = &mut doc.root.value else { panic!("not an object") };
+        let node = &mut m.iter_mut().find(|(k, _)| k.as_str() == member).unwrap().1;
+        node.ty = s2_kv3::WireType::ArrayTypedAux;
+        node.value = Val::Typed(s2_kv3::Typed { elem: s2_kv3::WireType::True, flag: None, items: vec![Val::None; count] });
+        doc.encode().unwrap()
+    };
+    let (mut one, two) = (block(1), block(2));
+    let at: Vec<usize> = (0..one.len()).filter(|&i| one[i] != two[i]).collect();
+    assert_eq!((one.len(), at.len()), (two.len(), 1));
+    one[at[0]] = 0;
+    let mut out = res.to_buf();
+    out.replace_kind(FourCC::DATA, one).unwrap();
+    out.encode()
+}
+
 pub(crate) const IDENTITY: [f64; 8] = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
 
 /// Root, then a bone 10 units up turned 90 degrees about z.
