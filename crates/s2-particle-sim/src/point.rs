@@ -69,6 +69,8 @@ pub struct ControlPoints {
     previous: Vec<ControlPoint>,
     changed: Vec<f32>,
     given: Vec<Given>,
+    /// Bit by point.
+    values: u64,
 }
 
 /// What a point was ever given.
@@ -89,6 +91,7 @@ impl Default for ControlPoints {
             previous: vec![ControlPoint::default(); POINTS],
             changed: vec![-1.0; POINTS],
             given: vec![Given::default(); POINTS],
+            values: 0,
         }
     }
 }
@@ -96,7 +99,7 @@ impl Default for ControlPoints {
 impl ControlPoints {
     /// What stands in for the points while they are lent.
     pub(crate) fn none() -> ControlPoints {
-        ControlPoints { current: Vec::new(), previous: Vec::new(), changed: Vec::new(), given: Vec::new() }
+        ControlPoints { current: Vec::new(), previous: Vec::new(), changed: Vec::new(), given: Vec::new(), values: 0 }
     }
 
     pub fn get(&self, index: usize) -> ControlPoint {
@@ -116,6 +119,20 @@ impl ControlPoints {
     /// Whether the point was ever given a position or axes; some classes leave the others alone.
     pub fn is_given(&self, index: usize) -> bool {
         self.given.get(index).is_some_and(|g| g.position || g.axes)
+    }
+
+    /// Whether a function of the system or of one below it reads numbers from the point, not a place.
+    pub fn is_value(&self, index: usize) -> bool {
+        index < POINTS && self.values >> index & 1 != 0
+    }
+
+    pub(crate) fn with_values(self, values: u64) -> ControlPoints {
+        ControlPoints { values, ..self }
+    }
+
+    /// How far the point moved since the frame before ended, whatever part of the frame a step is.
+    pub fn moved(&self, index: usize) -> Vec3 {
+        math::sub(self.get(index).position, self.previous(index).position)
     }
 
     /// Whether the point already had a position when the last frame ended.

@@ -177,8 +177,7 @@ fn every_input_gives_a_number() {
     assert!(probe.not_evaluated.keys().all(|k| !VALUE_KINDS.contains(&k.as_str())));
     let unseen: Vec<_> = VALUE_KINDS.iter().filter(|k| !probe.kinds.contains_key(**k)).collect();
     assert!(unseen.is_empty(), "no file uses {unseen:?}");
-    // Only the two transform kinds five inputs use may be missing.
-    assert!(probe.not_evaluated.values().sum::<usize>() <= 5, "{:?}", probe.not_evaluated);
+    assert!(probe.not_evaluated.is_empty(), "{:?}", probe.not_evaluated);
 }
 
 #[test]

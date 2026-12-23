@@ -22,7 +22,7 @@ use crate::slots::Slots;
 use crate::step::{Emitted, Stop, Time};
 use crate::store::Particles;
 use crate::tree::{Child, Events, Parent};
-use crate::value::{texels, FloatValue, Now, OutputRemap, Scope, Setup, Span, TransformValue, VectorValue};
+use crate::value::{texels, AnyTransform, FloatValue, Now, OutputRemap, Scope, Setup, Span, TransformValue, VectorValue};
 
 /// Everything a class file needs.
 pub mod prelude {
@@ -36,7 +36,7 @@ pub mod prelude {
     pub use crate::store::{Cell, MAX_PARTICLES, PARENT_GONE};
     pub use crate::tree::{Events, Parent};
     pub use crate::value::OutputRemap;
-    pub use crate::value::{FloatReader, FloatValue, Scope, TransformValue, VectorReader, VectorValue};
+    pub use crate::value::{AnyTransform, FloatReader, FloatValue, Scope, TransformValue, VectorReader, VectorValue};
     pub use s2_particle::List;
     pub use std::ops::Range;
 }
@@ -773,6 +773,16 @@ impl<'a> Build<'a> {
     pub fn transform(&mut self, field: &str) -> Result<TransformValue, BuildError> {
         match self.value(field)? {
             Some(Value::Transform(t)) => self.checked(field, TransformValue::new(&t)).map_err(BuildError),
+            Some(_) => Err(self.shape(field)),
+            None => Err(self.no_default(field)),
+        }
+    }
+
+    /// The same for a class that asks for the transform as often, and in the same places, as the engine does: a range of
+    /// control points draws every time.
+    pub fn any_transform(&mut self, field: &str) -> Result<AnyTransform, BuildError> {
+        match self.value(field)? {
+            Some(Value::Transform(t)) => self.checked(field, AnyTransform::new(&t)).map_err(BuildError),
             Some(_) => Err(self.shape(field)),
             None => Err(self.no_default(field)),
         }

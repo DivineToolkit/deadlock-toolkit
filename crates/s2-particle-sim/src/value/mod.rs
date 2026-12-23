@@ -23,5 +23,5 @@ pub use map::OutputRemap;
 pub(crate) use probe::probe_values;
 pub(crate) use scope::Setup;
 pub use scope::{Now, Scope, Span};
-pub use transform::TransformValue;
+pub use transform::{AnyTransform, TransformValue};
 pub use vector::{VectorReader, VectorValue};

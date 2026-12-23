@@ -5,7 +5,7 @@ use s2_particle::{Entry, List, ParticleFile};
 
 use super::kinds::{kinds, walk};
 use super::still::Still;
-use super::{FloatValue, Kinds, Setup, TransformValue, VectorValue};
+use super::{AnyTransform, FloatValue, Kinds, Setup, VectorValue};
 use crate::attribute::{Attribute, AttributeKind};
 use crate::coverage::Probe;
 use crate::error::SimError;
@@ -35,9 +35,9 @@ fn probe_object(object: ObjectRef<'_>, mut setup: Setup, stills: &[Still], out: 
         let evaluated = match v {
             Value::FloatInput(f) => FloatValue::new(f, &mut setup).map(|v| stills.iter().all(|s| float_is_finite(&v, s, &setup))),
             Value::VecInput(i) => VectorValue::new(i, &mut setup).map(|v| stills.iter().all(|s| vector_is_finite(&v, s, &setup))),
-            Value::Transform(t) => TransformValue::new(t).map(|t| {
+            Value::Transform(t) => AnyTransform::new(t).map(|t| {
                 stills.iter().all(|s| {
-                    let t = t.at(&s.points, &s.time, s.time.current - 0.01);
+                    let t = t.at(&mut s.ready(&setup), s.time.current - 0.01);
                     t.position.iter().chain(&t.rotation).all(|v| v.is_finite())
                 })
             }),

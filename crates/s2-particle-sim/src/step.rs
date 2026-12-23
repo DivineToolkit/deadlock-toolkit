@@ -152,9 +152,11 @@ impl Sim {
         let mut random = Random::new(tables, seed);
         let states = new_states(&program, &mut random);
         let mut masks = program.masks;
+        let mut values = program.values;
         let (mut answered, below) = (Events::NONE, children.iter().filter_map(Child::sim).map(Sim::program));
         for child in below {
             answered = answered | child.events;
+            values |= child.values;
             if child.parent_ids {
                 masks.live |= Attribute::ID.set();
             }
@@ -162,7 +164,7 @@ impl Sim {
         let particles = Particles::new(wanted, masks, |a| program.definition.default(a));
         let cx = StepCx {
             particles,
-            points: ControlPoints::default(),
+            points: ControlPoints::default().with_values(values),
             time: Time::default(),
             random,
             reciprocal: options.reciprocal,

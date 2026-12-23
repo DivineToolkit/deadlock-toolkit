@@ -18,7 +18,7 @@ struct Sphere {
     bias: VectorValue,
     bias_abs: Vec3,
     local_speed: [VectorValue; 2],
-    transform: TransformValue,
+    transform: AnyTransform,
     speed_exponent: f32,
     local: bool,
     output: Attribute,
@@ -31,7 +31,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         speed: [b.float_input("m_fSpeedMin")?, b.float_input("m_fSpeedMax")?],
         bias: b.vector_input("m_vecDistanceBias")?,
         local_speed: [b.vector_input("m_LocalCoordinateSystemSpeedMin")?, b.vector_input("m_LocalCoordinateSystemSpeedMax")?],
-        transform: b.transform("m_TransformInput")?,
+        transform: b.any_transform("m_TransformInput")?,
         bias_abs: b.vector("m_vecDistanceBiasAbs")?,
         speed_exponent: b.float("m_fSpeedRandExp")?.clamp(-255.0, 255.0),
         local: b.bool("m_bLocalCoords")?,
@@ -122,8 +122,8 @@ impl Initializer for Sphere {
             }
             let bias = bias.at(cx, i);
             d = math::unit(math::mul(d, bias));
-            let now = self.transform.at(&cx.points, &time, born);
-            let before = self.transform.previous(&cx.points).position;
+            let now = self.transform.at(cx, born);
+            let before = self.transform.previous(cx).position;
             // The turn is skipped for an unbiased sphere, where it would change nothing but the draw.
             if self.local && (bias != [1.0; 3] || self.bias_abs != [0.0; 3]) {
                 d = math::rotate(now.rotation, d);
@@ -150,6 +150,8 @@ impl Initializer for Sphere {
 
     // Other draws than one by one, and another direction and distance made of them.
     fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
+        let now = self.transform.now(cx).position;
+        let before = self.transform.previous(cx).position;
         let radius = self.radius.each_ref().map(|v| v.reader(cx));
         let speed = self.speed.each_ref().map(|v| v.reader(cx));
         // The vectors are read from another place than the numbers (`BF050`).
@@ -159,8 +161,6 @@ impl Initializer for Sphere {
         let start = time.current - time.dt;
         let per_second = if time.dt > 0.0 { 1.0 / time.dt } else { 0.0 };
         let quarters = truncate(self.speed_exponent * 4.0);
-        let now = self.transform.at(&cx.points, &time, time.current).position;
-        let before = self.transform.previous(&cx.points).position;
         let sets_velocity = self.sets_velocity(cx);
         for group in groups {
             let lanes: [usize; 4] = std::array::from_fn(|k| group * 4 + k);
@@ -168,10 +168,14 @@ impl Initializer for Sphere {
             let points = inside(cx);
             let born = lanes.map(|i| cx.particles.float(Attribute::CREATION_TIME, i));
             // Turned and scaled, where one by one only turns (`132B8E`).
-            let rotations = born.map(|t| {
-                let at = self.transform.at(&cx.points, &time, t);
-                math::to_rows(at.rotation).map(|row| math::scale(row, at.scale))
-            });
+            let rotations = if self.local || sets_velocity {
+                born.map(|t| {
+                    let at = self.transform.at(cx, t);
+                    math::to_rows(at.rotation).map(|row| math::scale(row, at.scale))
+                })
+            } else {
+                [[[0.0; 3]; 3]; 4]
+            };
             let mut directions = [[0.0; 3]; 4];
             let mut positions = [[0.0; 3]; 4];
             for (k, i) in lanes.into_iter().enumerate() {

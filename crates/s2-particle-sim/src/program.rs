@@ -152,6 +152,8 @@ pub struct Program {
     pub(crate) definition: Definition,
     pub(crate) functions: Vec<Function>,
     pub(crate) masks: Masks,
+    /// Bit by control point: read as a number, not a place.
+    pub(crate) values: u64,
     pub(crate) keep_order: bool,
     /// The events of its parent's particles that make it emit.
     pub(crate) events: Events,
@@ -224,12 +226,17 @@ impl Program {
         };
         let (mut functions, mut slots, mut keep_order, mut parent_ids, mut delays_children) = (Vec::new(), 0, false, false, false);
         let mut places = Vec::new();
+        let mut values = 0;
         for stored in List::ALL.into_iter().flat_map(|l| system.functions(l)).filter_map(Entry::function) {
             let (function, state, access) = compile_function(&stored, &definition, registry, &mut slots);
             // From version 5 on the engine removes disabled functions on load.
             let disabled = function.as_ref().map_or(is_disabled(&stored), |f| f.gate.is_disabled());
             let endcap_only = function.as_ref().is_some_and(|f| f.gate.is_endcap_only());
             let points = stored.typed().map_or_else(|_| Vec::new(), |o| usage::of_function(o, definition.behavior_version));
+            // Below version 5 a disabled function is still there to be asked.
+            if !disabled || definition.behavior_version < 5 {
+                values |= points.iter().filter(|u| u.value && !u.of_children).fold(0, |all, u| all | 1 << u.point);
+            }
             report.functions.push(FunctionReport { path: stored.path(), class: stored.class().to_owned(), state, disabled, endcap_only, points });
             if let Some(f) = function {
                 keep_order |= access.keep_order;
@@ -249,7 +256,18 @@ impl Program {
             }
         }
         let events = functions.iter().map(Function::events).fold(Events::NONE, |a, b| a | b);
-        Ok(Program { definition, functions, masks, keep_order, events, parent_ids, delays_children, configurations: start::configurations(object)?, report })
+        Ok(Program {
+            definition,
+            functions,
+            masks,
+            values,
+            keep_order,
+            events,
+            parent_ids,
+            delays_children,
+            configurations: start::configurations(object)?,
+            report,
+        })
     }
 
     pub fn definition(&self) -> &Definition {
