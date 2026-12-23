@@ -12,6 +12,7 @@ mod list;
 mod nested;
 mod object;
 mod part;
+mod points;
 mod value;
 
 pub(crate) use colors::ColorIndex;
@@ -23,4 +24,5 @@ pub use input::{Bias, FloatInput, FloatMap, FloatSource, ModelInput, Noise, Tran
 pub use nested::ObjectValue;
 pub use object::{Effective, FieldRef, ObjectMut, ObjectRef};
 pub use part::Part;
+pub use points::{PointPlace, PointUse};
 pub use value::{Color, Curve, CurveKey, EnumValue, Gradient, GradientStop, Value};

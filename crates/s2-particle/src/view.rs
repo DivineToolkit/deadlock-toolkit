@@ -293,6 +293,23 @@ fn collect_refs<'a>(ty: WireType, flag: Option<Flag>, v: &'a Val, path: Path, ou
     }
 }
 
+/// Gives flagged strings other names and counts the changed ones.
+pub(crate) fn rename_refs(ty: WireType, flag: Option<Flag>, v: &mut Val, rename: &mut dyn FnMut(&str) -> Option<String>) -> usize {
+    match v {
+        Val::String(s) if ty == WireType::String && flag == Some(Flag::Resource) => match rename(s) {
+            Some(new) if !new.is_empty() && new != *s => {
+                *s = new;
+                1
+            }
+            _ => 0,
+        },
+        Val::Object(m) => m.iter_mut().map(|(_, n)| rename_refs(n.ty, n.flag, &mut n.value, rename)).sum(),
+        Val::Array(a) => a.iter_mut().map(|n| rename_refs(n.ty, n.flag, &mut n.value, rename)).sum(),
+        Val::Typed(t) => t.items.iter_mut().map(|i| rename_refs(t.elem, t.flag, i, rename)).sum(),
+        _ => 0,
+    }
+}
+
 /// What every view relies on and the engine refuses otherwise: the root class, lists of objects or nulls, each with `_class`.
 pub(crate) fn check(root: &Node) -> Result<()> {
     let Val::Object(members) = &root.value else { return Err(Error::RootNotObject(root.ty)) };

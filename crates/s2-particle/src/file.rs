@@ -202,6 +202,13 @@ impl ParticleFile {
         System::new(&self.doc.root, self.format())
     }
 
+    /// Asks for a new name for every resource reference ([`System::references`]) and returns how many changed; `None` and
+    /// an empty name leave it. Works in every format.
+    pub fn rename_references(&mut self, mut rename: impl FnMut(&str) -> Option<String>) -> usize {
+        let root = &mut self.doc.root;
+        view::rename_refs(root.ty, root.flag, &mut root.value, &mut rename)
+    }
+
     /// The bytes of the first block of a kind as read (`RERL`, `RED2`); DATA as read, not as edited.
     pub fn block(&self, kind: FourCC) -> Option<&[u8]> {
         self.blocks.iter().find(|(k, b)| *k == kind && b.is_some()).and_then(|(_, b)| b.as_deref())

@@ -13,6 +13,7 @@ Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game
     `resourcecompiler.dll` writes them; `particle_data` gives them). Neither block is read by the game; the toolkit's
     dependency gathering reads RERL. An unedited file still writes back byte for byte.
   - `ParticleFile::new()` makes an empty system in the current format with the current behavior version.
+  - `rename_references()` gives resource references other names; RERL follows on `write()`.
 - Feature `schema`: the engine's particle classes and enums as a generated table (`schema::schema()`): each class's base,
   list, declared fields with type and dump default, behavior-version gates; enums with values. On top of it, `typed`:
   - `Function::typed()` / `System::typed()` give an `ObjectRef` with schema-checked `field`, `get` (stored) and
@@ -38,6 +39,9 @@ Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game
     object on its own, as stored, and `Part::to_bytes` keeps one outside a file. A part the engine would drop or misread
     is refused and changes nothing. In systems below behavior version 6 the position in
     `m_nFirstMultipleOverride_BackwardCompat` follows its initializers.
+  - `System::points()` lists every control point the system names (fields, inputs, lists, defaults of absent fields), and
+    `ParticleFile::renumber_points` gives them other numbers at once, or names the uses that cannot follow and changes
+    nothing.
   - Defaults come from the dump, from the type's own default in classes the dump instantiated, and from the engine's
     constructors (`DefaultSource`): the function base, and every resource handle (six named defaults, such as the base
     sprite texture, the rest null); renderer base fields differ per renderer class and stay unknown.

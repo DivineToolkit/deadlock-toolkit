@@ -47,4 +47,6 @@ pub enum ValueError {
     NotGpu(&'static str),
     #[error("the part cannot be put here: {0}")]
     Refused(Box<crate::validate::Problem>),
+    #[error("a control point cannot get the new number in {} place(s), the first {}", .0.len(), .0.first().map(|u| u.path.to_string()).unwrap_or_default())]
+    PointsStay(Vec<super::PointUse>),
 }
