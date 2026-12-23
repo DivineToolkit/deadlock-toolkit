@@ -64,7 +64,7 @@ impl DistanceValue {
                 high
             }
         } else {
-            ((distance - near) / (far - near)).max(0.0).min(1.0) * (high - low) + low
+            math::saturate((distance - near) / (far - near)) * (high - low) + low
         };
         Some(if self.bias == 0.5 { v } else { biased(v, self.bias) })
     }
