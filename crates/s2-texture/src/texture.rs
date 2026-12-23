@@ -93,11 +93,14 @@ impl<'a> Texture<'a> {
         Some((u16_at(p, 2)?, u16_at(p, 4)?))
     }
 
-    /// The picture's size at mip 0: the fill size when it is not zero and fits the stored size, else the stored size.
+    /// The picture's size at mip 0: the fill size when the stored size is that padded to a power of two (at least 4)
+    /// on each axis, else the stored size. A texture packed from several pictures has the size of the first there,
+    /// often one pixel, and is all picture.
     pub fn display_size(&self) -> (u16, u16) {
         let (w, h) = (self.header.width, self.header.height);
+        let padded = |full: u16, own: u16| full == own || u32::from(full) == u32::from(own).next_power_of_two().max(4);
         match self.fill_size() {
-            Some((fw, fh)) if fw > 0 && fh > 0 && fw <= w && fh <= h => (fw, fh),
+            Some((fw, fh)) if fw > 0 && fh > 0 && padded(w, fw) && padded(h, fh) => (fw, fh),
             _ => (w, h),
         }
     }
@@ -399,6 +402,15 @@ mod tests {
         let f = t.file(&px);
         let tex = Texture::parse(&f).unwrap();
         assert_eq!((tex.fill_size(), tex.display_size()), (Some((1024, 1024)), (8, 4)));
+    }
+
+    #[test]
+    fn a_fill_size_the_stored_size_does_not_pad_is_not_the_display_size() {
+        let (mut t, px) = bgra();
+        for (fill, shown) in [([6, 3], (6, 3)), ([8, 4], (8, 4)), ([1, 1], (8, 4)), ([2, 3], (8, 4)), ([4, 3], (8, 4))] {
+            t.extra[1].1 = vec![0, 0, fill[0], 0, fill[1], 0];
+            assert_eq!(Texture::parse(&t.file(&px)).unwrap().display_size(), shown, "{fill:?}");
+        }
     }
 
     #[test]
