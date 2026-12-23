@@ -3,7 +3,7 @@
 
 mod common;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use common::*;
@@ -268,6 +268,30 @@ fn not_finite(sim: &Sim) -> impl Iterator<Item = Attribute> + '_ {
     })
 }
 
+/// Why particles are left 600 frames after a stop.
+fn why_they_live(name: &str, file: &ParticleFile, sim: &Sim) -> &'static str {
+    let report = sim.program().report();
+    let is_missing = |class: &str| report.missing().any(|f| f.class == class);
+    let operators = file.system().functions(List::Operators);
+    let kills = operators.into_iter().filter_map(Entry::function).filter(|f| ["Decay", "Kill", "Cull"].iter().any(|k| f.class().contains(k)));
+    let (there, missing): (Vec<_>, Vec<_>) = kills.partition(|f| !is_missing(f.class()));
+    let runs = |f: &Function| f.get("m_nOpEndCapState").is_none_or(|v| v.as_str() != Some("PARTICLE_ENDCAP_ENDCAP_OFF"));
+    let p = sim.particles();
+    if there.is_empty() && missing.is_empty() {
+        "no function kills"
+    } else if !missing.is_empty() {
+        "the class that kills is missing"
+    } else if !there.iter().any(runs) {
+        "what kills runs only before the endcap"
+    } else if (0..p.len()).any(|i| p.float(Attribute::LIFETIME, i) > 10.0) {
+        "one lives longer than 10 s"
+    } else {
+        let classes: Vec<_> = there.iter().map(|f| f.class()).collect();
+        println!("{} keeps {} particles in spite of {}", file_name(name), p.len(), classes.join(", "));
+        "unexplained"
+    }
+}
+
 #[test]
 #[ignore = "reads the installed game"]
 fn every_effect_can_be_stopped() {
@@ -324,28 +348,8 @@ fn every_effect_can_be_stopped() {
             }
         } else if sim.count() > 0 {
             count("never finished");
-            let is_missing = |class: &str| program.report().missing().any(|f| f.class == class);
-            let operators = file.system().functions(List::Operators);
-            let kills = operators.into_iter().filter_map(Entry::function).filter(|f| ["Decay", "Kill", "Cull"].iter().any(|k| f.class().contains(k)));
-            let (there, missing): (Vec<_>, Vec<_>) = kills.partition(|f| !is_missing(f.class()));
-            let runs = |f: &Function| f.get("m_nOpEndCapState").is_none_or(|v| v.as_str() != Some("PARTICLE_ENDCAP_ENDCAP_OFF"));
-            let p = sim.particles();
-            let why = if there.is_empty() && missing.is_empty() {
-                "no function kills"
-            } else if !missing.is_empty() {
-                "the class that kills is missing"
-            } else if !there.iter().any(runs) {
-                "what kills runs only before the endcap"
-            } else if (0..p.len()).any(|i| p.float(Attribute::LIFETIME, i) > 10.0) {
-                "one lives longer than 10 s"
-            } else {
-                "unexplained"
-            };
+            let why = why_they_live(path, &file, &sim);
             count(&format!("  particles left, {whole}, {why}"));
-            if why == "unexplained" {
-                let classes: Vec<_> = there.iter().map(|f| f.class()).collect();
-                println!("{} keeps {} particles in spite of {}", file_name(path), p.len(), classes.join(", "));
-            }
         } else {
             count("never finished");
             let emitters = file.system().functions(List::Emitters).into_iter().filter_map(Entry::function);
@@ -375,10 +379,10 @@ fn every_effect_plays_with_its_children() {
     let mut names: Vec<_> = files.keys().collect();
     names.sort_unstable();
     let mut report = Report::default();
-    let mut counts = BTreeMap::<&str, usize>::new();
+    let mut counts = BTreeMap::<String, usize>::new();
     let (mut most, mut deepest) = ((0, ""), (0, ""));
     for name in names {
-        let mut count = |what: &'static str| *counts.entry(what).or_default() += 1;
+        let mut count = |what: &str| *counts.entry(what.to_owned()).or_default() += 1;
         let effect = match Effect::load(name, read, EffectLimits::default()) {
             Ok(e) => e,
             Err(e) => {
@@ -433,7 +437,20 @@ fn every_effect_plays_with_its_children() {
             }
             sim.step(FRAME);
         }
-        count(if sim.is_finished() { "finished after the stop" } else { "never finished" });
+        if sim.is_finished() {
+            count("finished after the stop");
+            continue;
+        }
+        count("never finished");
+        let left: Vec<_> = sim.systems().into_iter().zip(systems).filter(|(s, _)| s.count() > 0).collect();
+        let why: BTreeSet<_> = left.into_iter().filter_map(|(sim, of)| Some(why_they_live(&of.name, &read(&of.name)?, sim))).collect();
+        if why.is_empty() {
+            let waits = sim.systems().iter().any(|s| s.time().current < 0.0 && !s.is_endcap_only());
+            let what = if waits { "a child still waits" } else { "an emitter goes on without particles" };
+            count(&format!("  {what}"));
+            println!("{name}: {what}");
+        }
+        why.into_iter().for_each(|w| count(&format!("  particles left, {w}")));
     }
     counts.iter().for_each(|(what, n)| println!("{n:>6} {what}"));
     println!("most systems: {most:?}, deepest: {deepest:?}");
