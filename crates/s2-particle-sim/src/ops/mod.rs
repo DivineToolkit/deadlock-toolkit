@@ -146,6 +146,7 @@ mod preemission {
     pub mod set_control_point_field_from_vector_expression;
     pub mod set_control_point_field_to_scalar_expression;
     pub mod set_control_point_orientation;
+    pub mod set_control_point_orientation_to_cp_velocity;
     pub mod set_control_point_positions;
     pub mod set_control_point_rotation;
     pub mod set_control_point_to_impact_point;
@@ -291,6 +292,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &preemission::set_control_point_field_from_vector_expression::CLASS,
     &preemission::set_control_point_field_to_scalar_expression::CLASS,
     &preemission::set_control_point_orientation::CLASS,
+    &preemission::set_control_point_orientation_to_cp_velocity::CLASS,
     &preemission::set_control_point_positions::CLASS,
     &preemission::set_control_point_rotation::CLASS,
     &preemission::set_control_point_to_impact_point::CLASS,
