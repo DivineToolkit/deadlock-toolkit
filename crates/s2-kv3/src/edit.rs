@@ -167,7 +167,7 @@ pub(crate) fn is_numeric(ty: WireType) -> bool {
 }
 
 /// The number a numeric node holds.
-fn number(ty: WireType, v: &Val) -> Option<Number> {
+pub(crate) fn number(ty: WireType, v: &Val) -> Option<Number> {
     use WireType as T;
     Some(match (ty, v) {
         (T::Int64Zero, _) => Number::Int(0),

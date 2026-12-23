@@ -2,15 +2,29 @@
 
 use std::collections::HashMap;
 
-use crate::edit::{is_numeric, scalar as number_scalar, typed_numbers, Number};
+use crate::edit::{is_numeric, number, scalar as number_scalar, typed_numbers, Number};
 use crate::error::{EditError, Result};
 use crate::path::{Path, Seg};
+use crate::same::same_number;
 use crate::shape;
 use crate::types::{Document, Flag, Node, Typed, Val, Version, WireType};
 use crate::value::Value;
 
 /// A template node: its type, flag and payload.
 type Hint<'a> = (WireType, Option<Flag>, &'a Val);
+
+#[derive(Clone, Copy)]
+struct How {
+    version: Version,
+    /// Take another form rather than round a number or refuse it.
+    exact: bool,
+}
+
+impl How {
+    fn edit(version: Version) -> How {
+        How { version, exact: false }
+    }
+}
 
 impl Document {
     /// `value` with the wire shape of `template` where paths line up: members by name, items by
@@ -20,14 +34,24 @@ impl Document {
         shape::check_depth(value, 0)?;
         let version = template.header.version;
         let hint = (template.root.ty, template.root.flag, &template.root.value);
-        let root = node_like(value, Some(hint), version, &mut Vec::new())?;
+        let root = node_like(value, Some(hint), How::edit(version), &mut Vec::new())?;
         Ok(Document { header: template.header, strings: template.strings.clone(), root })
+    }
+}
+
+impl Node {
+    /// A node that holds exactly `value`, stored as `old` where that form can hold it: numbers keep their width or a wider
+    /// one of the same family, arrays their kind, members and items their own old form. Anything else gets the
+    /// saver's layout, so unlike [`Document::set_value`] no number is rounded or refused.
+    pub fn from_value_after(value: &Value, old: &Node, version: Version) -> Result<Node> {
+        shape::check_depth(value, 0)?;
+        Ok(node_like(value, Some((old.ty, old.flag, &old.value)), How { version, exact: true }, &mut Vec::new())?)
     }
 }
 
 /// `value` shaped after `old`, a node found at `at`; the caller has checked the depth.
 pub(crate) fn node_after(value: &Value, old: &Node, version: Version, mut at: Vec<Seg>) -> std::result::Result<Node, EditError> {
-    node_like(value, Some((old.ty, old.flag, &old.value)), version, &mut at)
+    node_like(value, Some((old.ty, old.flag, &old.value)), How::edit(version), &mut at)
 }
 
 /// `value` shaped as one item of a typed array of `elem`; `None` when it does not fit that element type.
@@ -38,7 +62,7 @@ pub(crate) fn item_after(
     version: Version,
     mut at: Vec<Seg>,
 ) -> std::result::Result<Option<(WireType, Val)>, EditError> {
-    shape_as(value, elem, old, version, &mut at)
+    shape_as(value, elem, old, How::edit(version), &mut at)
 }
 
 fn lossy(at: &[Seg], value: Number, ty: WireType) -> EditError {
@@ -54,29 +78,29 @@ pub(crate) fn number_of(v: &Value) -> Option<Number> {
     }
 }
 
-fn node_like(v: &Value, hint: Option<Hint<'_>>, version: Version, at: &mut Vec<Seg>) -> std::result::Result<Node, EditError> {
+fn node_like(v: &Value, hint: Option<Hint<'_>>, how: How, at: &mut Vec<Seg>) -> std::result::Result<Node, EditError> {
     if let Some((ty, flag, hval)) = hint {
-        if let Some((ty, value)) = shape_as(v, ty, hval, version, at)? {
+        if let Some((ty, value)) = shape_as(v, ty, hval, how, at)? {
             // A flag only survives on the type it was found on.
             let flag = flag.filter(|f| f.allowed_on(ty));
             return Ok(Node { ty, flag, value });
         }
     }
-    Ok(shape::build(v, version))
+    Ok(shape::build(v, how.version))
 }
 
-fn shape_as(v: &Value, ty: WireType, hval: &Val, version: Version, at: &mut Vec<Seg>) -> std::result::Result<Option<(WireType, Val)>, EditError> {
+fn shape_as(v: &Value, ty: WireType, hval: &Val, how: How, at: &mut Vec<Seg>) -> std::result::Result<Option<(WireType, Val)>, EditError> {
     Ok(match (v, hval) {
         (Value::Array(items), Val::Array(h)) if !h.is_empty() || items.is_empty() => {
             let mut nodes = Vec::with_capacity(items.len());
             for (i, it) in items.iter().enumerate() {
                 at.push(Seg::Index(i));
-                nodes.push(node_like(it, h.get(i).or(h.last()).map(|n| (n.ty, n.flag, &n.value)), version, at)?);
+                nodes.push(node_like(it, h.get(i).or(h.last()).map(|n| (n.ty, n.flag, &n.value)), how, at)?);
                 at.pop();
             }
             Some((WireType::Array, Val::Array(nodes)))
         }
-        (Value::Array(items), Val::Typed(t)) if !items.is_empty() => match typed_items(items, t, version, at)? {
+        (Value::Array(items), Val::Typed(t)) if !items.is_empty() => match typed_items(items, t, how, at)? {
             Some((elem, items)) => {
                 let ty = if items.len() > 255 { WireType::ArrayTyped } else { ty };
                 Some((ty, Val::Typed(Typed { elem, flag: t.flag, items })))
@@ -96,25 +120,25 @@ fn shape_as(v: &Value, ty: WireType, hval: &Val, version: Version, at: &mut Vec<
                 let hint = by_name.get(k.as_str()).and_then(|list| list.get(*nth)).map(|n| (n.ty, n.flag, &n.value));
                 *nth += 1;
                 at.push(Seg::Key(k.clone()));
-                nodes.push((k.clone(), node_like(mv, hint, version, at)?));
+                nodes.push((k.clone(), node_like(mv, hint, how, at)?));
                 at.pop();
             }
             Some((WireType::Object, Val::Object(nodes)))
         }
         (Value::Array(_) | Value::Object(_), _) => None,
-        _ => scalar(v, ty, version, at)?,
+        _ => scalar(v, ty, how, at)?,
     })
 }
 
 /// Items under the template's shared element type; numbers widen until all fit.
-fn typed_items(items: &[Value], t: &Typed, version: Version, at: &mut Vec<Seg>) -> std::result::Result<Option<(WireType, Vec<Val>)>, EditError> {
+fn typed_items(items: &[Value], t: &Typed, how: How, at: &mut Vec<Seg>) -> std::result::Result<Option<(WireType, Vec<Val>)>, EditError> {
     let container = matches!(t.elem, WireType::Object | WireType::Array) || t.elem.is_typed_array();
     if container {
         let mut out = Vec::with_capacity(items.len());
         for (i, it) in items.iter().enumerate() {
             let Some(h) = t.items.get(i).or(t.items.last()) else { return Ok(None) };
             at.push(Seg::Index(i));
-            let shaped = shape_as(it, t.elem, h, version, at)?;
+            let shaped = shape_as(it, t.elem, h, how, at)?;
             at.pop();
             match shaped {
                 Some((ty, val)) if ty == t.elem => out.push(val),
@@ -125,8 +149,12 @@ fn typed_items(items: &[Value], t: &Typed, version: Version, at: &mut Vec<Seg>) 
     }
     if is_numeric(t.elem) {
         let Some(nums) = items.iter().map(number_of).collect::<Option<Vec<_>>>() else { return Ok(None) };
-        if let Some(shaped) = typed_numbers(t.elem, &nums) {
-            return Ok(Some(shaped));
+        let shaped = typed_numbers(t.elem, &nums);
+        if how.exact {
+            return Ok(shaped.filter(|(elem, vals)| vals.iter().zip(&nums).all(|(v, n)| holds(*elem, v, *n))));
+        }
+        if shaped.is_some() {
+            return Ok(shaped);
         }
         // The first number no type of the family can hold names the failure.
         let culprit = nums.iter().position(|&n| typed_numbers(t.elem, &[n]).is_none());
@@ -156,9 +184,12 @@ fn widen(ty: WireType) -> Option<WireType> {
 }
 
 /// A lone scalar under the template type: numbers follow the shared edit rule, constants are re-chosen as the saver would.
-fn scalar(v: &Value, ty: WireType, version: Version, at: &[Seg]) -> std::result::Result<Option<(WireType, Val)>, EditError> {
+fn scalar(v: &Value, ty: WireType, how: How, at: &[Seg]) -> std::result::Result<Option<(WireType, Val)>, EditError> {
     if let Some(n) = number_of(v).filter(|_| is_numeric(ty)) {
-        return number_scalar(ty, n, version).map(Some).ok_or_else(|| lossy(at, n, ty));
+        if how.exact {
+            return Ok(number_scalar(ty, n, how.version).filter(|(ty, v)| holds(*ty, v, n)));
+        }
+        return number_scalar(ty, n, how.version).map(Some).ok_or_else(|| lossy(at, n, ty));
     }
     let chosen = match (v, ty) {
         (Value::Bool(b), WireType::True | WireType::False) => Some(if *b { WireType::True } else { WireType::False }),
@@ -168,6 +199,10 @@ fn scalar(v: &Value, ty: WireType, version: Version, at: &[Seg]) -> std::result:
         return Ok(exact(v, t).map(|val| (t, val)));
     }
     Ok(exact(v, ty).map(|val| (ty, val)))
+}
+
+fn holds(ty: WireType, v: &Val, n: Number) -> bool {
+    number(ty, v).is_some_and(|x| same_number(x, n))
 }
 
 /// `v` stored under exactly `ty`, for the types that are not numbers.
@@ -391,6 +426,32 @@ mod tests {
         let f = one("m_nCount", WireType::Float, Val::Float(0.5), Version::V5);
         assert_eq!(member_of(&like(&with(Value::Int(1 << 24)), &f)), (WireType::Float, Val::Float(16_777_216.0)));
         assert_eq!(lossy_path(Document::from_value_like(&with(Value::Int((1 << 24) + 1)), &f)), "m_nCount");
+    }
+
+    #[test]
+    fn a_kept_form_never_changes_the_value() {
+        use WireType as T;
+        let after = |v: Value, ty, old| {
+            let n = Node::from_value_after(&v, &Node::new(ty, old), Version::V5).unwrap();
+            assert!(crate::same_values(&n, &Node::from_value(&v, Version::V5).unwrap()), "{n:?}");
+            n.ty
+        };
+        assert_eq!(after(Value::Double(0.5), T::Float, Val::Float(2.0)), T::Float);
+        // 0.1 is no `f32`, a fraction no integer.
+        assert_eq!(after(Value::Double(0.1), T::Float, Val::Float(2.0)), T::Double);
+        assert_eq!(after(Value::Double(7.0), T::Int32, Val::Int(2)), T::Int32);
+        assert_eq!(after(Value::Double(7.5), T::Int32, Val::Int(2)), T::Double);
+        assert_eq!(after(Value::Int(300), T::Int8, Val::Int(2)), T::Int16);
+        assert_eq!(after(Value::Int(-1), T::UInt32, Val::UInt(2)), T::Int32);
+        assert_eq!(after(Value::Double(1.0), T::DoubleZero, Val::None), T::DoubleOne);
+        assert_eq!(after(Value::Double(3.0), T::String, Val::String("x".into())), T::Double);
+        let floats = typed(T::ArrayTypedAux, T::Float, vec![Val::Float(0.5); 2]);
+        let elem = |v: Vec<Value>| match Node::from_value_after(&Value::Array(v), &floats, Version::V5).unwrap().value {
+            Val::Typed(t) => t.elem,
+            v => panic!("{v:?}"),
+        };
+        assert_eq!(elem(vec![Value::Double(0.25), Value::Double(1.5)]), T::Float);
+        assert_eq!(elem(vec![Value::Double(0.25), Value::Double(0.1)]), T::Double);
     }
 
     #[test]
