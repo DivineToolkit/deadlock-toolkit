@@ -89,6 +89,8 @@ pub struct StepCx {
     pub time: Time,
     pub random: Random,
     pub reciprocal: Reciprocal,
+    /// The light of the scene.
+    pub light: [u8; 3],
     pub(crate) span: Span,
     pub(crate) batch_number: i32,
     pub(crate) emitted: Emitted,

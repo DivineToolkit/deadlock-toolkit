@@ -267,7 +267,6 @@ fn a_gradient_takes_the_place_of_a_texture() {
 fn what_a_class_cannot_do_is_named() {
     let field = |f: &str| Reason::Field { field: f.to_owned() };
     let one = |list, node| reasons(&effect(vec![(list, arr(vec![node]))]));
-    assert_eq!(one("m_Initializers", class("C_INIT_RandomColor", vec![("m_flTintPerc", num(0.5))])), [field("m_flTintPerc")]);
     assert_eq!(one("m_Initializers", init(Attribute::POSITION, num(1.0))), [field("m_nOutputField = XYZ")]);
     assert_eq!(one("m_Operators", class("C_OP_BasicMovement", vec![("m_bUseNewCode", yes())])), [field("m_bUseNewCode")]);
     assert_eq!(

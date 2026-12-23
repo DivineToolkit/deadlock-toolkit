@@ -88,11 +88,13 @@ pub struct Options {
     pub seed: Seed,
     pub limits: Limits,
     pub reciprocal: Reciprocal,
+    /// The light of the scene everywhere in it, for the classes that take it on; white as where the game knows none.
+    pub light: [u8; 3],
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { seed: Seed::Unseeded(1), limits: Limits::default(), reciprocal: Reciprocal::default() }
+        Options { seed: Seed::Unseeded(1), limits: Limits::default(), reciprocal: Reciprocal::default(), light: [255; 3] }
     }
 }
 
@@ -168,6 +170,7 @@ impl Sim {
             time: Time::default(),
             random,
             reciprocal: options.reciprocal,
+            light: options.light,
             span: Span::default(),
             batch_number: 0,
             emitted: Emitted::default(),
