@@ -17,8 +17,17 @@ fn system(life: f64, fields: Vec<(&str, Node)>, children: &[&str]) -> ParticleFi
         ("m_Emitters", arr(vec![burst(3.0)])),
         ("m_Operators", arr(vec![decay()])),
         ("m_PreEmissionOperators", arr(vec![class("C_OP_PlayEndCapWhenFinished", fields)])),
-        ("m_Children", arr(children.iter().map(|c| obj(vec![("m_ChildRef", res(c))])).collect())),
+        ("m_Children", arr(children.iter().map(|c| obj(child(c))).collect())),
     ])
+}
+
+/// One whose name starts with `end` is only for the endcap.
+fn child(name: &str) -> Vec<(&str, Node)> {
+    let mut fields = vec![("m_ChildRef", res(name))];
+    if name.starts_with("end") {
+        fields.push(("m_bEndCap", yes()));
+    }
+    fields
 }
 
 /// The frame after which the system is stopped.
@@ -27,10 +36,6 @@ fn stopped_at(sim: &mut Sim) -> Option<usize> {
         sim.step(STEP);
         sim.is_stopped()
     })
-}
-
-fn yes() -> Node {
-    Node::new(s2_kv3::WireType::True, s2_kv3::Val::None)
 }
 
 #[test]
@@ -56,4 +61,16 @@ fn children_are_waited_for_unless_told_otherwise() {
     let mut together = play(&vec![("root", system(0.25, vec![], &["a"])), ("a", child())]);
     // The child is a frame behind when its parent looks.
     assert_eq!(stopped_at(&mut together), Some(9));
+}
+
+// 28C42D
+#[test]
+fn a_child_only_for_the_endcap_is_not_waited_for() {
+    let long = || effect(vec![("m_flConstantLifespan", num(100.0)), ("m_Emitters", arr(vec![burst(1.0)])), ("m_Operators", arr(vec![decay()]))]);
+    let mut sim = play(&vec![("root", system(0.25, vec![], &["end"])), ("end", system(100.0, vec![], &["below"])), ("below", long())]);
+    assert_eq!(stopped_at(&mut sim), Some(4));
+    // Then it runs, and an operator like this one inside it fires at once.
+    sim.step(STEP);
+    let end = sim.children().next().unwrap();
+    assert_eq!((end.is_stopped(), end.time().endcap_start), (true, 0.0));
 }

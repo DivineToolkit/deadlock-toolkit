@@ -22,6 +22,16 @@ fn all_expiring(p: &Particles, time: &Time) -> bool {
     (0..p.len()).all(|i| time.current - p.float(Attribute::CREATION_TIME, i) + time.dt > p.float(Attribute::LIFETIME, i))
 }
 
+impl WhenFinished {
+    /// A system only for the endcap counts as done, and what is below it is not asked (`28C42D`).
+    fn is_done(&self, sim: &Sim) -> bool {
+        sim.is_endcap_only()
+            || sim.emitters_finished()
+                && (self.on_emission_end || all_expiring(sim.particles(), &sim.time()))
+                && (!self.with_children || sim.children().all(|c| self.is_done(c)))
+    }
+}
+
 impl Operator for WhenFinished {
     /// Whether it has fired.
     type State = bool;
@@ -35,11 +45,12 @@ impl Operator for WhenFinished {
 
     // The strength is not asked.
     fn run(&self, fired: &mut bool, cx: &mut StepCx, _strength: f32) {
-        if *fired || !cx.emitters_finished() || !(self.on_emission_end || all_expiring(&cx.particles, &cx.time)) {
-            return;
-        }
-        let done = |c: &Sim| c.emitters_finished() && (self.on_emission_end || all_expiring(c.particles(), &c.time()));
-        if self.with_children && !cx.children().flat_map(Sim::systems).all(done) {
+        let done = || {
+            cx.emitters_finished()
+                && (self.on_emission_end || all_expiring(&cx.particles, &cx.time))
+                && (!self.with_children || cx.children().all(|c| self.is_done(c)))
+        };
+        if *fired || !(cx.is_endcap_only() || done()) {
             return;
         }
         *fired = true;

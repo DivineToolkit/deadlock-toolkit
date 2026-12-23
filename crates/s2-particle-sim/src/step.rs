@@ -225,6 +225,11 @@ impl Sim {
         all
     }
 
+    /// The systems right below, in the file's order.
+    pub fn children(&self) -> impl Iterator<Item = &Sim> {
+        self.cx.children()
+    }
+
     /// Which of [`Effect::systems`](crate::Effect::systems) it is.
     pub fn system(&self) -> usize {
         self.place.system
