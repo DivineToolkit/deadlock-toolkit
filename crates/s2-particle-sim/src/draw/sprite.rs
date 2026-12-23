@@ -148,10 +148,8 @@ impl SpriteBatch {
     /// Replaces every sequence number by what the texture's sheet has at it, 0 past its end and below 0 (`2D5478`,
     /// `291CD`). Leave the numbers alone when the texture has no sheet.
     pub fn map_sequences(&mut self, sheet: &[i32]) {
-        let place = |v: &mut f32| *v = usize::try_from(truncate(*v)).ok().and_then(|i| sheet.get(i)).map_or(0, |n| *n.max(&0)) as f32;
         for r in &mut self.records {
-            place(&mut r.sequence);
-            place(&mut r.sequence1);
+            place_in_sheet(sheet, [&mut r.sequence, &mut r.sequence1]);
         }
     }
 
@@ -166,5 +164,11 @@ impl SpriteBatch {
     /// Appends every record, 76 bytes each.
     pub fn write(&self, out: &mut Vec<u8>) {
         self.records.iter().for_each(|r| r.write(out));
+    }
+}
+
+pub(super) fn place_in_sheet(sheet: &[i32], numbers: [&mut f32; 2]) {
+    for v in numbers {
+        *v = usize::try_from(truncate(*v)).ok().and_then(|i| sheet.get(i)).map_or(0, |n| *n.max(&0)) as f32;
     }
 }

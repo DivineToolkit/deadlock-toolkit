@@ -12,7 +12,7 @@ use s2_particle::typed::{default_node, Color, FloatSource, ObjectRef, Value};
 use s2_particle::List;
 
 use crate::attribute::{Attribute, AttributeKind, AttributeSet};
-use crate::draw::{DrawCx, RendererSettings, SpriteBatch};
+use crate::draw::{DrawCx, RendererSettings, SpriteBatch, StripBatch, StripSettings};
 use crate::math::{finite, Reciprocal, Vec3};
 use crate::point::ControlPoints;
 use crate::program::{Definition, Program};
@@ -26,7 +26,7 @@ use crate::value::{texels, AnyTransform, FloatValue, Now, OutputRemap, Scope, Se
 
 /// Everything a class file needs.
 pub mod prelude {
-    pub use super::{Access, Build, BuildError, Built, ClassDef, Constraint, Emitter, Force, Initializer, Note, Operator, Renderer, StepCx};
+    pub use super::{Access, Build, BuildError, Built, ClassDef, Constraint, Emitter, Force, Initializer, Note, Operator, Renderer, StepCx, StripRenderer};
     pub use crate::attribute::{Attribute, AttributeKind, AttributeSet};
     pub use crate::math::{self, round, truncate, Reciprocal, Vec3};
     pub use crate::point::{ControlPoint, Transform};
@@ -357,6 +357,48 @@ pub trait Renderer: Send + Sync + 'static {
     fn draw(&self, cx: &mut DrawCx<'_>, out: &mut SpriteBatch);
 }
 
+/// A renderer of ropes or trails.
+pub trait StripRenderer: Send + Sync + 'static {
+    type State: Clone + Default + Send + 'static;
+    fn access(&self) -> Access;
+    /// What does not change while the effect plays.
+    fn settings(&self) -> StripSettings;
+    /// Keeps what one frame leaves to the next, such as the length a rope lost at its start. The engine does it while it
+    /// draws; here it runs once at the end of each frame, so that drawing changes nothing.
+    fn remember(&self, _state: &mut Self::State, _cx: &mut DrawCx<'_>) {}
+    /// Fills in this frame's values and records.
+    fn draw(&self, state: &Self::State, cx: &mut DrawCx<'_>, out: &mut StripBatch);
+}
+
+pub(crate) trait AnyStripRenderer: Send + Sync {
+    fn new_state(&self) -> State;
+    fn settings(&self) -> StripSettings;
+    fn remember_with(&self, state: &mut State, cx: &mut DrawCx<'_>);
+    fn draw_with(&self, state: &State, cx: &mut DrawCx<'_>, out: &mut StripBatch);
+}
+
+impl<T: StripRenderer> AnyStripRenderer for T {
+    fn new_state(&self) -> State {
+        State::new(T::State::default())
+    }
+
+    fn settings(&self) -> StripSettings {
+        StripRenderer::settings(self)
+    }
+
+    fn remember_with(&self, state: &mut State, cx: &mut DrawCx<'_>) {
+        if let Some(s) = state.get_mut() {
+            self.remember(s, cx);
+        }
+    }
+
+    fn draw_with(&self, state: &State, cx: &mut DrawCx<'_>, out: &mut StripBatch) {
+        if let Some(s) = state.get() {
+            self.draw(s, cx, out);
+        }
+    }
+}
+
 /// A function's own memory, cloned with the simulation.
 pub(crate) trait AnyState: Send {
     fn boxed_clone(&self) -> Box<dyn AnyState>;
@@ -601,6 +643,7 @@ pub(crate) enum Role {
     Initializer(Box<dyn AnyInitializer>),
     Operator(Box<dyn AnyOperator>),
     Renderer(Box<dyn Renderer>),
+    StripRenderer(Box<dyn AnyStripRenderer>),
     Force(Box<dyn AnyForce>),
     Constraint(Box<dyn AnyConstraint>),
 }
@@ -631,12 +674,17 @@ impl Built {
         Built { access: f.access(), role: Role::Renderer(Box::new(f)) }
     }
 
+    pub fn strip_renderer(f: impl StripRenderer) -> Built {
+        Built { access: f.access(), role: Role::StripRenderer(Box::new(f)) }
+    }
+
     pub(crate) fn new_state(&self, random: &mut Random) -> State {
         match &self.role {
             Role::Emitter(f) => f.new_state(),
             Role::Initializer(f) => f.new_state(random),
             Role::Operator(f) => f.new_state(random),
             Role::Renderer(_) => State::empty(),
+            Role::StripRenderer(f) => f.new_state(),
             Role::Force(f) => f.new_state(),
             Role::Constraint(f) => f.new_state(random),
         }
@@ -648,6 +696,7 @@ impl Built {
             Role::Initializer(f) => f.restart_with(state, cx),
             Role::Operator(f) => f.restart_with(state, cx),
             Role::Renderer(_) => {}
+            Role::StripRenderer(f) => *state = f.new_state(),
             Role::Force(f) => *state = f.new_state(),
             Role::Constraint(f) => f.restart_with(state, cx),
         }
@@ -659,7 +708,7 @@ impl Built {
             (Role::Emitter(_), List::Emitters)
                 | (Role::Initializer(_), List::Initializers)
                 | (Role::Operator(_), List::PreEmission | List::Operators)
-                | (Role::Renderer(_), List::Renderers)
+                | (Role::Renderer(_) | Role::StripRenderer(_), List::Renderers)
                 | (Role::Force(_), List::Forces)
                 | (Role::Constraint(_), List::Constraints)
         )

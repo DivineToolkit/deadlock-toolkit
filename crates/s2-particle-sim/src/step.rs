@@ -286,6 +286,7 @@ impl Sim {
         }
         let steps = self.run_frame(dt);
         self.cx.each_child(|c| _ = c.step(dt));
+        self.remember_drawn();
         self.settle(dt);
         self.frozen = self.cx.time.current > self.program.definition.stop_after;
         steps
@@ -521,19 +522,43 @@ impl Sim {
     /// Replaces `out` with what the renderers of this system show now, without those below it: one batch per renderer that
     /// draws, in drawing order.
     pub fn draw(&self, out: &mut DrawList) {
-        let mut spare = std::mem::take(&mut out.sprites);
+        let (mut sprites, mut strips) = (std::mem::take(&mut out.sprites), std::mem::take(&mut out.strips));
         // Drawing must not move the simulation's own counters.
         let mut random = self.cx.random.clone();
-        for (_, f) in self.program.list(List::Renderers) {
-            let Some(Role::Renderer(r)) = f.built.as_ref().map(|b| &b.role) else { continue };
+        for (i, f) in self.program.list(List::Renderers) {
             let mut cx = DrawCx::new(&self.cx, &mut random);
             if f.gate.strength(&mut cx).is_none() {
                 continue;
             }
-            let mut batch = spare.pop().unwrap_or_default();
-            batch.reset(f.index);
-            r.draw(&mut cx, &mut batch);
-            out.sprites.push(batch);
+            match (f.built.as_ref().map(|b| &b.role), self.states.get(i)) {
+                (Some(Role::Renderer(r)), _) => {
+                    let mut batch = sprites.pop().unwrap_or_default();
+                    batch.reset(f.index);
+                    r.draw(&mut cx, &mut batch);
+                    out.sprites.push(batch);
+                }
+                (Some(Role::StripRenderer(r)), Some(state)) => {
+                    let mut batch = strips.pop().unwrap_or_default();
+                    batch.reset(f.index);
+                    r.draw_with(state, &mut cx, &mut batch);
+                    out.strips.push(batch);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// What renderers keep from one frame to the next.
+    fn remember_drawn(&mut self) {
+        let program = Arc::clone(&self.program);
+        let mut random: Option<Random> = None;
+        for (i, f) in program.list(List::Renderers) {
+            if let (Some(Role::StripRenderer(r)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) {
+                let mut cx = DrawCx::new(&self.cx, random.get_or_insert_with(|| self.cx.random.clone()));
+                if f.gate.strength(&mut cx).is_some() {
+                    r.remember_with(state, &mut cx);
+                }
+            }
         }
     }
 

@@ -2,9 +2,11 @@
 
 mod record;
 mod sprite;
+mod strip;
 
 pub use record::{Scales, SpriteRecord, RECORD_LEN};
 pub use sprite::{Animation, BlendMode, Feathering, Orientation, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, TextureParams};
+pub use strip::{StripBatch, StripPoint, StripRecord, StripSettings, StripTexture, STRIP_LEN};
 
 use crate::attribute::Attribute;
 use crate::math::Vec3;
@@ -20,12 +22,15 @@ use crate::value::{Now, Scope, Span};
 #[non_exhaustive]
 pub enum RendererSettings {
     Sprite(SpriteSettings),
+    Strip(StripSettings),
 }
 
 /// One frame of one system. Reuse it: its buffers are kept.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct DrawList {
     pub sprites: Vec<SpriteBatch>,
+    /// Ropes and trails. Between a system's sprites and strips the smaller `renderer` is drawn first.
+    pub strips: Vec<StripBatch>,
 }
 
 /// What a renderer reads.
