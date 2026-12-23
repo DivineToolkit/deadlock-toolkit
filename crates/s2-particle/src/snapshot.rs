@@ -1,0 +1,474 @@
+//! Particle snapshots (`vsnap_c`), read only: per-particle attributes that effects start from or follow.
+//!
+//! `DATA` names the particle count, the attributes and a string list; `SNAP` holds the attribute arrays, LZ compressed
+//! or stored. [`Snapshot::attributes`] is the file as written; [`Snapshot::column`] is what `particles.dll` makes of it.
+
+use s2_kv3::Value;
+use s2_resource::{FourCC, Resource};
+
+/// The most particles a snapshot is read with.
+pub const MAX_PARTICLES: usize = 1 << 20;
+/// The most bytes `SNAP` unpacks to, and the most the attributes read from it together.
+pub const MAX_DATA: usize = 1 << 26;
+
+/// The attribute number of the bone indices a skinned snapshot gives.
+pub const BONE_INDICES: u8 = 31;
+/// The attribute number of the first three bone weights.
+pub const BONE_WEIGHTS: u8 = 32;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Float,
+    Vector,
+    Int,
+}
+
+// The names the engine looks for, with the attribute number and what its column holds.
+const NAMES: [(&str, u8, Kind); 34] = [
+    ("position", 0, Kind::Vector),
+    ("lifespan", 1, Kind::Float),
+    ("velocity", 2, Kind::Vector),
+    ("radius", 3, Kind::Float),
+    ("rotation", 4, Kind::Float),
+    ("rotation_speed", 5, Kind::Float),
+    ("color", 6, Kind::Vector),
+    ("opacity", 7, Kind::Float),
+    ("creation_time", 8, Kind::Float),
+    ("sequence_number", 9, Kind::Float),
+    ("trail_length", 10, Kind::Float),
+    ("particle_id", 11, Kind::Int),
+    ("yaw", 12, Kind::Float),
+    ("sequence_number1", 13, Kind::Float),
+    ("hitbox", 14, Kind::Int),
+    ("hitbox_offset", 15, Kind::Vector),
+    ("alpha2", 16, Kind::Float),
+    ("scratch_vec", 17, Kind::Vector),
+    ("scratch_float", 18, Kind::Float),
+    ("pitch", 20, Kind::Float),
+    ("normal", 21, Kind::Vector),
+    ("glow_rgb", 22, Kind::Vector),
+    ("glow_alpha", 23, Kind::Float),
+    ("force_scale", 34, Kind::Float),
+    ("manual_animation_frame", 38, Kind::Float),
+    ("shader_extra_data_1", 39, Kind::Float),
+    ("shader_extra_data_2", 40, Kind::Float),
+    ("box_mins", 41, Kind::Vector),
+    ("box_maxs", 42, Kind::Vector),
+    ("box_angles", 43, Kind::Vector),
+    ("rope_segment_id", 47, Kind::Int),
+    // Not looked up by name: the bone columns come from `skinning` or `hitbox`.
+    ("", BONE_INDICES, Kind::Int),
+    ("", BONE_WEIGHTS, Kind::Vector),
+    ("", u8::MAX, Kind::Float),
+];
+
+/// The attribute number the engine gives a snapshot attribute of this name, matched without case.
+pub fn attribute_number(name: &str) -> Option<u8> {
+    NAMES.iter().find(|(n, ..)| !n.is_empty() && n.eq_ignore_ascii_case(name)).map(|&(_, a, _)| a)
+}
+
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum Error {
+    #[error(transparent)]
+    Resource(#[from] s2_resource::ResourceError),
+    #[error(transparent)]
+    Kv3(#[from] s2_kv3::Error),
+    #[error("no {0} block")]
+    MissingBlock(FourCC),
+    #[error("DATA {path}: {want}")]
+    Field { path: String, want: &'static str },
+    #[error("SNAP: {0}")]
+    Compression(&'static str),
+    #[error("{value} {what} are over the limit")]
+    TooLarge { what: &'static str, value: u64 },
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;
+
+/// One particle's bones: indices into the snapshot's strings (0xFFFF none) and weights as stored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Skinning {
+    pub bones: [u16; 4],
+    /// The engine ignores the fourth.
+    pub weights: [f32; 4],
+}
+
+impl Skinning {
+    /// The weights the engine skins with: the fourth is what the first three leave of 1.
+    pub fn used_weights(&self) -> [f32; 4] {
+        let [a, b, c, _] = self.weights;
+        [a, b, c, (1.0 - a - b - c).clamp(0.0, 1.0)]
+    }
+}
+
+/// The array of one attribute, by the type the file names.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Data {
+    /// `int`.
+    Int(Vec<i32>),
+    /// `float`.
+    Float(Vec<f32>),
+    /// `float3` or `vector`.
+    Float3(Vec<[f32; 3]>),
+    /// `skinning`.
+    Skinning(Vec<Skinning>),
+    /// `string` or `bone`: one 32-bit value each.
+    String(Vec<u32>),
+}
+
+/// One entry of `DATA.attributes`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Attribute {
+    pub name: String,
+    pub type_name: String,
+    pub data_offset: i64,
+    pub data_size: i64,
+    /// `None` when the engine skips the array: an unknown type, a size that is not one element per particle, or
+    /// bytes outside `SNAP`.
+    pub data: Option<Data>,
+}
+
+/// One attribute as the engine holds it, one value per particle.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub enum Column {
+    Float(Vec<f32>),
+    Vector(Vec<[f32; 3]>),
+    Int(Vec<i32>),
+    Bones(Vec<[u16; 4]>),
+}
+
+/// A compiled particle snapshot.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snapshot {
+    count: usize,
+    attributes: Vec<Attribute>,
+    strings: Vec<String>,
+    columns: Vec<(u8, Column)>,
+}
+
+impl Snapshot {
+    pub fn read(bytes: &[u8]) -> Result<Self> {
+        let res = Resource::parse(bytes)?;
+        let block = |kind| res.find(kind).map(|(_, b)| b).ok_or(Error::MissingBlock(kind));
+        let root = s2_kv3::decode(block(FourCC::DATA)?)?.root.to_value();
+        let data = unpack(block(FourCC::SNAP)?)?;
+        let count = root.get("num_particles").and_then(Value::as_u64).ok_or_else(|| bad("num_particles", "a count"))?;
+        let count = usize::try_from(count).ok().filter(|&n| n <= MAX_PARTICLES).ok_or(Error::TooLarge { what: "particles", value: count })?;
+        let list = root.get("attributes").and_then(Value::as_array).ok_or_else(|| bad("attributes", "an array"))?;
+        let mut total = 0;
+        let mut attributes = Vec::with_capacity(list.len().min(NAMES.len()));
+        for (i, a) in list.iter().enumerate() {
+            attributes.push(attribute(a, i, count, &data, &mut total)?);
+        }
+        let strings = match root.get("string_list") {
+            None => Vec::new(),
+            Some(v) => {
+                v.as_array().and_then(|a| a.iter().map(|s| s.as_str().map(str::to_owned)).collect()).ok_or_else(|| bad("string_list", "an array of strings"))?
+            }
+        };
+        let columns = columns(count, &attributes);
+        Ok(Self { count, attributes, strings, columns })
+    }
+
+    /// `num_particles`.
+    pub fn count(&self) -> usize {
+        self.count
+    }
+
+    /// The attributes in file order.
+    pub fn attributes(&self) -> &[Attribute] {
+        &self.attributes
+    }
+
+    /// The first attribute of this name, matched without case, as the engine finds it.
+    pub fn attribute(&self, name: &str) -> Option<&Attribute> {
+        find(&self.attributes, name)
+    }
+
+    /// `string_list`: the bone names skinning entries index.
+    pub fn strings(&self) -> &[String] {
+        &self.strings
+    }
+
+    /// The columns the engine makes, by attribute number.
+    pub fn columns(&self) -> impl Iterator<Item = (u8, &Column)> {
+        self.columns.iter().map(|(n, c)| (*n, c))
+    }
+
+    /// The column of an attribute number; `None` when the snapshot does not have it. Where the file's array does not
+    /// fit the column, the values are zero.
+    pub fn column(&self, attribute: u8) -> Option<&Column> {
+        self.columns.iter().find(|(n, _)| *n == attribute).map(|(_, c)| c)
+    }
+
+    // The initializers walk an index that wraps at the count.
+    fn entry(&self, index: usize) -> Option<usize> {
+        index.checked_rem(self.count)
+    }
+
+    /// The value at `index`, wrapped at the count; `None` without a column of this type.
+    pub fn float(&self, attribute: u8, index: usize) -> Option<f32> {
+        match self.column(attribute)? {
+            Column::Float(v) => v.get(self.entry(index)?).copied(),
+            _ => None,
+        }
+    }
+
+    /// Like [`Snapshot::float`].
+    pub fn vector(&self, attribute: u8, index: usize) -> Option<[f32; 3]> {
+        match self.column(attribute)? {
+            Column::Vector(v) => v.get(self.entry(index)?).copied(),
+            _ => None,
+        }
+    }
+
+    /// Like [`Snapshot::float`].
+    pub fn int(&self, attribute: u8, index: usize) -> Option<i32> {
+        match self.column(attribute)? {
+            Column::Int(v) => v.get(self.entry(index)?).copied(),
+            _ => None,
+        }
+    }
+
+    /// Like [`Snapshot::float`], for [`BONE_INDICES`].
+    pub fn bones(&self, index: usize) -> Option<[u16; 4]> {
+        match self.column(BONE_INDICES)? {
+            Column::Bones(v) => v.get(self.entry(index)?).copied(),
+            _ => None,
+        }
+    }
+}
+
+fn bad(path: &str, want: &'static str) -> Error {
+    Error::Field { path: path.to_owned(), want }
+}
+
+fn find<'a>(attributes: &'a [Attribute], name: &str) -> Option<&'a Attribute> {
+    attributes.iter().find(|a| a.name.eq_ignore_ascii_case(name))
+}
+
+fn attribute(a: &Value, i: usize, count: usize, data: &[u8], total: &mut usize) -> Result<Attribute> {
+    let path = |key| format!("attributes[{i}].{key}");
+    let text = |key| a.get(key).and_then(Value::as_str).map(str::to_owned).ok_or_else(|| bad(&path(key), "a string"));
+    let number = |key| a.get(key).and_then(Value::as_i64).ok_or_else(|| bad(&path(key), "an integer"));
+    let (name, type_name) = (text("name")?, text("type")?);
+    let (data_offset, data_size) = (number("data_offset")?, number("data_size")?);
+    let element = match type_name.as_str() {
+        "int" | "float" | "string" | "bone" => Some(4),
+        "float3" | "vector" => Some(12),
+        "skinning" => Some(24),
+        _ => None,
+    };
+    let bytes = element.filter(|&e| usize::try_from(data_size).is_ok_and(|s| s == count * e)).and_then(|_| {
+        let from = usize::try_from(data_offset).ok()?;
+        data.get(from..from.checked_add(usize::try_from(data_size).ok()?)?)
+    });
+    if let Some(b) = bytes {
+        *total += b.len();
+        if *total > MAX_DATA {
+            return Err(Error::TooLarge { what: "attribute bytes", value: *total as u64 });
+        }
+    }
+    let values = bytes.map(|b| match type_name.as_str() {
+        "int" => Data::Int(words(b).map(u32::cast_signed).collect()),
+        "float" => Data::Float(words(b).map(f32::from_bits).collect()),
+        "float3" | "vector" => Data::Float3(b.as_chunks::<12>().0.iter().map(|c| three(words(c))).collect()),
+        "skinning" => Data::Skinning(b.as_chunks::<24>().0.iter().map(skinning).collect()),
+        _ => Data::String(words(b).collect()),
+    });
+    Ok(Attribute { name, type_name, data_offset, data_size, data: values })
+}
+
+fn words(b: &[u8]) -> impl Iterator<Item = u32> + '_ {
+    b.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c))
+}
+
+fn three(mut w: impl Iterator<Item = u32>) -> [f32; 3] {
+    std::array::from_fn(|_| f32::from_bits(w.next().unwrap_or(0)))
+}
+
+fn skinning(c: &[u8; 24]) -> Skinning {
+    let bones = std::array::from_fn(|k| u16::from_le_bytes([c[2 * k], c[2 * k + 1]]));
+    let mut w = words(&c[8..]);
+    Skinning { bones, weights: std::array::from_fn(|_| f32::from_bits(w.next().unwrap_or(0))) }
+}
+
+fn columns(count: usize, attributes: &[Attribute]) -> Vec<(u8, Column)> {
+    let mut out = Vec::new();
+    for &(name, number, kind) in NAMES.iter().filter(|n| !n.0.is_empty()) {
+        let Some(a) = find(attributes, name) else { continue };
+        let column = match kind {
+            Kind::Float => Column::Float(match &a.data {
+                Some(Data::Float(v)) => v.clone(),
+                Some(Data::Int(v)) => v.iter().map(|&x| x as f32).collect(),
+                _ => vec![0.0; count],
+            }),
+            Kind::Int => Column::Int(match &a.data {
+                Some(Data::Int(v)) => v.clone(),
+                Some(Data::Float(v)) => v.iter().map(|&x| truncate(x)).collect(),
+                _ => vec![0; count],
+            }),
+            Kind::Vector => Column::Vector(match &a.data {
+                Some(Data::Float3(v)) => v.clone(),
+                _ => vec![[0.0; 3]; count],
+            }),
+        };
+        out.push((number, column));
+    }
+    let skinned = find(attributes, "skinning");
+    let Some(source) = skinned.or_else(|| find(attributes, "hitbox")) else { return out };
+    let (bones, weights) = match &source.data {
+        Some(Data::Skinning(v)) if skinned.is_some() => {
+            (v.iter().map(|s| s.bones).collect(), v.iter().map(|s| [s.weights[0], s.weights[1], s.weights[2]]).collect())
+        }
+        // A `hitbox` array without `skinning` is one bone each.
+        Some(Data::String(v)) if skinned.is_none() => (v.iter().map(|&x| [x as u16, u16::MAX, u16::MAX, u16::MAX]).collect(), vec![[1.0, 0.0, 0.0]; v.len()]),
+        _ => (vec![[0; 4]; count], vec![[0.0; 3]; count]),
+    };
+    out.push((BONE_INDICES, Column::Bones(bones)));
+    out.push((BONE_WEIGHTS, Column::Vector(weights)));
+    out.sort_by_key(|c| c.0);
+    out
+}
+
+// As `cvttss2si`: out of range and NaN give the smallest integer.
+fn truncate(x: f32) -> i32 {
+    if (-2_147_483_648.0..2_147_483_648.0).contains(&x) {
+        x as i32
+    } else {
+        i32::MIN
+    }
+}
+
+// The `SNAP` block: a size word, then the bytes, stored (top bit) or compressed.
+fn unpack(block: &[u8]) -> Result<Vec<u8>> {
+    let short = Error::Compression("the block ends early");
+    let Some((head, rest)) = block.split_first_chunk::<4>() else { return Err(short) };
+    let head = u32::from_le_bytes(*head);
+    let size = (head & 0x7FFF_FFFF) as usize;
+    if size == 0 {
+        return Err(Error::Compression("no data"));
+    }
+    if size > MAX_DATA {
+        return Err(Error::TooLarge { what: "unpacked bytes", value: size as u64 });
+    }
+    if head >> 31 == 1 {
+        return rest.get(..size).map(<[u8]>::to_vec).ok_or(short);
+    }
+    let mut at = rest.iter().copied();
+    let mut next = || at.next().ok_or(Error::Compression("the block ends early"));
+    // A match of two bytes gives at most 18.
+    let mut out = Vec::with_capacity(size.min(block.len().saturating_mul(9)));
+    let (mut flags, mut left) = (0u16, 0);
+    while out.len() < size {
+        if left == 0 {
+            flags = u16::from_le_bytes([next()?, next()?]);
+            left = 16;
+        }
+        if flags & 1 == 0 {
+            out.push(next()?);
+        } else {
+            let v = u16::from_le_bytes([next()?, next()?]);
+            let (distance, length) = (usize::from(v >> 4) + 1, usize::from(v & 15) + 3);
+            let from = out.len().checked_sub(distance).ok_or(Error::Compression("a match starts before the data"))?;
+            if out.len() + length > size {
+                return Err(Error::Compression("a match ends past the size"));
+            }
+            for k in from..from + length {
+                out.push(out[k]);
+            }
+        }
+        flags >>= 1;
+        left -= 1;
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use s2_kv3::{Compression, Document, Guid, Header, Node, Version};
+    use s2_resource::ResourceBuf;
+
+    fn obj(m: Vec<(&str, Value)>) -> Value {
+        Value::Object(m.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
+    }
+
+    fn s(t: &str) -> Value {
+        Value::String(t.to_owned())
+    }
+
+    fn file(count: u64, attributes: &[(&str, &str, i64, i64)], strings: &[&str], snap: &[u8]) -> Vec<u8> {
+        let list = attributes
+            .iter()
+            .map(|&(n, t, o, l)| obj(vec![("name", s(n)), ("type", s(t)), ("data_offset", Value::Int(o)), ("data_size", Value::Int(l))]))
+            .collect();
+        let root = obj(vec![
+            ("num_particles", Value::UInt(count)),
+            ("attributes", Value::Array(list)),
+            ("string_list", Value::Array(strings.iter().map(|x| s(x)).collect())),
+        ]);
+        let header = Header { version: Version::V4, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+        let data = Document::new(header, Node::from_value(&root, Version::V4).unwrap()).encode().unwrap();
+        let mut res = ResourceBuf::new(1);
+        res.push(FourCC::DATA, data).unwrap();
+        res.push(FourCC::SNAP, snap).unwrap();
+        res.encode()
+    }
+
+    fn stored(body: &[u8]) -> Vec<u8> {
+        let mut b = (body.len() as u32 | 0x8000_0000).to_le_bytes().to_vec();
+        b.extend_from_slice(body);
+        b
+    }
+
+    fn floats(v: &[f32]) -> Vec<u8> {
+        v.iter().flat_map(|x| x.to_le_bytes()).collect()
+    }
+
+    #[test]
+    fn reads_attributes_and_columns() {
+        let mut body = floats(&[1.0, 2.0, 3.0, 4.0, 5.0, 6.0]);
+        body.extend(floats(&[7.5, -2.5]));
+        for bone in [0u16, 1] {
+            body.extend([bone, u16::MAX, u16::MAX, u16::MAX].iter().flat_map(|x| x.to_le_bytes()));
+            body.extend(floats(&[0.5, 0.25, 0.0, 9.0]));
+        }
+        let attributes = [("Position", "float3", 0, 24), ("radius", "float", 24, 8), ("skinning", "skinning", 32, 48), ("made_up", "float", 24, 8)];
+        let snap = Snapshot::read(&file(2, &attributes, &["root", "head"], &stored(&body))).unwrap();
+        assert_eq!((snap.count(), snap.strings().len(), snap.attributes().len()), (2, 2, 4));
+        assert_eq!((snap.vector(0, 1), snap.vector(0, 2)), (Some([4.0, 5.0, 6.0]), Some([1.0, 2.0, 3.0])));
+        assert_eq!((snap.float(3, 3), snap.int(3, 0), snap.float(7, 0)), (Some(-2.5), None, None));
+        assert_eq!((snap.bones(1), snap.vector(BONE_WEIGHTS, 0)), (Some([1, u16::MAX, u16::MAX, u16::MAX]), Some([0.5, 0.25, 0.0])));
+        assert_eq!(snap.columns().map(|c| c.0).collect::<Vec<_>>(), [0, 3, BONE_INDICES, BONE_WEIGHTS]);
+        let Some(Data::Skinning(s)) = &snap.attribute("SKINNING").unwrap().data else { panic!("skinning") };
+        assert_eq!(s[0].used_weights(), [0.5, 0.25, 0.0, 0.25]);
+    }
+
+    #[test]
+    fn hitbox_strings_become_bones_and_columns_convert() {
+        let mut body: Vec<u8> = [2u32, 1].iter().flat_map(|x| x.to_le_bytes()).collect();
+        body.extend([3i32, -4].iter().flat_map(|x| x.to_le_bytes()));
+        let attributes = [("hitbox", "string", 0, 8), ("radius", "int", 8, 8), ("yaw", "float", 0, 4), ("normal", "float", 0, 8)];
+        let snap = Snapshot::read(&file(2, &attributes, &[], &stored(&body))).unwrap();
+        assert_eq!((snap.bones(0), snap.vector(BONE_WEIGHTS, 1)), (Some([2, u16::MAX, u16::MAX, u16::MAX]), Some([1.0, 0.0, 0.0])));
+        assert_eq!((snap.int(14, 0), snap.float(3, 1)), (Some(0), Some(-4.0)));
+        // A wrong size leaves no data, a wrong type a column of zeros.
+        assert_eq!((snap.attribute("yaw").unwrap().data.clone(), snap.float(12, 0)), (None, Some(0.0)));
+        assert_eq!(snap.vector(21, 0), Some([0.0; 3]));
+    }
+
+    #[test]
+    fn unpacks_literals_and_overlapping_matches() {
+        // Flags: two literals, then a match of 6 at distance 2.
+        let block = [8, 0, 0, 0, 0b100, 0, b'a', b'b', 0x13, 0x00];
+        assert_eq!(unpack(&block).unwrap(), b"abababab");
+        assert!(matches!(unpack(&[8, 0, 0, 0, 1, 0, 0x10, 0]), Err(Error::Compression(_))));
+        assert!(matches!(unpack(&[2, 0, 0, 0, 0b10, 0, b'a', 0x00, 0x00]), Err(Error::Compression(_))));
+        assert!(matches!(unpack(&[8, 0, 0, 0, 0, 0, b'a']), Err(Error::Compression(_))));
+        assert!(matches!(unpack(&[4, 0, 0, 0x80, 1]), Err(Error::Compression(_))));
+    }
+}

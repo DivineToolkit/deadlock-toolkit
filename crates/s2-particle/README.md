@@ -41,6 +41,14 @@ Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game
   GPU system, control points past 63, values of the wrong shape or enum names it does not know, references the caller's
   resolver does not find), warnings for stale keys, disabled functions and negative control points.
 
+## Snapshots
+
+`snapshot::Snapshot::read` reads a particle snapshot (`vsnap_c`): the particle count, the attributes by name and type, the bone
+names, and the `SNAP` block unpacked. `column` gives an attribute as `particles.dll` holds it, by attribute number
+(`attribute_number` maps a name): names matched without case, int and float arrays converted to what the column holds, bone
+columns from `skinning`, or from `hitbox` when there is none. `float`, `vector`, `int` and `bones` look up one value, the index
+wrapped at the count. There is no writer. Gate: `cargo test -p s2-particle --release --test snapshot -- --ignored --nocapture`.
+
 ## Changes that break callers
 
 Since the typed inputs came to cover every kind the game's files use:

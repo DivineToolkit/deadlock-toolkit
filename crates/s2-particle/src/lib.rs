@@ -10,6 +10,7 @@ mod format;
 #[cfg(feature = "schema")]
 pub mod schema;
 mod side;
+pub mod snapshot;
 #[cfg(feature = "schema")]
 pub mod typed;
 #[cfg(feature = "schema")]
