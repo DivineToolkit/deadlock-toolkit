@@ -70,8 +70,8 @@ impl Operator for SetChildren {
     // The strength is not asked.
     fn run(&self, _: &mut (), cx: &mut StepCx, _strength: f32) {
         let count = i32::try_from(cx.particles.len()).unwrap_or(i32::MAX);
-        let source = self.source.reader(cx);
-        let source = math::truncate(source.at(cx, 0));
+        // One value for the system, not that of its first particle (`1DFA94`).
+        let source = math::truncate(self.source.collection(cx));
         let first = self.first.clamp(0, POINTS - 1);
         // The number is held to the points after the first as it is written, then after the first as it is used.
         let number = count.wrapping_sub(source).min(self.number.min(POINTS.saturating_sub(self.first))).min(POINTS - first);

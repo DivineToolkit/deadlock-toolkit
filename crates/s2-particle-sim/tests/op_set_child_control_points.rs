@@ -75,6 +75,13 @@ fn no_more_points_than_particles_are_left_and_the_order_can_be_reversed() {
     assert_eq!(places(&reverse, 0, 3), [[10.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0; 3]]);
 }
 
+#[test]
+fn the_source_is_a_number_of_the_system() {
+    let radius = || obj(vec![("m_nType", s("PF_TYPE_PARTICLE_FLOAT")), ("m_nScalarAttribute", int(3))]);
+    let sim = run(vec![("m_nFirstSourcePoint", radius())], true);
+    assert_eq!(places(&sim, 0, 3), [[0.0, 0.0, 1.0], [10.0, 0.0, 1.0], [20.0, 0.0, 1.0]]);
+}
+
 // 1DFFF3
 #[test]
 fn a_source_far_below_0_sets_nothing() {

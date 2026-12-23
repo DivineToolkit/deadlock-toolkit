@@ -60,10 +60,9 @@ impl Operator for SetPerChild {
     // The strength is not asked.
     fn run(&self, _: &mut (), cx: &mut StepCx, _strength: f32) {
         let count = i32::try_from(cx.particles.len()).unwrap_or(i32::MAX);
-        let source = self.source.reader(cx);
-        let mut from = math::truncate(source.at(cx, 0));
-        let increment = self.increment.reader(cx);
-        let step = math::truncate(increment.at(cx, 0));
+        // One value for the system, not that of its first particle.
+        let mut from = math::truncate(self.source.collection(cx));
+        let step = math::truncate(self.increment.collection(cx));
         let groups: Vec<i64> = cx.children().map(|c| i64::from(c.group())).collect();
         let limit = if self.by_count { i64::from(count) } else { self.number };
         // Only 0 ends it: the engine goes on with a negative number.
