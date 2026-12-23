@@ -65,6 +65,19 @@ itself reaches everything below it.
 
 `Sim::new` plays one system without its children, which its report names.
 
+## The world around an effect
+
+Some classes draw lines through the world: to put particles on the ground, to stop them at a wall. `sim.set_world(world)`
+gives the simulation, with all its children, something to meet. `World` has one function, `trace(&Ray) -> Option<Hit>`;
+`None` is a miss. A `Ray` carries what the engine asks with: its mask, the collision group, which objects count, and the
+control point whose object the line goes through. Fill in both the fraction and the position of a `Hit`, as classes differ in
+which one they use.
+
+- `world::FlatGround { z }` is endless flat ground. Without a call the simulation has it at 0, as the game itself has for
+  every effect outside its main world. An effect made to play above the ground needs its control points above 0.
+- `world::Empty` has nothing. A miss is not the same as standing still: by default the classes take the end of the line for
+  the ground, so particles fall by the whole length of it, some of them again in every step.
+
 `src/ops/mod.rs` lists the classes there are so far; `coverage` below tells which are missing most.
 
 ## Inputs

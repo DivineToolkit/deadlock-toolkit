@@ -1,0 +1,172 @@
+//! What is around an effect: some classes draw lines through the world to find the ground or a wall.
+
+use std::fmt::Debug;
+use std::sync::Arc;
+
+use crate::math::{self, Vec3};
+use crate::op::{Build, BuildError, StepCx};
+use crate::step::Sim;
+
+/// The world a simulation plays in, set with [`Sim::set_world`]. The engine's classes only ever ask for lines.
+pub trait World: Debug + Send + Sync {
+    /// What the line meets first; `None` when nothing.
+    fn trace(&self, ray: &Ray) -> Option<Hit>;
+}
+
+/// A line and what it can meet.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ray {
+    pub start: Vec3,
+    pub end: Vec3,
+    /// The engine's bits of what stops it. Of their names only [`WATER`] is known.
+    pub mask: u64,
+    pub group: Group,
+    pub set: TraceSet,
+    /// The control point whose object it goes through.
+    pub ignore: Option<usize>,
+}
+
+/// The bits a class adds to [`Ray::mask`] when its lines stop at water.
+pub const WATER: u64 = 0x18000;
+
+/// `m_CollisionGroupName`; every other name counts as none (client `1869300`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum Group {
+    #[default]
+    None,
+    Debris,
+    Interactive,
+    Npc,
+    Actor,
+    Passable,
+}
+
+/// `m_nTraceSet`: the objects a line can meet, by how they move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TraceSet {
+    #[default]
+    All,
+    Static,
+    StaticAndKeyframed,
+    Dynamic,
+}
+
+/// Where a line ends.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hit {
+    /// How far along the line, 0 to 1. Some classes go by this, others by the position.
+    pub fraction: f32,
+    pub position: Vec3,
+    pub normal: Vec3,
+    /// Whether the line starts inside of something.
+    pub start_solid: bool,
+    /// Whether it met the map and not an object in it.
+    pub is_world: bool,
+}
+
+impl Hit {
+    /// What the game answers for a line that meets nothing (client `187C97E`).
+    fn miss(ray: &Ray) -> Hit {
+        Hit { fraction: 1.0, position: ray.end, normal: math::unit(math::sub(ray.start, ray.end)), start_solid: false, is_world: true }
+    }
+}
+
+/// A world with nothing in it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Empty;
+
+impl World for Empty {
+    fn trace(&self, _: &Ray) -> Option<Hit> {
+        None
+    }
+}
+
+/// Endless flat ground, met from above and from below. At 0 it is what the game itself puts in place of the map for every
+/// effect outside the main world, and what a simulation has unless told otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct FlatGround {
+    pub z: f32,
+}
+
+impl World for FlatGround {
+    // Client `187C598`.
+    fn trace(&self, ray: &Ray) -> Option<Hit> {
+        let (from, to) = (ray.start[2] - self.z, ray.end[2] - self.z);
+        // A line that starts on the ground goes on.
+        if from == 0.0 || to * from > 0.0 || (to * from).is_nan() {
+            return None;
+        }
+        let fraction = if from == to { f32::from(u8::from(-to >= 0.0)) } else { ((0.0 - from) / (to - from)).clamp(0.0, 1.0) };
+        let position = math::add(math::scale(math::sub(ray.end, ray.start), fraction), ray.start);
+        Some(Hit { fraction, position, normal: [0.0, 0.0, 1.0], start_solid: false, is_world: true })
+    }
+}
+
+impl Sim {
+    /// Puts this system and all below it in a world, from the next line a class draws on; before the first step to have it
+    /// from the start. A new simulation is above [`FlatGround`] at 0.
+    pub fn set_world(&mut self, world: Arc<dyn World>) {
+        self.cx.each_child(|c| c.set_world(Arc::clone(&world)));
+        self.cx.world = world;
+    }
+}
+
+impl StepCx {
+    /// Where a line ends; one that meets nothing has a fraction of 1 and ends at its end.
+    pub fn trace(&self, ray: &Ray) -> Hit {
+        self.world.trace(ray).unwrap_or_else(|| Hit::miss(ray))
+    }
+}
+
+impl Build<'_> {
+    /// What the lines of a class meet, by its fields and its own mask. The class fills in where each starts and ends.
+    /// `ignore` is the number of a control point, or -1.
+    pub fn ray(&mut self, mask: u64, ignore: i32) -> Result<Ray, BuildError> {
+        let name = self.text("m_CollisionGroupName")?;
+        let named =
+            [("DEBRIS", Group::Debris), ("INTERACTIVE", Group::Interactive), ("NPC", Group::Npc), ("ACTOR", Group::Actor), ("PASSABLE", Group::Passable)];
+        let group = named.into_iter().find(|(n, _)| name.eq_ignore_ascii_case(n)).map_or(Group::None, |(_, g)| g);
+        let set = match self.choice("m_nTraceSet")? {
+            1 => TraceSet::Static,
+            2 => TraceSet::StaticAndKeyframed,
+            3 => TraceSet::Dynamic,
+            _ => TraceSet::All,
+        };
+        Ok(Ray { start: [0.0; 3], end: [0.0; 3], mask, group, set, ignore: usize::try_from(ignore).ok() })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(start: Vec3, end: Vec3) -> Ray {
+        Ray { start, end, mask: 0, group: Group::None, set: TraceSet::All, ignore: None }
+    }
+
+    fn met(z: f32, start: Vec3, end: Vec3) -> Option<(f32, Vec3)> {
+        FlatGround { z }.trace(&line(start, end)).map(|h| (h.fraction, h.position))
+    }
+
+    // Client 187C598
+    #[test]
+    fn the_ground_stops_what_crosses_it_from_either_side() {
+        assert_eq!(met(0.0, [1.0, 2.0, 30.0], [5.0, 2.0, -10.0]), Some((0.75, [4.0, 2.0, 0.0])));
+        assert_eq!(met(0.0, [0.0, 0.0, -10.0], [0.0, 0.0, 30.0]), Some((0.25, [0.0; 3])));
+        assert_eq!(met(20.0, [0.0, 0.0, 30.0], [0.0, 0.0, -10.0]), Some((0.25, [0.0, 0.0, 20.0])));
+        // To the ground is far enough; from the ground, or beside it, nothing is met.
+        assert_eq!(met(0.0, [0.0, 0.0, 8.0], [4.0, 0.0, 0.0]), Some((1.0, [4.0, 0.0, 0.0])));
+        assert_eq!(met(0.0, [0.0; 3], [0.0, 0.0, -10.0]), None);
+        assert_eq!(met(0.0, [0.0, 0.0, 8.0], [0.0, 0.0, 1.0]), None);
+        assert_eq!(met(0.0, [0.0, 0.0, f32::NAN], [0.0, 0.0, 1.0]), None);
+    }
+
+    // Client 187C97E
+    #[test]
+    fn a_line_that_meets_nothing_ends_at_its_end() {
+        let miss = Hit::miss(&line([0.0, 0.0, 50.0], [0.0, 0.0, 10.0]));
+        assert_eq!((miss.fraction, miss.position, miss.normal), (1.0, [0.0, 0.0, 10.0], [0.0, 0.0, 1.0]));
+        assert!(!miss.start_solid);
+    }
+}

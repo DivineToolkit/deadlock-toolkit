@@ -23,6 +23,7 @@ use crate::step::{Emitted, Stop, Time};
 use crate::store::Particles;
 use crate::tree::{Child, Events, Parent};
 use crate::value::{texels, AnyTransform, FloatValue, Now, OutputRemap, Scope, Setup, Span, TransformValue, VectorValue};
+use crate::world::World;
 
 /// Everything a class file needs.
 pub mod prelude {
@@ -37,6 +38,7 @@ pub mod prelude {
     pub use crate::tree::{Events, Parent};
     pub use crate::value::OutputRemap;
     pub use crate::value::{AnyTransform, FloatReader, FloatValue, Scope, TransformValue, VectorReader, VectorValue};
+    pub use crate::world::{Hit, Ray, WATER};
     pub use s2_particle::List;
     pub use std::ops::Range;
 }
@@ -112,6 +114,7 @@ pub struct StepCx {
     pub(crate) endcap_only: bool,
     pub(crate) from: Option<f32>,
     pub(crate) unseen_before_sleep: f32,
+    pub(crate) world: Arc<dyn World>,
 }
 
 impl StepCx {
@@ -816,6 +819,7 @@ impl<'a> Build<'a> {
     );
     plain!(vector, vector_or, Vector, Vec3, |v: [f64; 3]| v.map(finite));
     plain!(color, color_or, Color, Color, |v| v);
+    plain!(text, text_or, String, String, |v| v);
 
     /// The field that names an attribute. Pointers and unknown indices cannot run.
     pub fn attribute(&mut self, field: &str) -> Result<Attribute, BuildError> {

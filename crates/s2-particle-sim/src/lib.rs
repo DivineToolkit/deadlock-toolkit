@@ -39,6 +39,7 @@ pub mod tables;
 mod tree;
 mod usage;
 pub mod value;
+pub mod world;
 
 pub use attribute::{Attribute, AttributeKind, AttributeSet, ATTRIBUTES};
 pub use effect::{ChildPoint, Effect, EffectLimits, EffectSystem};
@@ -55,3 +56,4 @@ pub use store::{Cell, Particles, MAX_PARTICLES};
 pub use tables::{Source, Tables};
 pub use tree::{Events, Parent};
 pub use usage::{PointKind, PointUse};
+pub use world::World;

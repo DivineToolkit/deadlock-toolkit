@@ -21,6 +21,7 @@ use crate::store::Particles;
 use crate::tables::Tables;
 use crate::tree::{Child, Events, Place};
 use crate::value::Span;
+use crate::world::FlatGround;
 
 /// Added to the salt after each function that ran.
 const SALT: i32 = 17;
@@ -194,6 +195,7 @@ impl Sim {
             endcap_only: place.endcap_only,
             from: None,
             unseen_before_sleep: program.definition.unseen_before_sleep,
+            world: Arc::new(FlatGround::default()),
         };
         Ok(Sim {
             program,
