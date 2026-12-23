@@ -52,6 +52,7 @@ mod initializer {
     pub mod remap_initial_direction;
     pub mod remap_initial_transform_direction_to_rotation;
     pub mod remap_particle_count_to_scalar;
+    pub mod remap_scalar_to_vector;
     pub mod remap_transform_orientation_to_rotations;
     pub mod remap_transform_to_vector;
     pub mod ring_wave;
@@ -174,6 +175,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::remap_initial_direction::CLASS,
     &initializer::remap_initial_transform_direction_to_rotation::CLASS,
     &initializer::remap_particle_count_to_scalar::CLASS,
+    &initializer::remap_scalar_to_vector::CLASS,
     &initializer::remap_transform_orientation_to_rotations::CLASS,
     &initializer::remap_transform_to_vector::CLASS,
     &initializer::ring_wave::CLASS,
