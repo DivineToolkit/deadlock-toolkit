@@ -94,6 +94,7 @@ mod operator {
     pub mod inherit_from_parent_particles_v2;
     pub mod interpolate_radius;
     pub mod lerp_end_cap_scalar;
+    pub mod lerp_end_cap_vector;
     pub mod lerp_scalar;
     pub mod lock_to_bone;
     pub mod lock_to_saved_sequential_path_v2;
@@ -237,6 +238,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::inherit_from_parent_particles_v2::CLASS,
     &operator::interpolate_radius::CLASS,
     &operator::lerp_end_cap_scalar::CLASS,
+    &operator::lerp_end_cap_vector::CLASS,
     &operator::lerp_scalar::CLASS,
     &operator::lock_to_bone::CLASS,
     &operator::lock_to_saved_sequential_path_v2::CLASS,
