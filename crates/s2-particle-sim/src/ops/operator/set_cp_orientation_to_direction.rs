@@ -18,7 +18,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
 fn forward(moved: Vec3) -> Vec3 {
     let [x, y, z] = moved;
     let length = ((y * y + z * z) + x * x).sqrt();
-    if length < 0.001 || length > 9.9999998e16 {
+    if length < 0.001 || length > 1e17 {
         [1.0, 0.0, 0.0]
     } else {
         math::unit(moved)
