@@ -31,6 +31,9 @@ impl Operator for NormalLock {
         Access { reads: Attribute::NORMAL.set() | Attribute::CREATION_TIME.set(), writes: Attribute::NORMAL.set(), ..Access::default() }
     }
 
+    /// The class has no slot 21: the first turn after a restart is from where the point was before it.
+    fn restart(&self, _: &mut Option<math::Matrix>, _: &mut StepCx) {}
+
     fn run(&self, state: &mut Option<math::Matrix>, cx: &mut StepCx, _: f32) {
         let time = cx.time;
         let at = |t| matrix(cx.points.born_at_frame(self.point, &time, t));

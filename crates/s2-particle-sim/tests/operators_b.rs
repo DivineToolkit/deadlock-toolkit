@@ -212,6 +212,20 @@ fn some_operators_leave_the_empty_places_alone() {
     assert!(radius[0] < 1e-5 && radius[1] > 1.0, "{radius:?}");
 }
 
+// The class has no slot 21.
+#[test]
+fn a_normal_lock_remembers_the_point_over_a_restart() {
+    let normal = class("C_OP_SetVec", vec![("m_InputValue", nums(&[1.0, 0.0, 0.0])), ("m_nOutputField", int(21))]);
+    let mut s = system(1.0, 1.0, vec![normal, class("C_OP_NormalLock", vec![("m_nControlPointNumber", int(1))])]);
+    assert_eq!(s.particles().vector(Attribute::NORMAL, 0), [1.0, 0.0, 0.0]);
+    s.set_point(1, ControlPoint { forward: [0.0, 1.0, 0.0], left: [-1.0, 0.0, 0.0], ..ControlPoint::default() });
+    s.restart();
+    s.step(FRAME);
+    let first = s.particles().vector(Attribute::NORMAL, 0);
+    s.step(FRAME);
+    assert_eq!([first, s.particles().vector(Attribute::NORMAL, 0)], [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]);
+}
+
 // BB970: the time a step before is not quite the last frame's.
 #[test]
 fn a_lock_first_looks_back_at_the_last_frame() {
