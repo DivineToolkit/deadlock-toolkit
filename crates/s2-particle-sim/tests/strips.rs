@@ -92,11 +92,11 @@ fn strips_and_sprites_share_a_list() {
     list.strips[0].map_sequences(&[4, 5, 6]);
     assert_eq!(list.strips[0].records[0].sequence, 6.0);
 
-    // Its memory goes along with a copy and starts anew with the effect.
+    // Its memory goes along with a copy and stays over a restart.
     copy.draw(&mut list);
     assert_eq!(list, first);
     sim.restart();
     sim.step(FRAME);
     sim.draw(&mut list);
-    assert_eq!(list.strips[0].v[0], 1.0);
+    assert_eq!(list.strips[0].v[0], 5.0);
 }

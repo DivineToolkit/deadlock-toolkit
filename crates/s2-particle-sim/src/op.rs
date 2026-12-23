@@ -389,6 +389,7 @@ pub trait Renderer: Send + Sync + 'static {
     fn settings(&self) -> <Self::Batch as Batch>::Settings;
     /// Keeps what one frame leaves to the next, such as the length a rope lost at its start or the model of each particle. The engine does it while it
     /// draws; here it runs once at the end of each frame, so that drawing changes nothing.
+    /// A restart keeps it.
     fn remember(&self, _state: &mut Self::State, _cx: &mut DrawCx<'_>) {}
     /// Fills in this frame's values and records.
     fn draw(&self, state: &Self::State, cx: &mut DrawCx<'_>, out: &mut Self::Batch);
@@ -730,7 +731,8 @@ impl Built {
             Role::Emitter(f) => f.restart_with(state, cx),
             Role::Initializer(f) => f.restart_with(state, cx),
             Role::Operator(f) => f.restart_with(state, cx),
-            Role::Renderer(f) => *state = f.new_state(),
+            // Their slot 21 is empty.
+            Role::Renderer(_) => {}
             Role::Force(f) => *state = f.new_state(),
             Role::Constraint(f) => f.restart_with(state, cx),
         }
