@@ -15,6 +15,7 @@ mod constraint {
 mod emitter {
     pub mod continuous_emitter;
     pub mod instantaneous_emitter;
+    pub mod maintain_emitter;
     pub mod noise_emitter;
 }
 
@@ -153,6 +154,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &constraint::rope_spring::CLASS,
     &emitter::continuous_emitter::CLASS,
     &emitter::instantaneous_emitter::CLASS,
+    &emitter::maintain_emitter::CLASS,
     &emitter::noise_emitter::CLASS,
     &force::attract_to_control_point::CLASS,
     &force::curl_noise_force::CLASS,
