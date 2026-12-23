@@ -1,5 +1,5 @@
 use crate::attribute::Attribute;
-use crate::draw::DrawCx;
+use crate::draw::{put, DrawCx};
 use crate::math::{saturate, truncate, Vec3};
 
 /// Bytes of one encoded record.
@@ -34,7 +34,6 @@ impl SpriteRecord {
     /// Little-endian, `RECORD_LEN` bytes: random 0, extra1 4, age 8, extra2 12, sequence 16, sequence1 20, zero 24,
     /// colour 32, position 36, roll 48, yaw 52, pitch 56, radius 60, normal 64.
     pub fn write(&self, out: &mut Vec<u8>) {
-        let put = |out: &mut Vec<u8>, v: &[f32]| v.iter().for_each(|v| out.extend(v.to_le_bytes()));
         put(out, &[self.random, self.extra1, self.age, self.extra2, self.sequence, self.sequence1]);
         out.extend([0; 8]);
         out.extend(self.color);

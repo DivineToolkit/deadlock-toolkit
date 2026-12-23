@@ -298,7 +298,6 @@ impl Program {
     pub fn renderers(&self) -> impl Iterator<Item = (usize, RendererSettings)> + '_ {
         self.functions.iter().filter_map(|f| match f.built.as_ref().map(|b| &b.role) {
             Some(Role::Renderer(r)) => Some((f.index, r.settings())),
-            Some(Role::StripRenderer(r)) => Some((f.index, RendererSettings::Strip(r.settings()))),
             _ => None,
         })
     }

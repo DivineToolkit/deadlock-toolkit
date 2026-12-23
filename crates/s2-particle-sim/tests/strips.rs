@@ -14,10 +14,11 @@ static ROPES: ClassDef = ClassDef { name: "C_OP_RenderRopes", list: List::Render
 struct Ropes;
 
 fn build(_: &mut Build<'_>) -> Result<Built, BuildError> {
-    Ok(Built::strip_renderer(Ropes))
+    Ok(Built::renderer(Ropes))
 }
 
-impl StripRenderer for Ropes {
+impl Renderer for Ropes {
+    type Batch = StripBatch;
     /// Frames, and the last one's particles.
     type State = (u32, usize);
 
@@ -82,6 +83,7 @@ fn strips_and_sprites_share_a_list() {
     assert_eq!(list, first);
     assert_eq!(list.sprites.iter().map(|b| b.renderer).collect::<Vec<_>>(), [0, 2]);
     assert_eq!(list.strips.iter().map(|b| (b.renderer, b.records.len())).collect::<Vec<_>>(), [(1, sim.count() - 1)]);
+    assert_eq!(list.strips[0].particles, sim.count());
     assert_eq!(list.strips[0].v, [4.0, sim.count() as f32]);
     let mut bytes = Vec::new();
     list.strips[0].write(&mut bytes);

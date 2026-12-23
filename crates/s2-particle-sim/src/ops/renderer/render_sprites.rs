@@ -1,6 +1,6 @@
 // Draws each particle as a flat square.
 use s2_particle_sim::draw::{
-    Animation, BlendMode, DrawCx, Feathering, Orientation, RendererSettings, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, TextureParams,
+    Animation, BlendMode, DrawCx, Feathering, Orientation, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, TextureParams,
 };
 use s2_particle_sim::op::prelude::*;
 
@@ -219,6 +219,9 @@ impl Sprites {
 }
 
 impl Renderer for Sprites {
+    type Batch = SpriteBatch;
+    type State = ();
+
     fn access(&self) -> Access {
         let mut reads = self.inputs.alpha2.set() | Attribute::EXTRA_DATA1.set() | Attribute::EXTRA_DATA2.set() | Attribute::YAW.set() | Attribute::PITCH.set();
         if self.shows_normal() {
@@ -240,11 +243,11 @@ impl Renderer for Sprites {
         Access { reads, keep_order: self.settings.sort == Sort::CreationTime, ..Access::default() }
     }
 
-    fn settings(&self) -> RendererSettings {
-        RendererSettings::Sprite(self.settings.clone())
+    fn settings(&self) -> SpriteSettings {
+        self.settings.clone()
     }
 
-    fn draw(&self, cx: &mut DrawCx<'_>, out: &mut SpriteBatch) {
+    fn draw(&self, (): &(), cx: &mut DrawCx<'_>, out: &mut SpriteBatch) {
         let v = &self.inputs;
         let mut get = |f: &FloatValue| f.collection(cx);
         let override_ = truncate(get(&v.sequence));

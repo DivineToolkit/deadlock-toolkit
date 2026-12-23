@@ -1,4 +1,4 @@
-use super::SpriteRecord;
+use super::{Batch, DrawList, RendererSettings, SpriteRecord};
 use crate::math::truncate;
 
 /// How a pixel joins what is behind it (`m_nOutputBlendMode`).
@@ -153,17 +153,31 @@ impl SpriteBatch {
         }
     }
 
-    pub(crate) fn reset(&mut self, renderer: usize) {
+    /// Appends every record, 76 bytes each.
+    pub fn write(&self, out: &mut Vec<u8>) {
+        self.records.iter().for_each(|r| r.write(out));
+    }
+}
+
+impl Batch for SpriteBatch {
+    type Settings = SpriteSettings;
+
+    fn of(list: &mut DrawList) -> &mut Vec<Self> {
+        &mut list.sprites
+    }
+
+    fn reset(&mut self, renderer: usize, _particles: usize) {
         self.renderer = renderer;
         self.params = SpriteParams::default();
         self.lit = false;
         self.textures.clear();
         self.records.clear();
     }
+}
 
-    /// Appends every record, 76 bytes each.
-    pub fn write(&self, out: &mut Vec<u8>) {
-        self.records.iter().for_each(|r| r.write(out));
+impl From<SpriteSettings> for RendererSettings {
+    fn from(s: SpriteSettings) -> Self {
+        RendererSettings::Sprite(s)
     }
 }
 

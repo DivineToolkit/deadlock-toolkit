@@ -1,4 +1,4 @@
-use super::{BlendMode, Feathering, Orientation, Sort, SpriteParams, SpriteTexture, TextureParams};
+use super::{put, Batch, BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteParams, SpriteTexture, TextureParams};
 use crate::math::Vec3;
 
 /// Bytes of one encoded segment.
@@ -53,7 +53,6 @@ impl StripRecord {
     /// zero 28, first colour 32, four points of position and radius 36, second v 100, roll 104, yaw 108, pitch 112,
     /// second colour 116, crop 120, upright 122, normals 124 and 136.
     pub fn write(&self, out: &mut Vec<u8>) {
-        let put = |out: &mut Vec<u8>, v: &[f32]| v.iter().for_each(|v| out.extend(v.to_le_bytes()));
         put(out, &[self.random, self.extra1, self.age, self.extra2, self.sequence, self.sequence1, self.v[0], 0.0]);
         out.extend(self.colors[0]);
         for p in &self.points {
@@ -116,6 +115,8 @@ pub struct StripBatch {
     pub renderer: usize,
     /// As a sprite renderer's; the centre's offset stays 0.
     pub params: SpriteParams,
+    /// Particles of the system, for the number of steps.
+    pub particles: usize,
     /// Added to the records' `v`, and then a factor on it.
     pub v: [f32; 2],
     pub lit: bool,
@@ -133,18 +134,33 @@ impl StripBatch {
         }
     }
 
-    pub(crate) fn reset(&mut self, renderer: usize) {
+    /// Appends every record, 148 bytes each.
+    pub fn write(&self, out: &mut Vec<u8>) {
+        self.records.iter().for_each(|r| r.write(out));
+    }
+}
+
+impl Batch for StripBatch {
+    type Settings = StripSettings;
+
+    fn of(list: &mut DrawList) -> &mut Vec<Self> {
+        &mut list.strips
+    }
+
+    fn reset(&mut self, renderer: usize, particles: usize) {
         self.renderer = renderer;
+        self.particles = particles;
         self.params = SpriteParams::default();
         self.v = [0.0, 1.0];
         self.lit = false;
         self.textures.clear();
         self.records.clear();
     }
+}
 
-    /// Appends every record, 148 bytes each.
-    pub fn write(&self, out: &mut Vec<u8>) {
-        self.records.iter().for_each(|r| r.write(out));
+impl From<StripSettings> for RendererSettings {
+    fn from(s: StripSettings) -> Self {
+        RendererSettings::Strip(s)
     }
 }
 
