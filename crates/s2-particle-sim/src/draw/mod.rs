@@ -1,9 +1,15 @@
 //! What a renderer hands to the page that draws: fixed settings once, values and one record per particle each frame.
 
+mod light;
+mod model;
+mod projected;
 mod record;
 mod sprite;
 mod strip;
 
+pub use light::{Falloff, LightBatch, LightKind, LightParams, LightRecord, LightSettings, LIGHT_LEN};
+pub use model::{Meshes, ModelBatch, ModelRecord, ModelSettings, MODEL_LEN};
+pub use projected::{ProjectedBatch, ProjectedRecord, ProjectedSettings, PROJECTED_LEN};
 pub use record::{Scales, SpriteRecord, RECORD_LEN};
 pub use sprite::{Animation, BlendMode, Feathering, Orientation, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, TextureParams};
 pub use strip::{StripBatch, StripPoint, StripRecord, StripSettings, StripTexture, STRIP_LEN};
@@ -23,6 +29,9 @@ use crate::value::{Now, Scope, Span};
 pub enum RendererSettings {
     Sprite(SpriteSettings),
     Strip(StripSettings),
+    Model(ModelSettings),
+    Projected(ProjectedSettings),
+    Light(LightSettings),
 }
 
 /// One frame of one system. Reuse it: its buffers are kept.
@@ -31,6 +40,25 @@ pub struct DrawList {
     pub sprites: Vec<SpriteBatch>,
     /// Ropes and trails. Between a system's sprites and strips the smaller `renderer` is drawn first.
     pub strips: Vec<StripBatch>,
+    /// The scene draws these with its own models.
+    pub models: Vec<ModelBatch>,
+    pub projected: Vec<ProjectedBatch>,
+    pub lights: Vec<LightBatch>,
+}
+
+/// What one renderer fills in for one frame: one kind of [`DrawList`]'s batches.
+pub trait Batch: Default + 'static {
+    /// What does not change while an effect plays.
+    type Settings: Into<RendererSettings>;
+
+    fn of(list: &mut DrawList) -> &mut Vec<Self>;
+
+    /// Empties it for the renderer at this position, in a system of so many particles, and keeps its buffers.
+    fn reset(&mut self, renderer: usize, particles: usize);
+}
+
+fn put(out: &mut Vec<u8>, v: &[f32]) {
+    v.iter().for_each(|v| out.extend(v.to_le_bytes()));
 }
 
 /// What a renderer reads.
