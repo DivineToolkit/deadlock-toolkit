@@ -26,6 +26,7 @@ mod force {
 mod initializer {
     pub mod create_along_path;
     pub mod create_from_parent_particles;
+    pub mod create_on_grid;
     pub mod create_sequential_path_v2;
     pub mod create_spiral_sphere;
     pub mod create_within_box;
@@ -146,6 +147,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &force::turbulence_force::CLASS,
     &initializer::create_along_path::CLASS,
     &initializer::create_from_parent_particles::CLASS,
+    &initializer::create_on_grid::CLASS,
     &initializer::create_sequential_path_v2::CLASS,
     &initializer::create_spiral_sphere::CLASS,
     &initializer::create_within_box::CLASS,
