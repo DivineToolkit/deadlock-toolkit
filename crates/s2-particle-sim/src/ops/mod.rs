@@ -90,6 +90,7 @@ mod operator {
     pub mod lock_to_saved_sequential_path_v2;
     pub mod maintain_sequential_path;
     pub mod movement_rotate_particle_around_axis;
+    pub mod noise;
     pub mod normal_lock;
     pub mod orient_2d_rel_to_cp;
     pub mod oscillate_scalar;
@@ -216,6 +217,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::lock_to_saved_sequential_path_v2::CLASS,
     &operator::maintain_sequential_path::CLASS,
     &operator::movement_rotate_particle_around_axis::CLASS,
+    &operator::noise::CLASS,
     &operator::normal_lock::CLASS,
     &operator::orient_2d_rel_to_cp::CLASS,
     &operator::oscillate_scalar::CLASS,
