@@ -45,6 +45,7 @@ mod initializer {
     pub mod inherit_from_parent_particles;
     pub mod inherit_velocity;
     pub mod init_float;
+    pub mod init_from_parent_killed;
     pub mod init_vec;
     pub mod initial_repulsion_velocity;
     pub mod initial_velocity_noise;
@@ -198,6 +199,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::inherit_from_parent_particles::CLASS,
     &initializer::inherit_velocity::CLASS,
     &initializer::init_float::CLASS,
+    &initializer::init_from_parent_killed::CLASS,
     &initializer::init_vec::CLASS,
     &initializer::initial_repulsion_velocity::CLASS,
     &initializer::initial_velocity_noise::CLASS,
