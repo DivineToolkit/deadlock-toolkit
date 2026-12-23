@@ -47,7 +47,7 @@ fn functions_switch_at_the_stop() {
     assert_eq!(sim.floats(Attribute::RADIUS), [9.0]);
     sim.stop(PLAY);
     // Nothing happens until the next step.
-    assert_eq!((endcap(&sim), sim.is_stopped()), ((false, 0.0, 0.0), false));
+    assert_eq!((endcap(&sim), sim.is_stopped()), ((false, f32::MIN, 0.0), false));
     steps(&mut sim, 1);
     assert_eq!((endcap(&sim), sim.is_stopped()), ((true, 0.25, STEP), true));
     assert_eq!(sim.floats(Attribute::RADIUS), [7.0]);
@@ -77,11 +77,24 @@ fn only_a_stop_that_plays_the_endcap_starts_its_clock() {
         steps(&mut sim, 16);
         endcap(&sim)
     };
-    assert_eq!(stopped(false), (true, 0.0, 2.0));
+    assert_eq!(stopped(false), (true, f32::MIN, f32::MAX));
     assert_eq!(stopped(true), (true, 3.0, 1.0));
     // An earlier start is kept.
     assert_eq!(stopped(false), (true, 3.0, 3.0));
     assert_eq!(stopped(true), (true, 7.0, 1.0));
+}
+
+// 3FE14
+#[test]
+fn a_restart_sets_the_endcaps_clock_to_the_start() {
+    let mut sim = lasting(vec![], vec![]);
+    steps(&mut sim, 2);
+    sim.restart();
+    assert_eq!((sim.time().previous, sim.time().previous_dt), (0.0, 0.0));
+    steps(&mut sim, 16);
+    sim.stop(Stop::default());
+    steps(&mut sim, 16);
+    assert_eq!(endcap(&sim), (true, 0.0, 2.0));
 }
 
 // 1059A0
@@ -172,7 +185,7 @@ fn a_frozen_system_is_cleared_without_an_endcap() {
     assert!(!sim.is_finished());
     let passed_on = sim.stop_now(Stop { wake_on_stop: true, ..PLAY });
     assert_eq!(passed_on, Stop { remove_all: true, ..Stop::default() });
-    assert_eq!((sim.count(), endcap(&sim), sim.is_finished()), (0, (true, 0.0, 0.125), true));
+    assert_eq!((sim.count(), endcap(&sim), sim.is_finished()), (0, (true, f32::MIN, f32::MAX), true));
 }
 
 // 3FCB0
@@ -185,7 +198,7 @@ fn a_restart_leaves_the_endcap() {
     // What was asked for before a restart is forgotten.
     sim.stop(PLAY);
     sim.restart();
-    assert_eq!((sim.count(), sim.time(), sim.is_stopped()), (0, Time::default(), false));
+    assert_eq!((sim.count(), sim.time(), sim.is_stopped()), (0, Time { previous: 0.0, previous_dt: 0.0, endcap_start: 0.0, ..Time::default() }, false));
     assert_eq!(steps(&mut sim, 4), 6);
     assert_eq!((sim.floats(Attribute::RADIUS), sim.is_finished()), (vec![5.0; 6], false));
 }
@@ -219,7 +232,7 @@ fn a_child_only_for_the_endcap_is_in_it_from_its_start() {
     assert_eq!((steps(&mut stopped, 2), stopped.is_finished()), (0, true));
     let mut child = lasting(vec![only], vec![ramp(16.0, 1)]);
     child.start_endcap(false, true);
-    assert_eq!((steps(&mut child, 2), endcap(&child)), (2, (true, 0.0, 0.125)));
+    assert_eq!((steps(&mut child, 2), endcap(&child)), (2, (true, f32::MIN, f32::MAX)));
     assert_eq!(child.floats(Attribute::RADIUS), [7.0; 2]);
 }
 

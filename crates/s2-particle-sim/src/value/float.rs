@@ -503,9 +503,9 @@ mod tests {
         assert_eq!(both(&mut s, FloatSource::EndcapAge), [0.0; 2]);
         (s.time.in_endcap, s.time.endcap_start) = (true, 2.25);
         assert_eq!(both(&mut s, FloatSource::EndcapAge), [0.75; 2]);
-        // A stop that does not play the endcap leaves the start at 0.
-        s.time.endcap_start = 0.0;
-        assert_eq!(both(&mut s, FloatSource::EndcapAge), [3.0; 2]);
+        // A stop that does not play the endcap leaves the start of a new system.
+        s.time.endcap_start = Time::default().endcap_start;
+        assert_eq!(both(&mut s, FloatSource::EndcapAge), [f32::MAX; 2]);
         s.points.set(2, ControlPoint::at([1.0, 2.0, 3.0]), 0.0);
         s.points.end_frame();
         s.points.set(2, ControlPoint::at([1.0, 5.0, 7.0]), 2.25);

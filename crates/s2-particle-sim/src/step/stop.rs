@@ -24,7 +24,7 @@ pub struct Stop {
     pub remove_all: bool,
     /// Keeps the system from falling asleep for 10 s. Nothing falls asleep here, so it changes nothing.
     pub wake_on_stop: bool,
-    /// Starts the clock of the endcap. Without it the system is in the endcap all the same, but as if since time 0.
+    /// Starts the clock of the endcap. Without it the system is in the endcap all the same, but as if since ever.
     pub play_endcap: bool,
 }
 
@@ -152,7 +152,7 @@ impl Sim {
     // `3FCF0`, mode 2
     fn reset(&mut self) {
         self.cx.particles.clear();
-        self.cx.time = Time::default();
+        self.cx.time = Time { previous: 0.0, previous_dt: 0.0, endcap_start: 0.0, ..Time::default() };
         if self.place.endcap_only {
             self.cx.time.current = f32::MIN;
         }

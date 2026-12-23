@@ -33,7 +33,7 @@ const MOST_FRAMES_AGAIN: u32 = 4096;
 pub struct Time {
     /// Simulated time. Below 0 a child still waits: for its delay, or without end when it is asleep.
     pub current: f32,
-    /// Before the last step.
+    /// Before the last step; before the first one far ahead.
     pub previous: f32,
     /// The last step.
     pub dt: f32,
@@ -43,20 +43,23 @@ pub struct Time {
     pub target: f32,
     /// Whether the system was stopped.
     pub in_endcap: bool,
-    /// When it was, if the stop also started the endcap's clock; otherwise the start of an earlier endcap, or 0.
+    /// When it was, if the stop also started the endcap's clock; otherwise the start of an earlier endcap. Before the first
+    /// one it is `f32::MIN`, and 0 after a restart; a system only for the endcap keeps that while it runs.
     pub endcap_start: f32,
     /// Where the clock of the functions' fades starts: when an operator of the parent made them begin anew, or 0.
     pub restarted: f32,
 }
 
 impl Default for Time {
+    /// Of a new system (`378D5`).
     fn default() -> Self {
-        Time { current: 0.0, previous: f32::MAX, dt: 0.0, previous_dt: 0.05, target: 0.0, in_endcap: false, endcap_start: 0.0, restarted: 0.0 }
+        Time { current: 0.0, previous: 1e23, dt: 0.0, previous_dt: 0.05, target: 0.0, in_endcap: false, endcap_start: f32::MIN, restarted: 0.0 }
     }
 }
 
 impl Time {
-    /// Seconds in the endcap, 0 before it (`5D213`). After a stop that did not start the clock it is the system's age.
+    /// Seconds in the endcap, 0 before it (`5D213`). Past every limit after a stop that did not start the clock, and in a
+    /// child only for the endcap, unless the effect was restarted before: then it is the system's age.
     pub fn endcap_age(&self) -> f32 {
         if self.in_endcap {
             self.current - self.endcap_start

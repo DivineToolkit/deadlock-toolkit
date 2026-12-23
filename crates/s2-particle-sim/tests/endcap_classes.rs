@@ -40,9 +40,9 @@ fn a_timed_decay_kills_all_once_its_time_is_over() {
     // An age of exactly the time still keeps them.
     assert_eq!(gone(0.5, PLAY), Some(2.75));
     assert_eq!(gone(0.0, PLAY), Some(2.25));
-    // Without the endcap's clock the age is the system's.
+    // Without the endcap's clock every time is over (`378D5`).
     assert_eq!(gone(0.5, Stop::default()), Some(2.25));
-    assert_eq!(gone(5.0, Stop::default()), Some(5.25));
+    assert_eq!(gone(100.0, Stop::default()), Some(2.25));
     assert_eq!(gone(100.0, PLAY), None);
 }
 
