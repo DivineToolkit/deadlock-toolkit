@@ -46,7 +46,8 @@ impl Constraint for WithSelf {
             if let Some(min) = &min_speed {
                 let fast = lanes.clone().any(|i| {
                     let d = math::sub(cx.particles.vector(Attribute::POSITION, i), cx.particles.vector(Attribute::PREVIOUS_POSITION, i));
-                    let speed = min.at(cx, i);
+                    // The engine reads the first block's speeds for every block.
+                    let speed = min.at(cx, i - first);
                     // Against the step's length, not its square.
                     (speed * speed) * cx.time.dt < d[2] * d[2] + (d[1] * d[1] + d[0] * d[0])
                 });
