@@ -577,6 +577,48 @@ fn named_mip_filters_come_closer_to_the_games_mips() {
     }
 }
 
+/// A fill size smaller than the stored size is what is shown only when the stored size pads it.
+#[test]
+#[ignore = "reads the installed game"]
+fn a_packed_texture_is_shown_whole() {
+    let Some(corpus) = Corpus::open() else { return };
+    let filter = Filter { extensions: vec!["vtex_c".into()], every_nth: 1, max_per_extension: None };
+    let mut report = Report::default();
+    let (mut cut, mut whole) = (0usize, 0usize);
+    let start = Instant::now();
+    corpus.for_each(&filter, |item| {
+        let Ok(t) = Texture::parse(item.bytes) else { return };
+        let stored = (t.header().width, t.header().height);
+        let Some(fill) = t.fill_size().filter(|&f| f != stored) else { return };
+        let shown = t.display_size();
+        if fill.0 == 0 || fill.1 == 0 || fill.0 > stored.0 || fill.1 > stored.1 {
+            if shown != stored {
+                report.fail("unusable fill", item.path, &format!("shown {shown:?}, stored {stored:?}"));
+            }
+        } else if shown == fill {
+            cut += 1;
+            report.pass("padded");
+        } else if shown == stored {
+            whole += 1;
+            // Packed textures: several inputs, no interface picture.
+            let edit = t.resource().find(s2_resource::FourCC::RED2).and_then(|b| s2_kv3::decode(b.1).ok());
+            let inputs = edit.map_or(0, |d| format!("{:?}", d.root).matches("m_nFileCRC").count());
+            if inputs >= 2 && !item.path.starts_with("panorama/") {
+                report.pass("packed");
+            } else {
+                report.fail("packed", item.path, &format!("{inputs} inputs"));
+            }
+        } else {
+            report.fail("neither", item.path, &format!("shown {shown:?}, stored {stored:?}, fill {fill:?}"));
+        }
+    });
+    println!("{cut} shown at the fill size, {whole} whole, in {:.1} s", start.elapsed().as_secs_f64());
+    report.print();
+    report.assert_all_pass();
+    assert_eq!((cut, whole), (5563, 139));
+}
+
+#[cfg(feature = "encode")]
 /// Every game texture of a format that keeps alpha (BC7, DXT5 but YCoCg, RGBA8888, BGRA8888) with a thumbnail: its
 /// thumbnail and mean alpha follow its picture's, 0 when the picture has none (no alpha input, encoded as at most 4).
 /// Exactly six textures break the rule, each named in [`ALPHA_EXCEPTIONS`]; any other one fails the gate.
