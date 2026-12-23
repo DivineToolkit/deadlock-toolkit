@@ -12,15 +12,17 @@ pub static CLASS: ClassDef = ClassDef {
 struct Movement {
     gravity: VectorValue,
     drag: FloatValue,
+    constraint_passes: i32,
 }
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let gravity = b.vector_input("m_Gravity")?;
     let drag = b.float_input("m_fDrag")?;
     b.expect_false("m_bUseNewCode")?;
-    // The first is read by the new code only; the second counts passes over constraints, which are functions of their own.
-    b.ignore(&["m_massControls", "m_nMaxConstraintPasses"]);
-    Ok(Built::operator(Movement { gravity, drag }))
+    let constraint_passes = b.int("m_nMaxConstraintPasses")?;
+    // Read by the new code only.
+    b.ignore(&["m_massControls"]);
+    Ok(Built::operator(Movement { gravity, drag, constraint_passes }))
 }
 
 /// How much of the last step's distance the next one covers.
@@ -61,6 +63,7 @@ impl Operator for Movement {
         }
         // 1C5810
         cx.particles.swap(Attribute::POSITION, Attribute::PREVIOUS_POSITION);
+        cx.enforce_constraints(self.constraint_passes);
     }
 }
 

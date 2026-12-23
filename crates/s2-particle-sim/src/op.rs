@@ -26,7 +26,7 @@ use crate::value::{texels, AnyTransform, FloatValue, Now, OutputRemap, Scope, Se
 
 /// Everything a class file needs.
 pub mod prelude {
-    pub use super::{Access, Build, BuildError, Built, ClassDef, Emitter, Force, Initializer, Note, Operator, Renderer, StepCx};
+    pub use super::{Access, Build, BuildError, Built, ClassDef, Constraint, Emitter, Force, Initializer, Note, Operator, Renderer, StepCx};
     pub use crate::attribute::{Attribute, AttributeKind, AttributeSet};
     pub use crate::math::{self, round, truncate, Reciprocal, Vec3};
     pub use crate::point::{ControlPoint, Transform};
@@ -78,7 +78,7 @@ pub struct Access {
     pub parent_ids: bool,
 }
 
-/// A program and the memory of its force generators, by function.
+/// A program and the memory of its force generators and constraints, by function.
 pub(crate) type Lent = (Arc<Program>, Vec<(usize, State)>);
 
 /// What a running function works on.
@@ -95,8 +95,8 @@ pub struct StepCx {
     pub(crate) pending: AttributeSet,
     pub(crate) killed: Vec<usize>,
     pub(crate) raised: Vec<(Events, usize)>,
-    /// The force generators and their memory, lent to the operator that moves the particles.
-    pub(crate) forces: Option<Lent>,
+    /// The force generators and constraints with their memory, lent to the operator that moves the particles.
+    pub(crate) lent: Option<Lent>,
     /// Whether the system was stopped and not started again since.
     pub(crate) stopped: bool,
     pub(crate) stop: Option<Stop>,
@@ -166,15 +166,56 @@ impl StepCx {
     /// Runs the system's force generators, each adding to one vector per particle. Only an operator that says it
     /// [takes forces](Operator::takes_forces) gets any.
     pub fn add_forces(&mut self, total: &mut [Vec3]) {
-        let Some((program, mut forces)) = self.forces.take() else { return };
-        for (i, state) in &mut forces {
+        let Some((program, mut lent)) = self.lent.take() else { return };
+        for (i, state) in &mut lent {
             let Some(f) = program.functions.get(*i) else { continue };
-            let Some(strength) = f.gate.strength(self) else { continue };
-            if let Some(Role::Force(force)) = f.built.as_ref().map(|b| &b.role) {
+            let Some(Role::Force(force)) = f.built.as_ref().map(|b| &b.role) else { continue };
+            if let Some(strength) = f.gate.strength(self) {
                 force.add_with(state, self, strength, total);
             }
         }
-        self.forces = Some((program, forces));
+        self.lent = Some((program, lent));
+    }
+
+    /// Runs the system's constraints in turn until none moves anything or `passes` are over, and then once each that is
+    /// [final](Constraint::is_final). Only for an operator that [takes forces](Operator::takes_forces).
+    // `1C51F0`
+    pub fn enforce_constraints(&mut self, passes: i32) {
+        let Some((program, mut lent)) = self.lent.take() else { return };
+        let mut constraints: Vec<_> = lent
+            .iter_mut()
+            .filter_map(|(i, state)| {
+                let f = program.functions.get(*i)?;
+                match &f.built.as_ref()?.role {
+                    Role::Constraint(c) => Some((f, c, state)),
+                    _ => None,
+                }
+            })
+            .collect();
+        // One that moved something does not look at it again before another one did.
+        let mut settled = vec![false; constraints.len()];
+        for _ in 0..passes {
+            let mut any = false;
+            for (k, (f, c, state)) in constraints.iter_mut().enumerate() {
+                if settled.get_mut(k).is_none_or(|s| std::mem::replace(s, true)) || c.last() || f.gate.strength(self).is_none() {
+                    continue;
+                }
+                if c.enforce_with(state, self) {
+                    any = true;
+                    settled.iter_mut().enumerate().for_each(|(j, s)| *s &= j == k);
+                }
+            }
+            if !any {
+                break;
+            }
+        }
+        for (f, c, state) in &mut constraints {
+            if c.last() && f.gate.strength(self).is_some() {
+                c.enforce_with(state, self);
+            }
+        }
+        drop(constraints);
+        self.lent = Some((program, lent));
     }
 
     /// Whether this step ran past the frame, which only a minimum time step does.
@@ -270,7 +311,8 @@ pub trait Operator: Send + Sync + 'static {
     /// Most classes go over the blocks of four (the system's +78) and so through [`Particles::lanes`], some over the
     /// particles (+74) and through `len`.
     fn run(&self, state: &mut Self::State, cx: &mut StepCx, strength: f32);
-    /// Whether it calls [`StepCx::add_forces`].
+    /// Whether it moves the particles as the engine's movement does, with [`StepCx::add_forces`] and
+    /// [`StepCx::enforce_constraints`].
     fn takes_forces(&self) -> bool {
         false
     }
@@ -282,6 +324,27 @@ pub trait Force: Send + Sync + 'static {
     fn access(&self) -> Access;
     /// The class's slot 34: adds this force for each particle.
     fn add(&self, state: &mut Self::State, cx: &mut StepCx, strength: f32, total: &mut [Vec3]);
+}
+
+/// A constraint, which puts particles back to where they may be. It runs when an operator has moved them.
+pub trait Constraint: Send + Sync + 'static {
+    type State: Clone + Default + Send + 'static;
+    fn access(&self) -> Access;
+    /// Its memory when the effect is created, as an [operator](Operator::create) has.
+    fn create(&self, _random: &mut Random) -> Self::State {
+        Self::State::default()
+    }
+    /// What a restart does to its memory, as for an [operator](Operator::restart).
+    fn restart(&self, state: &mut Self::State, _cx: &mut StepCx) {
+        *state = Self::State::default();
+    }
+    /// The class's slot 35: moves the particles and says whether any place changed, those without a particle in the last
+    /// group of four included.
+    fn enforce(&self, state: &mut Self::State, cx: &mut StepCx) -> bool;
+    /// Whether it runs once, after the others are done with the particles (slot 36).
+    fn is_final(&self) -> bool {
+        false
+    }
 }
 
 pub trait Renderer: Send + Sync + 'static {
@@ -498,6 +561,33 @@ impl<T: Force> AnyForce for T {
     }
 }
 
+pub(crate) trait AnyConstraint: Send + Sync {
+    fn last(&self) -> bool;
+    fn new_state(&self, random: &mut Random) -> State;
+    fn restart_with(&self, state: &mut State, cx: &mut StepCx);
+    fn enforce_with(&self, state: &mut State, cx: &mut StepCx) -> bool;
+}
+
+impl<T: Constraint> AnyConstraint for T {
+    fn last(&self) -> bool {
+        self.is_final()
+    }
+
+    fn new_state(&self, random: &mut Random) -> State {
+        State::new(self.create(random))
+    }
+
+    fn restart_with(&self, state: &mut State, cx: &mut StepCx) {
+        if let Some(s) = state.get_mut() {
+            self.restart(s, cx);
+        }
+    }
+
+    fn enforce_with(&self, state: &mut State, cx: &mut StepCx) -> bool {
+        state.get_mut().is_some_and(|s| self.enforce(s, cx))
+    }
+}
+
 /// A class with its fields read, ready to run.
 pub struct Built {
     pub(crate) access: Access,
@@ -510,6 +600,7 @@ pub(crate) enum Role {
     Operator(Box<dyn AnyOperator>),
     Renderer(Box<dyn Renderer>),
     Force(Box<dyn AnyForce>),
+    Constraint(Box<dyn AnyConstraint>),
 }
 
 impl Built {
@@ -530,6 +621,10 @@ impl Built {
         Built { access: f.access(), role: Role::Force(Box::new(f)) }
     }
 
+    pub fn constraint(f: impl Constraint) -> Built {
+        Built { access: f.access(), role: Role::Constraint(Box::new(f)) }
+    }
+
     pub fn renderer(f: impl Renderer) -> Built {
         Built { access: f.access(), role: Role::Renderer(Box::new(f)) }
     }
@@ -541,6 +636,7 @@ impl Built {
             Role::Operator(f) => f.new_state(random),
             Role::Renderer(_) => State::empty(),
             Role::Force(f) => f.new_state(),
+            Role::Constraint(f) => f.new_state(random),
         }
     }
 
@@ -551,6 +647,7 @@ impl Built {
             Role::Operator(f) => f.restart_with(state, cx),
             Role::Renderer(_) => {}
             Role::Force(f) => *state = f.new_state(),
+            Role::Constraint(f) => f.restart_with(state, cx),
         }
     }
 
@@ -562,6 +659,7 @@ impl Built {
                 | (Role::Operator(_), List::PreEmission | List::Operators)
                 | (Role::Renderer(_), List::Renderers)
                 | (Role::Force(_), List::Forces)
+                | (Role::Constraint(_), List::Constraints)
         )
     }
 }

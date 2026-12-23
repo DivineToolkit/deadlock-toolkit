@@ -116,7 +116,9 @@ what the instructions give on one maker's processors, bit for bit, on every mach
    numbers are evaluated, for the particles the function was called for. An initializer that passes the engine a first
    particle of 0 instead of its own uses `v.reader_from_zero(cx)`. One with its own code in slot 35 also states that form,
    in `run_groups`; compare the draws, the readers and the rounding, as they often differ from slot 34 (`run`). One that
-   answers yes in slot 23 returns true from `stays_whole`. An operator whose loop counts blocks of four (the system's +0x78)
+   answers yes in slot 23 returns true from `stays_whole`. A constraint (`Constraint`) says in `enforce` whether it moved
+   anything; the operator that moves the particles runs all of them until none does.
+   `cx.points.moved(i)` is a point's way since the last frame, which every class turns into a speed by its own division. An operator whose loop counts blocks of four (the system's +0x78)
    goes over `cx.particles.lanes()`, one that counts particles (+0x74) over `len()`: what is left in the places after the
    last particle is where a new one starts. `Access` states the class's masks: slot 30 is `writes`, 31 `reads`, 32 `initial`
    and 33 `live`. An emitter also states what a start (slot 35) and a stop

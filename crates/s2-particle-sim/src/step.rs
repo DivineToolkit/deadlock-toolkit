@@ -174,7 +174,7 @@ impl Sim {
             pending: AttributeSet::EMPTY,
             killed: Vec::new(),
             raised: Vec::new(),
-            forces: None,
+            lent: None,
             stopped: false,
             stop: None,
             emitters_done: false,
@@ -441,14 +441,15 @@ impl Sim {
         let role = program.functions.get(i).and_then(|f| f.built.as_ref()).map(|b| &b.role);
         if let Some(Role::Operator(f)) = role {
             if f.forced() {
-                let lent = program.list(List::Forces).filter_map(|(k, _)| Some((k, std::mem::replace(self.states.get_mut(k)?, State::empty()))));
-                self.cx.forces = Some((Arc::clone(&self.program), lent.collect()));
+                let taken = program.list(List::Forces).chain(program.list(List::Constraints));
+                let lent = taken.filter_map(|(k, _)| Some((k, std::mem::replace(self.states.get_mut(k)?, State::empty()))));
+                self.cx.lent = Some((Arc::clone(&self.program), lent.collect()));
             }
         }
         if let (Some(Role::Operator(f)), Some(state)) = (role, self.states.get_mut(i)) {
             f.run_with(state, &mut self.cx, strength);
         }
-        for (k, state) in self.cx.forces.take().into_iter().flat_map(|(_, lent)| lent) {
+        for (k, state) in self.cx.lent.take().into_iter().flat_map(|(_, lent)| lent) {
             if let Some(slot) = self.states.get_mut(k) {
                 *slot = state;
             }
