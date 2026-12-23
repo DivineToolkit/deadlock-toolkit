@@ -25,6 +25,9 @@ use crate::value::Span;
 /// Added to the salt after each function that ran.
 const SALT: i32 = 17;
 
+/// Frames simulated before the first one shows; the game has no limit, and no file asks for more than 150.
+const MOST_FRAMES_AGAIN: u32 = 4096;
+
 /// A system's clocks, in seconds.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Time {
@@ -186,6 +189,8 @@ impl Sim {
             event: Vec::new(),
             per_event: 1.0,
             endcap_only: place.endcap_only,
+            from: None,
+            unseen_before_sleep: program.definition.unseen_before_sleep,
         };
         Ok(Sim {
             program,
@@ -278,6 +283,9 @@ impl Sim {
             }
             return 0;
         }
+        if self.first_frame && self.program.definition.pre_simulated != 0.0 {
+            return self.pre_simulate(self.program.definition.pre_simulated);
+        }
         if self.first_frame {
             self.start();
         }
@@ -289,6 +297,49 @@ impl Sim {
         self.remember_drawn();
         self.settle(dt);
         self.frozen = self.cx.time.current > self.program.definition.stop_after;
+        steps
+    }
+
+    /// Puts the system and those below it at `to`, as if it had played all along (`1AB20`): a first frame that is not
+    /// simulated otherwise. Each emitter has the last seconds simulated anew for itself.
+    fn pre_simulate(&mut self, to: f32) -> u32 {
+        if self.asleep && self.cx.time.current == f32::MIN || to <= self.cx.time.current {
+            return 0;
+        }
+        if self.first_frame {
+            self.start();
+        }
+        self.settle(to - self.cx.time.current);
+        (self.cx.time.current, self.cx.time.target) = (to, to);
+        let program = Arc::clone(&self.program);
+        let mut steps = 0;
+        for (i, f) in program.list(List::Emitters) {
+            if let (Some(Role::Emitter(e)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) {
+                e.skipped_with(state, &mut self.cx, to);
+            }
+            steps += self.simulate_again();
+        }
+        let in_endcap = self.cx.time.in_endcap;
+        self.cx.each_child(|c| {
+            if in_endcap || !c.place.endcap_only {
+                steps += c.pre_simulate(to - c.place.delay);
+            }
+        });
+        steps
+    }
+
+    /// From the time an emitter asked for up to now, in whole frames. Each sets its salt to 0 by itself.
+    fn simulate_again(&mut self) -> u32 {
+        let Some(mut at) = self.cx.from.take() else { return 0 };
+        let (to, frame) = (self.cx.time.current, self.program.definition.max_step);
+        self.cx.time.target = at;
+        let (mut steps, mut frames) = (0, 0);
+        while to > at && frames < MOST_FRAMES_AGAIN {
+            self.cx.time.current = at;
+            steps += self.step(frame);
+            at += frame;
+            frames += 1;
+        }
         steps
     }
 

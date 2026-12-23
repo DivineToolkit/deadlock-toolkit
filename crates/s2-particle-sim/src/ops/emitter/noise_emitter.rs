@@ -178,9 +178,13 @@ impl Emitter for NoiseStream {
     fn start(&self, flow: &mut Flow, cx: &mut StepCx, infinite_only: bool) {
         if !infinite_only || self.duration == 0.0 {
             flow.stopped = false;
-            if self.start + flow.offset < cx.time.current {
-                (flow.due, flow.taken) = (1.0, 0);
-            }
+            self.skipped(flow, cx, cx.time.current);
+        }
+    }
+
+    fn skipped(&self, flow: &mut Flow, _: &mut StepCx, to: f32) {
+        if self.start + flow.offset < to {
+            (flow.due, flow.taken) = (1.0, 0);
         }
     }
 }

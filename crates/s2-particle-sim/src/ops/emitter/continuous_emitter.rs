@@ -4,7 +4,7 @@ use s2_particle_sim::op::prelude::*;
 pub static CLASS: ClassDef = ClassDef {
     name: "C_OP_ContinuousEmitter",
     list: List::Emitters,
-    engine: &[0x107890, 0x107730, 0x105870, 0x1057C0, 0x105A50, 0x1059A0, 0x1059E0, 0x38CF90],
+    engine: &[0x107890, 0x107730, 0x105870, 0x1057C0, 0x105A50, 0x1059A0, 0x1059E0, 0x106540, 0x38CF90],
     notes: &[],
     build,
 };
@@ -84,6 +84,25 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
 }
 
 impl Stream {
+    // `106540`
+    fn catch_up(&self, flow: &mut Flow, cx: &mut StepCx, to: f32, started_again: bool) {
+        let ends = flow.duration != 0.0 || !self.endless;
+        if started_again && !ends && !cx.time.in_endcap {
+            return;
+        }
+        let start = flow.offset + self.start.collection(cx);
+        let now = cx.time.current;
+        if start >= to || !self.events.is_empty() {
+            return;
+        }
+        let since = if ends { start.max(now - to) } else { now - to };
+        let mut from = now - (now - since).min(4.0);
+        if started_again {
+            from = from.max(now - cx.unseen_before_sleep());
+        }
+        cx.simulate_from(from);
+    }
+
     fn never_ends(&self, flow: &Flow) -> bool {
         flow.duration == 0.0 && self.endless
     }
@@ -202,9 +221,14 @@ impl Emitter for Stream {
         }
     }
 
-    fn start(&self, flow: &mut Flow, _cx: &mut StepCx, infinite_only: bool) {
+    fn start(&self, flow: &mut Flow, cx: &mut StepCx, infinite_only: bool) {
         if !infinite_only || self.never_ends(flow) {
             flow.stopped = false;
+            self.catch_up(flow, cx, cx.time.current, true);
         }
+    }
+
+    fn skipped(&self, flow: &mut Flow, cx: &mut StepCx, to: f32) {
+        self.catch_up(flow, cx, to, false);
     }
 }

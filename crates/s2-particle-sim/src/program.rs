@@ -35,12 +35,15 @@ pub struct Definition {
     pub rotation_speed: f32,
     pub lifespan: f32,
     pub sequence: [f32; 2],
+    /// How far the effect has run before it first shows.
+    pub pre_simulated: f32,
     pub stop_after: f32,
     pub max_step: f32,
     pub min_step: f32,
     pub max_sim_time: f32,
     pub min_sim_time: f32,
     pub min_frames: i32,
+    pub(crate) unseen_before_sleep: f32,
     /// Added to the distance the effect is sorted by among others.
     pub sort_bias: f32,
     /// By which operators of the parent pick their children.
@@ -80,12 +83,14 @@ impl Definition {
             rotation_speed: float("m_flConstantRotationSpeed")?,
             lifespan: float("m_flConstantLifespan")?,
             sequence: [int("m_nConstantSequenceNumber")? as f32, int("m_nConstantSequenceNumber1")? as f32],
+            pre_simulated: float("m_flPreSimulationTime")?,
             stop_after: float("m_flStopSimulationAfterTime")?,
             max_step: Some(float("m_flMaximumTimeStep")?).filter(|s| *s > 0.0).unwrap_or(0.1),
             min_step: float("m_flMinimumTimeStep")?,
             max_sim_time: float("m_flMaximumSimTime")?,
             min_sim_time: float("m_flMinimumSimTime")?,
             min_frames: int("m_nMinimumFrames")?,
+            unseen_before_sleep: float("m_flNoDrawTimeToGoToSleep")?,
             sort_bias: float("m_flDepthSortBias")?,
             group: int("m_nGroupID")?,
             first_override: int("m_nFirstMultipleOverride_BackwardCompat")?,
@@ -433,7 +438,6 @@ fn system_reasons(system: &System<'_>, o: ObjectRef<'_>) -> Vec<Reason> {
     for name in ["m_hSnapshot", "m_hFallback", "m_hReferenceReplacement"] {
         field(name, matches!(o.get(name), Ok(Some(Value::Resource(s))) if !s.is_empty()));
     }
-    field("m_flPreSimulationTime", matches!(o.get("m_flPreSimulationTime"), Ok(Some(Value::Float(v))) if v != 0.0));
     field("m_bIsGPUParticleSystem", matches!(o.get("m_bIsGPUParticleSystem"), Ok(Some(Value::Bool(true)))));
     out
 }

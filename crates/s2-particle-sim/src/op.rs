@@ -110,9 +110,22 @@ pub struct StepCx {
     pub(crate) event: Vec<usize>,
     pub(crate) per_event: f32,
     pub(crate) endcap_only: bool,
+    pub(crate) from: Option<f32>,
+    pub(crate) unseen_before_sleep: f32,
 }
 
 impl StepCx {
+    /// Sets the time back to `from` once the emitter is done and simulates the system again from there up to now, in steps
+    /// of its longest. For [`Emitter::skipped`] and [`Emitter::start`].
+    pub fn simulate_from(&mut self, from: f32) {
+        self.from = Some(from);
+    }
+
+    /// How long the game leaves the effect unseen before it falls asleep.
+    pub fn unseen_before_sleep(&self) -> f32 {
+        self.unseen_before_sleep
+    }
+
     /// Emits up to `n` particles born at `time`.
     pub fn create(&mut self, n: usize, time: f32) -> Range<usize> {
         let new = self.particles.create(n);
@@ -248,6 +261,9 @@ pub trait Emitter: Send + Sync + 'static {
     fn stop(&self, state: &mut Self::State, cx: &mut StepCx, stop: &Stop);
     /// Takes the emission up again, the class's slot 35; a new system starts without it.
     fn start(&self, state: &mut Self::State, cx: &mut StepCx, infinite_only: bool);
+    /// The effect was put at the time `to` before its first frame, the class's slot 38; what the emitter would have made
+    /// until then is missing. An emitter before this one may have brought the clock a little further.
+    fn skipped(&self, _state: &mut Self::State, _cx: &mut StepCx, _to: f32) {}
     /// What a restart does to its memory, the class's slot 21. One without its own keeps the memory and must say so here.
     fn restart(&self, state: &mut Self::State, _cx: &mut StepCx) {
         *state = Self::State::default();
@@ -459,6 +475,7 @@ pub(crate) trait AnyEmitter: Send + Sync {
     fn finished_with(&self, state: &State, time: &Time, faded: bool) -> bool;
     fn stop_with(&self, state: &mut State, cx: &mut StepCx, stop: &Stop);
     fn start_with(&self, state: &mut State, cx: &mut StepCx, infinite_only: bool);
+    fn skipped_with(&self, state: &mut State, cx: &mut StepCx, to: f32);
     fn restart_with(&self, state: &mut State, cx: &mut StepCx);
     fn answers(&self) -> Events;
 }
@@ -490,6 +507,12 @@ impl<T: Emitter> AnyEmitter for T {
     fn start_with(&self, state: &mut State, cx: &mut StepCx, infinite_only: bool) {
         if let Some(s) = state.get_mut() {
             self.start(s, cx, infinite_only);
+        }
+    }
+
+    fn skipped_with(&self, state: &mut State, cx: &mut StepCx, to: f32) {
+        if let Some(s) = state.get_mut() {
+            self.skipped(s, cx, to);
         }
     }
 

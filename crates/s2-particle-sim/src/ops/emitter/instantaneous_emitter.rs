@@ -1,8 +1,13 @@
 // Emits a number of particles once, at a time.
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef =
-    ClassDef { name: "C_OP_InstantaneousEmitter", list: List::Emitters, engine: &[0x1052E0, 0x1043A0, 0x103A20, 0x1039B0, 0x1042A0], notes: &[], build };
+pub static CLASS: ClassDef = ClassDef {
+    name: "C_OP_InstantaneousEmitter",
+    list: List::Emitters,
+    engine: &[0x1052E0, 0x1043A0, 0x103A20, 0x1039B0, 0x1042A0, 0x103A80],
+    notes: &[],
+    build,
+};
 
 struct Burst {
     count: FloatValue,
@@ -141,6 +146,13 @@ impl Emitter for Burst {
         if !infinite_only {
             self.count(left, cx);
             left.stopped = false;
+        }
+    }
+
+    // `103A80`: all of the time, however long.
+    fn skipped(&self, left: &mut Left, cx: &mut StepCx, to: f32) {
+        if left.offset + self.start.collection(cx) < to {
+            cx.simulate_from(cx.time.current - to);
         }
     }
 }

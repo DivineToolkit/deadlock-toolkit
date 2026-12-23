@@ -4,8 +4,8 @@ Plays Source 2 particle systems (`vpcf_c`, read by `s2-particle`) by the rules o
 
 - `Program::build(&file)` compiles one system. It never fails because of a class or value kind it does not know:
   `program.report()` names each of them, per function, as `Implemented`, `Approximate` (runs, with the fields it ignores)
-  or `Missing`, and `report().system` names what the system itself asks for and does not get (children, snapshot, fallback,
-  pre-simulation).
+  or `Missing`, and `report().system` names what the system itself asks for and does not get (children, snapshot,
+  fallback).
 - What a missing function leaves out changes the others. It keeps its turn for the salts, for the ids that are filled in
   before an initializer with a random input, and for the random integers of its stored constant inputs; adding its class
   later does not move those. It does not advance the query counter, which later varying inputs and initializers draw from,
@@ -18,7 +18,9 @@ Plays Source 2 particle systems (`vpcf_c`, read by `s2-particle`) by the rules o
   the `Sim` of all of it; see below.
 - `draw(&mut list)` gives one `SpriteBatch` per renderer that draws: its values of this moment (`SpriteParams`,
   `TextureParams`) and one `SpriteRecord` per particle; `SpriteBatch::write` appends the records as 76 bytes each. What
-  does not change over time (blend mode, textures, sorting, orientation) is in `program.renderers()`.
+  does not change over time (blend mode, textures, sorting, orientation) is in `program.renderers()`. Ropes and trails give
+  a `StripBatch` in `list.strips`, one `StripRecord` per segment (148 bytes); no class makes them yet.
+- An effect with `m_flPreSimulationTime` is at that time after its first `step`, whatever its length; that step takes longer.
 - `set_point(index, control_point)` places one of the 64 control points.
 - `stop(Stop { .. })` ends the emission, as the game does when an effect is over. With `play_endcap` the system plays its
   ending: functions marked for the endcap run, those marked for before it do not. Keep stepping until `is_finished()`;
@@ -131,6 +133,8 @@ what the instructions give on one maker's processors, bit for bit, on every mach
    children are `cx.children()`, with `Sim::group` to pick by, and `place_child_point`, `put_child_to_sleep`, `wake_child`,
    `restart_child` and `stop_child` to act on them. A class that culls or raises
    events of users calls `cx.raise` besides `cx.kill`.
+   A renderer of ropes or trails is a `StripRenderer`; what it keeps from frame to frame changes in `remember`, not in `draw`.
+   An emitter says in `skipped` what it does when the effect starts ahead of time.
 3. `cargo run -p s2-particle-sim --example gen-registry` rewrites `src/ops/mod.rs`.
 
 ## Checks against the game

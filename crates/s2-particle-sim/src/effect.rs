@@ -168,7 +168,7 @@ impl Effect {
             child.cx.random.reserve(ahead);
             children.push(Child::new(child));
         }
-        let place = Place { system: i, endcap_only: system.endcap_only };
+        let place = Place { system: i, endcap_only: system.endcap_only, delay: system.delay };
         let mut sim = Sim::with_children(Arc::clone(&system.program), Arc::clone(tables), Options { seed, ..options }, place, children)?;
         sim.cx.time.current = if system.endcap_only {
             f32::MIN

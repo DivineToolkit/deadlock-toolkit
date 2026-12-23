@@ -44,11 +44,12 @@ impl BitOr for Events {
 }
 
 /// Where a system is in its effect.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub(crate) struct Place {
     /// Its position in [`Effect::systems`](crate::Effect::systems).
     pub(crate) system: usize,
     pub(crate) endcap_only: bool,
+    pub(crate) delay: f32,
 }
 
 /// The system above, as a child sees it while it runs itself.
