@@ -196,6 +196,11 @@ fn its_inputs_draw_in_the_engine_s_order() {
 fn what_it_does_not_do_is_reported() {
     let told = |field: &'static str, v: Node| reasons(&effect(vec![("m_Emitters", arr(vec![class(EMITTER, vec![(field, v)])]))]));
     assert_eq!(told("m_nSnapshotControlPoint", int(2)), [Reason::Field { field: "m_nSnapshotControlPoint".into() }]);
+    // Without its snapshot nothing is emitted, by a burst neither.
+    assert_eq!(counts(&mut stream(vec![("m_flEmitRate", num(64.0)), ("m_nSnapshotControlPoint", int(2))]), [0.0625, 0.0625]), [0, 0]);
+    let count = class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(9.0)), ("m_nSnapshotControlPoint", int(2))]);
+    let mut burst = sim(&effect(vec![("m_Emitters", arr(vec![count]))]), 1);
+    assert_eq!(counts(&mut burst, [0.0625, 0.0625]), [0, 0]);
     assert_eq!(told("m_flScalePerParentParticle", num(1.0)), []);
     assert_eq!(told("m_bInitFromKilledParentParticles", yes()), []);
     // Without a parent it is a factor: 64 a second for 0.0625 s, halved.

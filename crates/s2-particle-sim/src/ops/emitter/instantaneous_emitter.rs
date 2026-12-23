@@ -13,6 +13,8 @@ struct Burst {
     /// How many times that for each event of the parent's particles, when it answers `events`.
     per_event: f32,
     events: Events,
+    /// Emits what a snapshot holds, and no point has one here.
+    from_snapshot: bool,
 }
 
 #[derive(Clone)]
@@ -50,7 +52,8 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         n if n < 0 => b.definition().max_particles as i32,
         n => n,
     };
-    Ok(Built::emitter(Burst { count, start, per_frame, per_parent, per_event, events: if per_event > 0.0 { events } else { Events::NONE } }))
+    let events = if per_event > 0.0 { events } else { Events::NONE };
+    Ok(Built::emitter(Burst { count, start, per_frame, per_parent, per_event, events, from_snapshot: snapshot >= 0 }))
 }
 
 impl Burst {
@@ -68,6 +71,10 @@ impl Burst {
         }
         left.start = left.offset + self.start.collection(cx);
         if left.start <= cx.time.current && !left.counted {
+            if self.from_snapshot {
+                (left.counted, left.remaining) = (true, 0);
+                return;
+            }
             let mut times = 1.0;
             if let Some(parent) = cx.parent().map(|p| p.particles().len()) {
                 let scale = self.per_parent.collection(cx);

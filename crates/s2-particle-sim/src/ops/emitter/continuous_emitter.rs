@@ -24,6 +24,8 @@ struct Stream {
     per_update: i32,
     force_first: bool,
     force_last: bool,
+    /// The rate counts for each particle of a snapshot, and no point has one here.
+    from_snapshot: bool,
 }
 
 #[derive(Clone)]
@@ -77,6 +79,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         per_update: b.int("m_nLimitPerUpdate")?,
         force_first: b.bool("m_bForceEmitOnFirstUpdate")?,
         force_last: b.bool("m_bForceEmitOnLastUpdate")?,
+        from_snapshot: snapshot >= 0,
     }))
 }
 
@@ -102,7 +105,7 @@ impl Emitter for Stream {
             return none;
         }
         let mut rate = strength * self.rate.collection(cx);
-        if rate <= 0.0 {
+        if rate <= 0.0 || self.from_snapshot {
             return none;
         }
         if let Some(n) = self.per_parent {
