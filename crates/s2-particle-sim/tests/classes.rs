@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use s2_kv3::Node;
-use s2_particle_sim::draw::{BlendMode, DrawList, Orientation, RendererSettings, Sort};
+use s2_particle_sim::draw::{AlphaReference, BlendMode, DrawList, Factor, Orientation, RendererSettings, Sort, TextureFactors};
 use s2_particle_sim::{Attribute, ControlPoint, Options, Reason, Reciprocal, Sim, Tables};
 use std::sync::Arc;
 
@@ -278,11 +278,42 @@ fn what_a_class_cannot_do_is_named() {
         one("m_Renderers", class("C_OP_RenderSprites", vec![("m_bOutline", yes()), ("m_bSoftEdges", Node::new(s2_kv3::WireType::False, s2_kv3::Val::None))])),
         [field("m_bOutline")]
     );
-    let layer = obj(vec![("m_TextureControls", obj(vec![("m_nPerParticleBlend", s("SPRITECARD_TEXTURE_PP_SCALE_PARTICLE_AGE"))]))]);
+    let layer = obj(vec![("m_nTextureType", s("SPRITECARD_TEXTURE_NORMALMAP"))]);
     assert_eq!(
         one("m_Renderers", class("C_OP_RenderSprites", vec![("m_vecTexturesInput", arr(vec![layer]))])),
-        [field("m_vecTexturesInput[0].m_TextureControls.m_nPerParticleBlend")]
+        [field("m_vecTexturesInput[0].m_nTextureType")]
     );
+}
+
+// 2C88D0, 2CB730
+#[test]
+fn a_sprite_says_what_each_particle_multiplies() {
+    let controls = vec![
+        ("m_nPerParticleBlend", s("SPRITECARD_TEXTURE_PP_SCALE_PARTICLE_AGE")),
+        ("m_nPerParticleOffsetV", s("SPRITECARD_TEXTURE_PP_SCALE_ROLL")),
+        ("m_nPerParticleDistortion", s("SPRITECARD_TEXTURE_PP_SCALE_SHADER_EXTRA_DATA1")),
+    ];
+    let sprites = |more: Vec<(&str, Node)>| {
+        let layer = obj(vec![("m_TextureControls", obj(controls.clone()))]);
+        let fields = [vec![("m_vecTexturesInput", arr(vec![layer]))], more].concat();
+        let sim = run(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(vec![class("C_OP_RenderSprites", fields)]))], 1);
+        assert!(sim.program().report().is_exact(), "{:?}", sim.program().report());
+        let mut list = DrawList::default();
+        sim.draw(&mut list);
+        let RendererSettings::Sprite(settings) = sim.program().renderers().next().unwrap().1 else { panic!("no sprites") };
+        (settings, list.sprites[0].params.alpha_softness)
+    };
+    let (plain, _) = sprites(vec![("m_nPerParticleAlphaRefWindow", s("SPRITECARD_TEXTURE_PP_SCALE_ROLL"))]);
+    let factors = TextureFactors { blend: Factor(1), offset: [Factor(0), Factor(7)], distortion: Factor(3), ..TextureFactors::default() };
+    assert_eq!((plain.textures[0].factors, plain.alpha_reference), (factors, None));
+
+    let (cut, softness) = sprites(vec![
+        ("m_nPerParticleAlphaReference", s("SPRITECARD_TEXTURE_PP_SCALE_SHADER_EXTRA_DATA1")),
+        ("m_nAlphaReferenceType", s("PARTICLE_ALPHA_REFERENCE_ALPHA_OPAQUE")),
+        ("m_flAlphaReferenceSoftness", num(0.25)),
+    ]);
+    let reference = AlphaReference { reference: Factor(3), window: Factor(0), opaque_texture: false, opaque_particle: true };
+    assert_eq!((cut.alpha_reference, softness), (Some(reference), 0.25));
 }
 
 // 4821A

@@ -49,6 +49,55 @@ pub enum Feathering {
     Required,
 }
 
+/// What a number is multiplied by for each particle (`SpriteCardPerParticleScale_t`), worked out from its record:
+///
+/// - 0: nothing.
+/// - 1: age + 1. 2: age * the renderer's `animation_rate` + 1.
+/// - 3: extra1. 4: extra2. 5: the colour's alpha. 6: the record's radius. 7: roll. 8: yaw. 9: pitch.
+/// - 10: h. 11: 2 * (h - 0.5). 12: age * h + 1. 13: 2 * (h - 0.5) * age + sign(h - 0.5).
+///
+/// h is `fract(random * k)`, where k is another number for each use. For the base texture's scale, offset u, offset v,
+/// rotation, zoom, distortion and blend it is 33.658001, 7.327656, 9.179099, 17.668791, 11.567618, 16.088423 and 27.214956,
+/// or 5657.411133, 1231.67041, 1542.870605, 2969.861816, 1944.345215, 2704.225342 and 4574.431152 where the engine uses its
+/// program for textures without sheets; 1.347 for the rotation with a sheet. Those of the layers are not known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Factor(pub u8);
+
+/// The factors of a texture entry's [`TextureParams`].
+///
+/// With a sheet only the rotation's counts, and for such an entry the rotation is no angle: it is a factor on the
+/// animation's rate, 1 when it comes to 0 (`2CEB2E`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct TextureFactors {
+    /// For kinds 0 to 2 a factor on the blend; for 3 and 4 a second one on the distortion, and the blend stays (`2C985C`).
+    pub blend: Factor,
+    /// Of both directions.
+    pub scale: Factor,
+    pub offset: [Factor; 2],
+    pub rotation: Factor,
+    /// Only for kinds 1 and 4.
+    pub zoom: Factor,
+    /// Only for kinds 3 and 4.
+    pub distortion: Factor,
+}
+
+/// Cuts a texture by its alpha, at another height for each particle.
+///
+/// With a the texture's alpha after [`SpriteParams::alpha_to_zero`] and `alpha_to_one`, soft =
+/// [`SpriteParams::alpha_softness`], low = 1 - `reference`, m = 1 if `opaque_texture` and else a, the alpha is
+/// `m * saturate((a - low) / soft)`. With a `window` soft is halved first, and the alpha is at most
+/// `m * saturate((window + low - a) / soft)`. A soft of 0 makes a hard edge. Then it is times the particle's alpha, unless
+/// `opaque_particle` (`2CB730` and the shader).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AlphaReference {
+    /// Never 0.
+    pub reference: Factor,
+    /// 0 for none.
+    pub window: Factor,
+    pub opaque_texture: bool,
+    pub opaque_particle: bool,
+}
+
 /// One enabled entry of `m_vecTexturesInput`. The first is the base, the others are layers over it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpriteTexture {
@@ -73,6 +122,7 @@ pub struct SpriteTexture {
     pub blend_mode: i64,
     pub randomize_offsets: bool,
     pub clamp_uvs: bool,
+    pub factors: TextureFactors,
 }
 
 /// A sprite renderer's fixed settings.
@@ -92,6 +142,7 @@ pub struct SpriteSettings {
     pub end_fade_dot: f32,
     pub feathering: Feathering,
     pub disable_depth_test: bool,
+    pub alpha_reference: Option<AlphaReference>,
 }
 
 /// A sprite renderer's values for one frame.
@@ -117,6 +168,8 @@ pub struct SpriteParams {
     pub feather_filter: f32,
     pub alpha_to_zero: f32,
     pub alpha_to_one: f32,
+    /// For [`AlphaReference`].
+    pub alpha_softness: f32,
 }
 
 /// A texture entry's values for one frame.
@@ -125,6 +178,7 @@ pub struct TextureParams {
     pub blend: f32,
     pub scale: [f32; 2],
     pub offset: [f32; 2],
+    /// Degrees; see [`TextureFactors`] for a texture with a sheet.
     pub rotation: f32,
     pub zoom: f32,
     pub distortion: f32,

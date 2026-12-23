@@ -1,4 +1,4 @@
-use super::{put, Batch, BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteParams, SpriteTexture, TextureParams};
+use super::{put, AlphaReference, Batch, BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteParams, SpriteTexture, TextureParams};
 use crate::math::Vec3;
 
 /// Bytes of one encoded segment.
@@ -97,6 +97,9 @@ pub struct StripSettings {
     pub end_fade_dot: f32,
     pub feathering: Feathering,
     pub disable_depth_test: bool,
+    /// Without it the shader interpolates u * radius and radius and divides them, which keeps a taper from bending the
+    /// texture; with it u goes straight over each triangle.
+    pub alpha_reference: Option<AlphaReference>,
     /// Whether the size limits and fades of [`SpriteParams`] apply (`m_bEnableFadingAndClamping`).
     pub limits_size: bool,
     pub clamp_v: bool,

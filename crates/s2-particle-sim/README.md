@@ -22,6 +22,9 @@ Plays Source 2 particle systems (`vpcf_c`, read by `s2-particle`) by the rules o
   a `StripBatch` in `list.strips`, one `StripRecord` per segment (148 bytes); no class makes them yet. The docs of `StripRecord`
   and `StripSettings` say how the engine's shader draws them. `list.models`, `list.projected` and `list.lights` are for the
   renderers of models, of materials laid on surfaces and of lights, with records of their own; no class makes them yet either.
+- A texture's numbers can have a factor for each particle, and its alpha a cut that differs by particle. The settings of
+  sprites and strips carry both (`SpriteTexture::factors`, `alpha_reference`); the shader works them out from the record, and
+  the docs of `Factor` and `AlphaReference` say how.
 - An effect with `m_flPreSimulationTime` is at that time after its first `step`, whatever its length; that step takes longer.
 - `set_point(index, control_point)` places one of the 64 control points.
 - `stop(Stop { .. })` ends the emission, as the game does when an effect is over. With `play_endcap` the system plays its

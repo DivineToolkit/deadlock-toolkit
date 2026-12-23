@@ -28,6 +28,7 @@ impl Renderer for Ropes {
 
     fn settings(&self) -> StripSettings {
         StripSettings {
+            alpha_reference: None,
             blend: BlendMode::Alpha,
             orientation: Orientation::ScreenAligned,
             sort: Sort::CreationTime,

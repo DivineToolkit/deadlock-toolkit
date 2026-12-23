@@ -11,7 +11,10 @@ pub use light::{Falloff, LightBatch, LightKind, LightParams, LightRecord, LightS
 pub use model::{Meshes, ModelBatch, ModelRecord, ModelSettings, MODEL_LEN};
 pub use projected::{ProjectedBatch, ProjectedRecord, ProjectedSettings, PROJECTED_LEN};
 pub use record::{Scales, SpriteRecord, RECORD_LEN};
-pub use sprite::{Animation, BlendMode, Feathering, Orientation, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, TextureParams};
+pub use sprite::{
+    AlphaReference, Animation, BlendMode, Factor, Feathering, Orientation, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, TextureFactors,
+    TextureParams,
+};
 pub use strip::{StripBatch, StripPoint, StripRecord, StripSettings, StripTexture, STRIP_LEN};
 
 use crate::attribute::Attribute;

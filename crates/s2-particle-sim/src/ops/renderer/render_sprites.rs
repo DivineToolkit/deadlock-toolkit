@@ -1,6 +1,7 @@
 // Draws each particle as a flat square.
 use s2_particle_sim::draw::{
-    Animation, BlendMode, DrawCx, Feathering, Orientation, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, TextureParams,
+    AlphaReference, Animation, BlendMode, DrawCx, Factor, Feathering, Orientation, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture,
+    TextureFactors, TextureParams,
 };
 use s2_particle_sim::op::prelude::*;
 
@@ -27,6 +28,7 @@ struct Inputs {
     desaturation: FloatValue,
     overbright: FloatValue,
     alpha_to: [FloatValue; 2],
+    alpha_softness: FloatValue,
     feather: [FloatValue; 3],
     depth_bias: FloatValue,
     size: [FloatValue; 4],
@@ -56,6 +58,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         desaturation: b.float_input_or("m_flDesaturation", 0.0)?,
         overbright: b.float_input_or("m_flOverbrightFactor", 1.0)?,
         alpha_to: [b.float_input_or("m_flSourceAlphaValueToMapToZero", 0.0)?, b.float_input_or("m_flSourceAlphaValueToMapToOne", 1.0)?],
+        alpha_softness: b.float_input_or("m_flAlphaReferenceSoftness", 0.0)?,
         feather: [
             b.float_input_or("m_flFeatheringMinDist", 0.0)?,
             b.float_input_or("m_flFeatheringMaxDist", 15.0)?,
@@ -126,7 +129,19 @@ fn settings(b: &mut Build<'_>, overbright: &FloatValue) -> Result<SpriteSettings
             _ => Feathering::Off,
         },
         disable_depth_test: b.bool_or("m_bDisableZBuffering", false)?,
+        alpha_reference: alpha_reference(b)?,
     })
+}
+
+// 2CB730, near its end
+fn alpha_reference(b: &mut Build<'_>) -> Result<Option<AlphaReference>, BuildError> {
+    let [reference, window] = [factor(b, "m_nPerParticleAlphaReference")?, factor(b, "m_nPerParticleAlphaRefWindow")?];
+    let kind = b.choice_or("m_nAlphaReferenceType", 0)?;
+    Ok((reference != Factor(0)).then_some(AlphaReference { reference, window, opaque_texture: matches!(kind, 1 | 3), opaque_particle: matches!(kind, 2 | 3) }))
+}
+
+fn factor(b: &mut Build<'_>, field: &str) -> Result<Factor, BuildError> {
+    Ok(Factor(b.choice_or(field, 0)?.try_into().unwrap_or(0)))
 }
 
 /// `None` for an entry that is off.
@@ -150,11 +165,20 @@ fn texture(b: &mut Build<'_>) -> Result<Option<(SpriteTexture, TextureInputs)>, 
         blend_mode: b.choice("m_nTextureBlendMode")?,
         randomize_offsets: false,
         clamp_uvs: false,
+        factors: TextureFactors::default(),
     };
     let blend = b.float_input_or("m_flTextureBlend", 1.0)?;
     let inputs = b.object("m_TextureControls", |b| {
         entry.randomize_offsets = b.bool("m_bRandomizeOffsets")?;
         entry.clamp_uvs = b.bool("m_bClampUVs")?;
+        entry.factors = TextureFactors {
+            blend: factor(b, "m_nPerParticleBlend")?,
+            scale: factor(b, "m_nPerParticleScale")?,
+            offset: [factor(b, "m_nPerParticleOffsetU")?, factor(b, "m_nPerParticleOffsetV")?],
+            rotation: factor(b, "m_nPerParticleRotation")?,
+            zoom: factor(b, "m_nPerParticleZoom")?,
+            distortion: factor(b, "m_nPerParticleDistortion")?,
+        };
         Ok(TextureInputs {
             blend: blend.clone(),
             scale: [b.float_input_or("m_flFinalTextureScaleU", 1.0)?, b.float_input_or("m_flFinalTextureScaleV", 1.0)?],
@@ -186,9 +210,7 @@ fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
     ] {
         b.expect_false(off)?;
     }
-    for (field, none) in
-        [("m_nShaderType", 0), ("m_nCropTextureOverride", -1), ("m_nPerParticleAlphaReference", 0), ("m_nPerParticleAlphaRefWindow", 0), ("m_nFogType", 0)]
-    {
+    for (field, none) in [("m_nShaderType", 0), ("m_nCropTextureOverride", -1), ("m_nFogType", 0)] {
         let v = b.choice_or(field, none)?;
         b.expect(field, v == none);
     }
@@ -198,8 +220,6 @@ fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
     }
     // Fields of effects that are off, that no shader reads, or that only change the speed.
     b.ignore(&[
-        "m_nAlphaReferenceType",
-        "m_flAlphaReferenceSoftness",
         "m_flRefractAmount",
         "m_nRefractBlurRadius",
         "m_nRefractBlurType",
@@ -268,6 +288,7 @@ impl Renderer for Sprites {
             feather_filter: get(&v.feather[2]),
             alpha_to_zero: get(&v.alpha_to[0]),
             alpha_to_one: get(&v.alpha_to[1]),
+            alpha_softness: get(&v.alpha_softness),
         };
         out.lit = out.params.diffuse != 0.0 && self.settings.blend != BlendMode::Mod2x;
         out.textures.extend(self.textures.iter().map(|t| TextureParams {
