@@ -5,6 +5,7 @@ use crate::op::ClassDef;
 mod constraint {
     pub mod constrain_distance;
     pub mod constrain_distance_to_path;
+    pub mod constrain_distance_to_user_specified_path;
     pub mod planar_constraint;
     pub mod rope_spring;
 }
@@ -132,6 +133,7 @@ mod renderer {
 pub static REGISTRY: &[&ClassDef] = &[
     &constraint::constrain_distance::CLASS,
     &constraint::constrain_distance_to_path::CLASS,
+    &constraint::constrain_distance_to_user_specified_path::CLASS,
     &constraint::planar_constraint::CLASS,
     &constraint::rope_spring::CLASS,
     &emitter::continuous_emitter::CLASS,
