@@ -74,7 +74,7 @@ impl Operator for SetChildren {
         let source = math::truncate(source.at(cx, 0));
         let first = self.first.clamp(0, POINTS - 1);
         // The number is held to the points after the first as it is written, then after the first as it is used.
-        let number = count.saturating_sub(source).min(self.number.min(POINTS.saturating_sub(self.first))).min(POINTS - first);
+        let number = count.wrapping_sub(source).min(self.number.min(POINTS.saturating_sub(self.first))).min(POINTS - first);
         let children: Vec<usize> = cx.children().enumerate().filter(|(_, c)| i64::from(c.group()) == self.group).map(|(k, _)| k).collect();
         for k in children {
             for j in 0..number.max(0) {

@@ -67,7 +67,7 @@ impl Operator for SetPerChild {
         let groups: Vec<i64> = cx.children().map(|c| i64::from(c.group())).collect();
         let limit = if self.by_count { i64::from(count) } else { self.number };
         // Only 0 ends it: the engine goes on with a negative number.
-        let mut remaining = i64::from(count.saturating_sub(from)).min(groups.len() as i64).min(limit);
+        let mut remaining = i64::from(count.wrapping_sub(from)).min(groups.len() as i64).min(limit);
         for (k, group) in groups.into_iter().enumerate() {
             if remaining == 0 {
                 break;

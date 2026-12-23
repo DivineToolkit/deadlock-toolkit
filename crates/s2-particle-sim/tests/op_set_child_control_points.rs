@@ -75,6 +75,13 @@ fn no_more_points_than_particles_are_left_and_the_order_can_be_reversed() {
     assert_eq!(places(&reverse, 0, 3), [[10.0, 0.0, 1.0], [0.0, 0.0, 1.0], [0.0; 3]]);
 }
 
+// 1DFFF3
+#[test]
+fn a_source_far_below_0_sets_nothing() {
+    let sim = run(vec![("m_nFirstControlPoint", int(2)), ("m_nFirstSourcePoint", num(-4e9))], true);
+    assert!(!sim.systems()[1].points().is_given(2));
+}
+
 #[test]
 fn points_past_the_last_one_are_left_out() {
     let sim = run(vec![("m_nFirstControlPoint", int(62))], true);
