@@ -309,6 +309,10 @@ fn defaults_tally(sys: s2_particle::System<'_>, out: &mut BTreeMap<String, [usiz
     for o in objects {
         for (k, n) in o.stored() {
             let Ok(f) = o.field(k) else { continue };
+            // Older files store their empty function lists.
+            if matches!(f.field.ty, s2_particle::schema::Type::Vec(_)) {
+                continue;
+            }
             let Some((d, source)) = default_node(f.owner, f.field) else { continue };
             let (Ok(stored), Ok(default)) = (Value::read(f.field.ty, n), Value::read(f.field.ty, s2_kv3::NodeRef { ty: d.ty, flag: d.flag, value: &d.value }))
             else {

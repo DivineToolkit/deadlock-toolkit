@@ -7,7 +7,7 @@ use s2_kv3::{Node, NodeRef, Val, Version, MAX_DEPTH};
 use super::defaults::{class_of, default_node, DefaultSource};
 use super::kv::{self, node_ref, Members};
 use super::value::set;
-use super::{Value, ValueError};
+use super::{edit, list, ObjectValue, Part, Value, ValueError};
 use crate::schema::{schema, Class, Field, Type};
 
 /// What a field reads as.
@@ -44,7 +44,7 @@ fn lookup(class: &'static Class, name: &str) -> Result<(&'static Class, &'static
 }
 
 /// The class an object of a pointer or class type is: its `_class` when stored, else the declared class.
-fn class_for(declared: &'static str, members: &[(String, Node)]) -> Result<&'static Class, ValueError> {
+pub(super) fn class_for(declared: &'static str, members: &[(String, Node)]) -> Result<&'static Class, ValueError> {
     super::colors::step();
     let s = schema();
     let name = members.iter().find(|(k, _)| k == "_class").and_then(|(_, n)| kv::text(node_ref(n))).unwrap_or(declared);
@@ -78,6 +78,15 @@ impl<'a> ObjectRef<'a> {
 
     pub fn class(&self) -> &'static Class {
         self.class
+    }
+
+    pub(super) fn members(&self) -> &'a [(String, Node)] {
+        self.members
+    }
+
+    /// Everything the object stores by value; an error names the first field that does not read.
+    pub fn to_value(&self) -> Result<ObjectValue, ValueError> {
+        ObjectValue::of(self)
     }
 
     /// The members as stored, `_class` left out.
@@ -183,9 +192,15 @@ impl<'a> ObjectMut<'a> {
         ObjectRef { class: self.class, members: self.members }
     }
 
-    /// Sets a field; nothing changes when it already reads as the value, stored or by default.
+    /// Sets a field; nothing changes when it already reads as the value, stored or by default. The function lists of a
+    /// definition are not set whole: [`ParticleFile::insert_function`](crate::ParticleFile::insert_function) and its
+    /// neighbours change them.
     pub fn set(&mut self, name: &str, value: &Value) -> Result<(), ValueError> {
         let (_, field) = lookup(self.class, name)?;
+        value.check(field.ty, field.name)?;
+        if let Some(list) = edit::function_list(self.class, name, field.ty) {
+            return Err(ValueError::FunctionList(list));
+        }
         let current = self.members.iter().find(|(k, _)| k == name).map(|(_, n)| n);
         let node = value.to_node(field.ty, current, self.version)?;
         if self.depth + kv::depth(&node) >= MAX_DEPTH {
@@ -257,5 +272,60 @@ impl<'a> ObjectMut<'a> {
             _ => return Err(missing()),
         };
         Ok(ObjectMut { class: class_for(c, m)?, members: m, version, depth })
+    }
+
+    /// The class a list field declares for its items; the function lists have their own calls.
+    fn item_class(&self, name: &str) -> Result<(&'static Field, &'static str), ValueError> {
+        let (_, field) = lookup(self.class, name)?;
+        if let Some(list) = edit::function_list(self.class, name, field.ty) {
+            return Err(ValueError::FunctionList(list));
+        }
+        match field.ty {
+            Type::Vec(inner) => object_class(*inner).map(|c| (field, c)),
+            _ => None,
+        }
+        .ok_or(ValueError::WrongType { field: field.name, ty: field.ty, wanted: "list of objects" })
+    }
+
+    fn list_mut(&mut self, name: &str) -> Option<&mut Node> {
+        self.members.iter_mut().find(|(k, _)| k == name).map(|(_, n)| n)
+    }
+
+    /// Adds an object with no field stored to a list field at `at` (the end when past it) and returns it to edit: one more
+    /// texture layer, for example.
+    pub fn add_item(&mut self, name: &str, at: usize) -> Result<ObjectMut<'_>, ValueError> {
+        let at = self.insert_item(name, at, &Part::from_node(Node::new(s2_kv3::WireType::Object, Val::Object(Members::new())))?)?;
+        self.item(name, at)
+    }
+
+    /// Adds an object taken from this or another file to a list field at `at` (the end when past it) and returns its
+    /// position. Refuses one of another class and one with a value the engine would refuse or misread.
+    pub fn insert_item(&mut self, name: &str, at: usize, part: &Part) -> Result<usize, ValueError> {
+        let (field, declared) = self.item_class(name)?;
+        let class = class_for(declared, part.members().unwrap_or_default())?;
+        if !schema().derives_from(class.name, declared) {
+            return Err(ValueError::WrongType { field: field.name, ty: field.ty, wanted: class.name });
+        }
+        edit::fits(part, class, self.depth + 1)?;
+        let node = part.node().clone().into_version(self.version);
+        if self.list_mut(name).is_none() {
+            self.members.push((name.to_owned(), Node::new(s2_kv3::WireType::Array, Val::Array(Vec::new()))));
+        }
+        self.list_mut(name).and_then(|l| list::insert(l, at, node)).ok_or_else(|| ValueError::NotAnObject(name.to_owned()))
+    }
+
+    /// Removes an object of a list field.
+    pub fn remove_item(&mut self, name: &str, index: usize) -> Result<(), ValueError> {
+        let (field, _) = self.item_class(name)?;
+        match self.list_mut(name).is_some_and(|l| list::remove(l, index)) {
+            true => Ok(()),
+            false => Err(ValueError::NoItem { field: field.name, index }),
+        }
+    }
+
+    /// Moves an object of a list field so that it ends at `to` (the end when past it) and returns its position.
+    pub fn move_item(&mut self, name: &str, from: usize, to: usize) -> Result<usize, ValueError> {
+        let (field, _) = self.item_class(name)?;
+        self.list_mut(name).and_then(|l| list::shift(l, from, to)).ok_or(ValueError::NoItem { field: field.name, index: from })
     }
 }

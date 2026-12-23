@@ -4,10 +4,10 @@ use s2_kv3::{Flag, Node, NodeRef, Value as Kv, Version, WireType};
 
 use super::defaults::default_value;
 use super::kv::{self, boolean, build, integer, is_table, member, node_ref, number, numbers, shape, text, Members};
-use super::{FloatInput, ModelInput, TransformInput, ValueError, VecInput};
+use super::{nested, FloatInput, ModelInput, ObjectValue, TransformInput, ValueError, VecInput};
 use crate::schema::{schema, Enum, Type};
 
-/// A field's value. Embedded classes, lists and pointers are not values: reach them through the object view.
+/// A field's value. Embedded classes, lists and pointers can be read whole or through the object view.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Value {
@@ -26,6 +26,12 @@ pub enum Value {
     Model(ModelInput),
     Curve(Curve),
     Gradient(Gradient),
+    /// The items of a list field.
+    List(Vec<Value>),
+    /// An embedded class, or what a pointer points at.
+    Object(ObjectValue),
+    /// A null pointer.
+    Null,
 }
 
 /// An enum value as the engine reads it: a name, a decimal string or a number.
@@ -283,6 +289,9 @@ impl Value {
             Type::ModelInput => Value::Model(ModelInput::read(n)?),
             Type::Curve => Value::Curve(Curve::read(n)?),
             Type::Gradient => Value::Gradient(Gradient::read(n)?),
+            Type::Vec(item) => Value::List(nested::read_list(*item, n)?),
+            Type::Pointer(_) if n.ty == WireType::Null => Value::Null,
+            Type::Class(c) | Type::Pointer(c) => Value::Object(ObjectValue::read(c, n)?),
             _ => return Err(ValueError::WrongType { field: "value", ty, wanted: "value type" }),
         })
     }
@@ -318,7 +327,10 @@ impl Value {
             | (Type::TransformInput, Value::Transform(_))
             | (Type::ModelInput, Value::Model(_))
             | (Type::Curve, Value::Curve(_))
-            | (Type::Gradient, Value::Gradient(_)) => Ok(()),
+            | (Type::Gradient, Value::Gradient(_))
+            | (Type::Pointer(_), Value::Null) => Ok(()),
+            (Type::Vec(item), Value::List(items)) => items.iter().try_for_each(|v| v.check(*item, field)),
+            (Type::Class(c) | Type::Pointer(c), Value::Object(o)) => o.check(c, ty, field),
             _ => wrong(self.kind()),
         }
     }
@@ -331,13 +343,14 @@ impl Value {
                 return Ok(c.clone());
             }
         }
+        let kept = |kv: &Kv| kv::build_after(kv, current, version, |n| Value::read(ty, n).as_ref() == Ok(self));
         match self {
             Value::Bool(b) => build(&Kv::Bool(*b), version),
-            Value::Int(i) => build(&Kv::Int(*i), version),
-            Value::Float(v) => build(&Kv::Double(*v), version),
+            Value::Int(i) => kept(&Kv::Int(*i)),
+            Value::Float(v) => kept(&Kv::Double(*v)),
             Value::Enum(e) => build(&e.kv(), version),
-            Value::Vector(v) => build(&vector_kv(v), version),
-            Value::Color(c) => build(&c.kv(), version),
+            Value::Vector(v) => kept(&vector_kv(v)),
+            Value::Color(c) => kept(&c.kv()),
             Value::String(s) => build(&Kv::String(s.clone()), version),
             Value::Resource(s) => {
                 let flag = (!s.is_empty()).then_some(Flag::Resource);
@@ -347,8 +360,17 @@ impl Value {
             Value::VecInput(v) => v.to_node(current, version),
             Value::Transform(t) => t.to_node(current, version),
             Value::Model(m) => m.to_node(current, version),
-            Value::Curve(c) => build(&c.kv(), version),
-            Value::Gradient(g) => build(&g.kv(), version),
+            Value::Curve(c) => kept(&c.kv()),
+            Value::Gradient(g) => kept(&g.kv()),
+            Value::List(items) => match ty {
+                Type::Vec(item) => nested::list_node(items, *item, current, version),
+                _ => Err(ValueError::WrongType { field: "value", ty, wanted: self.kind() }),
+            },
+            Value::Object(o) => match ty {
+                Type::Class(c) | Type::Pointer(c) => o.to_node(c, current, version),
+                _ => Err(ValueError::WrongType { field: "value", ty, wanted: self.kind() }),
+            },
+            Value::Null => build(&Kv::Null, version),
         }
     }
 
@@ -368,6 +390,9 @@ impl Value {
             Value::Model(_) => "model input",
             Value::Curve(_) => "curve",
             Value::Gradient(_) => "gradient",
+            Value::List(_) => "list",
+            Value::Object(o) => o.class(),
+            Value::Null => "null pointer",
         }
     }
 }

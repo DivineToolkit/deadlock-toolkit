@@ -60,15 +60,20 @@ fn sites(o: ObjectRef<'_>, at: &Path, tint: bool, out: &mut Vec<ColorSite>) {
                 out.push(site(base.clone().key("m_Stops").index(i).key("m_Color"), ColorValue::Bytes(s.color)));
             }
         };
-        match (field.ty, Value::read(field.ty, n)) {
-            (Type::Color, Ok(Value::Color(c))) => out.push(site(path, ColorValue::Bytes(c))),
+        // Objects and lists are walked below, not read whole at every level.
+        let value = match field.ty {
+            Type::Color | Type::Gradient | Type::VecInput(_) => Value::read(field.ty, n).ok(),
+            _ => None,
+        };
+        match (field.ty, value) {
+            (Type::Color, Some(Value::Color(c))) => out.push(site(path, ColorValue::Bytes(c))),
             // A texture layer draws its gradient only in place of its texture.
-            (Type::Gradient, Ok(Value::Gradient(g)))
+            (Type::Gradient, Some(Value::Gradient(g)))
                 if !matches!(o.effective("m_bReplaceTextureWithGradient").ok().and_then(|e| e.value().cloned()), Some(Value::Bool(false))) =>
             {
                 stops(&g, path, out);
             }
-            (Type::VecInput(_), Ok(Value::VecInput(v))) => {
+            (Type::VecInput(_), Some(Value::VecInput(v))) => {
                 let table = matches!(n.value, Val::Object(_));
                 match v {
                     VecInput::LiteralColor(c) if table => out.push(site(path.key("m_LiteralColor"), ColorValue::Bytes(c))),

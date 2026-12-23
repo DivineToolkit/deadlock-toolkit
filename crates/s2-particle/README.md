@@ -12,6 +12,7 @@ Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game
     group, sleep time, draw distance, features, and one `particle_operator` count per enabled function, as
     `resourcecompiler.dll` writes them; `particle_data` gives them). Neither block is read by the game; the toolkit's
     dependency gathering reads RERL. An unedited file still writes back byte for byte.
+  - `ParticleFile::new()` makes an empty system in the current format with the current behavior version.
 - Feature `schema`: the engine's particle classes and enums as a generated table (`schema::schema()`): each class's base,
   list, declared fields with type and dump default, behavior-version gates; enums with values. On top of it, `typed`:
   - `Function::typed()` / `System::typed()` give an `ObjectRef` with schema-checked `field`, `get` (stored) and
@@ -24,11 +25,19 @@ Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game
     `[x, y, z]`, the two colour names, or a table of any type the files use), transform inputs (a bare number is a control
     point clamped to 0..=63 after `(int)`), model inputs, curves and gradients; `Value::to_node` writes it back in the form
     already stored. Types only the schema has read as `Other` with their name. Nothing is evaluated.
+    Lists are `Value::List` and embedded classes `Value::Object`: an `ObjectValue` holds the fields one stores (a texture
+    layer, for example) and is changed with `set` and `reset`. `ObjectRef::to_value()` gives a whole function as one.
   - `ParticleFile::function_mut`, `definition_mut`, `insert_function`, `remove_function` edit through `ObjectMut`. Every
     write the engine would refuse or misread is an error: unknown class, class of another list or dropped by the
     behavior version, unknown field, wrong type, unknown enum value, unflagged resource, out-of-range integer, string
     too long for `char[N]`, nesting past 64, a file not in the current format. Setting a value the field already reads
     as changes nothing. `ObjectMut::remove_unknown` removes a stale key the engine never reads.
+  - Changes to the tree: `copy_function` (from another file, whichever KV3 version each has), `duplicate_function`,
+    `move_function`; `add_child`, `insert_child`, `move_child`, `remove_child`, `child_mut`; and on an object `add_item`,
+    `insert_item`, `move_item`, `remove_item` for the objects of a list field. A `Part` is a function, child or list
+    object on its own, as stored, and `Part::to_bytes` keeps one outside a file. A part the engine would drop or misread
+    is refused and changes nothing. In systems below behavior version 6 the position in
+    `m_nFirstMultipleOverride_BackwardCompat` follows its initializers.
   - Defaults come from the dump, from the type's own default in classes the dump instantiated, and from the engine's
     constructors (`DefaultSource`): the function base, and every resource handle (six named defaults, such as the base
     sprite texture, the rest null); renderer base fields differ per renderer class and stay unknown.

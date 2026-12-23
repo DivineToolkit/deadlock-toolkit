@@ -21,4 +21,4 @@ pub use error::{Error, Result};
 pub use file::{Limits, ParticleFile, MAX_HEAP};
 pub use format::{Format, LATEST};
 pub use side::{particle_data, ParticleData, RED2_PARTICLE_DATA_FROM};
-pub use view::{Child, Entry, Function, List, Reference, System, DEFINITION_CLASS};
+pub use view::{Child, Entry, Function, List, Reference, System, BEHAVIOR_VERSION, DEFINITION_CLASS};

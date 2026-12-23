@@ -9,6 +9,9 @@ use crate::{Error, Format, Result};
 /// The class every particle DATA block is an instance of.
 pub const DEFINITION_CLASS: &str = "CParticleSystemDefinition";
 
+/// The `m_nBehaviorVersion` the current compiler writes, and what a new file gets.
+pub const BEHAVIOR_VERSION: i64 = 12;
+
 /// The seven function lists of a definition, in the schema's member order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum List {
@@ -232,6 +235,11 @@ impl<'a> Child<'a> {
     /// `m_flDelay`; absent is 0.
     pub fn delay(&self) -> f64 {
         self.get("m_flDelay").and_then(|n| n.as_f64()).unwrap_or(0.0)
+    }
+
+    #[cfg(feature = "schema")]
+    pub(crate) fn members(&self) -> &'a [(String, Node)] {
+        self.members
     }
 
     pub fn get(&self, key: &str) -> Option<NodeRef<'a>> {

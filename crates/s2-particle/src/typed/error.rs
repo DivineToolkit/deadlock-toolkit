@@ -39,4 +39,12 @@ pub enum ValueError {
     NotCurrent(crate::Format),
     #[error("{class}.{field} is in the schema: reset it instead")]
     KnownField { class: &'static str, field: String },
+    #[error("{field} has no item {index}")]
+    NoItem { field: &'static str, index: usize },
+    #[error("{0} is changed function by function, not set as a value")]
+    FunctionList(List),
+    #[error("{0} has no GPU version, so a GPU system drops it on load")]
+    NotGpu(&'static str),
+    #[error("the part cannot be put here: {0}")]
+    Refused(Box<crate::validate::Problem>),
 }

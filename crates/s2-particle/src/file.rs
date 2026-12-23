@@ -1,9 +1,9 @@
-use s2_kv3::{DecodeOptions, Document, Version};
+use s2_kv3::{Compression, DecodeOptions, Document, Guid, Header, Node, Value, Version};
 use s2_resource::{rerl, FourCC, Resource, ResourceBuf, ResourceError};
 
 use crate::convert::{self, Upgraded};
 use crate::view::{self, System};
-use crate::{side, Error, Format, Result};
+use crate::{side, Error, Format, Result, BEHAVIOR_VERSION, DEFINITION_CLASS};
 
 /// Largest KV3 heap a DATA block may decode into by default: 64 MiB (game files need under 1 MiB).
 pub const MAX_HEAP: u64 = 64 << 20;
@@ -41,6 +41,40 @@ pub struct ParticleFile {
 }
 
 impl ParticleFile {
+    /// A system that emits and draws nothing, laid out as the current compiler does: a definition with only its behavior
+    /// version, and the side block [`ParticleFile::write`] keeps in step with it. Everything else is the engine's default.
+    pub fn new() -> Result<Self> {
+        let block = |format: Option<Guid>, members: Vec<(&str, Value)>| {
+            let header = Header {
+                version: Version::V5,
+                format: format.ok_or(Error::Unconvertible(Format::CURRENT))?,
+                compression: Compression::Lz4 { frame_size: 16384 },
+                dict_id: 0,
+            };
+            let root = Value::Object(members.into_iter().map(|(k, v)| (k.to_owned(), v)).collect());
+            Ok::<_, Error>(Document::new(header, Node::from_value(&root, Version::V5)?).encode()?)
+        };
+        let none = || Value::Array(Vec::new());
+        let mut buf = ResourceBuf::new(1);
+        let side = vec![
+            ("m_InputDependencies", none()),
+            ("m_AdditionalInputDependencies", none()),
+            ("m_ArgumentDependencies", none()),
+            ("m_SpecialDependencies", none()),
+            ("m_SpecialInputDependencies", none()),
+            ("m_AdditionalRelatedFiles", none()),
+            ("m_ChildResourceList", none()),
+            ("m_WeakReferenceList", none()),
+            ("m_SearchableUserData", Value::Object(vec![("IsChildResource".to_owned(), Value::Int(0))])),
+            ("m_SubassetReferences", Value::Null),
+            ("m_SubassetDefinitions", Value::Null),
+        ];
+        buf.push(FourCC::RED2, block(Some(Guid::GENERIC), side)?)?;
+        let data = vec![("_class", Value::String(DEFINITION_CLASS.to_owned())), ("m_nBehaviorVersion", Value::Int(BEHAVIOR_VERSION))];
+        buf.push(FourCC::DATA, block(Format::CURRENT.guid(), data)?)?;
+        Self::read(&buf.encode())
+    }
+
     /// Reads what the particle loader reads: resource version 1, a DATA block, a `CParticleSystemDefinition`
     /// whose function lists hold objects with `_class` or nulls. A file in a format the engine cannot convert reads
     /// (it is kept byte for byte) but refuses [`ParticleFile::upgrade`] and the typed view.

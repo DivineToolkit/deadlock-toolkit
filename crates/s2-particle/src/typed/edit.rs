@@ -1,19 +1,25 @@
-//! Typed access to a file's definition and functions, and adding and removing functions.
+//! Typed access to a file's definition and functions, and changes to its tree: functions and children added, copied,
+//! removed and moved.
 
-use s2_kv3::{Node, Typed, Val, Value as Kv, WireType};
+use s2_kv3::{Node, Val, Value as Kv, WireType};
 
-use super::kv::{build, Members};
-use super::{ObjectMut, ObjectRef, ValueError};
-use crate::schema::{schema, Class};
+use super::kv::{self, build, Members};
+use super::{list, ObjectMut, ObjectRef, Part, ValueError};
+use crate::schema::{schema, Class, Type};
+use crate::validate::first_error;
 use crate::view::{member, DEFINITION_CLASS};
 use crate::{Format, Function, List, ParticleFile, System};
+
+const CHILD_CLASS: &str = "ParticleChildrenInfo_t";
+const CHILDREN: &str = "m_Children";
+const FIRST_OVERRIDE: &str = "m_nFirstMultipleOverride_BackwardCompat";
 
 fn definition_class() -> Result<&'static Class, ValueError> {
     schema().class(DEFINITION_CLASS).ok_or_else(|| ValueError::UnknownClass(DEFINITION_CLASS.to_owned()))
 }
 
 /// The typed view reads values as the engine does, which holds only for a tree in the current format.
-fn current(format: Format) -> Result<(), ValueError> {
+pub(super) fn current(format: Format) -> Result<(), ValueError> {
     if format.is_current() {
         Ok(())
     } else {
@@ -54,34 +60,13 @@ fn admit(class: &str, list: List, behavior: i64) -> Result<&'static Class, Value
     Ok(c)
 }
 
-fn list_item(node: &mut Node, index: usize) -> Option<&mut Members> {
-    match &mut node.value {
-        Val::Array(a) => match &mut a.get_mut(index)?.value {
-            Val::Object(m) => Some(m),
-            _ => None,
-        },
-        Val::Typed(t) => match t.items.get_mut(index)? {
-            Val::Object(m) => Some(m),
-            _ => None,
-        },
+/// The class of a stored function.
+fn class_of(m: &Members) -> Result<&'static Class, ValueError> {
+    let name = m.iter().find(|(k, _)| k == "_class").and_then(|(_, n)| match &n.value {
+        Val::String(s) => Some(s.clone()),
         _ => None,
-    }
-}
-
-/// Typed arrays hold one to 255 items as type 24 and more as type 10; an empty one is a plain array.
-fn settle(node: &mut Node) {
-    if let Val::Typed(t) = &node.value {
-        if t.items.is_empty() {
-            *node = Node::new(WireType::Array, Val::Array(Vec::new()));
-            return;
-        }
-        let big = t.items.len() > 255;
-        if big && node.ty == WireType::ArrayTypedByteLength {
-            node.ty = WireType::ArrayTyped;
-        } else if !big && node.ty == WireType::ArrayTyped {
-            node.ty = WireType::ArrayTypedByteLength;
-        }
-    }
+    });
+    name.as_deref().and_then(|n| schema().class(n)).ok_or_else(|| ValueError::UnknownClass(name.unwrap_or_default()))
 }
 
 impl ParticleFile {
@@ -102,74 +87,155 @@ impl ParticleFile {
         let missing = ValueError::NoFunction { list, index };
         let Val::Object(root) = &mut self.document_mut().root.value else { return Err(missing) };
         let node = root.iter_mut().find(|(k, _)| k == list.key()).map(|(_, n)| n).ok_or(missing.clone())?;
-        let m = list_item(node, index).ok_or(missing)?;
-        let name = m.iter().find(|(k, _)| k == "_class").and_then(|(_, n)| match &n.value {
-            Val::String(s) => Some(s.clone()),
-            _ => None,
-        });
-        let class = name.as_deref().and_then(|n| schema().class(n)).ok_or_else(|| ValueError::UnknownClass(name.unwrap_or_default()))?;
-        Ok(ObjectMut::new(class, m, version, 2))
+        let m = list::item(node, index).ok_or(missing)?;
+        Ok(ObjectMut::new(class_of(m)?, m, version, 2))
     }
 
     /// Adds a function of a class at `index` (the end when past it) and returns it to edit. Refuses a class the
     /// engine does not know, one of another list, and one the definition's behavior version drops on load.
     pub fn insert_function(&mut self, list: List, index: usize, class: &str) -> Result<ObjectMut<'_>, ValueError> {
         current(self.format())?;
-        let behavior = self.system().behavior_version();
-        let c = admit(class, list, behavior)?;
-        let version = self.kv3_version();
-        let item = build(&Kv::Object(vec![("_class".to_owned(), Kv::String(c.name.to_owned()))]), version)?;
-        let Val::Object(root) = &mut self.document_mut().root.value else { return Err(ValueError::NotAnObject(DEFINITION_CLASS.to_owned())) };
-        if member(root, list.key()).is_none() {
-            root.push((list.key().to_owned(), Node::new(WireType::Array, Val::Array(Vec::new()))));
+        let c = admit(class, list, self.system().behavior_version())?;
+        let item = build(&Kv::Object(vec![("_class".to_owned(), Kv::String(c.name.to_owned()))]), self.kv3_version())?;
+        let at = self.insert_into(list, index, item)?;
+        self.function_mut(list, at)
+    }
+
+    /// Adds a function taken from this or another file at `at` (the end when past it), with every value as stored there,
+    /// and returns its position. Refuses what [`ParticleFile::insert_function`] refuses, a function a GPU system
+    /// drops, and one with a value the engine would refuse or misread.
+    pub fn insert_part(&mut self, list: List, at: usize, part: &Part) -> Result<usize, ValueError> {
+        current(self.format())?;
+        let class = admit(part.class().unwrap_or_default(), list, self.system().behavior_version())?;
+        let gpu = self.system().get("m_bIsGPUParticleSystem").and_then(|n| n.as_bool()).unwrap_or(false);
+        if gpu && !class.gpu && !matches!(list, List::PreEmission | List::Emitters) {
+            return Err(ValueError::NotGpu(class.name));
         }
-        let node = root.iter_mut().find(|(k, _)| k == list.key()).map(|(_, n)| n).ok_or(ValueError::NoFunction { list, index })?;
-        let at = match &mut node.value {
-            Val::Typed(t) if t.elem == WireType::Object && t.flag.is_none() => {
-                let at = index.min(t.items.len());
-                t.items.insert(at, item.value);
-                at
-            }
-            Val::Typed(t) => {
-                // Nulls only: becomes a plain array.
-                let mut nodes: Vec<Node> = t.items.drain(..).map(|v| Node { ty: t.elem, flag: t.flag, value: v }).collect();
-                let at = index.min(nodes.len());
-                nodes.insert(at, item);
-                *node = Node::new(WireType::Array, Val::Array(nodes));
-                at
-            }
-            Val::Array(a) if a.is_empty() => {
-                *node = Node::new(WireType::ArrayTypedByteLength, Val::Typed(Typed { elem: WireType::Object, flag: None, items: vec![item.value] }));
-                0
-            }
-            Val::Array(a) => {
-                let at = index.min(a.len());
-                a.insert(at, item);
-                at
-            }
-            _ => return Err(ValueError::NotAnObject(list.key().to_owned())),
-        };
-        settle(node);
-        let m = list_item(node, at).ok_or(ValueError::NoFunction { list, index: at })?;
-        Ok(ObjectMut::new(c, m, version, 2))
+        fits(part, class, 1)?;
+        self.insert_into(list, at, part.node().clone().into_version(self.kv3_version()))
+    }
+
+    /// Copies the function at `index` of another file's list to `at` (the end when past it) of the same list here and
+    /// returns its position; both files must be in the current format. Refuses what [`ParticleFile::insert_part`] refuses.
+    pub fn copy_function(&mut self, from: &ParticleFile, list: List, index: usize, at: usize) -> Result<usize, ValueError> {
+        self.insert_part(list, at, &from.function_part(list, index)?)
+    }
+
+    /// Copies a function to the place after it and returns that place.
+    pub fn duplicate_function(&mut self, list: List, index: usize) -> Result<usize, ValueError> {
+        self.insert_part(list, index.saturating_add(1), &self.function_part(list, index)?)
+    }
+
+    fn function_part(&self, list: List, index: usize) -> Result<Part, ValueError> {
+        let entry = self.system().functions(list).get(index).copied();
+        entry.and_then(|e| e.function()).ok_or(ValueError::NoFunction { list, index })?.part()
+    }
+
+    /// Moves the entry at `from` so that it ends at `to` (the end when past it) and returns its position.
+    pub fn move_function(&mut self, list: List, from: usize, to: usize) -> Result<usize, ValueError> {
+        current(self.format())?;
+        let at = self.list_mut(list).and_then(|n| list::shift(n, from, to)).ok_or(ValueError::NoFunction { list, index: from })?;
+        self.move_override(list, |limit| {
+            let without = limit - usize::from(from < limit);
+            // At the limit itself either side is right: it stays on the side it was.
+            without + usize::from(at < without || (at == without && from < limit))
+        })?;
+        Ok(at)
     }
 
     /// Removes the entry at `index` (a function or a null).
     pub fn remove_function(&mut self, list: List, index: usize) -> Result<(), ValueError> {
         current(self.format())?;
-        let missing = ValueError::NoFunction { list, index };
-        let Val::Object(root) = &mut self.document_mut().root.value else { return Err(missing) };
-        let node = root.iter_mut().find(|(k, _)| k == list.key()).map(|(_, n)| n).ok_or(missing.clone())?;
-        match &mut node.value {
-            Val::Array(a) if index < a.len() => {
-                a.remove(index);
-            }
-            Val::Typed(t) if index < t.items.len() => {
-                t.items.remove(index);
-            }
-            _ => return Err(missing),
+        if !self.list_mut(list).is_some_and(|n| list::remove(n, index)) {
+            return Err(ValueError::NoFunction { list, index });
         }
-        settle(node);
+        self.move_override(list, |limit| limit - usize::from(index < limit))
+    }
+
+    fn list_mut(&mut self, list: List) -> Option<&mut Node> {
+        match &mut self.document_mut().root.value {
+            Val::Object(root) => root.iter_mut().find(|(k, _)| k == list.key()).map(|(_, n)| n),
+            _ => None,
+        }
+    }
+
+    fn insert_into(&mut self, list: List, at: usize, item: Node) -> Result<usize, ValueError> {
+        if let Val::Object(root) = &mut self.document_mut().root.value {
+            if member(root, list.key()).is_none() {
+                root.push((list.key().to_owned(), Node::new(WireType::Array, Val::Array(Vec::new()))));
+            }
+        }
+        let at = self.list_mut(list).and_then(|n| list::insert(n, at, item)).ok_or_else(|| ValueError::NotAnObject(list.key().to_owned()))?;
+        self.move_override(list, |limit| limit + usize::from(at < limit))?;
+        Ok(at)
+    }
+
+    /// Below behavior version 6 the engine skips an initializer that sets nothing new only before this position, so it
+    /// moves with the initializers around it.
+    fn move_override(&mut self, list: List, to: impl Fn(usize) -> usize) -> Result<(), ValueError> {
+        let sys = self.system();
+        let limit = sys.get(FIRST_OVERRIDE).and_then(|n| n.as_i64()).and_then(|l| usize::try_from(l).ok());
+        let Some(limit) = limit.filter(|_| list == List::Initializers && sys.behavior_version() < 6) else { return Ok(()) };
+        let new = to(limit);
+        if new == limit {
+            return Ok(());
+        }
+        let version = self.kv3_version();
+        let Val::Object(root) = &mut self.document_mut().root.value else { return Ok(()) };
+        let node = kv::build_after(&Kv::Int(new as i64), member(root, FIRST_OVERRIDE), version, |_| true)?;
+        kv::put(root, FIRST_OVERRIDE, node);
         Ok(())
     }
+
+    /// An entry of `m_Children` to edit: `m_ChildRef`, `m_flDelay`, `m_bEndCap` and the rest.
+    pub fn child_mut(&mut self, index: usize) -> Result<ObjectMut<'_>, ValueError> {
+        current(self.format())?;
+        let version = self.kv3_version();
+        let missing = ValueError::NoItem { field: CHILDREN, index };
+        let class = schema().class(CHILD_CLASS).ok_or_else(|| ValueError::UnknownClass(CHILD_CLASS.to_owned()))?;
+        let Val::Object(root) = &mut self.document_mut().root.value else { return Err(missing) };
+        let node = root.iter_mut().find(|(k, _)| k == CHILDREN).map(|(_, n)| n);
+        let m = node.and_then(|n| list::item(n, index)).ok_or(missing)?;
+        Ok(ObjectMut::new(class, m, version, 2))
+    }
+
+    /// Adds the system `name` as a child at `at` (the end when past it) and returns the entry to edit. Functions that
+    /// name children by position (`m_nFirstChild`) are left as they are, here and in the other changes of children: a
+    /// child added last leaves them right.
+    pub fn add_child(&mut self, at: usize, name: &str) -> Result<ObjectMut<'_>, ValueError> {
+        let mut m = Members::new();
+        super::value::set(&mut m, CHILD_CLASS, "m_ChildRef", &super::Value::Resource(name.to_owned()), self.kv3_version())?;
+        let at = self.insert_child(at, &Part::from_node(Node::new(WireType::Object, Val::Object(m)))?)?;
+        self.child_mut(at)
+    }
+
+    /// Adds a child entry taken from this or another file, as [`ParticleFile::add_child`] does, and returns its position.
+    pub fn insert_child(&mut self, at: usize, part: &Part) -> Result<usize, ValueError> {
+        self.definition_mut()?.insert_item(CHILDREN, at, part)
+    }
+
+    pub fn remove_child(&mut self, index: usize) -> Result<(), ValueError> {
+        self.definition_mut()?.remove_item(CHILDREN, index)
+    }
+
+    /// Moves a child so that it ends at `to` (the end when past it) and returns its position.
+    pub fn move_child(&mut self, from: usize, to: usize) -> Result<usize, ValueError> {
+        self.definition_mut()?.move_item(CHILDREN, from, to)
+    }
+}
+
+/// Whether a part can go into a list that is `depth` containers deep, as an instance of `class`.
+pub(super) fn fits(part: &Part, class: &'static Class, depth: usize) -> Result<(), ValueError> {
+    if depth + kv::depth(part.node()) >= s2_kv3::MAX_DEPTH {
+        return Err(ValueError::TooDeep);
+    }
+    match first_error(ObjectRef::new(class, part.members().unwrap_or_default())) {
+        Some(p) => Err(ValueError::Refused(Box::new(p))),
+        None => Ok(()),
+    }
+}
+
+/// Whether a field of the definition is one of the seven function lists.
+pub(super) fn function_list(class: &Class, field: &str, ty: Type) -> Option<List> {
+    List::from_key(field).filter(|_| class.name == DEFINITION_CLASS && matches!(ty, Type::Vec(_)))
 }

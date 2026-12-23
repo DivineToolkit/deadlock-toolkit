@@ -72,6 +72,12 @@ pub(crate) fn build(v: &Kv, version: Version) -> Result<Node, ValueError> {
     Node::from_value(v, version).map_err(|_| ValueError::TooDeep)
 }
 
+/// A node of a value in the form `current` has, when that form reads back as the value (`reads`); else a new node.
+pub(crate) fn build_after(v: &Kv, current: Option<&Node>, version: Version, reads: impl Fn(NodeRef<'_>) -> bool) -> Result<Node, ValueError> {
+    let kept = current.and_then(|c| Node::from_value_after(v, c, version).ok()).filter(|n| reads(node_ref(n)));
+    kept.map_or_else(|| build(v, version), Ok)
+}
+
 /// Replaces the first member with this name, or appends it.
 pub(crate) fn put(members: &mut Members, key: &str, node: Node) {
     match members.iter_mut().find(|(k, _)| k == key) {

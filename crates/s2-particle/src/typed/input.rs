@@ -3,7 +3,7 @@
 use s2_kv3::{Node, NodeRef, Value as Kv, Version, WireType};
 
 use super::defaults::default_value;
-use super::kv::{self, boolean, build, integer, is_table, member, number, shape, text, Members};
+use super::kv::{self, boolean, build_after, integer, is_table, member, number, shape, text, Members};
 use super::value::{set, vector, vector_kv};
 use super::{Color, Curve, EnumValue, Gradient, Value, ValueError};
 use crate::schema::schema;
@@ -392,7 +392,7 @@ impl FloatInput {
                 self.update(&mut m, version)?;
                 Ok(Node::new(WireType::Object, s2_kv3::Val::Object(m)))
             }
-            (_, FloatSource::Literal(v), FloatMap::Direct) => build(&Kv::Double(*v), version),
+            (_, FloatSource::Literal(v), FloatMap::Direct) => build_after(&Kv::Double(*v), current, version, |n| FloatInput::read(n).as_ref() == Ok(self)),
             _ => {
                 let mut m = Members::new();
                 self.update(&mut m, version)?;
@@ -602,7 +602,7 @@ impl VecInput {
                 self.update(&mut m, version)?;
                 Ok(Node::new(WireType::Object, s2_kv3::Val::Object(m)))
             }
-            (_, VecInput::Literal(v)) => build(&vector_kv(v), version),
+            (_, VecInput::Literal(v)) => build_after(&vector_kv(v), current, version, |n| VecInput::read(n).as_ref() == Ok(self)),
             _ => {
                 let mut m = Members::new();
                 self.update(&mut m, version)?;
@@ -699,6 +699,10 @@ impl TransformInput {
     pub(super) fn to_node(&self, current: Option<&Node>, version: Version) -> Result<Node, ValueError> {
         let mut m = match current {
             Some(Node { value: s2_kv3::Val::Object(m), .. }) => m.clone(),
+            // A control point with nothing else stays the bare number it was.
+            Some(_) if TransformInput::control_point(self.control_point).as_ref() == Ok(self) => {
+                return build_after(&Kv::Int(self.control_point), current, version, |n| TransformInput::read(n).as_ref() == Ok(self));
+            }
             _ => Members::new(),
         };
         self.update(&mut m, version)?;

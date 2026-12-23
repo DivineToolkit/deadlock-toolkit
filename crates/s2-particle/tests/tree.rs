@@ -1,0 +1,315 @@
+#![cfg(feature = "schema")]
+
+mod common;
+
+use common::*;
+use s2_kv3::{same_values, Node, Val, Value as Kv, Version, WireType};
+use s2_particle::schema::Type;
+use s2_particle::typed::{Color, FloatInput, ObjectValue, Part, Value, ValueError};
+use s2_particle::validate::{validate, Rule};
+use s2_particle::{Format, List, ParticleFile, BEHAVIOR_VERSION};
+use s2_resource::{rerl, FourCC};
+
+fn read(root: Node, version: Version) -> ParticleFile {
+    ParticleFile::read(&file(root, version, Format::CURRENT)).unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn rewritten(p: &ParticleFile) -> ParticleFile {
+    let back = p.write().and_then(|b| ParticleFile::read(&b)).unwrap_or_else(|e| panic!("{e}"));
+    assert!(same_values(&back.document().root, &p.document().root));
+    back
+}
+
+fn classes(p: &ParticleFile, list: List) -> Vec<String> {
+    p.system().functions(list).into_iter().map(|e| e.function().map_or("null".to_owned(), |f| f.class().to_owned())).collect()
+}
+
+const INITS: [&str; 5] = ["C_INIT_RandomColor", "C_INIT_RandomLifeTime", "C_INIT_RandomRadius", "C_INIT_RandomAlpha", "C_INIT_RandomRotation"];
+
+/// Five initializers; those before `limit` skip in old systems when they set nothing new.
+fn old_system(behavior: i64, limit: i64) -> ParticleFile {
+    read(
+        definition(vec![
+            ("m_nBehaviorVersion", int(behavior)),
+            ("m_nFirstMultipleOverride_BackwardCompat", int(limit)),
+            ("m_Initializers", typed_objects(INITS.iter().map(|c| class(c, vec![])).collect())),
+        ]),
+        Version::V4,
+    )
+}
+
+fn limit(p: &ParticleFile) -> Option<i64> {
+    p.system().get("m_nFirstMultipleOverride_BackwardCompat").and_then(|n| n.as_i64())
+}
+
+#[test]
+fn a_moved_function_ends_where_it_was_told() {
+    let mut p = old_system(12, 3);
+    let order = |p: &ParticleFile| classes(p, List::Initializers).iter().map(|c| INITS.iter().position(|i| i == c).unwrap()).collect::<Vec<_>>();
+    assert_eq!(p.move_function(List::Initializers, 0, 2), Ok(2));
+    assert_eq!(order(&p), [1, 2, 0, 3, 4]);
+    assert_eq!(p.move_function(List::Initializers, 4, 0), Ok(0));
+    assert_eq!(order(&p), [4, 1, 2, 0, 3]);
+    assert_eq!(p.move_function(List::Initializers, 1, 99), Ok(4));
+    assert_eq!(order(&p), [4, 2, 0, 3, 1]);
+    assert_eq!(p.move_function(List::Initializers, 5, 0), Err(ValueError::NoFunction { list: List::Initializers, index: 5 }));
+    assert_eq!(p.move_function(List::Operators, 0, 0), Err(ValueError::NoFunction { list: List::Operators, index: 0 }));
+    assert_eq!(p.duplicate_function(List::Initializers, 1), Ok(2));
+    assert_eq!(order(&rewritten(&p)), [4, 2, 2, 0, 3, 1]);
+    // From behavior version 6 on the engine does not read the position.
+    assert_eq!(limit(&p), Some(3));
+}
+
+#[test]
+fn the_override_position_follows_its_initializers() {
+    // Whether each initializer is before the limit must not change when another one comes, goes or moves.
+    let before = |p: &ParticleFile| {
+        let l = usize::try_from(limit(p).unwrap()).unwrap();
+        let mut c: Vec<_> = classes(p, List::Initializers).into_iter().enumerate().map(|(i, c)| (c, i < l)).collect();
+        c.sort();
+        c
+    };
+    for l in 0..=5 {
+        let start = old_system(5, l);
+        let want = before(&start);
+        for (i, moved) in INITS.into_iter().enumerate() {
+            let mut p = start.clone();
+            p.remove_function(List::Initializers, i).unwrap();
+            assert_eq!(before(&p), want.iter().filter(|(c, _)| c != moved).cloned().collect::<Vec<_>>(), "limit {l}, removed {i}");
+            for to in 0..5 {
+                let mut p = start.clone();
+                p.move_function(List::Initializers, i, to).unwrap();
+                let others = |v: Vec<(String, bool)>| v.into_iter().filter(|(c, _)| c != moved).collect::<Vec<_>>();
+                assert_eq!(others(before(&p)), others(want.clone()), "limit {l}, {i} to {to}");
+            }
+            // Back where it was, everything is as before.
+            let mut p = start.clone();
+            let at = p.move_function(List::Initializers, i, i).unwrap();
+            assert_eq!((at, before(&p)), (i, want.clone()));
+        }
+        for at in 0..=5 {
+            let mut p = start.clone();
+            p.insert_function(List::Initializers, at, "C_INIT_InitFloat").unwrap();
+            assert_eq!(before(&p).into_iter().filter(|(c, _)| c != "C_INIT_InitFloat").collect::<Vec<_>>(), want, "limit {l}, inserted at {at}");
+        }
+    }
+    let mut p = old_system(5, 2);
+    p.insert_function(List::Operators, 0, "C_OP_Decay").unwrap();
+    assert_eq!(limit(&p), Some(2));
+}
+
+/// A drawing part as a v5 file stores it: numbers in packed arrays, unsigned constants.
+fn sprites() -> Node {
+    let scale = |c: f64| obj(vec![("m_nType", s("PVEC_TYPE_LITERAL")), ("m_vLiteralValue", vec3([c, 0.5, 1.0]))]);
+    let controls = obj(vec![("m_flFinalTextureScaleU", dbl(2.0)), ("m_bClampUVs", Node::new(WireType::True, Val::None))]);
+    let layer = |t: &str| obj(vec![("m_hTexture", res(t)), ("m_TextureControls", controls.clone())]);
+    class(
+        "C_OP_RenderSprites",
+        vec![
+            ("m_nOpTimeOffsetSeed", Node::new(WireType::UInt32One, Val::None)),
+            ("m_vecColorScale", scale(0.25)),
+            ("m_vecTexturesInput", typed_objects(vec![layer("materials/a.vtex"), layer("materials/b.vtex")])),
+        ],
+    )
+}
+
+fn with_sprites() -> ParticleFile {
+    read(definition(vec![("m_nBehaviorVersion", int(12)), ("m_Renderers", typed_objects(vec![sprites()]))]), Version::V5)
+}
+
+#[test]
+fn a_function_moves_between_the_kv3_versions() {
+    let from = with_sprites();
+    for version in [Version::V4, Version::V5] {
+        let mut to = read(sample(), version);
+        assert_eq!(to.copy_function(&from, List::Renderers, 0, 9), Ok(1));
+        let back = rewritten(&to);
+        assert_eq!(back.kv3_version(), version);
+        let copy = back.system().functions(List::Renderers)[1].function().unwrap().part().unwrap();
+        assert!(same_values(copy.node(), &sprites()));
+        let refs: Vec<String> = back.block(FourCC::RERL).map(|b| rerl::read(b).unwrap().into_iter().map(|r| r.name).collect()).unwrap_or_default();
+        assert_eq!(refs, ["materials/a.vtex", "materials/b.vtex", "particles/child.vpcf"]);
+    }
+    let mut to = read(sample(), Version::V5);
+    assert_eq!(to.copy_function(&from, List::Renderers, 1, 0), Err(ValueError::NoFunction { list: List::Renderers, index: 1 }));
+    // The first operator of the sample is a null.
+    let same = to.clone();
+    assert_eq!(to.copy_function(&same, List::Operators, 0, 0), Err(ValueError::NoFunction { list: List::Operators, index: 0 }));
+    let old = ParticleFile::read(&file(sample(), Version::V4, Format::Vpcf(61))).unwrap();
+    assert_eq!(to.copy_function(&old, List::Renderers, 0, 0), Err(ValueError::NotCurrent(Format::Vpcf(61))));
+}
+
+#[test]
+fn a_part_the_engine_would_drop_or_misread_is_refused() {
+    let part = |n: Node| Part::from_node(n).unwrap();
+    let mut p = with_sprites();
+    let before = p.write().unwrap();
+    let list = List::Operators;
+    assert!(matches!(p.insert_part(List::Emitters, 0, &part(sprites())), Err(ValueError::WrongList { .. })));
+    assert!(matches!(p.insert_part(list, 0, &part(obj(vec![]))), Err(ValueError::UnknownClass(_))));
+    assert!(matches!(p.insert_part(List::Initializers, 0, &part(class("C_INIT_CreateSequentialPath", vec![]))), Err(ValueError::VersionGate { .. })));
+    let unflagged = class("C_OP_RenderSprites", vec![("m_vecTexturesInput", typed_objects(vec![obj(vec![("m_hTexture", s("a.vtex"))])]))]);
+    let Err(ValueError::Refused(problem)) = p.insert_part(List::Renderers, 0, &part(unflagged)) else { panic!() };
+    assert_eq!((problem.rule, problem.path.to_string()), (Rule::Unflagged, "m_vecTexturesInput[0].m_hTexture".to_owned()));
+    let deep = |n| part(class("C_OP_Decay", vec![("stale", (0..n).fold(int(1), |n, _| arr(vec![n])))]));
+    assert_eq!(p.insert_part(list, 0, &deep(62)), Err(ValueError::TooDeep));
+    let mut deepest = p.clone();
+    deepest.insert_part(list, 0, &deep(61)).unwrap();
+    rewritten(&deepest);
+    assert!(Part::from_node(int(1)).is_err());
+    assert_eq!(p.write().unwrap(), before, "a refused part changes nothing");
+    let mut gpu = read(definition(vec![("m_nBehaviorVersion", int(12)), ("m_bIsGPUParticleSystem", Node::new(WireType::True, Val::None))]), Version::V5);
+    assert_eq!(gpu.insert_part(List::Renderers, 0, &part(class("C_OP_RenderRopes", vec![]))), Err(ValueError::NotGpu("C_OP_RenderRopes")));
+}
+
+#[test]
+fn a_part_keeps_outside_a_file() {
+    let p = with_sprites();
+    let part = p.system().functions(List::Renderers)[0].function().unwrap().part().unwrap();
+    assert_eq!(part.class(), Some("C_OP_RenderSprites"));
+    assert_eq!(Part::from_bytes(&part.to_bytes().unwrap()).unwrap(), part);
+    // One kept in an older format is converted as a file is.
+    let old = class("C_OP_MaxVelocity", vec![("m_flMaxVelocity", dbl(5.0)), ("m_nOverrideCP", int(3))]);
+    let bytes = block(old.clone(), Version::V5, Format::Vpcf(61));
+    let mut f = ParticleFile::read(&file(definition(vec![("m_Operators", typed_objects(vec![old]))]), Version::V5, Format::Vpcf(61))).unwrap();
+    f.upgrade().unwrap();
+    let want = f.system().functions(List::Operators)[0].function().unwrap().part().unwrap();
+    assert_eq!(Part::from_bytes(&bytes).unwrap(), want);
+    assert!(Part::from_bytes(b"no block").is_err());
+}
+
+#[test]
+fn children_come_go_and_move() {
+    let mut p = read(sample(), Version::V4);
+    let names = |p: &ParticleFile| p.system().children().iter().map(|c| c.name().unwrap_or_default().to_owned()).collect::<Vec<_>>();
+    let mut c = p.add_child(9, "particles/b.vpcf").unwrap();
+    c.set("m_flDelay", &Value::Float(0.5)).unwrap();
+    p.add_child(0, "particles/c.vpcf").unwrap();
+    assert_eq!(names(&p), ["particles/c.vpcf", "particles/child.vpcf", "particles/b.vpcf"]);
+    assert_eq!(p.move_child(2, 0), Ok(0));
+    let back = rewritten(&p);
+    assert_eq!(names(&back), ["particles/b.vpcf", "particles/c.vpcf", "particles/child.vpcf"]);
+    assert_eq!((back.system().children()[0].delay(), back.system().children()[2].end_cap()), (0.5, true));
+    assert!(validate(&back, None).is_clean());
+    let part = back.system().children()[2].part();
+    p.remove_child(1).unwrap();
+    assert_eq!(p.insert_child(0, &part), Ok(0));
+    p.child_mut(0).unwrap().set("m_ChildRef", &Value::Resource("particles/d.vpcf".into())).unwrap();
+    assert_eq!(names(&rewritten(&p)), ["particles/d.vpcf", "particles/b.vpcf", "particles/child.vpcf"]);
+    assert!(matches!(p.remove_child(3), Err(ValueError::NoItem { index: 3, .. })));
+    assert!(matches!(p.move_child(3, 0), Err(ValueError::NoItem { index: 3, .. })));
+    assert!(matches!(p.child_mut(3), Err(ValueError::NoItem { index: 3, .. })));
+    for _ in 0..3 {
+        p.remove_child(0).unwrap();
+    }
+    assert!(rewritten(&p).system().children().is_empty());
+}
+
+#[test]
+fn texture_layers_come_go_and_move() {
+    let mut p = with_sprites();
+    let mut r = p.function_mut(List::Renderers, 0).unwrap();
+    let field = "m_vecTexturesInput";
+    r.add_item(field, 1).unwrap().set("m_hTexture", &Value::Resource("materials/new.vtex".into())).unwrap();
+    assert_eq!(r.move_item(field, 0, 2), Ok(2));
+    let layer = r.as_ref().objects(field).unwrap()[1].part();
+    assert_eq!(r.insert_item(field, 9, &layer), Ok(3));
+    r.remove_item(field, 0).unwrap();
+    assert!(matches!(r.remove_item(field, 3), Err(ValueError::NoItem { index: 3, .. })));
+    assert!(matches!(r.add_item("m_flAlphaScale", 0), Err(ValueError::WrongType { .. })));
+    assert!(matches!(r.insert_item(field, 0, &Part::from_node(class("C_OP_Decay", vec![])).unwrap()), Err(ValueError::WrongType { .. })));
+    let back = rewritten(&p);
+    let r = back.system().functions(List::Renderers)[0].function().unwrap().typed().unwrap();
+    let names: Vec<_> = r.objects(field).unwrap().iter().map(|o| o.get("m_hTexture").unwrap()).collect();
+    assert_eq!(names, ["b", "a", "b"].map(|n| Some(Value::Resource(format!("materials/{n}.vtex")))));
+    let mut d = p.definition_mut().unwrap();
+    assert!(matches!(d.add_item("m_Operators", 0), Err(ValueError::FunctionList(List::Operators))));
+    assert_eq!(d.set("m_Operators", &Value::List(vec![])), Err(ValueError::FunctionList(List::Operators)));
+}
+
+#[test]
+fn a_texture_list_is_one_value() {
+    let p = with_sprites();
+    let sys = p.system();
+    let from = sys.functions(List::Renderers)[0].function().unwrap().typed().unwrap();
+    let Some(Value::List(layers)) = from.get("m_vecTexturesInput").unwrap() else { panic!() };
+    let Value::Object(first) = &layers[0] else { panic!() };
+    assert_eq!((first.class(), first.get("m_hTexture")), ("TextureGroup_t", Some(&Value::Resource("materials/a.vtex".into()))));
+    let Some(Value::Object(controls)) = first.get("m_TextureControls") else { panic!() };
+    assert_eq!(controls.get("m_flFinalTextureScaleU"), Some(&Value::FloatInput(FloatInput::literal(2.0))));
+    for version in [Version::V4, Version::V5] {
+        let mut to = read(definition(vec![("m_nBehaviorVersion", int(12))]), version);
+        let mut f = to.insert_function(List::Renderers, 0, "C_OP_RenderSprites").unwrap();
+        for (k, v) in from.to_value().unwrap().fields() {
+            f.set(k, v).unwrap();
+        }
+        assert_eq!(f.as_ref().to_value(), from.to_value());
+        assert!(validate(&rewritten(&to), None).is_clean());
+    }
+}
+
+#[test]
+fn an_object_set_as_a_value_keeps_the_rest_of_its_form() {
+    let layer = obj(vec![("stale", int(4)), ("m_hTexture", res("materials/a.vtex")), ("m_flTextureBlend", Node::new(WireType::Float, Val::Float(0.5)))]);
+    let ty = Type::Class("TextureGroup_t");
+    let r = |n: &Node| match Value::read(ty, n.into()).unwrap() {
+        Value::Object(o) => o,
+        v => panic!("{v:?}"),
+    };
+    let mut v = r(&layer);
+    v.set("m_flTextureBlend", Value::FloatInput(FloatInput::literal(0.25))).unwrap();
+    assert_eq!(v.reset("m_hTexture"), Some(Value::Resource("materials/a.vtex".into())));
+    let out = Value::Object(v.clone()).to_node(ty, Some(&layer), Version::V5).unwrap();
+    assert_eq!(out, obj(vec![("stale", int(4)), ("m_flTextureBlend", Node::new(WireType::Float, Val::Float(0.25)))]));
+    assert_eq!(r(&out), v);
+    assert!(matches!(v.set("m_hTexture", Value::Int(1)), Err(ValueError::WrongType { .. })));
+    assert!(matches!(v.set("nothing", Value::Int(1)), Err(ValueError::UnknownField { .. })));
+    // Another class than the field declares.
+    let other = Value::Object(ObjectValue::new("C_OP_Decay").unwrap());
+    assert!(matches!(other.to_node(ty, None, Version::V5), Err(ValueError::WrongType { .. })));
+    assert!(ObjectValue::new("NoClass").is_err());
+    // A pointer names its class only when it is not the declared one; a null one is a value too.
+    let ptr = Type::Pointer("CParticleFunctionOperator");
+    let decay = Value::Object(ObjectValue::new("C_OP_Decay").unwrap()).to_node(ptr, None, Version::V5).unwrap();
+    assert_eq!(decay, class("C_OP_Decay", vec![]));
+    assert_eq!(Value::read(ptr, (&Node::new(WireType::Null, Val::None)).into()), Ok(Value::Null));
+    let names = Value::List(vec![Value::String("a".into()), Value::String("b".into())]);
+    let n = names.to_node(Type::Vec(&Type::String), None, Version::V5).unwrap();
+    assert_eq!(n, Node::from_value(&Kv::Array(vec![Kv::String("a".into()), Kv::String("b".into())]), Version::V5).unwrap());
+}
+
+#[test]
+fn a_changed_number_keeps_its_stored_form() {
+    let float = |v| Node::new(WireType::Float, Val::Float(v));
+    let node = |v: Value, ty, old: &Node| v.to_node(ty, Some(old), Version::V5).unwrap();
+    assert_eq!(node(Value::Float(0.25), Type::Float32, &float(1.5)), float(0.25));
+    // 0.1 is not an `f32`: the value goes before the form.
+    assert_eq!(node(Value::Float(0.1), Type::Float32, &float(1.5)), dbl(0.1));
+    assert_eq!(node(Value::Float(7.0), Type::Float32, &int(5)), int(7));
+    assert_eq!(node(Value::Float(7.5), Type::Float32, &int(5)), dbl(7.5));
+    assert_eq!(node(Value::Int(9), Type::Int32, &Node::new(WireType::Int64, Val::Int(5))), Node::new(WireType::Int64, Val::Int(9)));
+    // An integer the engine would not read as one is not kept.
+    assert_eq!(node(Value::Int(9), Type::Int32, &dbl(5.0)), int(9));
+    let color = Value::Color(Color::rgb(1, 2, 3)).to_node(Type::Color, Some(&arr(vec![int(9), int(9), int(9)])), Version::V5).unwrap();
+    assert_eq!(color, arr(vec![int(1), int(2), int(3)]));
+}
+
+#[test]
+fn a_new_file_takes_parts_and_children() {
+    let mut p = ParticleFile::new().unwrap();
+    assert_eq!((p.format(), p.kv3_version(), p.system().behavior_version()), (Format::CURRENT, Version::V5, BEHAVIOR_VERSION));
+    assert_eq!(p.block_kinds().collect::<Vec<_>>(), [FourCC::RED2, FourCC::DATA]);
+    assert_eq!(validate(&p, None).problems, []);
+    let bytes = p.write().unwrap();
+    assert_eq!(ParticleFile::read(&bytes).unwrap().write().unwrap(), bytes);
+    p.copy_function(&with_sprites(), List::Renderers, 0, 0).unwrap();
+    p.insert_function(List::Emitters, 0, "C_OP_InstantaneousEmitter").unwrap();
+    p.add_child(0, "particles/child.vpcf").unwrap();
+    let back = rewritten(&p);
+    assert_eq!(back.block_kinds().collect::<Vec<_>>(), [FourCC::RERL, FourCC::RED2, FourCC::DATA]);
+    assert_eq!(validate(&back, None).problems, []);
+    let red2 = s2_kv3::decode(back.block(FourCC::RED2).unwrap()).unwrap().to_value();
+    let count = |k: &str| red2.get("m_SubassetReferences").and_then(|r| r.get("particle_operator")).and_then(|o| o.get(k)).and_then(Kv::as_i64);
+    assert_eq!((count("C_OP_RenderSprites"), count("C_OP_InstantaneousEmitter")), (Some(1), Some(1)));
+    assert_eq!(red2.get("m_SearchableUserData").and_then(|u| u.get("particle_maxcount")).and_then(Kv::as_i64), Some(1000));
+}

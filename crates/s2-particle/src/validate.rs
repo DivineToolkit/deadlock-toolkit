@@ -240,6 +240,13 @@ fn object(o: ObjectRef<'_>, at: Path, report: &mut Report) {
     }
 }
 
+/// The first value of an object the engine would refuse or misread.
+pub(crate) fn first_error(o: ObjectRef<'_>) -> Option<Problem> {
+    let mut report = Report::default();
+    object(o, Path::root(), &mut report);
+    report.problems.into_iter().find(|p| p.severity == Severity::Error)
+}
+
 /// The functions of a list are checked by [`functions`]; here their fields.
 fn list_functions(def: ObjectRef<'_>, list: List, path: &Path, report: &mut Report) {
     let Ok(f) = def.field(list.key()) else { return };
