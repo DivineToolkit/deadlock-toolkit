@@ -82,6 +82,7 @@ mod operator {
     pub mod calculate_vector_attribute;
     pub mod clamp_scalar;
     pub mod color_interpolate;
+    pub mod color_interpolate_random;
     pub mod cycle_scalar;
     pub mod dampen_to_cp;
     pub mod decay;
@@ -237,6 +238,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::calculate_vector_attribute::CLASS,
     &operator::clamp_scalar::CLASS,
     &operator::color_interpolate::CLASS,
+    &operator::color_interpolate_random::CLASS,
     &operator::cycle_scalar::CLASS,
     &operator::dampen_to_cp::CLASS,
     &operator::decay::CLASS,
