@@ -142,9 +142,8 @@ impl Operator for Path {
         Turn { at: 0, step: step_of(count), direction: 1, seen: [[f32::MAX; 3]; 2] }
     }
 
-    fn restart(&self, state: &mut Turn, cx: &mut StepCx) {
-        *state = self.create(&mut cx.random);
-    }
+    /// The class has no slot 21: the turns go on over a restart.
+    fn restart(&self, _: &mut Turn, _: &mut StepCx) {}
 
     fn run(&self, turn: &mut Turn, cx: &mut StepCx, _: f32) {
         let ends = [self.start, self.end].map(|p| cx.points.get(p as usize).position);

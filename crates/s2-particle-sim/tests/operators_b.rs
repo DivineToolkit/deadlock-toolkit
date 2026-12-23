@@ -226,6 +226,22 @@ fn a_normal_lock_remembers_the_point_over_a_restart() {
     assert_eq!([first, s.particles().vector(Attribute::NORMAL, 0)], [[0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]);
 }
 
+// The class has no slot 21.
+#[test]
+fn the_turns_of_a_path_go_on_over_a_restart() {
+    let path = obj(vec![("m_nStartControlPointNumber", int(0)), ("m_nEndControlPointNumber", int(1))]);
+    let members = vec![("m_flNumToAssign", num(3.0)), ("m_flCohesionStrength", num(1.0)), ("m_bLoop", yes()), ("m_PathParams", path)];
+    let mut s = system(1.0, 1.0, vec![class("C_OP_MaintainSequentialPath", members)]);
+    s.set_point(1, ControlPoint::at([16.0, 0.0, 0.0]));
+    let next = |s: &mut Sim| {
+        s.step(FRAME);
+        s.particles().vector(Attribute::POSITION, 0)[0]
+    };
+    assert_eq!(next(&mut s), 8.0);
+    s.restart();
+    assert_eq!([next(&mut s), next(&mut s)], [16.0, 0.0]);
+}
+
 // BB970: the time a step before is not quite the last frame's.
 #[test]
 fn a_lock_first_looks_back_at_the_last_frame() {
