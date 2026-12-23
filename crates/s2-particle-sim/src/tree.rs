@@ -205,6 +205,11 @@ impl StepCx {
         self.change_points(&|points, now| points.turn(index, rotation, now))
     }
 
+    /// Gives a control point its three axes as they are, not through a rotation.
+    pub fn orient_point(&mut self, index: usize, axes: [Vec3; 3]) -> bool {
+        self.change_points(&|points, now| points.orient(index, axes, now))
+    }
+
     /// Moves a control point of the parent, or with `root` of the topmost system, and so of all below it, this system
     /// among them. Without a parent it is the system's own.
     pub fn place_point_above(&mut self, root: bool, index: usize, position: Vec3) -> bool {
@@ -214,6 +219,11 @@ impl StepCx {
     /// The same for the axes.
     pub fn turn_point_above(&mut self, root: bool, index: usize, rotation: Quat) -> bool {
         self.change_points_above(root, &|points, now| points.turn(index, rotation, now))
+    }
+
+    /// The same for three axes given as they are.
+    pub fn orient_point_above(&mut self, root: bool, index: usize, axes: [Vec3; 3]) -> bool {
+        self.change_points_above(root, &|points, now| points.orient(index, axes, now))
     }
 
     fn change_points_above(&mut self, root: bool, change: Change<'_>) -> bool {

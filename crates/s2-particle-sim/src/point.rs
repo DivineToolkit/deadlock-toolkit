@@ -157,6 +157,14 @@ impl ControlPoints {
         self.change(index, now, |p, given| (*p, given.axes) = (p.turned(rotation), true))
     }
 
+    // `3E9D0`
+    pub(crate) fn orient(&mut self, index: usize, [forward, left, up]: [Vec3; 3], now: f32) -> bool {
+        self.change(index, now, |p, given| {
+            (p.forward, p.left, p.up) = (forward, left, up);
+            given.axes = true;
+        })
+    }
+
     fn change(&mut self, index: usize, now: f32, change: impl FnOnce(&mut ControlPoint, &mut Given)) -> bool {
         let (Some(p), Some(changed), Some(given)) = (self.current.get_mut(index), self.changed.get_mut(index), self.given.get_mut(index)) else {
             return false;
