@@ -5,8 +5,13 @@ use s2_particle_sim::expression;
 use s2_particle_sim::noise;
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef =
-    ClassDef { name: "C_INIT_SetFloatAttributeToVectorExpression", list: List::Initializers, engine: &[0x16DDF0, 0x16CF00], notes: &[], build };
+pub static CLASS: ClassDef = ClassDef {
+    name: "C_INIT_SetFloatAttributeToVectorExpression",
+    list: List::Initializers,
+    engine: &[0x16DDF0, 0x16CF00],
+    notes: &[Note::Unproven("in groups of four the game reads its inputs past their end, whatever is in memory there")],
+    build,
+};
 
 struct Set {
     expression: i64,
