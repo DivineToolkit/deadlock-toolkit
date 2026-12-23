@@ -114,6 +114,7 @@ mod operator {
     pub mod remap_velocity_to_vector;
     pub mod set_attribute_to_scalar_expression;
     pub mod set_child_control_points;
+    pub mod set_control_points_to_particle;
     pub mod set_float;
     pub mod set_float_attribute_to_vector_expression;
     pub mod set_float_collection;
@@ -248,6 +249,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::remap_velocity_to_vector::CLASS,
     &operator::set_attribute_to_scalar_expression::CLASS,
     &operator::set_child_control_points::CLASS,
+    &operator::set_control_points_to_particle::CLASS,
     &operator::set_float::CLASS,
     &operator::set_float_attribute_to_vector_expression::CLASS,
     &operator::set_float_collection::CLASS,
