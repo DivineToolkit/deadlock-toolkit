@@ -235,7 +235,7 @@ impl From<SpriteSettings> for RendererSettings {
     }
 }
 
-pub(super) fn place_in_sheet(sheet: &[i32], numbers: [&mut f32; 2]) {
+pub(super) fn place_in_sheet<const N: usize>(sheet: &[i32], numbers: [&mut f32; N]) {
     for v in numbers {
         *v = usize::try_from(truncate(*v)).ok().and_then(|i| sheet.get(i)).map_or(0, |n| *n.max(&0)) as f32;
     }

@@ -85,8 +85,8 @@ fn byte(v: f32) -> u8 {
     (v * 255.0 + 8_388_608.0).to_bits() as u8
 }
 
-// Rounds, then packs to 16 and to 8 bits: a product past 32767 comes out as 0.
-fn scaled(v: u8, scale: f32) -> u8 {
+/// A byte of a colour times a factor. The engine rounds, then packs to 16 and to 8 bits: a product past 32767 comes out as 0.
+pub fn scaled(v: u8, scale: f32) -> u8 {
     let wide = truncate((f32::from(v) * scale).round_ties_even()).clamp(0, 0xFFFF) as u16 as i16;
     wide.clamp(0, 255) as u8
 }

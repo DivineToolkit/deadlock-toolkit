@@ -1,6 +1,7 @@
 //! What a renderer hands to the page that draws: fixed settings once, values and one record per particle each frame.
 
 mod light;
+mod look;
 mod model;
 mod projected;
 mod record;
@@ -8,9 +9,10 @@ mod sprite;
 mod strip;
 
 pub use light::{Falloff, LightBatch, LightKind, LightParams, LightRecord, LightSettings, LIGHT_LEN};
+pub use look::Look;
 pub use model::{Meshes, ModelBatch, ModelRecord, ModelSettings, MODEL_LEN};
 pub use projected::{ProjectedBatch, ProjectedRecord, ProjectedSettings, PROJECTED_LEN};
-pub use record::{Scales, SpriteRecord, RECORD_LEN};
+pub use record::{scaled, Scales, SpriteRecord, RECORD_LEN};
 pub use sprite::{
     AlphaReference, Animation, BlendMode, Factor, Feathering, Orientation, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, TextureFactors,
     TextureParams,
@@ -18,7 +20,7 @@ pub use sprite::{
 pub use strip::{StripBatch, StripPoint, StripRecord, StripSettings, StripTexture, STRIP_LEN};
 
 use crate::attribute::Attribute;
-use crate::math::Vec3;
+use crate::math::{Reciprocal, Vec3};
 use crate::op::StepCx;
 use crate::point::ControlPoints;
 use crate::random::Random;
@@ -70,6 +72,7 @@ pub struct DrawCx<'a> {
     points: &'a ControlPoints,
     time: Time,
     pub random: &'a mut Random,
+    pub reciprocal: Reciprocal,
     /// How far the frame is into a last step that ran past it.
     between: Option<f32>,
 }
@@ -79,11 +82,19 @@ impl<'a> DrawCx<'a> {
         let (particles, time) = (&cx.particles, cx.time);
         let ran_past = particles.before(Attribute::POSITION, 0).is_some() && time.current > time.target && time.target >= time.previous;
         let between = ran_past.then(|| (time.target - time.previous) / (time.current - time.previous));
-        DrawCx { particles, points: &cx.points, time, random, between }
+        DrawCx { particles, points: &cx.points, time, random, reciprocal: cx.reciprocal, between }
     }
 
     pub fn particles(&self) -> &Particles {
         self.particles
+    }
+
+    pub fn time(&self) -> &Time {
+        &self.time
+    }
+
+    pub fn points(&self) -> &ControlPoints {
+        self.points
     }
 
     /// Seconds since a particle's birth, at the time shown.
