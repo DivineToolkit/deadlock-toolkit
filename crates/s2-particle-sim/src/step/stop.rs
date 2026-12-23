@@ -14,13 +14,15 @@ use crate::value::Scope;
 /// |---|---|---|---|---|
 /// | Let what lives go on and play the endcap | false | false | either | true |
 /// | Clear it, but play the endcap | false | true | true | true |
-/// | End it at once | false | true | either | false |
+/// | End it at once, but see `remove_all` | false | true | either | false |
 /// | Let what lives go on without an endcap | false | false | false | false |
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Stop {
     /// Stops only the emitters that would never end by themselves; one that emits a last time stops all the same.
     pub infinite_only: bool,
-    /// Removes the particles at once.
+    /// Removes the particles at once. An emitter with `m_bForceEmitOnLastUpdate`, or a burst stopped before its first
+    /// frame, still emits in the next step, as in the game; when nothing kills that particle the system is never
+    /// [finished](Sim::is_finished). Drop the [`Sim`] to end it for certain.
     pub remove_all: bool,
     /// Keeps the system from falling asleep for 10 s. Nothing falls asleep here, so it changes nothing.
     pub wake_on_stop: bool,
