@@ -1,0 +1,65 @@
+//! `C_OP_SetControlPointToImpactPoint` and what it leaves of its point.
+
+mod common;
+
+use std::sync::Arc;
+
+use common::*;
+use s2_kv3::Node;
+use s2_particle_sim::world::{Empty, FlatGround};
+use s2_particle_sim::{ControlPoint, Sim, World};
+
+fn looking(world: Arc<dyn World>, fields: Vec<(&str, Node)>) -> Sim {
+    let class = class("C_OP_SetControlPointToImpactPoint", [vec![("m_nCPIn", int(4)), ("m_nCPOut", int(3))], fields].concat());
+    let mut sim = sim(&effect(vec![("m_PreEmissionOperators", arr(vec![class])), ("m_Emitters", arr(vec![burst(1.0)]))]), 1);
+    sim.set_world(world);
+    sim.set_point(4, ControlPoint { forward: [0.6, 0.0, -0.8], ..ControlPoint::at([10.0, 20.0, 40.0]) });
+    sim.step(0.1);
+    sim
+}
+
+fn ground() -> Arc<dyn World> {
+    Arc::new(FlatGround::default())
+}
+
+fn down() -> (&'static str, Node) {
+    ("m_vecTraceDir", nums(&[0.0, 0.0, -2.0]))
+}
+
+fn close(a: [f32; 3], b: [f32; 3]) {
+    assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3), "{a:?} is not {b:?}");
+}
+
+// 289180
+#[test]
+fn the_point_goes_to_where_the_line_ends() {
+    let point = |fields| looking(ground(), fields).points().get(3);
+    let found = point(vec![down(), ("m_flOffset", num(12.0))]);
+    close(found.position, [10.0, 20.0, 12.0]);
+    assert_eq!((found.forward, found.left, found.up), ([0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]));
+    // Without a direction it goes along the forward of the point it starts at.
+    close(point(vec![("m_flOffset", num(5.0))]).position, [37.0, 20.0, 4.0]);
+    // Of the six sides only one meets the ground.
+    close(point(vec![("m_bTraceToClosestSurface", yes())]).position, [10.0, 20.0, 0.0]);
+}
+
+#[test]
+fn a_miss_only_turns_the_point() {
+    let point = |fields| looking(Arc::new(Empty), fields).points().get(3);
+    let turned = point(vec![down()]);
+    assert_eq!((turned.position, turned.forward), ([0.0; 3], [0.0, 0.0, 1.0]));
+    assert_eq!(point(vec![]).forward, ControlPoint::default().forward);
+    close(point(vec![down(), ("m_flTraceLength", num(30.0)), ("m_bSetToEndpoint", yes())]).position, [10.0, 20.0, 10.0]);
+}
+
+// 2891A6. The first look is at 0 s, the next at the first step past 0.25 s.
+#[test]
+fn it_looks_again_after_its_time() {
+    let mut sim = looking(ground(), vec![down(), ("m_flUpdateRate", num(0.25))]);
+    sim.set_point(4, ControlPoint::at([0.0, 0.0, 40.0]));
+    let places = [0; 4].map(|_| {
+        sim.step(0.1);
+        sim.points().get(3).position[0]
+    });
+    assert_eq!(places, [10.0, 0.0, 0.0, 0.0]);
+}
