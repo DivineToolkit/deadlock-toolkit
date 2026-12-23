@@ -28,6 +28,7 @@ mod force {
 }
 
 mod initializer {
+    pub mod age_noise;
     pub mod create_along_path;
     pub mod create_from_parent_particles;
     pub mod create_in_epitrochoid;
@@ -162,6 +163,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &force::random_force::CLASS,
     &force::turbulence_force::CLASS,
     &force::twist_around_axis::CLASS,
+    &initializer::age_noise::CLASS,
     &initializer::create_along_path::CLASS,
     &initializer::create_from_parent_particles::CLASS,
     &initializer::create_in_epitrochoid::CLASS,
