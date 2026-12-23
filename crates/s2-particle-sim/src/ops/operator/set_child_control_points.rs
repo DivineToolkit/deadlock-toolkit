@@ -57,16 +57,14 @@ impl Operator for SetChildren {
     type State = ();
 
     fn access(&self) -> Access {
-        let mut reads = Attribute::POSITION.set();
-        if self.orient {
-            reads |= match self.way {
-                VELOCITY => Attribute::PREVIOUS_POSITION.set(),
-                NORMAL => Attribute::NORMAL.set(),
-                ROTATION => Attribute::PITCH.set() | Attribute::YAW.set() | Attribute::ROTATION.set(),
-                _ => Attribute::POSITION.set(),
-            };
-        }
-        Access { reads, ..Access::default() }
+        // The engine lists what its way of turning reads, whether it turns or not.
+        let turned = match self.way {
+            VELOCITY => Attribute::PREVIOUS_POSITION.set(),
+            NORMAL => Attribute::NORMAL.set(),
+            ROTATION => Attribute::PITCH.set() | Attribute::YAW.set() | Attribute::ROTATION.set(),
+            _ => Attribute::POSITION.set(),
+        };
+        Access { reads: Attribute::POSITION.set() | turned, ..Access::default() }
     }
 
     // The strength is not asked.

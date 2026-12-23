@@ -92,7 +92,7 @@ impl Operator for Inherit {
 
     fn access(&self) -> Access {
         let kept = Attribute::PARENT_INDEX.set() | Attribute::PARENT_ID.set();
-        Access { reads: self.field.set() | kept, writes: self.field.set() | kept, parent_ids: !self.random, ..Access::default() }
+        Access { reads: kept, writes: self.field.set() | kept, parent_ids: !self.random, ..Access::default() }
     }
 
     // The strength is not asked.
