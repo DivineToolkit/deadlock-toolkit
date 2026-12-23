@@ -68,6 +68,7 @@ mod initializer {
     pub mod status_effect_citadel;
     pub mod velocity_from_cp;
     pub mod velocity_from_normal;
+    pub mod velocity_radial_random;
     pub mod velocity_random;
 }
 
@@ -204,6 +205,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::status_effect_citadel::CLASS,
     &initializer::velocity_from_cp::CLASS,
     &initializer::velocity_from_normal::CLASS,
+    &initializer::velocity_radial_random::CLASS,
     &initializer::velocity_random::CLASS,
     &operator::basic_movement::CLASS,
     &operator::calculate_vector_attribute::CLASS,
