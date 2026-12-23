@@ -121,18 +121,23 @@ fn decay_kills_at_and_past_the_lifetime() {
 
 #[test]
 fn decay_fills_holes_with_the_last_or_keeps_the_order() {
-    let lives = |extra: Vec<(&str, Node)>| {
+    let lives_with = |extra: Vec<(&str, Node)>, renderers: Vec<Node>| {
         let emitter = |life: f64, k: i64| {
             let e = class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(1.0)), ("m_nEmitterIndex", int(k))]);
             let i = class("C_INIT_InitFloat", vec![("m_nOutputField", int(1)), ("m_InputValue", num(life)), ("m_nAssociatedEmitterIndex", int(k))]);
             (e, i)
         };
         let (emitters, inits) = [5.0, 0.001, 6.0, 7.0].iter().enumerate().map(|(k, l)| emitter(*l, k as i64)).unzip();
-        run(vec![("m_Emitters", arr(emitters)), ("m_Initializers", arr(inits)), ("m_Operators", arr(vec![class("C_OP_Decay", extra)]))], 1)
+        let operators = arr(vec![class("C_OP_Decay", extra)]);
+        run(vec![("m_Emitters", arr(emitters)), ("m_Initializers", arr(inits)), ("m_Operators", operators), ("m_Renderers", arr(renderers))], 1)
             .floats(Attribute::LIFETIME)
     };
+    let lives = |extra| lives_with(extra, vec![]);
     assert_eq!(lives(vec![]), [5.0, 7.0, 6.0]);
     assert_eq!(lives(vec![("m_bForcePreserveParticleOrder", yes())]), [5.0, 6.0, 7.0]);
+    // Some classes ask for the order by themselves, here also when they do not run.
+    let sound = |off: Vec<(&str, Node)>| lives_with(vec![], vec![class("C_OP_RenderSound", off)]);
+    assert_eq!([sound(vec![]), sound(vec![("m_bDisableOperator", yes())])], [[5.0, 6.0, 7.0], [5.0, 7.0, 6.0]]);
     // A dead rope point stays while one of its next two lives.
     assert_eq!(lives(vec![("m_bRopeDecay", yes())]).len(), 4);
 }

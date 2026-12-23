@@ -308,6 +308,21 @@ impl Program {
     }
 }
 
+/// Classes that always keep the particles in the order of their birth (slot 17). Those that do not run here still do.
+const KEEP_ORDER: [&str; 11] = [
+    "C_OP_DecayClampCount",
+    "C_OP_DecayMaintainCount",
+    "C_OP_RemapParticleCountOnScalarEndCap",
+    "C_OP_RemapParticleCountToScalar",
+    "C_OP_RenderCables",
+    "C_OP_RenderRopes",
+    "C_OP_RenderSound",
+    "C_OP_RenderDeferredLight",
+    "C_OP_RenderStandardLight",
+    "C_OP_RenderVolumetricEmitter",
+    "C_OP_SetControlPointsToParticle",
+];
+
 fn is_disabled(f: &Stored<'_>) -> bool {
     f.get("m_bDisableOperator").and_then(|n| n.as_bool()).unwrap_or(false)
 }
@@ -353,7 +368,8 @@ fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&C
         Err(e) => {
             // A class that does not run still makes the engine fill what its inputs read, new ids for one.
             let (reads, initial) = input_reads(object, Setup::new(stored.list, version, 0));
-            (None, State::Missing(e.0), Access { reads: reads | hidden, initial, ..Access::default() })
+            let keep_order = KEEP_ORDER.contains(&class.name);
+            (None, State::Missing(e.0), Access { reads: reads | hidden, initial, keep_order, ..Access::default() })
         }
     };
     if gate.is_disabled() && version >= 5 {
