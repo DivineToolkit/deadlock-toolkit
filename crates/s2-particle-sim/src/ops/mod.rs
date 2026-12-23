@@ -41,6 +41,7 @@ mod initializer {
     pub mod random_sequence;
     pub mod random_yaw_flip;
     pub mod remap_initial_direction;
+    pub mod remap_initial_transform_direction_to_rotation;
     pub mod remap_particle_count_to_scalar;
     pub mod remap_transform_orientation_to_rotations;
     pub mod ring_wave;
@@ -146,6 +147,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::random_sequence::CLASS,
     &initializer::random_yaw_flip::CLASS,
     &initializer::remap_initial_direction::CLASS,
+    &initializer::remap_initial_transform_direction_to_rotation::CLASS,
     &initializer::remap_particle_count_to_scalar::CLASS,
     &initializer::remap_transform_orientation_to_rotations::CLASS,
     &initializer::ring_wave::CLASS,
