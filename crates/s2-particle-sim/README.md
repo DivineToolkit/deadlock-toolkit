@@ -101,6 +101,26 @@ which one they use.
 
 `src/ops/mod.rs` lists the classes there are so far; `coverage` below tells which are missing most.
 
+## Models
+
+Hero effects put particles on the hitboxes or bones of a model and carry them along. The simulation reads no models; it takes
+what it needs as plain data:
+
+- `sim.set_model(point, Some(model))` says what stands at a control point. A `ModelShape` has the bones, each with its place in
+  the unmoved model, and the hitbox sets. Give it for every control point the effect takes from the hero, as each class names
+  its own.
+- `sim.set_pose(point, pose)` says where that model and its bones are, in the space of the control points. Call it before a
+  `step`, as often as the model moves; `Pose::rest` is the model as it was built. A pose moves no control point: set those at
+  attachments from the same pose.
+
+Both reach the children, and a `clone` of the simulation keeps them. All steps one frame is split into see the same pose. Hitboxes
+are remembered from one time to the next, and what is carried along moves by the difference, so a model that jumps between two
+frames takes its particles with it.
+
+Without a call the classes get what the game answers for a point without an object: one box of 16 units round the control point
+for the bones, one of no size at the origin of the world for the hitboxes. Two answers are not the game's: a model without a
+pose stands unmoved at its control point, and a model without hitboxes or `Pose::bounds` has the box round all of its sets.
+
 ## Inputs
 
 Every float source and map, vector kind and gradient the game's files use is evaluated; `coverage::VALUE_KINDS` lists

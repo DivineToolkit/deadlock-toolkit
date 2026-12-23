@@ -13,6 +13,7 @@ use crate::attribute::{Attribute, AttributeSet};
 use crate::draw::{DrawCx, DrawList};
 use crate::error::{Limits, SimError};
 use crate::math::Reciprocal;
+use crate::model::Models;
 use crate::op::{Role, State, StepCx};
 use crate::point::{ControlPoint, ControlPoints};
 use crate::program::{Function, Program};
@@ -196,6 +197,7 @@ impl Sim {
             from: None,
             unseen_before_sleep: program.definition.unseen_before_sleep,
             world: Arc::new(FlatGround::default()),
+            models: Models::default(),
         };
         Ok(Sim {
             program,

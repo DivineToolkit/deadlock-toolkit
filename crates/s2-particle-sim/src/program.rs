@@ -49,6 +49,7 @@ pub struct Definition {
     /// By which operators of the parent pick their children.
     pub group: i32,
     first_override: i32,
+    pub(crate) hitboxes_or_bounds: bool,
 }
 
 impl Definition {
@@ -94,6 +95,7 @@ impl Definition {
             sort_bias: float("m_flDepthSortBias")?,
             group: int("m_nGroupID")?,
             first_override: int("m_nFirstMultipleOverride_BackwardCompat")?,
+            hitboxes_or_bounds: !matches!(o.effective("m_bShouldHitboxesFallbackToRenderBounds")?.value(), Some(Value::Bool(false))),
         })
     }
 

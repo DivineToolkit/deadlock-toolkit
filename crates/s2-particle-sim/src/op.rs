@@ -14,6 +14,7 @@ use s2_particle::List;
 use crate::attribute::{Attribute, AttributeKind, AttributeSet};
 use crate::draw::{Batch, DrawCx, DrawList, RendererSettings};
 use crate::math::{finite, Reciprocal, Vec3};
+use crate::model::Models;
 use crate::point::ControlPoints;
 use crate::program::{Definition, Program};
 use crate::random::Random;
@@ -30,6 +31,7 @@ pub mod prelude {
     pub use super::{Access, Build, BuildError, Built, ClassDef, Constraint, Emitter, Force, Initializer, Note, Operator, Renderer, StepCx};
     pub use crate::attribute::{Attribute, AttributeKind, AttributeSet};
     pub use crate::math::{self, round, truncate, Reciprocal, Vec3};
+    pub use crate::model::{HitboxInput, Hitboxes, Pick, Placed};
     pub use crate::point::{ControlPoint, Transform};
     pub use crate::random::Random;
     pub use crate::report::Reason;
@@ -115,6 +117,7 @@ pub struct StepCx {
     pub(crate) from: Option<f32>,
     pub(crate) unseen_before_sleep: f32,
     pub(crate) world: Arc<dyn World>,
+    pub(crate) models: Models,
 }
 
 impl StepCx {
@@ -793,16 +796,16 @@ impl<'a> Build<'a> {
         self.definition
     }
 
-    fn value(&mut self, field: &str) -> Result<Option<Value>, BuildError> {
+    pub(crate) fn value(&mut self, field: &str) -> Result<Option<Value>, BuildError> {
         self.read.insert(field.to_owned());
         Ok(self.object.effective(field)?.value().cloned())
     }
 
-    fn shape(&self, field: &str) -> BuildError {
+    pub(crate) fn shape(&self, field: &str) -> BuildError {
         BuildError(Reason::Unreadable(format!("{field} is of another type")))
     }
 
-    fn no_default(&self, field: &str) -> BuildError {
+    pub(crate) fn no_default(&self, field: &str) -> BuildError {
         BuildError(Reason::Unreadable(format!("{field} is absent and its default is not known")))
     }
 

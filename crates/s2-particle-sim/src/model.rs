@@ -1,0 +1,379 @@
+//! What stands at a control point: some classes put particles on its hitboxes or bones and carry them along.
+
+mod pick;
+
+use std::sync::Arc;
+
+use s2_particle::typed::Value;
+
+use crate::math::{self, Vec3};
+use crate::op::{Build, BuildError, StepCx};
+use crate::point::{Transform, POINTS};
+use crate::report::Reason;
+use crate::step::Sim;
+pub use pick::{Pick, Picked};
+
+/// What of a model does not change while it moves.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct ModelShape {
+    /// In the model's order.
+    pub bones: Vec<Bone>,
+    pub hitbox_sets: Vec<HitboxSet>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Bone {
+    pub name: String,
+    /// Where it is in the model when nothing moves it: with its parents, not relative to them.
+    pub bind: Transform,
+}
+
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct HitboxSet {
+    pub name: String,
+    pub boxes: Vec<Hitbox>,
+}
+
+/// A volume that moves with a bone, in that bone's space.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Hitbox {
+    pub bone: String,
+    pub shape: HitboxShape,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum HitboxShape {
+    Box { mins: Vec3, maxs: Vec3 },
+    Sphere { center: Vec3, radius: f32 },
+    Capsule { ends: [Vec3; 2], radius: f32 },
+}
+
+impl HitboxShape {
+    /// The engine's particles know only boxes (`3A0410`).
+    fn bounds(self) -> [Vec3; 2] {
+        let (a, b, r) = match self {
+            HitboxShape::Box { mins, maxs } => return [mins, maxs],
+            HitboxShape::Sphere { center, radius } => (center, center, radius),
+            HitboxShape::Capsule { ends: [a, b], radius } => (a, b, radius),
+        };
+        [std::array::from_fn(|k| a[k].min(b[k]) - r), std::array::from_fn(|k| a[k].max(b[k]) + r)]
+    }
+}
+
+/// Where a model and its bones are during a frame.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pose {
+    /// Of the whole model.
+    pub place: Transform,
+    /// Of each bone, in the order of [`ModelShape::bones`] and in the space of the control points. One left out is at `place`.
+    pub bones: Vec<Transform>,
+    /// The box the game would cull the model by: least and greatest corner along the axes of the world, relative to the
+    /// position of `place`. It stands in for the hitboxes of a model without any. When not given it is made from all
+    /// hitboxes, which is not what the game has.
+    pub bounds: Option<[Vec3; 2]>,
+}
+
+impl Pose {
+    /// The model as it was built, put at a place.
+    pub fn rest(shape: &ModelShape, place: Transform) -> Pose {
+        Pose { place, bones: shape.bones.iter().map(|b| place.then(b.bind)).collect(), bounds: None }
+    }
+}
+
+impl Transform {
+    /// Where a transform relative to this one is: a bone from its parent's place and its own.
+    pub fn then(&self, inner: Transform) -> Transform {
+        Transform { position: self.place(inner.position), rotation: math::product(self.rotation, inner.rotation), scale: self.scale * inner.scale }
+    }
+}
+
+/// A hitbox where it was at a moment, or a bone with a box round it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Placed {
+    pub mins: Vec3,
+    pub maxs: Vec3,
+    pub transform: Transform,
+    pub volume: f32,
+}
+
+impl Placed {
+    /// A place in the box, 0 to 1 along each side.
+    pub fn at(&self, relative: Vec3) -> Vec3 {
+        self.transform.place(std::array::from_fn(|k| (self.maxs[k] - self.mins[k]) * relative[k] + self.mins[k]))
+    }
+
+    fn of([mins, maxs]: [Vec3; 2], transform: Transform) -> Placed {
+        Placed { mins, maxs, transform, volume: ((maxs[1] - mins[1]) * (maxs[0] - mins[0])) * (maxs[2] - mins[2]) }
+    }
+}
+
+/// The hitboxes of what stands at a control point, now and the time before when a class asked.
+#[derive(Debug, Clone)]
+pub struct Hitboxes {
+    pub now: Arc<[Placed]>,
+    pub before: Arc<[Placed]>,
+    pub time: f32,
+    pub time_before: f32,
+    /// The sum of the volumes; the number of hitboxes when the first class to ask had no use for them.
+    pub volume: f32,
+}
+
+impl Default for Hitboxes {
+    fn default() -> Self {
+        Hitboxes { now: Arc::new([]), before: Arc::new([]), time: -1.0, time_before: 0.0, volume: 0.0 }
+    }
+}
+
+impl Hitboxes {
+    /// Whether there are any and as many as before, so that each has moved.
+    pub fn have_moved(&self) -> bool {
+        !self.now.is_empty() && self.now.len() == self.before.len()
+    }
+}
+
+/// Which hitboxes a class asks for.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HitboxInput {
+    /// `None` when the function names no model.
+    point: Option<usize>,
+    set: String,
+    bones: bool,
+    or_bounds: bool,
+}
+
+impl HitboxInput {
+    /// Whether it asks for the bones instead.
+    pub fn uses_bones(&self) -> bool {
+        self.bones
+    }
+}
+
+/// What one system knows of the models.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Models {
+    points: Vec<Standing>,
+}
+
+#[derive(Debug, Clone, Default)]
+struct Standing {
+    model: Option<Arc<ModelShape>>,
+    pose: Option<Arc<Pose>>,
+    hitboxes: Hitboxes,
+}
+
+impl Models {
+    fn at(&mut self, point: usize) -> Option<&mut Standing> {
+        if point >= POINTS {
+            return None;
+        }
+        if self.points.len() <= point {
+            self.points.resize_with(point + 1, Standing::default);
+        }
+        self.points.get_mut(point)
+    }
+}
+
+/// Round a bone, each way.
+const BONE: f32 = 8.0;
+
+impl Standing {
+    /// Asks anew when the time is another than at the last question (`4EB80`).
+    fn refresh(&mut self, input: &HitboxInput, volume: bool, now: f32, at: Transform) {
+        if self.hitboxes.time == now {
+            return;
+        }
+        let new: Arc<[Placed]> = self.fill(input, volume, at).into();
+        let h = &mut self.hitboxes;
+        h.volume = new.iter().fold(0.0, |all, b| b.volume + all);
+        h.before = std::mem::replace(&mut h.now, new);
+        (h.time_before, h.time) = (h.time, now);
+    }
+
+    /// What the engine asks for at a new time; `at` is the control point's own place.
+    fn fill(&self, input: &HitboxInput, volume: bool, at: Transform) -> Vec<Placed> {
+        let bone = |t: Transform| Placed { volume: 0.0, ..Placed::of([[-BONE; 3], [BONE; 3]], t) };
+        let Some(model) = self.model.as_deref() else {
+            // What the game answers for a point without an object (client `1869560`, `186A950`).
+            return match input {
+                HitboxInput { bones: true, .. } => vec![bone(at)],
+                HitboxInput { or_bounds: true, .. } => vec![Placed::of([[0.0; 3]; 2], Transform::IDENTITY)],
+                _ => Vec::new(),
+            };
+        };
+        let rest;
+        let pose = match self.pose.as_deref() {
+            Some(pose) => pose,
+            None => {
+                rest = Pose::rest(model, at);
+                &rest
+            }
+        };
+        let of_bone = |k: usize| pose.bones.get(k).map_or(pose.place, |t| Transform { scale: t.scale.abs(), ..*t });
+        if input.bones {
+            // `4E750`
+            return if model.bones.is_empty() { vec![bone(pose.place)] } else { (0..model.bones.len()).map(|k| bone(of_bone(k))).collect() };
+        }
+        let place = |b: &Hitbox| {
+            let transform = model.bones.iter().position(|bone| bone.name.eq_ignore_ascii_case(&b.bone)).map_or(pose.place, of_bone);
+            Placed::of(b.shape.bounds(), transform)
+        };
+        let set = |name: &str| model.hitbox_sets.iter().find(|s| s.name.eq_ignore_ascii_case(name));
+        let mut all: Vec<Placed> = set(&input.set).or_else(|| set("default")).map_or(&[][..], |s| &s.boxes).iter().map(place).collect();
+        if model.bones.is_empty() {
+            // `4DB40`
+            all.truncate(1);
+        }
+        if all.is_empty() && input.or_bounds {
+            let bounds = pose.bounds.unwrap_or_else(|| around(model.hitbox_sets.iter().flat_map(|s| &s.boxes).map(place), pose.place.position));
+            return vec![Placed::of(bounds, Transform { position: pose.place.position, ..Transform::IDENTITY })];
+        }
+        if !volume {
+            all.iter_mut().for_each(|b| b.volume = 1.0);
+        }
+        all
+    }
+}
+
+/// The box round some others, relative to a position.
+fn around(boxes: impl Iterator<Item = Placed>, from: Vec3) -> [Vec3; 2] {
+    let corners = boxes.flat_map(|b| (0..8u8).map(move |c| b.at([c & 1, c >> 1 & 1, c >> 2].map(f32::from))));
+    let all = corners.map(|c| math::sub(c, from));
+    let both = all.map(|c| [c, c]).reduce(|[a, b], [c, d]| [std::array::from_fn(|k| a[k].min(c[k])), std::array::from_fn(|k| b[k].max(d[k]))]);
+    both.unwrap_or([[0.0; 3]; 2])
+}
+
+impl Sim {
+    /// Puts a model at a control point, or takes it away, for this system and all below it; false past the last point.
+    /// Without a pose it stands as it was built where the control point is, which is not something the game does.
+    pub fn set_model(&mut self, point: usize, model: Option<Arc<ModelShape>>) -> bool {
+        self.cx.each_child(|c| _ = c.set_model(point, model.clone()));
+        let Some(at) = self.cx.models.at(point) else { return false };
+        at.pose = at.pose.take().filter(|_| model.is_some());
+        at.model = model;
+        true
+    }
+
+    /// Moves the model at a control point from the next frame on, below this system too; false past the last point. The
+    /// control point itself stays: move it with [`set_point`](Sim::set_point).
+    pub fn set_pose(&mut self, point: usize, pose: Arc<Pose>) -> bool {
+        self.cx.each_child(|c| _ = c.set_pose(point, Arc::clone(&pose)));
+        self.cx.models.at(point).map(|at| at.pose = Some(pose)).is_some()
+    }
+}
+
+impl StepCx {
+    /// The hitboxes at this time of the step; `None` when the function names no model. The first class to ask at a time
+    /// decides for all of the system which set, hitboxes or bones, and `volume`: whether they are weighed by it (`4EB80`).
+    pub fn hitboxes(&mut self, input: &HitboxInput, volume: bool) -> Option<Hitboxes> {
+        let point = input.point?;
+        let (now, at) = (self.time.current, self.points.get(point).transform());
+        let standing = self.models.at(point)?;
+        standing.refresh(input, volume, now, Transform { scale: 1.0, ..at });
+        Some(standing.hitboxes.clone())
+    }
+}
+
+impl Build<'_> {
+    /// The hitboxes of the model at a control point, by the class's `m_HitboxSetName` and `m_bUseBones`.
+    pub fn hitboxes(&mut self, point: Option<usize>) -> Result<HitboxInput, BuildError> {
+        let (set, bones) = (self.text("m_HitboxSetName")?, self.bool("m_bUseBones")?);
+        Ok(HitboxInput { point, set, bones, or_bounds: self.definition().hitboxes_or_bounds })
+    }
+
+    /// The control point whose model an input names. A model by name does not run.
+    pub fn model_input(&mut self, field: &str) -> Result<Option<usize>, BuildError> {
+        match self.value(field)? {
+            Some(Value::Model(m)) => match m.kind.value {
+                0 => Ok(None),
+                3 => Ok(usize::try_from(m.control_point).ok().filter(|p| *p < POINTS)),
+                v => Err(BuildError(Reason::Kind { field: field.to_owned(), kind: m.kind.name.map_or_else(|| format!("model type {v}"), str::to_owned) })),
+            },
+            Some(_) => Err(self.shape(field)),
+            None => Err(self.no_default(field)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const QUARTER: f32 = std::f32::consts::FRAC_1_SQRT_2;
+
+    fn at(position: Vec3) -> Transform {
+        Transform { position, ..Transform::IDENTITY }
+    }
+
+    fn cube(bone: &str, half: f32) -> Hitbox {
+        Hitbox { bone: bone.into(), shape: HitboxShape::Box { mins: [-half; 3], maxs: [half; 3] } }
+    }
+
+    fn model() -> Arc<ModelShape> {
+        let bone = |name: &str, p| Bone { name: name.into(), bind: at(p) };
+        let set = |name: &str, boxes| HitboxSet { name: name.into(), boxes };
+        Arc::new(ModelShape {
+            bones: vec![bone("root", [0.0; 3]), bone("head", [0.0, 0.0, 60.0])],
+            hitbox_sets: vec![set("default", vec![cube("root", 1.0), cube("Head", 2.0)]), set("hand", vec![cube("tail", 3.0)]), set("none", vec![])],
+        })
+    }
+
+    fn ask(set: &str, bones: bool, or_bounds: bool) -> HitboxInput {
+        HitboxInput { point: Some(0), set: set.into(), bones, or_bounds }
+    }
+
+    #[test]
+    fn round_volumes_become_boxes() {
+        assert_eq!(HitboxShape::Sphere { center: [1.0, 2.0, 3.0], radius: 2.0 }.bounds(), [[-1.0, 0.0, 1.0], [3.0, 4.0, 5.0]]);
+        let capsule = HitboxShape::Capsule { ends: [[4.0, 0.0, 0.0], [0.0, 8.0, 0.0]], radius: 1.0 };
+        assert_eq!(capsule.bounds(), [[-1.0, -1.0, -1.0], [5.0, 9.0, 1.0]]);
+    }
+
+    #[test]
+    fn a_point_without_a_model_answers_like_the_game() {
+        let none = Standing::default();
+        let here = at([5.0, 6.0, 7.0]);
+        assert!(none.fill(&ask("default", false, false), true, here).is_empty());
+        let bounds = none.fill(&ask("default", false, true), true, here);
+        assert_eq!((bounds.len(), bounds[0].at([1.0; 3])), (1, [0.0; 3]));
+        let bone = none.fill(&ask("default", true, true), true, here);
+        assert_eq!((bone.len(), bone[0].at([0.0, 0.5, 1.0])), (1, [-3.0, 6.0, 15.0]));
+    }
+
+    #[test]
+    fn hitboxes_follow_their_bones() {
+        // A quarter turn about z at 100 along x.
+        let place = Transform { position: [100.0, 0.0, 0.0], rotation: [0.0, 0.0, QUARTER, QUARTER], scale: 2.0 };
+        let shape = model();
+        let standing = Standing { pose: Some(Arc::new(Pose::rest(&shape, place))), model: Some(shape), ..Standing::default() };
+        let all = standing.fill(&ask("DEFAULT", false, true), true, Transform::IDENTITY);
+        assert_eq!(all.iter().map(|b| b.volume).collect::<Vec<_>>(), [8.0, 64.0]);
+        assert_eq!(all[1].transform.position, [100.0, 0.0, 120.0]);
+        let corner = all[1].at([1.0, 0.5, 0.5]);
+        assert!(math::sub(corner, [100.0, 4.0, 120.0]).iter().all(|d| d.abs() < 1e-4), "{corner:?}");
+    }
+
+    #[test]
+    fn sets_and_bones_that_are_missing_have_a_stand_in() {
+        let place = at([10.0, 0.0, 0.0]);
+        let standing = Standing { model: Some(model()), ..Standing::default() };
+        assert_eq!(standing.fill(&ask("no such", false, true), false, place).len(), 2);
+        assert_eq!(standing.fill(&ask("hand", false, true), false, place)[0].transform, place);
+        assert!(standing.fill(&ask("none", false, false), false, place).is_empty());
+        // All hitboxes: 3 each way round the root, and up to 62.
+        let bounds = standing.fill(&ask("none", false, true), false, place);
+        assert_eq!((bounds[0].mins, bounds[0].maxs, bounds[0].transform), ([-3.0; 3], [3.0, 3.0, 62.0], place));
+    }
+
+    #[test]
+    fn the_first_to_ask_at_a_time_decides() {
+        let mut standing = Standing { model: Some(model()), ..Standing::default() };
+        standing.refresh(&ask("default", false, true), true, 0.0, at([1.0, 0.0, 0.0]));
+        assert!((standing.hitboxes.volume, standing.hitboxes.time_before) == (72.0, -1.0) && !standing.hitboxes.have_moved());
+        standing.refresh(&ask("hand", false, true), false, 0.0, at([2.0, 0.0, 0.0]));
+        assert_eq!((standing.hitboxes.now.len(), standing.hitboxes.volume), (2, 72.0));
+        standing.refresh(&ask("default", false, true), false, 0.5, at([3.0, 0.0, 0.0]));
+        let h = &standing.hitboxes;
+        assert!(h.have_moved());
+        assert_eq!((h.before[0].transform.position[0], h.now[0].transform.position[0], h.volume), (1.0, 3.0, 2.0));
+    }
+}

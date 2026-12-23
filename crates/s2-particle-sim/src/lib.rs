@@ -23,6 +23,7 @@ pub mod expression;
 mod gate;
 #[doc(hidden)]
 pub mod math;
+pub mod model;
 #[doc(hidden)]
 pub mod noise;
 pub mod op;
@@ -45,6 +46,7 @@ pub use attribute::{Attribute, AttributeKind, AttributeSet, ATTRIBUTES};
 pub use effect::{ChildPoint, Effect, EffectLimits, EffectSystem};
 pub use error::{Limits, SimError};
 pub use math::Reciprocal;
+pub use model::{ModelShape, Pose};
 pub use ops::REGISTRY;
 pub use point::{ControlPoint, ControlPoints, Transform, POINTS};
 pub use program::{Definition, Program};
