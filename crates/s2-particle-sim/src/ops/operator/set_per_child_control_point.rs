@@ -50,10 +50,8 @@ impl Operator for SetPerChild {
     type State = ();
 
     fn access(&self) -> Access {
-        let mut reads = Attribute::POSITION.set();
-        if self.orient {
-            reads |= Attribute::PREVIOUS_POSITION.set();
-        } else if self.field != Attribute::UNUSED {
+        let mut reads = Attribute::POSITION.set() | Attribute::PREVIOUS_POSITION.set() | Attribute::ID.set();
+        if self.field != Attribute::UNUSED {
             reads |= self.field.set();
         }
         Access { reads, ..Access::default() }

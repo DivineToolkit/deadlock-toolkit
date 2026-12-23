@@ -100,3 +100,17 @@ fn an_attribute_turns_the_point_when_the_movement_does_not() {
     let sim = run(vec![("m_nParticleIncrement", literal(1.0)), ("m_bSetOrientation", yes()), ("m_nOrientationField", int(0))]);
     assert_eq!(point(&sim, 1, 0).forward, [0.0, 0.0, 1.0]);
 }
+
+#[test]
+fn the_particles_get_ids_even_with_no_child_to_serve() {
+    let alone = effect(vec![
+        ("m_nMaxParticles", int(8)),
+        ("m_flConstantLifespan", num(100.0)),
+        ("m_Emitters", arr(vec![burst(3.0)])),
+        ("m_Operators", arr(vec![class("C_OP_SetPerChildControlPoint", vec![])])),
+    ]);
+    let mut sim = play(&vec![("root", alone)]);
+    sim.step(STEP);
+    // Ids count up from the seed.
+    assert_eq!(ids(&sim), [100, 101, 102]);
+}
