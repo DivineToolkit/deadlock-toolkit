@@ -1,7 +1,8 @@
 //! Plays one compiled effect file and prints what every particle holds after each step, for tools that compare
 //! simulations: one JSON object per line.
 //! cargo run -p s2-particle-sim --release --example dump -- <file.vpcf_c> <particles.dll> [seed] [--explicit] [--approximate] [--lanes]
-//! Reads commands from stdin, one per line: `point <index> <x y z> [<forward> <left> <up>]`, `step <seconds>`, `stop`.
+//! Reads commands from stdin, one per line: `point <index> <x y z> [<forward> <left> <up>]`, `step <seconds>`, `stop`. A point
+//! without its axes keeps those it has.
 //! `--explicit`: the seed is one the game gave. `--lanes`: with the places up to the end of the last block of four.
 
 use std::error::Error;
@@ -28,6 +29,9 @@ fn main() -> Result<(), Box<dyn Error>> {
         let words: Vec<&str> = line.split_whitespace().collect();
         match &words[..] {
             [] => {}
+            ["point", index, x, y, z] => {
+                sim.place_point(index.parse()?, [x.parse()?, y.parse()?, z.parse()?]);
+            }
             ["point", index, numbers @ ..] => {
                 sim.set_point(index.parse()?, point(numbers)?);
             }
@@ -48,7 +52,6 @@ fn main() -> Result<(), Box<dyn Error>> {
 fn point(numbers: &[&str]) -> Result<ControlPoint, Box<dyn Error>> {
     let v = numbers.iter().map(|n| n.parse()).collect::<Result<Vec<f32>, _>>()?;
     match v[..] {
-        [x, y, z] => Ok(ControlPoint { position: [x, y, z], ..ControlPoint::default() }),
         [x, y, z, a, b, c, d, e, f, g, h, i] => Ok(ControlPoint { position: [x, y, z], forward: [a, b, c], left: [d, e, f], up: [g, h, i] }),
         _ => Err("a point takes 3 or 12 numbers".into()),
     }

@@ -276,6 +276,12 @@ impl Sim {
         self.cx.set_point(index, point)
     }
 
+    /// The same without turning it, as the game moves a point that it only gives a position: the axes that functions gave
+    /// it stay.
+    pub fn place_point(&mut self, index: usize, position: [f32; 3]) -> bool {
+        self.cx.place_point(index, position)
+    }
+
     /// Simulates one frame of `dt` seconds (`474F0`) and returns the number of steps it took. The result depends on the
     /// frame length, as it does in the game. A `dt` that is not a positive number only starts the effect.
     pub fn step(&mut self, dt: f32) -> u32 {

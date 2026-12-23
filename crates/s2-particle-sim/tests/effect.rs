@@ -179,6 +179,17 @@ fn a_control_point_reaches_all_that_is_below() {
     }
 }
 
+#[test]
+fn a_point_can_be_moved_without_turning_it() {
+    let mut sim = play(&vec![("root", effect(vec![children(&["a"])])), ("a", effect(vec![]))]);
+    let turned = ControlPoint { forward: [0.0, 1.0, 0.0], left: [-1.0, 0.0, 0.0], ..ControlPoint::default() };
+    sim.set_point(1, turned);
+    assert!(sim.place_point(1, [4.0, 5.0, 6.0]) && !sim.place_point(64, [0.0; 3]));
+    for s in sim.systems() {
+        assert_eq!(s.points().get(1), ControlPoint { position: [4.0, 5.0, 6.0], ..turned });
+    }
+}
+
 /// Moves point 5 of what the file says, to the time.
 struct Moves(i64);
 
