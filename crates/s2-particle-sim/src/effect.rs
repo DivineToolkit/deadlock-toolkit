@@ -64,7 +64,8 @@ pub struct Effect {
 
 impl Effect {
     /// Compiles the effect `name` and its children. `load` gives the file of a name as it stands in the files, and is
-    /// asked once for each. A child it does not have is left out and named in [`missing`](Effect::missing).
+    /// asked once for each. A child it does not have, or that cannot be read, is left out and named in
+    /// [`missing`](Effect::missing).
     ///
     /// As in the engine another file can take a system's place: its `m_hReferenceReplacement`, and its `m_hFallback` when
     /// `m_nFallbackMaxCount` is 0 or less, which by the default settings of the game counts as reached.
@@ -98,7 +99,7 @@ impl Effect {
         &self.systems
     }
 
-    /// Children there is no file for.
+    /// Children there is no file for, or none that can be read.
     pub fn missing(&self) -> &[String] {
         &self.missing
     }
@@ -243,9 +244,9 @@ impl<F: FnMut(&str) -> Option<ParticleFile>> Loader<'_, F> {
         if let Some(known) = self.files.get(name) {
             return Ok(known.clone());
         }
-        let loaded = (self.load)(name).map(|f| read(&f, self.registry, !self.off.is_empty())).transpose()?.map(Rc::new);
-        self.files.insert(name.to_owned(), loaded.clone());
-        Ok(loaded)
+        let loaded = (self.load)(name).map(|f| read(&f, self.registry, !self.off.is_empty()).map(Rc::new)).transpose();
+        self.files.insert(name.to_owned(), loaded.as_ref().map_or(None, Clone::clone));
+        loaded
     }
 
     /// What plays for a name, and its own name.
@@ -269,7 +270,12 @@ impl<F: FnMut(&str) -> Option<ParticleFile>> Loader<'_, F> {
             return Err(SimError::TooDeep(self.limits.max_depth));
         }
         let asked_as = name.to_owned();
-        let Some((name, file)) = self.resolve(name)? else {
+        let found = match self.resolve(name) {
+            // Only the effect itself has to be readable.
+            Err(_) if below.is_some() => None,
+            found => found?,
+        };
+        let Some((name, file)) = found else {
             if !self.effect.missing.iter().any(|m| m == name) {
                 self.effect.missing.push(name.to_owned());
             }

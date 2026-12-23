@@ -370,6 +370,15 @@ fn what_is_not_there_is_named() {
 }
 
 #[test]
+fn a_child_that_cannot_be_read_is_named_as_missing() {
+    let bad = || effect(vec![("m_nMaxParticles", s("many"))]);
+    let files = vec![("root", effect(vec![children(&["bad", "a", "bad"])])), ("a", effect(vec![])), ("bad", bad())];
+    let e = load_effect(&files, EffectLimits::default()).unwrap();
+    assert_eq!((names(&e), e.missing()), (vec!["root", "a"], &["bad".to_owned()][..]));
+    assert!(load_effect(&vec![("root", bad())], EffectLimits::default()).is_err());
+}
+
+#[test]
 fn an_effect_without_end_is_refused() {
     let files = vec![("root", effect(vec![children(&["root"])]))];
     assert!(matches!(load_effect(&files, EffectLimits::default()), Err(SimError::TooDeep(32))));
