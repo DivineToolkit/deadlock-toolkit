@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use common::*;
 use s2_kv3::Node;
 use s2_particle_sim::world::{Empty, FlatGround, Group, Hit, Ray, TraceSet};
-use s2_particle_sim::{Attribute, Sim, World};
+use s2_particle_sim::{Attribute, ControlPoint, Sim, World};
 
 /// Answers every line in the same way and keeps what it was asked.
 #[derive(Debug)]
@@ -109,4 +109,50 @@ fn the_offset_of_a_new_particle_is_along_the_line_and_not_the_slope() {
     close(ray.start, [10.0, 20.0, 50.1]);
     close(ray.end, [10.0, 20.0, -77.9]);
     assert_eq!((ray.mask, ray.group, ray.set, ray.ignore), (0x1D_B001, Group::Debris, TraceSet::All, Some(3)));
+}
+
+/// The heights after each of the frames, with point 0 where `points` says before it.
+fn held(world: Arc<dyn World>, fields: Vec<(&str, Node)>, points: &[f32]) -> Vec<f32> {
+    let mut sim = over(world, 50.0, vec![], vec![class("C_OP_MovementPlaceOnGround", fields)]);
+    let heights = points.iter().map(|x| {
+        sim.set_point(0, ControlPoint::at([*x, 20.0, 50.0]));
+        sim.step(0.05);
+        vector(&sim, Attribute::POSITION)[2]
+    });
+    heights.collect()
+}
+
+// 1F5660
+#[test]
+fn a_living_particle_is_held_to_the_ground() {
+    assert_eq!(held(ground(), vec![], &[10.0; 3])[1..], [0.0; 2]);
+    assert_eq!(held(ground(), vec![("m_flOffset", num(3.0)), ("m_bScaleOffset", yes())], &[10.0; 3])[1..], [6.0; 2]);
+    // Without ground it sinks by half the line in each step, or stays.
+    let fall = held(Arc::new(Empty), vec![], &[10.0; 4]);
+    assert_eq!(fall[2] - fall[1], -64.0);
+    assert_eq!(fall[3] - fall[2], -64.0);
+    assert_eq!(held(Arc::new(Empty), missing("PARTICLE_TRACE_MISS_BEHAVIOR_NONE"), &[10.0; 3]), [50.0; 3]);
+}
+
+#[test]
+fn the_offset_of_a_living_particle_is_along_the_slope_when_it_takes_the_normal() {
+    let place = |fields| {
+        let mut sim = over(Fixed::new(Some(SLOPE)), 50.0, vec![], vec![class("C_OP_MovementPlaceOnGround", fields)]);
+        (0..2).for_each(|_| _ = sim.step(FRAME));
+        vector(&sim, Attribute::POSITION)
+    };
+    close(place(vec![("m_flOffset", num(5.0)), ("m_bSetNormal", yes())]), [13.0, 20.0, 54.0]);
+    close(place(vec![("m_flOffset", num(5.0))]), [10.0, 20.0, 55.0]);
+}
+
+// 1F5A11: a line only when the point has moved, and a glide in between.
+#[test]
+fn a_particle_glides_to_the_ground_it_found() {
+    let world = Fixed::new(Some(Hit { position: [10.0, 20.0, 0.0], ..SLOPE }));
+    let fields = vec![("m_nRefCP1", int(0)), ("m_nLerpCP", int(0)), ("m_flLerpRate", num(0.1)), ("m_flTolerance", num(64.0))];
+    let heights = held(Arc::clone(&world) as Arc<dyn World>, fields, &[10.0, 10.0, 10.0, 10.0, 110.0]);
+    let from = heights.iter().position(|z| *z == 50.0).unwrap_or(9);
+    let glide = &heights[from..from + 3];
+    assert!(glide[0] == 50.0 && (glide[1] - 25.0).abs() < 1e-3 && glide[2].abs() < 1e-3, "{heights:?}");
+    assert_eq!(world.rays().len(), 2);
 }
