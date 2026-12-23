@@ -31,6 +31,24 @@ Plays Source 2 particle systems (`vpcf_c`, read by `s2-particle`) by the rules o
   ending: functions marked for the endcap run, those marked for before it do not. Keep stepping until `is_finished()`;
   `restart()` plays the effect again from 0. An effect without anything that kills its particles never finishes.
 
+## The bytes of sprites and strips
+
+`write` gives little-endian 32-bit floats, except where bytes are named. Both start with random 0, extra1 4, age 8, extra2 12,
+sequence 16, sequence1 20.
+
+| Sprite, 76 bytes | at | Rope or trail segment, 148 bytes | at |
+|---|---|---|---|
+| zero | 24, 28 | v at its start, zero | 24, 28 |
+| colour, 4 bytes | 32 | colour at its start, 4 bytes | 32 |
+| position | 36 | four points: position and half width | 36, 52, 68, 84 |
+| roll, yaw, pitch | 48 | v at its end | 100 |
+| radius | 60 | roll, yaw, pitch | 104 |
+| normal | 64 | colour at its end, 4 bytes | 116 |
+| | | crop across and along, upright across and along, 4 bytes | 120 |
+| | | normals at both ends | 124, 136 |
+
+Colours are sRGB red, green, blue and linear alpha. A segment goes from its second to its third point.
+
 ## Control points and parts of an effect
 
 `FunctionReport::points` lists the control points a function reads and sets, with the field, the component when it is only
