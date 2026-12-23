@@ -142,7 +142,7 @@ fn finished_when_nothing_lives_or_is_to_come() {
     let mut seen = Vec::new();
     for _ in 0..8 {
         sim.step(0.02);
-        seen.push((sim.count(), sim.finished()));
+        seen.push((sim.count(), sim.is_finished()));
     }
     // Born at 0.05 and dead once their age reaches 0.035.
     assert_eq!(seen, [(0, false), (0, false), (2, false), (2, false), (0, true), (0, true), (0, true), (0, true)]);

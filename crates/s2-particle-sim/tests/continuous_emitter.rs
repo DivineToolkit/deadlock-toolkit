@@ -149,7 +149,7 @@ fn it_is_over_when_nothing_can_come_any_more() {
         (1..=12)
             .find(|_| {
                 sim.step(0.0625);
-                sim.finished()
+                sim.is_finished()
             })
             .unwrap_or(0)
     };

@@ -4,6 +4,8 @@
 //!
 //! The engine's random and noise tables are not part of this crate: [`Tables::from_particles_dll`] reads them from an
 //! installed game.
+//!
+//! Public items hidden from this documentation are for tools and for authors of classes, and may change.
 
 #![forbid(unsafe_code)]
 
@@ -11,13 +13,17 @@
 extern crate self as s2_particle_sim;
 
 mod attribute;
+#[doc(hidden)]
 pub mod coverage;
 pub mod draw;
 mod effect;
 mod error;
+#[doc(hidden)]
 pub mod expression;
 mod gate;
+#[doc(hidden)]
 pub mod math;
+#[doc(hidden)]
 pub mod noise;
 pub mod op;
 mod ops;

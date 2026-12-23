@@ -127,7 +127,7 @@ fn the_impact_flash_plays_as_worked_out() {
             assert_eq!((ids(&sim), sim.random().queries()), (vec![1246], 12));
         }
         sim.step(FRAME);
-        assert_eq!((sim.count(), sim.finished()), (0, true));
+        assert_eq!((sim.count(), sim.is_finished()), (0, true));
     }
 }
 

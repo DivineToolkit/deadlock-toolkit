@@ -130,11 +130,6 @@ impl Sim {
             })
     }
 
-    /// The same as [`is_finished`](Sim::is_finished).
-    pub fn finished(&self) -> bool {
-        self.is_finished()
-    }
-
     pub(crate) fn sleep(&mut self) {
         self.asleep = true;
         self.cx.time.current = f32::MIN;

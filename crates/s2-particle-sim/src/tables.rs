@@ -184,11 +184,13 @@ fn shuffle<T>(values: &mut [T], state: &mut u64) {
 }
 
 /// The offset of the first run of 4096 floats that holds every `k/4096` exactly once.
+#[doc(hidden)]
 pub fn find_random(image: &[u8]) -> Option<usize> {
     each_once(floats(image).map(rank), RANDOM_LEN).next().map(|i| i * 4)
 }
 
 /// The offset of the noise tables.
+#[doc(hidden)]
 pub fn find_noise(image: &[u8]) -> Option<usize> {
     each_once(integers(image).map(|v| Some(v as usize)), NOISE_LEN)
         .filter_map(|i| (i * 4).checked_sub(NOISE_LEN * 12))
