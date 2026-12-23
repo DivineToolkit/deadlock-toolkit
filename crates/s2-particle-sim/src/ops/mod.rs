@@ -105,6 +105,7 @@ mod operator {
     pub mod noise;
     pub mod normal_lock;
     pub mod orient_2d_rel_to_cp;
+    pub mod orient_to_2d_direction;
     pub mod oscillate_scalar;
     pub mod oscillate_scalar_simple;
     pub mod oscillate_vector;
@@ -251,6 +252,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::noise::CLASS,
     &operator::normal_lock::CLASS,
     &operator::orient_2d_rel_to_cp::CLASS,
+    &operator::orient_to_2d_direction::CLASS,
     &operator::oscillate_scalar::CLASS,
     &operator::oscillate_scalar_simple::CLASS,
     &operator::oscillate_vector::CLASS,
