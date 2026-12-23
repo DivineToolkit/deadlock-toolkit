@@ -34,7 +34,7 @@ pub struct Time {
     pub previous: f32,
     /// The last step.
     pub dt: f32,
-    /// The step before that.
+    /// The step before that; after a frame, the length of the whole frame.
     pub previous_dt: f32,
     /// The sum of the frames; behind `current` when a minimum step ran ahead.
     pub target: f32,
@@ -132,8 +132,8 @@ pub struct Sim {
     asleep: bool,
     /// Starts running inside each other.
     starting: u8,
-    /// Whether the points' last places are to be set to the present ones before the next frame.
-    settle: bool,
+    /// Whether the points' last places were set since the system was new or restarted (the system's +8C4, bit 1).
+    settled: bool,
 }
 
 impl Sim {
@@ -201,7 +201,7 @@ impl Sim {
             answered,
             asleep: false,
             starting: 0,
-            settle: false,
+            settled: false,
         })
     }
 
@@ -274,21 +274,19 @@ impl Sim {
             // The frame that crosses 0 is not simulated.
             if dt >= 1e-22 {
                 self.cx.time.current += dt;
-                self.cx.points.end_frame();
+                self.settle(dt);
             }
             return 0;
         }
         if self.first_frame {
             self.start();
-        } else if std::mem::take(&mut self.settle) {
-            self.cx.points.end_frame();
         }
         if dt < 1e-22 {
             return 0;
         }
         let steps = self.run_frame(dt);
         self.cx.each_child(|c| _ = c.step(dt));
-        self.cx.points.end_frame();
+        self.settle(dt);
         self.frozen = self.cx.time.current > self.program.definition.stop_after;
         steps
     }
@@ -331,6 +329,13 @@ impl Sim {
         steps
     }
 
+    // `43DA0`
+    fn settle(&mut self, dt: f32) {
+        self.cx.points.end_frame();
+        self.cx.time.previous_dt = dt;
+        self.settled = true;
+    }
+
     // `442C0`
     fn start(&mut self) {
         // An operator that stops its system meanwhile makes the engine do all of this once more inside (`4C63B`).
@@ -340,14 +345,18 @@ impl Sim {
         self.starting += 1;
         let program = Arc::clone(&self.program);
         self.frames = 0;
-        self.cx.points.end_frame();
+        (self.cx.time.previous, self.cx.time.dt) = (Time::default().previous, 0.0);
+        // A child that waited has the length and the places of its last frame.
+        if !self.settled {
+            self.settle(Time::default().previous_dt);
+        }
         self.cx.random.salt = 0;
         self.cx.emitters_done = self.emitters_finished();
         for (i, f) in program.list(List::PreEmission) {
             if let Some(strength) = f.gate.strength(&mut self.cx) {
                 self.operate(&program, i, strength);
                 // What an operator places at the start did not move there (`443E1`).
-                self.cx.points.end_frame();
+                self.settle(Time::default().previous_dt);
             }
             self.cx.random.salt += SALT;
         }

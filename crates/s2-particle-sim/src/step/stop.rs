@@ -158,7 +158,7 @@ impl Sim {
         }
         self.cx.points.restart();
         self.cx.emitted = Emitted::default();
-        (self.first_frame, self.frozen, self.ahead, self.settle) = (true, false, false, false);
+        (self.first_frame, self.frozen, self.ahead, self.settled) = (true, false, false, false);
         self.reset_functions();
         self.cx.each_child(Sim::reset);
     }
@@ -173,7 +173,6 @@ impl Sim {
         time.in_endcap = false;
         self.cx.emitted = Emitted::default();
         self.frames = 0;
-        self.settle = true;
         self.reset_functions();
         self.cx.each_child(Sim::restart_functions);
     }

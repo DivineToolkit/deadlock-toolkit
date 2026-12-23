@@ -19,7 +19,7 @@ fn a_frame_is_one_step_until_the_longest_step() {
     let mut sim = empty(vec![]);
     assert_eq!((sim.step(0.1), sim.step(0.25)), (1, 3));
     let t = sim.time();
-    assert!((t.current - 0.35).abs() < 1e-6 && (t.dt - 0.05).abs() < 1e-6 && t.previous_dt == 0.1, "{t:?}");
+    assert!((t.current - 0.35).abs() < 1e-6 && (t.dt - 0.05).abs() < 1e-6 && t.previous_dt == 0.25, "{t:?}");
 }
 
 #[test]

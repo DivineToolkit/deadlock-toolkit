@@ -17,6 +17,9 @@ fn run(emitters: Vec<Node>, fields: Vec<(&str, Node)>, frames: usize) -> Sim {
     sim
 }
 
+/// What counts as the step before the first one.
+const FIRST: f32 = 0.05;
+
 fn no() -> Node {
     Node::new(WireType::False, Val::None)
 }
@@ -101,7 +104,7 @@ fn an_uneven_ring_draws_each_step() {
 fn speed_throws_away_from_the_centre() {
     let fields = ring(10.0, vec![("m_flInitialSpeedMin", literal(100.0)), ("m_flInitialSpeedMax", literal(100.0))]);
     let sim = run(vec![burst(4.0)], fields, 1);
-    let step = 100.0 * sim.time().previous_dt;
+    let step = 100.0 * FIRST;
     near(before(&sim, 0), [0.0, 10.0 - step, 0.0]);
 }
 
@@ -115,7 +118,7 @@ fn only_the_flat_part_of_the_velocity_counts() {
     };
     for flat in [true, false] {
         let sim = run(vec![burst(4.0)], fields(flat), 1);
-        let step = 100.0 * sim.time().previous_dt;
+        let step = 100.0 * FIRST;
         near(at(&sim, 0), [0.0, 0.0, 10.0]);
         near(before(&sim, 0), [0.0, 0.0, if flat { 10.0 } else { 10.0 - step }]);
     }

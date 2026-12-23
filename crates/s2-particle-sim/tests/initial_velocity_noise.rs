@@ -87,8 +87,8 @@ fn the_birth_time_and_offset_move_through_the_noise() {
 #[test]
 fn the_velocity_counts_in_the_last_step() {
     let sim = one_by_one(1.0, vec![("m_bIgnoreDt", s2_kv3::Node::new(s2_kv3::WireType::False, s2_kv3::Val::None))]);
-    let dt = sim.time().previous_dt;
-    near(velocity(&sim, 0), values(AT).map(|n| n * 10.0 * dt));
+    // No step came before the first; it counts as 0.05 s.
+    near(velocity(&sim, 0), values(AT).map(|n| n * 10.0 * 0.05));
 }
 
 // 14092C: the velocity turns with the transform, in both forms.
