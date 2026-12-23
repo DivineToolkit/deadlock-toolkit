@@ -363,6 +363,37 @@ fn linear(x: f32) -> f32 {
     }
 }
 
+/// What `MatrixColorTint3(tint, amount, mode)` gives (`sub_18009C650`): rows that take `(r, g, b, 1)`. Mode 0
+/// multiplies by the tint and mode 2 by twice it, `amount` unused. Mode 1 (`sub_180081F70`, here to within
+/// rounding) moves the colour's luminance to the tint's chroma, the more of its own the larger `amount` is. Any
+/// other mode gives the identity.
+pub fn matrix_color_tint3(tint: [f32; 3], amount: f32, mode: i32) -> [[f32; 4]; 4] {
+    let diagonal = |d: [f32; 3]| [[d[0], 0.0, 0.0, 0.0], [0.0, d[1], 0.0, 0.0], [0.0, 0.0, d[2], 0.0], [0.0, 0.0, 0.0, 1.0]];
+    match mode {
+        0 => diagonal(tint),
+        2 => diagonal(tint.map(|t| t * 2.0)),
+        1 => {
+            let luma = [0.2125f32, 0.7154, 0.0721];
+            let long: f32 = luma.iter().map(|w| w * w).sum();
+            let share = luma.map(|w| w * w / long);
+            let [r, g, b] = tint;
+            let (hi, lo) = (maxss(maxss(r, g), b), minss(minss(r, g), b));
+            let chroma = if hi == 0.0 { 0.0 } else { (hi - lo) / hi };
+            let light = amount * (chroma * chroma);
+            let grey: f32 = (0..3).map(|k| tint[k] * share[k]).sum();
+            let mut m = diagonal([1.0 - chroma; 3]);
+            for (k, row) in m.iter_mut().take(3).enumerate() {
+                for j in 0..3 {
+                    row[j] += (chroma - light) * share[j];
+                }
+                row[3] = chroma * (tint[k] - grey) + light * grey;
+            }
+            m
+        }
+        _ => diagonal([1.0; 3]),
+    }
+}
+
 // `sub_1800814C0`: xyz scaled to length 1, w kept; returns the length.
 fn normalize(v: &mut [f32; 4]) -> f32 {
     let sq = (v[1] * v[1] + v[2] * v[2]) + v[0] * v[0];
@@ -448,12 +479,35 @@ impl Vm<'_> {
         Ok(())
     }
 
+    // Handles count as 0. For a mode it does not know the engine pops only the mode and pushes the identity.
+    fn color_tint3(&mut self, at: usize) -> Result<(), EvalError> {
+        let value = |s: Slot| match s {
+            Slot::Value(v) => v,
+            Slot::Texture(_) => [0.0; 4],
+        };
+        let mode = value(self.pop(at)?)[0];
+        // `cvttss2si`: toward zero.
+        let mode = if mode > -1.0 && mode < 3.0 { mode as i32 } else { -1 };
+        let (mut tint, mut amount) = ([0.0; 4], 0.0);
+        if mode >= 0 {
+            amount = value(self.pop(at)?)[0];
+            tint = value(self.pop(at)?);
+        }
+        for row in matrix_color_tint3([tint[0], tint[1], tint[2]], amount, mode) {
+            self.push(at, Slot::Value(row))?;
+        }
+        Ok(())
+    }
+
     fn function(&mut self, at: usize, n: u16) -> Result<(), EvalError> {
         let func = FUNCTIONS.get(usize::from(n)).ok_or(EvalError::Function { at, n })?;
         let (pops, pushes) = super::Function::slots(n).ok_or(EvalError::Function { at, n })?;
         let len = self.stack.len();
         if len < pops {
             return Err(EvalError::Underflow { at });
+        }
+        if n == 55 {
+            return self.color_tint3(at);
         }
         if len - pops + pushes > STACK {
             return Err(EvalError::Overflow { at });
@@ -731,6 +785,74 @@ mod tests {
         assert_eq!(value(&[Float4([0.0, 1.0, 0.0, 2.0]), Float4([0.0, 0.0, 3.0, 4.0]), And]), [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(value(&[Float4([0.0, 1.0, 0.0, 2.0]), Not]), [1.0, 0.0, 1.0, 0.0]);
         assert_eq!(value(&[Float4([1.0, 2.0, 3.0, 4.0]), Swizzle(0b00_00_11_01)]), [2.0, 4.0, 1.0, 1.0]);
+    }
+
+    #[test]
+    fn color_tint3_makes_the_engines_matrices() {
+        let near = |a: &[f32], b: &[f32]| assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 2e-6), "{a:?}, not {b:?}");
+        // Vectors from `materialsystem2.dll`'s own function.
+        for (tint, amount, rows) in [
+            (
+                [0.2, 0.6, 0.9],
+                0.85,
+                [
+                    [0.243395, 0.2399701, 0.002437417, 0.005145207],
+                    [0.02117274, 0.4621923, 0.002437416, 0.3162564],
+                    [0.02117275, 0.2399701, 0.2246597, 0.5495898],
+                ],
+            ),
+            (
+                [-0.2, 0.6, 1.9],
+                2.0,
+                [
+                    [-0.2127373, -1.218103, -0.01237248, 0.5118221],
+                    [-0.1074742, -1.323366, -0.01237248, 1.396033],
+                    [-0.1074742, -1.218103, -0.1176356, 2.832875],
+                ],
+            ),
+            (
+                [-0.5, -0.6, -0.9],
+                0.85,
+                [
+                    [1.69204, -1.223612, -0.01242843, -0.3993325],
+                    [-0.1079602, 0.5763887, -0.01242843, -0.3193325],
+                    [-0.1079599, -1.223612, 1.787572, -0.07933247],
+                ],
+            ),
+            ([0.5, 0.5, 0.5], 0.85, [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0]]),
+        ] {
+            let m = matrix_color_tint3(tint, amount, 1);
+            near(m.as_flattened(), [rows[0], rows[1], rows[2], [0.0, 0.0, 0.0, 1.0]].as_flattened());
+        }
+        // The same function's work on colours, as the engine's shaders take the matrix.
+        for (tint, mode, color, want) in [
+            ([0.2, 0.6, 0.9], 1, [0.5, 0.25, 0.125], [0.18714, 0.4427, 0.64825]),
+            ([0.8, 0.1, 0.05], 1, [1.0; 3], [0.97327, 0.31702, 0.27014]),
+            ([0.1, 0.05, 0.02], 1, [0.0, 1.0, 0.3], [0.30002, 0.46002, 0.29602]),
+            ([0.5; 3], 1, [0.3, 0.2, 0.1], [0.3, 0.2, 0.1]),
+            ([0.2, 0.6, 0.9], 0, [0.5; 3], [0.1, 0.3, 0.45]),
+            ([0.2, 0.6, 0.9], 2, [0.5; 3], [0.2, 0.6, 0.9]),
+        ] {
+            let m = matrix_color_tint3(tint, 0.85, mode);
+            let got: [f32; 3] = std::array::from_fn(|k| m[k][0] * color[0] + m[k][1] * color[1] + m[k][2] * color[2] + m[k][3]);
+            assert!(got.iter().zip(want).all(|(a, b)| (a - b).abs() < 2e-5), "{got:?}, not {want:?}");
+        }
+    }
+
+    #[test]
+    fn color_tint3_takes_tint_amount_and_mode_off_the_stack() {
+        use Op::*;
+        let tint = Float4([0.2, 0.6, 0.9, 0.3]);
+        let rows = |mode: f32| {
+            let ops = [tint, Float(0.85), Float(mode), func("MatrixColorTint3"), Store(3), Store(2), Store(1), Store(0)];
+            [0, 1, 2, 3].map(|r| value(&[&ops[..], &[Load(r)]].concat()))
+        };
+        assert_eq!(rows(1.9), matrix_color_tint3([0.2, 0.6, 0.9], 0.85, 1));
+        assert_eq!(rows(-0.5), matrix_color_tint3([0.2, 0.6, 0.9], 0.85, 0));
+        // An unknown mode leaves the tint and the amount under the identity.
+        for mode in [3.0, -1.0, f32::NAN] {
+            assert!(matches!(run_ops(&[tint, Float(0.85), Float(mode), func("MatrixColorTint3")]), Err(EvalError::Count(6))), "{mode}");
+        }
     }
 
     #[test]

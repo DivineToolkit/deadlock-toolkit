@@ -8,7 +8,9 @@ use std::fmt::{self, Write as _};
 
 mod eval;
 
-pub use eval::{evaluate, param_of, Context, Empty, EvalError, Evaluated, Inputs, ParamValue, Slot, Want, CALLS, MAX_DEPTH, MAX_STEPS, REGISTERS, STACK};
+pub use eval::{
+    evaluate, matrix_color_tint3, param_of, Context, Empty, EvalError, Evaluated, Inputs, ParamValue, Slot, Want, CALLS, MAX_DEPTH, MAX_STEPS, REGISTERS, STACK,
+};
 
 /// An expression the bytecode does not hold.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
