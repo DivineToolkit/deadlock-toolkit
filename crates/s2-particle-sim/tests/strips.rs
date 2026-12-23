@@ -3,6 +3,8 @@
 mod common;
 
 use common::*;
+use s2_kv3::Node;
+use s2_particle::ParticleFile;
 use s2_particle_sim::draw::{
     Animation, BlendMode, DrawCx, DrawList, Feathering, Orientation, RendererSettings, Sort, StripBatch, StripPoint, StripRecord, StripSettings, StripTexture,
 };
@@ -99,4 +101,148 @@ fn strips_and_sprites_share_a_list() {
     sim.step(FRAME);
     sim.draw(&mut list);
     assert_eq!(list.strips[0].v[0], 5.0);
+}
+
+fn by_number(factor: f64) -> Node {
+    obj(vec![("m_nType", s("PF_TYPE_PARTICLE_NUMBER")), ("m_nMapType", s("PF_MAP_TYPE_MULT")), ("m_flMultFactor", num(factor))])
+}
+
+fn vector(field: Attribute, value: Node) -> Node {
+    class("C_INIT_InitVec", vec![("m_nOutputField", int(field.index() as i64)), ("m_InputValue", value)])
+}
+
+/// Particles 10 apart along x, and the renderer's batch after so many frames.
+fn rope(count: f64, frames: usize, more: Vec<Node>, fields: Vec<(&str, Node)>) -> StripBatch {
+    // `BFFF0`: started one at a time, a particle's number counts twice in a vector.
+    let place = obj(vec![("m_nType", s("PVEC_TYPE_FLOAT_COMPONENTS")), ("m_FloatComponentX", by_number(5.0))]);
+    let inits = [vec![vector(Attribute::POSITION, place)], more].concat();
+    let e = effect(vec![
+        ("m_Emitters", arr(vec![burst(count)])),
+        ("m_Initializers", arr(inits)),
+        ("m_Operators", arr(vec![decay()])),
+        ("m_Renderers", arr(vec![class("C_OP_RenderRopes", fields)])),
+    ]);
+    last_strips(&e, frames)
+}
+
+fn last_strips(e: &ParticleFile, frames: usize) -> StripBatch {
+    let mut sim = sim(e, 1);
+    assert!(sim.program().report().is_exact(), "{:?}", sim.program().report());
+    (0..frames).for_each(|_| _ = sim.step(FRAME));
+    let mut list = DrawList::default();
+    sim.draw(&mut list);
+    list.strips.remove(0)
+}
+
+fn long_life() -> Node {
+    init(Attribute::LIFETIME, num(9.0))
+}
+
+/// The four places along x, and v.
+fn segments(b: &StripBatch) -> Vec<([f32; 4], [f32; 2])> {
+    b.records.iter().map(|r| (r.points.map(|p| p.position[0]), r.v)).collect()
+}
+
+// 33BB20
+#[test]
+fn a_rope_goes_from_particle_to_particle() {
+    let of = |fields| rope(4.0, 1, vec![long_life()], fields);
+    let open = of(vec![]);
+    let expected = [([0.0, 0.0, 10.0, 20.0], [0.0, 10.0]), ([0.0, 10.0, 20.0, 30.0], [10.0, 20.0]), ([10.0, 20.0, 30.0, 30.0], [20.0, 30.0])];
+    assert_eq!(segments(&open), expected);
+    assert_eq!((open.v, open.particles, open.records[0].age), ([0.0, 0.1], 4, FRAME));
+
+    let closed = of(vec![("m_bClosedLoop", yes())]);
+    assert_eq!(segments(&closed)[2..], [([10.0, 20.0, 30.0, 0.0], [20.0, 30.0]), ([20.0, 30.0, 0.0, 10.0], [30.0, 60.0])]);
+    // The last one of a reversed rope ends at 0.
+    let reversed = of(vec![("m_bReverseOrder", yes())]);
+    let expected = [([30.0, 30.0, 20.0, 10.0], [0.0, 10.0]), ([30.0, 20.0, 10.0, 0.0], [10.0, 20.0]), ([20.0, 10.0, 0.0, 0.0], [20.0, 0.0])];
+    assert_eq!(segments(&reversed), expected);
+
+    assert_eq!(rope(1.0, 1, vec![long_life()], vec![]).records.len(), 0);
+    assert_eq!(of(vec![("m_flRadiusScale", num(0.0))]).records.len(), 0);
+    let scrolled = of(vec![("m_flTextureVScrollRate", num(60.0)), ("m_flTextureVOffset", num(3.0)), ("m_flTextureVWorldSize", num(4.0))]);
+    assert_eq!((scrolled.v, scrolled.records[0].v), ([3.0, 0.25], [60.0 * FRAME, 60.0 * FRAME + 10.0]));
+    let scalar = of(vec![
+        ("m_bUseScalarForTextureCoordinate", yes()),
+        ("m_nScalarFieldForTextureCoordinate", int(3)),
+        ("m_flScalarAttributeTextureCoordScale", num(2.0)),
+    ]);
+    assert_eq!(scalar.records[1].v, [10.0, 10.0]);
+}
+
+// 33BB20: particles 0 and 1 are one part, 2 and 3 the other; the texture goes on over the three hidden segments.
+#[test]
+fn a_rope_is_cut_where_its_segments_change() {
+    let parts = init(Attribute::ROPE_SEGMENT_ID, by_number(0.5));
+    let cut = rope(4.0, 1, vec![long_life(), parts], vec![]);
+    assert_eq!(segments(&cut), [([0.0, 0.0, 10.0, 10.0], [0.0, 10.0]), ([20.0, 20.0, 30.0, 30.0], [40.0, 50.0])]);
+}
+
+// 2E1FA0
+#[test]
+fn the_texture_of_a_rope_stays_when_its_first_particle_dies() {
+    // Particle 0 dies in the second frame.
+    let more = class(
+        "C_INIT_InitFloat",
+        vec![
+            ("m_nOutputField", int(Attribute::LIFETIME.index() as i64)),
+            ("m_InputValue", num(f64::from(FRAME) * 1.5)),
+            ("m_nSetMethod", s("PARTICLE_SET_ADD_TO_CURRENT_VALUE")),
+        ],
+    );
+    let v = |frames| {
+        let b = rope(4.0, frames, vec![init(Attribute::LIFETIME, by_number(9.0)), more.clone()], vec![("m_flTextureVWorldSize", num(7.0))]);
+        (b.particles, b.records[0].v)
+    };
+    assert_eq!([v(1), v(2), v(3)], [(4, [0.0, 10.0]), (3, [3.0, 13.0]), (3, [3.0, 13.0])]);
+}
+
+// 33BB20
+#[test]
+fn a_rope_cuts_its_colours_and_scales_alpha_twice() {
+    let b = rope(2.0, 1, vec![long_life(), vector(Attribute::TINT, nums(&[0.5, 1.0, 0.25]))], vec![("m_flAlphaScale", num(0.5))]);
+    assert_eq!(b.records[0].colors, [[127, 255, 63, 64]; 2]);
+    assert_eq!(b.records[0].upright, [0, 0]);
+}
+
+fn trail(more: Vec<Node>, fields: Vec<(&str, Node)>) -> StripRecord {
+    let inits = [vec![vector(Attribute::POSITION, nums(&[0.0, 0.0, 100.0])), init(Attribute::TRAIL_LENGTH, num(0.5))], more].concat();
+    let e = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", arr(inits)), ("m_Renderers", arr(vec![class("C_OP_RenderTrails", fields)]))]);
+    last_strips(&e, 1).records[0]
+}
+
+/// Heights and radii.
+fn band(r: &StripRecord) -> [[f32; 4]; 2] {
+    [r.points.map(|p| p.position[2].round()), r.points.map(|p| p.radius)]
+}
+
+// 34DDA0, 3339A0
+#[test]
+fn a_trail_ends_at_its_particle() {
+    // An attribute nothing sets stays at the origin.
+    let from_origin = |more: Vec<(&'static str, Node)>| trail(vec![], [vec![("m_nPrevPntSource", int(17))], more].concat());
+    let plain = from_origin(vec![]);
+    assert_eq!(band(&plain), [[0.0, 50.0, 100.0, 150.0], [5.0; 4]]);
+    assert_eq!((plain.upright, plain.crop, plain.sequence1), ([255, 255], [0, 0], 0.0));
+    assert_eq!(band(&from_origin(vec![("m_flForwardShift", num(1.0))]))[0], [50.0, 100.0, 150.0, 200.0]);
+    assert_eq!(band(&from_origin(vec![("m_flMaxLength", num(20.0))]))[0], [60.0, 80.0, 100.0, 120.0]);
+    assert_eq!(band(&from_origin(vec![("m_flConstrainRadiusToLengthRatio", num(0.05))]))[1], [2.5; 4]);
+    let tapered = from_origin(vec![("m_flRadiusTaper", num(0.5)), ("m_flTailAlphaScale", num(0.5)), ("m_vecHeadColorScale", nums(&[1.0, 0.0, 1.0]))]);
+    assert_eq!(band(&tapered)[1], [0.0, 2.5, 5.0, 7.5]);
+    assert_eq!(tapered.colors, [[255, 255, 255, 128], [255, 0, 255, 255]]);
+
+    // The way of one step counts by the second, up to the greatest length.
+    let moved = |fields| trail(vec![vector(Attribute::PREVIOUS_POSITION, nums(&[0.0; 3]))], fields);
+    assert_eq!(band(&moved(vec![]))[0][1], -1900.0);
+    assert_eq!(band(&moved(vec![("m_bIgnoreDT", yes())]))[0][1], 50.0);
+}
+
+// 3339A0
+#[test]
+fn a_trail_can_be_flipped_and_cropped() {
+    let turned = trail(vec![init(Attribute::YAW, num(200.0))], vec![("m_bFlipUVBasedOnPitchYaw", yes())]);
+    assert_eq!(turned.upright, [0, 255]);
+    let field = Attribute::new(18).unwrap();
+    assert_eq!(trail(vec![init(field, num(1.0))], vec![("m_nVertCropField", int(18))]).crop, [0, 127]);
 }

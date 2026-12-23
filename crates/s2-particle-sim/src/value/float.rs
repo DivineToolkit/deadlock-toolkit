@@ -149,6 +149,15 @@ impl FloatValue {
         }
     }
 
+    /// Whether particles can differ in it.
+    pub fn varies(&self) -> bool {
+        match &self.kind {
+            Kind::Literal(_) => false,
+            Kind::Random(_) => true,
+            Kind::Mapped(m) => matches!(m.0, Source::Noise(_) | Source::Particle(_)),
+        }
+    }
+
     /// When the value stops changing and what it is from then on, as an emitter asks of its rate (`38CF90`); `None` when
     /// it never does or cannot tell.
     pub fn settles(&self) -> Option<[f32; 2]> {

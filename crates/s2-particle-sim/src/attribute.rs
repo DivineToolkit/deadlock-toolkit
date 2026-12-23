@@ -103,6 +103,7 @@ impl Attribute {
     pub const EXTRA_DATA2: Attribute = Attribute(40);
     pub const EVENT_STATES: Attribute = Attribute(45);
     pub const PARENT_ID: Attribute = Attribute(46);
+    pub const ROPE_SEGMENT_ID: Attribute = Attribute(47);
     pub const ROPE_SEGMENT: Attribute = Attribute(48);
 
     /// `None` for an index the engine has no attribute for.

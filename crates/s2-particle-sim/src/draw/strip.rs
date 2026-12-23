@@ -1,4 +1,7 @@
-use super::{put, AlphaReference, Batch, BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteParams, SpriteTexture, TextureParams};
+use super::{
+    put, AlphaReference, Batch, BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteParams, SpriteSettings, SpriteTexture,
+    TextureParams,
+};
 use crate::math::Vec3;
 
 /// Bytes of one encoded segment.
@@ -26,7 +29,9 @@ pub struct StripRecord {
     /// A trail's particle's, a rope's system's.
     pub age: f32,
     pub extra2: f32,
+    /// 0 for a rope.
     pub sequence: f32,
+    /// Always 0.
     pub sequence1: f32,
     /// Where the texture is along a rope, before [`StripBatch::v`]; 0 for a trail.
     pub v: [f32; 2],
@@ -82,7 +87,7 @@ pub struct StripSettings {
     pub blend: BlendMode,
     /// Which way the width goes: across the curve and the camera's direction, or the world's up, or the normals.
     pub orientation: Orientation,
-    /// Ropes keep their order whatever this is.
+    /// [`Sort::CreationTime`] for ropes, [`Sort::Nearest`] for trails, whatever the file says.
     pub sort: Sort,
     pub textures: Vec<SpriteTexture>,
     pub gamma_correct_colors: bool,
@@ -111,6 +116,33 @@ pub struct StripSettings {
     pub step_scale: f32,
 }
 
+impl StripSettings {
+    /// What a strip has of the common fields, without a curve or limits.
+    pub fn new(look: &SpriteSettings, sort: Sort, texture: StripTexture) -> StripSettings {
+        StripSettings {
+            blend: look.blend,
+            orientation: look.orientation,
+            sort,
+            textures: look.textures.clone(),
+            gamma_correct_colors: look.gamma_correct_colors,
+            animation: look.animation,
+            animation_rate: look.animation_rate,
+            animate_in_fps: look.animate_in_fps,
+            blend_frames: look.blend_frames,
+            start_fade_dot: look.start_fade_dot,
+            end_fade_dot: look.end_fade_dot,
+            feathering: look.feathering,
+            disable_depth_test: look.disable_depth_test,
+            alpha_reference: look.alpha_reference,
+            limits_size: false,
+            clamp_v: false,
+            texture,
+            steps: [1, 1],
+            step_scale: 1.0,
+        }
+    }
+}
+
 /// What one rope or trail renderer draws in a frame.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct StripBatch {
@@ -125,15 +157,16 @@ pub struct StripBatch {
     pub lit: bool,
     /// One per entry of [`StripSettings::textures`].
     pub textures: Vec<TextureParams>,
-    /// A rope's are drawn as they are, trails are sorted as sprites are.
+    /// A rope's are drawn as they are, trails far to near.
     pub records: Vec<StripRecord>,
 }
 
 impl StripBatch {
-    /// The same as [`SpriteBatch::map_sequences`](super::SpriteBatch::map_sequences).
+    /// The same as [`SpriteBatch::map_sequences`](super::SpriteBatch::map_sequences), for the first number only: the engine
+    /// leaves the second at 0.
     pub fn map_sequences(&mut self, sheet: &[i32]) {
         for r in &mut self.records {
-            super::sprite::place_in_sheet(sheet, [&mut r.sequence, &mut r.sequence1]);
+            super::sprite::place_in_sheet(sheet, [&mut r.sequence]);
         }
     }
 

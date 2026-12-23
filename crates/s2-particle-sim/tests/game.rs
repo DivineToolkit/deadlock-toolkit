@@ -186,7 +186,7 @@ fn every_effect_builds_and_runs() {
     let Some(corpus) = Corpus::open() else { return };
     let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)).unwrap());
     let mut report = Report::default();
-    let (mut states, mut files, mut runs, mut odd) = ([0_usize; 3], 0, 0, BTreeMap::<String, usize>::new());
+    let (mut states, mut files, mut runs, mut with_strips, mut odd) = ([0_usize; 3], 0, 0, 0, BTreeMap::<String, usize>::new());
     let mut covered = Vec::new();
     effects(&corpus, |path, file| {
         files += 1;
@@ -206,7 +206,7 @@ fn every_effect_builds_and_runs() {
         runs += usize::from(program.report().missing().count() == 0);
         let run = |options: Options, copied: bool| {
             let mut sim = Sim::new(program.clone(), tables.clone(), options).unwrap();
-            let (mut list, mut bytes) = (DrawList::default(), Vec::new());
+            let (mut list, mut bytes, mut segments) = (DrawList::default(), Vec::new(), 0);
             for k in 0..120 {
                 if copied && k == 60 {
                     sim = sim.clone();
@@ -215,15 +215,20 @@ fn every_effect_builds_and_runs() {
                 if k % 10 == 0 {
                     sim.draw(&mut list);
                     list.sprites.iter().for_each(|b| b.write(&mut bytes));
+                    list.strips.iter().for_each(|b| b.write(&mut bytes));
+                    segments += list.strips.iter().map(|b| b.records.len()).sum::<usize>();
                 }
             }
             sim.draw(&mut list);
-            (bytes, list)
+            (bytes, list, segments)
         };
         for (what, options) in [("run as the game does", Options::unseeded(1)), ("run with a seed", Options::seeded(1))] {
-            let (bytes, list) = run(options, false);
+            let (bytes, list, segments) = run(options, false);
+            with_strips += usize::from(segments > 0);
             // The second run goes on from a copy half way.
-            let finite = list.sprites.iter().flat_map(|b| &b.records).all(|r| r.position.iter().chain([&r.radius, &r.roll]).all(|v| v.is_finite()));
+            let sprites = list.sprites.iter().flat_map(|b| &b.records).all(|r| r.position.iter().chain([&r.radius, &r.roll]).all(|v| v.is_finite()));
+            let strips = list.strips.iter().flat_map(|b| &b.records);
+            let finite = sprites && strips.flat_map(|r| r.points).all(|p| p.position.iter().chain([&p.radius]).all(|v| v.is_finite()));
             if !finite {
                 *odd.entry(file_name(path)).or_default() += 1;
             }
@@ -236,7 +241,7 @@ fn every_effect_builds_and_runs() {
         covered.push(FileCoverage::read(path, &file).unwrap());
     });
     println!("{files} files; functions: {} implemented, {} approximate, {} missing; {runs} files without a missing function", states[0], states[1], states[2]);
-    println!("not finite: {odd:?}");
+    println!("not finite: {odd:?}; {with_strips} of the runs drew ropes or trails");
     let hero = |f: &FileCoverage| f.name.starts_with("particles/abilities/") || f.name.starts_with("particles/heroes/");
     let c = coverage(&covered, hero);
     println!("hero files {:?}\nhero effects {:?}", c.files, c.effects);
