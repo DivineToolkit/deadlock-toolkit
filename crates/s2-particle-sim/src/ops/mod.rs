@@ -2,6 +2,10 @@
 
 use crate::op::ClassDef;
 
+mod constraint {
+    pub mod constrain_distance;
+}
+
 mod emitter {
     pub mod continuous_emitter;
     pub mod instantaneous_emitter;
@@ -113,6 +117,7 @@ mod renderer {
 /// Every class this crate runs.
 #[rustfmt::skip]
 pub static REGISTRY: &[&ClassDef] = &[
+    &constraint::constrain_distance::CLASS,
     &emitter::continuous_emitter::CLASS,
     &emitter::instantaneous_emitter::CLASS,
     &emitter::noise_emitter::CLASS,
