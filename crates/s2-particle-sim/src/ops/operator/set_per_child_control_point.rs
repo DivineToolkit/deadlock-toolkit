@@ -75,7 +75,8 @@ impl Operator for SetPerChild {
             if group != self.group {
                 continue;
             }
-            // Blocks of four are found by dividing towards 0; before the first there is nothing.
+            // Blocks of four are found by dividing towards 0; before the first the engine reads memory
+            // that is not the particles', here it is 0.
             let place = usize::try_from(from / 4 * 4 + (from & 3)).ok().filter(|&i| i < cx.particles.len());
             let position = place.map_or([0.0; 3], |i| cx.particles.vector(Attribute::POSITION, i));
             if let Ok(point) = usize::try_from(self.point) {

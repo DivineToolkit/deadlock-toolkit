@@ -37,7 +37,8 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     }))
 }
 
-/// Blocks of four are found by dividing towards 0, so below 0 the places come out turned round; `None` before the first.
+/// Blocks of four are found by dividing towards 0, so below 0 the places come out turned round. `None` before the first:
+/// the engine reads memory that is not the particles' there, here it is 0.
 fn place(i: i32) -> Option<usize> {
     usize::try_from(i / 4 * 4 + (i & 3)).ok()
 }
