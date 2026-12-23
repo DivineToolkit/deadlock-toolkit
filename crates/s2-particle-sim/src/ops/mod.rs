@@ -21,6 +21,7 @@ mod force {
     pub mod curl_noise_force;
     pub mod random_force;
     pub mod turbulence_force;
+    pub mod twist_around_axis;
 }
 
 mod initializer {
@@ -145,6 +146,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &force::curl_noise_force::CLASS,
     &force::random_force::CLASS,
     &force::turbulence_force::CLASS,
+    &force::twist_around_axis::CLASS,
     &initializer::create_along_path::CLASS,
     &initializer::create_from_parent_particles::CLASS,
     &initializer::create_on_grid::CLASS,
