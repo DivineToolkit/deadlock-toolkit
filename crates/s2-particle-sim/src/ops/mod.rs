@@ -119,6 +119,7 @@ mod operator {
     pub mod set_vector_attribute_to_vector_expression;
     pub mod spin;
     pub mod spin_update;
+    pub mod spin_yaw;
     pub mod vector_noise;
 }
 
@@ -249,6 +250,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::set_vector_attribute_to_vector_expression::CLASS,
     &operator::spin::CLASS,
     &operator::spin_update::CLASS,
+    &operator::spin_yaw::CLASS,
     &operator::vector_noise::CLASS,
     &preemission::hsv_shift_to_cp::CLASS,
     &preemission::play_end_cap_when_finished::CLASS,
