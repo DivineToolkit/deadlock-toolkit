@@ -1,5 +1,6 @@
 //! What stands at a control point: some classes put particles on its hitboxes or bones and carry them along.
 
+mod held;
 mod pick;
 mod skin;
 
@@ -14,6 +15,10 @@ use crate::op::{Build, BuildError, StepCx};
 use crate::point::{Transform, POINTS};
 use crate::report::Reason;
 use crate::step::Sim;
+pub(crate) use held::Held;
+#[doc(hidden)]
+pub use held::Hold;
+pub use held::{DrawnModels, HeldModel, HeldPoint};
 #[doc(hidden)]
 pub use pick::{Pick, Picked};
 #[doc(hidden)]
@@ -228,6 +233,8 @@ struct Standing {
     model: Option<Arc<ModelShape>>,
     pose: Option<Arc<Pose>>,
     hitboxes: Hitboxes,
+    /// The hitboxes the system above has here, when the point is on a model it draws.
+    given: Option<Arc<[Placed]>>,
 }
 
 impl Models {
@@ -258,6 +265,14 @@ impl Standing {
     /// Asks anew when the time is another than at the last question (`4EB80`).
     fn refresh(&mut self, input: &HitboxInput, volume: bool, now: f32, at: Transform) {
         if self.hitboxes.time == now {
+            return;
+        }
+        if let Some(given) = &self.given {
+            // The engine leaves the volume at 0.
+            let h = &mut self.hitboxes;
+            (h.is_bounds, h.volume) = (false, 0.0);
+            h.before = std::mem::replace(&mut h.now, Arc::clone(given));
+            (h.time_before, h.time) = (h.time, now);
             return;
         }
         let new: Arc<[Placed]> = self.fill(input, volume, at).into();

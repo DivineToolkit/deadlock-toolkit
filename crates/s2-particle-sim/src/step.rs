@@ -14,7 +14,7 @@ use crate::bounds;
 use crate::draw::{DrawCx, DrawList, RendererSettings};
 use crate::error::{Limits, SimError};
 use crate::math::Reciprocal;
-use crate::model::Models;
+use crate::model::{DrawnModels, Held, Models};
 use crate::op::{AnyRenderer, Role, State, StepCx};
 use crate::point::{ControlPoint, ControlPoints};
 use crate::program::{Function, Program};
@@ -227,6 +227,7 @@ impl Sim {
             planes: Default::default(),
             answered,
             models: Models::default(),
+            held: Held::default(),
             bounds: bounds::NOTHING,
             snapshots: Snapshots::default(),
         };
@@ -297,7 +298,7 @@ impl Sim {
     pub fn remarks(&self) -> Vec<Reason> {
         let follows = self.program.functions.iter().any(|f| f.list != List::Initializers && f.reads.contains(Attribute::HITBOX));
         let unmeasured = self.program.asks_bounds && self.systems().iter().any(|s| s.draws_unmeasured());
-        [(self.cx.models.unnumbered && follows, Reason::Unnumbered), (unmeasured, Reason::ModelBox)]
+        [(self.cx.models.unnumbered && follows, Reason::Unnumbered), (unmeasured, Reason::ModelBox), (self.cx.held.unanswered, Reason::DrawnModel)]
             .into_iter()
             .filter_map(|(is, reason)| is.then_some(reason))
             .collect()
@@ -341,9 +342,16 @@ impl Sim {
     /// Simulates one frame of `dt` seconds (`474F0`) and returns the number of steps it took. The result depends on the
     /// frame length, as it does in the game. A `dt` that is not a positive number only starts the effect.
     pub fn step(&mut self, dt: f32) -> u32 {
+        self.step_with(dt, &mut |_| None)
+    }
+
+    /// The same for an effect whose control points go with the models it draws: asks `models` where such a model stands
+    /// each time one was moved, before the systems below take their steps, which see it in the same frame as in the game.
+    /// Of points it does not answer for, [`remarks`](Sim::remarks) tells.
+    pub fn step_with(&mut self, dt: f32, models: &mut DrawnModels<'_>) -> u32 {
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
         self.tick(f64::from(dt) * 1000.0);
-        let steps = self.advance(dt);
+        let steps = self.advance(dt, models);
         self.remember();
         steps
     }
@@ -364,7 +372,7 @@ impl Sim {
         self.cx.each_child(Sim::remember);
     }
 
-    fn advance(&mut self, dt: f32) -> u32 {
+    fn advance(&mut self, dt: f32, models: &mut DrawnModels<'_>) -> u32 {
         for stop in std::mem::take(&mut self.stops) {
             self.stop_now(stop);
         }
@@ -380,7 +388,7 @@ impl Sim {
             return 0;
         }
         if self.first_frame && self.program.definition.pre_simulated != 0.0 {
-            return self.pre_simulate(self.program.definition.pre_simulated);
+            return self.pre_simulate(self.program.definition.pre_simulated, models);
         }
         if self.first_frame {
             self.start();
@@ -388,8 +396,8 @@ impl Sim {
         if dt < 1e-22 {
             return 0;
         }
-        let steps = self.run_frame(dt);
-        self.cx.each_child(|c| _ = c.advance(dt));
+        let steps = self.run_frame(dt, models);
+        self.cx.each_child(|c| _ = c.advance(dt, models));
         self.settle(dt);
         if self.program.asks_bounds {
             self.cx.bounds = self.measure().unwrap_or(bounds::NOTHING);
@@ -400,7 +408,7 @@ impl Sim {
 
     /// Puts the system and those below it at `to`, as if it had played all along (`1AB20`): a first frame that is not
     /// simulated otherwise. Each emitter has the last seconds simulated anew for itself.
-    fn pre_simulate(&mut self, to: f32) -> u32 {
+    fn pre_simulate(&mut self, to: f32, models: &mut DrawnModels<'_>) -> u32 {
         if self.asleep && self.cx.time.current == f32::MIN || to <= self.cx.time.current {
             return 0;
         }
@@ -415,33 +423,33 @@ impl Sim {
             if let (Some(Role::Emitter(e)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) {
                 e.skipped_with(state, &mut self.cx, to);
             }
-            steps += self.simulate_again();
+            steps += self.simulate_again(models);
         }
         let in_endcap = self.cx.time.in_endcap;
         self.cx.each_child(|c| {
             if in_endcap || !c.place.endcap_only {
-                steps += c.pre_simulate(to - c.place.delay);
+                steps += c.pre_simulate(to - c.place.delay, models);
             }
         });
         steps
     }
 
     /// From the time an emitter asked for up to now, in whole frames. Each sets its salt to 0 by itself.
-    fn simulate_again(&mut self) -> u32 {
+    fn simulate_again(&mut self, models: &mut DrawnModels<'_>) -> u32 {
         let Some(mut at) = self.cx.from.take() else { return 0 };
         let (to, frame) = (self.cx.time.current, self.program.definition.max_step);
         self.cx.time.target = at;
         let (mut steps, mut frames) = (0, 0);
         while to > at && frames < MOST_FRAMES_AGAIN {
             self.cx.time.current = at;
-            steps += self.advance(frame);
+            steps += self.advance(frame, models);
             at += frame;
             frames += 1;
         }
         steps
     }
 
-    fn run_frame(&mut self, mut dt: f32) -> u32 {
+    fn run_frame(&mut self, mut dt: f32, models: &mut DrawnModels<'_>) -> u32 {
         let program = Arc::clone(&self.program);
         let d = &program.definition;
         if d.max_sim_time != 0.0 && self.frames <= d.min_frames {
@@ -473,6 +481,7 @@ impl Sim {
             }
             remaining -= step;
             self.run_step(&program, step);
+            self.hold(&program, models);
             steps += 1;
         }
         self.cx.emitted.before = self.cx.emitted.before.wrapping_add(self.cx.emitted.frame);

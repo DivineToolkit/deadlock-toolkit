@@ -1,4 +1,7 @@
-// Puts control points where the system's particles are, a particle each, for children that go on with the models it draws.
+// Puts control points on the models of the system's particles, one each, for children to go on with.
+use std::sync::Arc;
+
+use s2_particle_sim::model::Hold;
 use s2_particle_sim::op::prelude::*;
 
 pub static CLASS: ClassDef =
@@ -10,16 +13,16 @@ struct SetPoints {
     first: i32,
     number: i32,
     source: i32,
-    /// Leaves the points to the model renderer.
-    attached: bool,
+    hold: Arc<Hold>,
 }
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let attached = b.bool("m_bAttachment")?;
-    // Which part of the drawn model the renderer (`2E95D0`) gives the points and their hitboxes.
-    b.ignore(&["m_AttachmentName", "m_HitboxSetName", "m_bSkin"]);
-    b.differs(Reason::DrawnModel);
-    let points = SetPoints { first: b.int("m_nFirstControlPoint")?, number: b.int("m_nNumControlPoints")?, source: b.int("m_nFirstSourcePoint")?, attached };
+    // Without a name, or a model to have it, the point stays where it is.
+    let attachment = b.text("m_AttachmentName")?;
+    let hold = Hold { attachment: attached.then_some(attachment), hitbox_set: b.text("m_HitboxSetName")?, bones: b.bool("m_bSkin")? };
+    let points =
+        SetPoints { first: b.int("m_nFirstControlPoint")?, number: b.int("m_nNumControlPoints")?, source: b.int("m_nFirstSourcePoint")?, hold: Arc::new(hold) };
     Ok(Built::operator(points))
 }
 
@@ -42,12 +45,15 @@ impl Operator for SetPoints {
 
     // The strength is not asked.
     fn run(&self, _: &mut (), cx: &mut StepCx, _strength: f32) {
-        if self.attached {
-            return;
-        }
         for (point, i) in self.pairs(cx.particles.len()) {
-            let position = usize::try_from(i).map_or([0.0; 3], |i| cx.particles.vector(Attribute::POSITION, i));
-            cx.place_point(point, position);
+            let i = usize::try_from(i).ok();
+            if self.hold.attachment.is_none() {
+                let position = i.map_or([0.0; 3], |i| cx.particles.vector(Attribute::POSITION, i));
+                cx.place_point(point, position);
+            }
+            if let Some(i) = i {
+                cx.hold_point(point, i, &self.hold);
+            }
         }
     }
 }
@@ -57,7 +63,7 @@ mod tests {
     use super::*;
 
     fn pairs(first: i32, number: i32, source: i32, count: usize) -> Vec<(usize, i32)> {
-        SetPoints { first, number, source, attached: false }.pairs(count).collect()
+        SetPoints { first, number, source, hold: Arc::new(Hold { attachment: None, hitbox_set: String::new(), bones: false }) }.pairs(count).collect()
     }
 
     #[test]

@@ -1,0 +1,142 @@
+//! Control points that go with the models a system draws, one particle each.
+
+use std::sync::Arc;
+
+use super::{HitboxInput, ModelShape, Pose};
+use crate::attribute::Attribute;
+use crate::draw::{DrawCx, ModelRecord, ModelSettings, RendererSettings};
+use crate::op::{Role, StepCx};
+use crate::point::{ControlPoint, POINTS};
+use crate::program::Program;
+use crate::step::Sim;
+
+/// A control point on the model of a particle, as it stands after a step; see [`Sim::step_with`].
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct HeldPoint<'a> {
+    pub point: usize,
+    /// The system that draws the model, by its place in [`Effect::systems`](crate::Effect::systems).
+    pub system: usize,
+    /// The renderer's position in `m_Renderers`.
+    pub renderer: usize,
+    pub settings: &'a ModelSettings,
+    /// Which model it is, where it stands and what it plays.
+    pub record: ModelRecord,
+    /// The attachment that the point goes to; without one it is where the particle is.
+    pub attachment: Option<&'a str>,
+}
+
+/// The model of a [`HeldPoint`].
+#[derive(Debug, Clone)]
+#[non_exhaustive]
+pub struct HeldModel {
+    pub shape: Arc<ModelShape>,
+    pub pose: Arc<Pose>,
+    /// Where the attachment is; `None` when the model has none of that name, and the point stays.
+    pub attachment: Option<ControlPoint>,
+}
+
+impl HeldModel {
+    pub fn new(shape: Arc<ModelShape>, pose: Arc<Pose>) -> HeldModel {
+        HeldModel { shape, pose, attachment: None }
+    }
+
+    #[must_use]
+    pub fn with_attachment(mut self, at: ControlPoint) -> HeldModel {
+        self.attachment = Some(at);
+        self
+    }
+}
+
+/// Knows the models that an effect draws; asked after every step.
+pub type DrawnModels<'a> = dyn FnMut(&HeldPoint<'_>) -> Option<HeldModel> + 'a;
+
+/// What an operator wants of the model a point is on (`1E0DF0`).
+#[derive(Debug, Clone, PartialEq)]
+#[doc(hidden)]
+pub struct Hold {
+    pub attachment: Option<String>,
+    pub hitbox_set: String,
+    /// The bones instead of hitboxes.
+    pub bones: bool,
+}
+
+/// The points on particles of one system.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Held {
+    points: Vec<(usize, i32, Arc<Hold>)>,
+    /// Whether a model was asked for in vain.
+    pub(crate) unanswered: bool,
+}
+
+impl StepCx {
+    /// Lets a control point go with the model of a particle, here and below, until it gets another (`1E0EC0`).
+    pub fn hold_point(&mut self, point: usize, particle: usize, hold: &Arc<Hold>) {
+        if point >= POINTS || particle >= self.particles.len() {
+            return;
+        }
+        let points = &mut self.held.points;
+        let at = points.partition_point(|(p, ..)| *p < point);
+        let new = (point, self.particles.int(Attribute::ID, particle), Arc::clone(hold));
+        match points.get_mut(at).filter(|(p, ..)| *p == point) {
+            Some(old) => *old = new,
+            None => points.insert(at, new),
+        }
+    }
+
+    fn give(&mut self, point: usize, boxes: Option<&Arc<[super::Placed]>>) {
+        self.each_child(|c| {
+            c.cx.give(point, boxes);
+            if let Some(at) = c.cx.models.at(point) {
+                at.given = boxes.cloned();
+            }
+        });
+    }
+}
+
+impl Sim {
+    /// Puts the held points on the models this step left (`2E95D0`).
+    pub(crate) fn hold(&mut self, program: &Program, models: &mut DrawnModels<'_>) {
+        if self.cx.held.points.is_empty() {
+            return;
+        }
+        let points = std::mem::take(&mut self.cx.held.points);
+        for (point, ..) in &points {
+            self.cx.give(*point, None);
+        }
+        for (_, f) in program.list(s2_particle::List::Renderers) {
+            let Some(Role::Renderer(r)) = f.built.as_ref().map(|b| &b.role) else { continue };
+            let RendererSettings::Model(settings) = r.settings() else { continue };
+            let mut random = self.cx.random.clone();
+            let mut cx = DrawCx::new(&self.cx, &mut random);
+            if f.gate.strength(&mut cx).is_none() {
+                continue;
+            }
+            let ids: Vec<i32> = (0..self.cx.particles.len()).map(|i| self.cx.particles.int(Attribute::ID, i)).collect();
+            let records = r.models_with(&mut cx);
+            for (i, record) in records {
+                for (point, _, hold) in points.iter().filter(|(_, id, _)| ids.get(i) == Some(id)) {
+                    let attachment = hold.attachment.as_deref();
+                    let asked = HeldPoint { point: *point, system: self.system(), renderer: f.index, settings: &settings, record, attachment };
+                    match models(&asked) {
+                        Some(model) => self.put_on(program, *point, hold, model),
+                        None => self.cx.held.unanswered = true,
+                    }
+                }
+            }
+        }
+        self.cx.held.points = points;
+    }
+
+    fn put_on(&mut self, program: &Program, point: usize, hold: &Hold, model: HeldModel) {
+        self.set_model(point, Some(model.shape));
+        self.set_pose(point, model.pose);
+        let input = HitboxInput { point: Some(point), set: hold.hitbox_set.clone(), bones: hold.bones, or_bounds: program.definition.hitboxes_or_bounds };
+        // The children take these, whatever they ask for (`4EB80`).
+        let boxes = self.cx.hitboxes(&input, false).map(|h| h.now);
+        self.cx.give(point, boxes.as_ref());
+        if let Some(at) = model.attachment {
+            self.cx.set_point(point, at);
+        }
+    }
+}

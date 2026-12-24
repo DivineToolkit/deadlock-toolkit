@@ -339,6 +339,43 @@ impl Models {
         }
     }
 
+    /// Runs `f` on the model of each particle, with whether it is shown.
+    fn each(&self, cx: &mut DrawCx<'_>, mut f: impl FnMut(&DrawCx<'_>, usize, ModelRecord, bool)) {
+        let shared = self.shared(cx);
+        let mut readers = self.readers(cx);
+        let time = *cx.time();
+        for i in 0..cx.particles().len() {
+            let own = cx.particles().int(self.slot, i);
+            if own == NONE {
+                continue;
+            }
+            let vectors = readers.vectors(cx, i);
+            let cx = &*cx;
+            let p = cx.particles();
+            let float = |a| p.float(a, i);
+            let a = &self.animation;
+            let seconds = if a.from_endcap && time.in_endcap { time.endcap_age() } else { time.current - float(Attribute::CREATION_TIME) };
+            let rate = readers.rate.at(cx, i) * a.rate_scale.map_or(1.0, float);
+            let [red, green, blue] = if self.color.suppress {
+                [255; 3]
+            } else {
+                tinted(p.vector(Attribute::TINT, i).map(|v| truncate(v * 255.0) as u8), self.color.blend, shared.color)
+            };
+            let opacity = shared.alpha * (float(self.color.alpha2) * float(Attribute::ALPHA));
+            let record = ModelRecord {
+                model: readers.model(self, cx, i, own),
+                transform: self.place.of(cx, i, &shared, vectors),
+                color: [red, green, blue, math::round(math::saturate(opacity) * 255.0) as u8],
+                skin: truncate(readers.skin.at(cx, i)),
+                sequence: a.sequence.map_or(-1, |a| truncate(float(a))),
+                time: a.frame.map_or(seconds, float),
+                rate: if a.frame.is_some() { 1.0 } else { rate },
+                meshes: self.parts(cx, i),
+            };
+            f(cx, i, record, readers.shown.at(cx, i) >= 1.0);
+        }
+    }
+
     fn variable(cx: &DrawCx<'_>, i: usize, (a, scale): (Attribute, f32)) -> [f32; 4] {
         let p = cx.particles();
         if a.kind() == AttributeKind::Vector {
@@ -428,46 +465,22 @@ impl Renderer for Models {
         kept.boxes.iter().filter(|(born, _)| alive.contains(born)).map(|(_, b)| *b).reduce(math::around_both)
     }
 
+    fn models(&self, cx: &mut DrawCx<'_>) -> Vec<(usize, ModelRecord)> {
+        let mut all = Vec::new();
+        self.each(cx, |_, i, record, _| all.push((i, record)));
+        all
+    }
+
     fn draw(&self, kept: &Kept, cx: &mut DrawCx<'_>, out: &mut ModelBatch) {
         if !cx.has_model(self.settings.point) && self.total() <= 0.0 {
             return;
         }
         out.blended = self.settings.interleaved || kept.faded;
-        let shared = self.shared(cx);
-        let mut readers = self.readers(cx);
-        let time = *cx.time();
-        for i in 0..cx.particles().len() {
-            let own = cx.particles().int(self.slot, i);
-            if own == NONE {
-                continue;
+        self.each(cx, |cx, i, record, shown| {
+            if shown {
+                out.records.push(record);
+                out.variables.extend(self.variables.iter().map(|v| Self::variable(cx, i, *v)));
             }
-            let vectors = readers.vectors(cx, i);
-            let cx = &*cx;
-            if readers.shown.at(cx, i) < 1.0 {
-                continue;
-            }
-            let p = cx.particles();
-            let float = |a| p.float(a, i);
-            let a = &self.animation;
-            let seconds = if a.from_endcap && time.in_endcap { time.endcap_age() } else { time.current - float(Attribute::CREATION_TIME) };
-            let rate = readers.rate.at(cx, i) * a.rate_scale.map_or(1.0, float);
-            let [red, green, blue] = if self.color.suppress {
-                [255; 3]
-            } else {
-                tinted(p.vector(Attribute::TINT, i).map(|v| truncate(v * 255.0) as u8), self.color.blend, shared.color)
-            };
-            let opacity = shared.alpha * (float(self.color.alpha2) * float(Attribute::ALPHA));
-            out.records.push(ModelRecord {
-                model: readers.model(self, cx, i, own),
-                transform: self.place.of(cx, i, &shared, vectors),
-                color: [red, green, blue, math::round(math::saturate(opacity) * 255.0) as u8],
-                skin: truncate(readers.skin.at(cx, i)),
-                sequence: a.sequence.map_or(-1, |a| truncate(float(a))),
-                time: a.frame.map_or(seconds, float),
-                rate: if a.frame.is_some() { 1.0 } else { rate },
-                meshes: self.parts(cx, i),
-            });
-            out.variables.extend(self.variables.iter().map(|v| Self::variable(cx, i, *v)));
-        }
+        });
     }
 }

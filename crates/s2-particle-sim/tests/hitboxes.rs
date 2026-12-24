@@ -455,7 +455,8 @@ fn control_points_go_where_the_particles_are() {
     (0..2).for_each(|_| _ = sim.step(FRAME));
     let at = |p: usize| sim.points().get(p).position;
     assert_eq!((at(5), at(6), at(7)), ([0.0, 0.0, 60.0], [0.0, 0.0, 60.0], [0.0; 3]));
-    assert!(!sim.is_exact());
+    // It draws no model they could go with.
+    assert_eq!(sim.remarks(), []);
 }
 
 #[derive(Debug)]

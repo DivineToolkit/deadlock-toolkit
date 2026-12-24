@@ -1,0 +1,114 @@
+//! Control points on the models a system draws (`2E95D0`): the systems below see them in the same frame.
+
+mod common;
+
+use std::sync::Arc;
+
+use common::*;
+use s2_kv3::Node;
+use s2_particle_sim::model::{Bone, HeldModel, HeldPoint, Hitbox, HitboxSet, HitboxShape};
+use s2_particle_sim::{Attribute, ControlPoint, ModelShape, Pose, Reason, Sim, Transform};
+
+fn at(position: [f32; 3]) -> Transform {
+    Transform { position, ..Transform::IDENTITY }
+}
+
+/// A box of no size where the model is, and one 50 above it in another set.
+fn shape() -> Arc<ModelShape> {
+    let boxed = |z: f32| vec![Hitbox { bone: "root".into(), shape: HitboxShape::Box { mins: [0.0, 0.0, z], maxs: [0.0, 0.0, z] } }];
+    let set = |name: &str, z| HitboxSet { name: name.into(), boxes: boxed(z) };
+    let bones = vec![Bone { name: "root".into(), bind: Transform::IDENTITY }];
+    Arc::new(ModelShape { bones, hitbox_sets: vec![set("default", 0.0), set("top", 50.0)] })
+}
+
+/// Two particles with models, at (10, 0, 0) and falling up, and a child that makes a particle at point 6 or on the model there.
+fn play_held(mut fields: Vec<(&str, Node)>, birth: Node) -> Sim {
+    fields.extend([("m_nFirstControlPoint", int(5)), ("m_nNumControlPoints", int(3))]);
+    let place = class("C_INIT_InitVec", vec![("m_nOutputField", int(0)), ("m_InputValue", nums(&[10.0, 0.0, 0.0]))]);
+    let keep = class("C_INIT_InitVec", vec![("m_nOutputField", int(2)), ("m_InputValue", nums(&[10.0, 0.0, 0.0]))]);
+    let models = arr(vec![obj(vec![("m_model", res("models/a.vmdl")), ("m_flRelativeProbabilityOfSpawn", num(1.0))])]);
+    let root = effect(vec![
+        ("m_Emitters", arr(vec![burst(2.0)])),
+        ("m_Initializers", arr(vec![init(Attribute::LIFETIME, num(9.0)), place, keep])),
+        (
+            "m_Operators",
+            arr(vec![class("C_OP_SetControlPointsToModelParticles", fields), class("C_OP_BasicMovement", vec![("m_Gravity", nums(&[0.0, 0.0, 256.0]))])]),
+        ),
+        ("m_Renderers", arr(vec![class("C_OP_RenderModels", vec![("m_ModelList", models), ("m_bIgnoreNormal", yes())])])),
+        ("m_Children", arr(vec![obj(vec![("m_ChildRef", res("a"))])])),
+    ]);
+    let child = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", arr(vec![init(Attribute::LIFETIME, num(9.0)), birth]))]);
+    play(&vec![("root", root), ("a", child)])
+}
+
+/// As the point is at that moment, whatever it was before.
+fn at_point() -> Node {
+    let point = obj(vec![("m_nType", s("PVEC_TYPE_CP_VALUE")), ("m_nControlPoint", int(6)), ("m_vCPValueScale", nums(&[1.0; 3]))]);
+    class("C_INIT_InitVec", vec![("m_nOutputField", int(0)), ("m_InputValue", point)])
+}
+
+fn on_model(set: &str) -> Node {
+    let model = obj(vec![("m_nType", s("PM_TYPE_CONTROL_POINT")), ("m_nControlPoint", int(6))]);
+    class("C_INIT_CreateOnModel", vec![("m_modelInput", model), ("m_HitboxSetName", s(set))])
+}
+
+fn born(sim: &Sim) -> [f32; 3] {
+    sim.systems()[1].particles().vector(Attribute::POSITION, 0)
+}
+
+/// Where the record says; the attachment is 3 beside it.
+fn answer(held: &HeldPoint<'_>) -> Option<HeldModel> {
+    let place = held.record.transform.map(|r| r[3]);
+    let pose = Pose::rest(&shape(), at(place));
+    Some(HeldModel::new(shape(), Arc::new(pose)).with_attachment(ControlPoint::at([place[0] + 3.0, place[1], place[2]])))
+}
+
+#[test]
+fn children_see_an_attachment_in_the_same_frame() {
+    let fields = || vec![("m_bAttachment", yes()), ("m_AttachmentName", s("tip"))];
+    let mut sim = play_held(fields(), at_point());
+    let mut asked = Vec::new();
+    // The child makes its particle in the second frame.
+    sim.step_with(FRAME, &mut answer);
+    sim.step_with(FRAME, &mut |held| {
+        asked.push((held.system, held.renderer, held.point, held.record.model, held.attachment.map(str::to_owned)));
+        assert_eq!(held.settings.models, [Some("models/a.vmdl".to_owned())]);
+        answer(held)
+    });
+    let tip = Some("tip".to_owned());
+    // The third point has no particle.
+    assert_eq!(asked, [(0, 0, 5, 0, tip.clone()), (0, 0, 6, 0, tip)]);
+    let height = sim.particles().vector(Attribute::POSITION, 1)[2];
+    assert!(height > 0.0);
+    assert_eq!((born(&sim), sim.remarks()), ([13.0, 0.0, height], vec![]));
+    let mut alone = play_held(fields(), at_point());
+    (0..2).for_each(|_| _ = alone.step(FRAME));
+    assert_eq!((born(&alone), alone.remarks()), ([0.0; 3], vec![Reason::DrawnModel]));
+}
+
+#[test]
+fn children_get_the_hitboxes_the_operator_named() {
+    let birth = |fields, wanted| {
+        let mut sim = play_held(fields, on_model(wanted));
+        (0..2).for_each(|_| _ = sim.step_with(FRAME, &mut answer));
+        let height = sim.particles().vector(Attribute::POSITION, 1)[2];
+        let [x, y, z] = born(&sim);
+        assert_eq!([x, y], [10.0, 0.0]);
+        (z - height).round()
+    };
+    assert_eq!(birth(vec![], "top"), 0.0);
+    assert_eq!(birth(vec![("m_HitboxSetName", s("top"))], "default"), 50.0);
+}
+
+#[test]
+fn a_point_stays_on_its_model_while_the_operator_is_off() {
+    let mut sim = play_held(vec![("m_flOpEndFadeOutTime", num(0.02)), ("m_flOpStartFadeOutTime", num(0.02))], at_point());
+    let mut count = 0;
+    for _ in 0..5 {
+        sim.step_with(FRAME, &mut |held| {
+            count += 1;
+            answer(held)
+        });
+    }
+    assert_eq!(count, 10);
+}

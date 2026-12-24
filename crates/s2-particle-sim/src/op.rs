@@ -13,9 +13,9 @@ use s2_particle::List;
 
 use crate::attribute::{Attribute, AttributeKind, AttributeSet};
 use crate::bounds::Reach;
-use crate::draw::{Batch, DrawCx, DrawList, RendererSettings};
+use crate::draw::{Batch, DrawCx, DrawList, ModelRecord, RendererSettings};
 use crate::math::{finite, Reciprocal, Vec3};
-use crate::model::Models;
+use crate::model::{Held, Models};
 use crate::point::ControlPoints;
 use crate::program::{Definition, Program};
 use crate::random::Random;
@@ -131,6 +131,7 @@ pub struct StepCx {
     /// The events a child answers.
     pub(crate) answered: Events,
     pub(crate) models: Models,
+    pub(crate) held: Held,
     pub(crate) snapshots: Snapshots,
     pub(crate) bounds: [Vec3; 2],
 }
@@ -433,6 +434,10 @@ pub trait Renderer: Send + Sync + 'static {
     fn measure(&self, _state: &Self::State, _particles: &Particles) -> Option<[Vec3; 2]> {
         None
     }
+    /// The model of each particle, also of those that are not shown.
+    fn models(&self, _cx: &mut DrawCx<'_>) -> Vec<(usize, ModelRecord)> {
+        Vec::new()
+    }
     /// Fills in this frame's values and records.
     fn draw(&self, state: &Self::State, cx: &mut DrawCx<'_>, out: &mut Self::Batch);
 }
@@ -446,6 +451,7 @@ pub(crate) trait AnyRenderer: Send + Sync {
     fn remember_with(&self, state: &mut State, cx: &mut DrawCx<'_>);
     fn follow_with(&self, state: &mut State, cx: &mut DrawCx<'_>, shown: bool, most: usize);
     fn measure_with(&self, state: &State, particles: &Particles) -> Option<[Vec3; 2]>;
+    fn models_with(&self, cx: &mut DrawCx<'_>) -> Vec<(usize, ModelRecord)>;
     /// Adds the batch of the renderer at `index` to `out`, with the buffers of one in `spare`.
     fn draw_with(&self, state: &State, cx: &mut DrawCx<'_>, index: usize, spare: &mut DrawList, out: &mut DrawList);
 }
@@ -483,6 +489,10 @@ impl<T: Renderer> AnyRenderer for T {
 
     fn measure_with(&self, state: &State, particles: &Particles) -> Option<[Vec3; 2]> {
         self.measure(state.get()?, particles)
+    }
+
+    fn models_with(&self, cx: &mut DrawCx<'_>) -> Vec<(usize, ModelRecord)> {
+        self.models(cx)
     }
 
     fn draw_with(&self, state: &State, cx: &mut DrawCx<'_>, index: usize, spare: &mut DrawList, out: &mut DrawList) {

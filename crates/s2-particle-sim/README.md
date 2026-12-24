@@ -176,10 +176,11 @@ follow the model hangs on what its memory held before. Here they do, and once on
 number, `sim.remarks()` has `Reason::Unnumbered` and `sim.is_exact()` is false.
 
 `C_OP_SetControlPointsToModelParticles` puts control points on the models the system draws itself, one for each particle, for
-its children to go on with. The game gives those points the model's hitboxes and attachments after it has drawn them. Here the
-class only moves the points to the particles, and its report has `Reason::DrawnModel`: after a step, give each of the points the
-model with `set_model`, its pose with `set_pose`, and with `m_bAttachment` the place of the attachment with `set_point`. The
-children then have it a frame later than in the game.
+its children to go on with. Only who draws those models knows where their bones and attachments are, so step such an effect
+with `sim.step_with(dt, |held| ...)`. It asks after every step, before the children take theirs, for the model at each of the
+points, and `held` has the record the renderer would draw: answer with a `HeldModel`, its shape and pose and, when
+`held.attachment` names one, where that attachment is. A point that got no answer stays at its particle, without a model, and
+`sim.remarks()` has `Reason::DrawnModel`; so it is with a plain `step`.
 
 `C_INIT_RandomNamedModelSequence` asks `World::sequences` for the names of a model's sequences; without an answer every name
 counts as one the model does not have, which is -1.
