@@ -31,7 +31,8 @@ impl From<i64> for HitboxShape {
     }
 }
 
-/// One hitbox. Bounds are in the space of its bone.
+/// One hitbox. Bounds are in the space of its bone. The bone, the bounds, the radius and the shape must be stored;
+/// any other field that is absent reads as zero, false or empty. A stored value of the wrong type or range is an error.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Hitbox {
     pub name: String,
@@ -88,12 +89,12 @@ fn read(doc: &Document, index: usize) -> Result<Vec<HitboxSet>> {
         let at = |what: &str| format!("m_hitboxsets[{i}]{what}");
         let value = member(entry, "value").filter(|v| kv::is_object(*v)).ok_or_else(|| bad(at(".value"), "a hitbox set"))?;
         let boxes = member(value, "m_HitBoxes").filter(|v| kv::is_array(*v)).ok_or_else(|| bad(at(".value.m_HitBoxes"), "an array"))?;
-        let hitboxes = boxes.items().enumerate().map(|(j, b)| hitbox(b).ok_or_else(|| bad(at(&format!(".value.m_HitBoxes[{j}]")), "a hitbox")));
+        let hitboxes = boxes.items().enumerate().map(|(j, b)| hitbox(b).map_err(|(field, want)| bad(at(&format!(".value.m_HitBoxes[{j}]{field}")), want)));
         out.push(HitboxSet {
             key: text(entry, "key").ok_or_else(|| bad(at(".key"), "a string"))?,
             name: text(value, "m_name").ok_or_else(|| bad(at(".value.m_name"), "a string"))?,
-            name_hash: word(value, "m_nNameHash").unwrap_or(0),
-            source_filename: text(value, "m_SourceFilename").unwrap_or_default(),
+            name_hash: stored(value, "m_nNameHash", as_word).map_err(|_| bad(at(".value.m_nNameHash"), "a hash"))?,
+            source_filename: stored(value, "m_SourceFilename", as_text).map_err(|_| bad(at(".value.m_SourceFilename"), "a string"))?,
             hitboxes: hitboxes.collect::<Result<_>>()?,
         });
     }
@@ -101,37 +102,53 @@ fn read(doc: &Document, index: usize) -> Result<Vec<HitboxSet>> {
 }
 
 fn text(n: NodeRef<'_>, key: &str) -> Option<String> {
-    member(n, key).and_then(str_of).map(str::to_owned)
+    member(n, key).and_then(as_text)
 }
 
-// A 32-bit hash, stored signed or unsigned.
-fn word(n: NodeRef<'_>, key: &str) -> Option<u32> {
-    let v = member(n, key)?;
-    uint(v).and_then(|u| u32::try_from(u).ok()).or_else(|| int(v).and_then(|i| i32::try_from(i).ok()).map(i32::cast_unsigned))
+fn as_text(n: NodeRef<'_>) -> Option<String> {
+    str_of(n).map(str::to_owned)
 }
 
-// Fields that do not change where the box is may be absent; they then read as zero or empty.
-fn hitbox(b: NodeRef<'_>) -> Option<Hitbox> {
-    let mut render_color = [0u8; 4];
-    if let Some(c) = member(b, "m_cRenderColor") {
-        for (to, from) in render_color.iter_mut().zip(c.items()) {
-            *to = u8::try_from(uint(from)?).ok()?;
-        }
+// A 32-bit hash or number, stored signed or unsigned.
+fn as_word(n: NodeRef<'_>) -> Option<u32> {
+    uint(n).and_then(|u| u32::try_from(u).ok()).or_else(|| int(n).and_then(|i| i32::try_from(i).ok()).map(i32::cast_unsigned))
+}
+
+fn color(n: NodeRef<'_>) -> Option<[u8; 4]> {
+    let mut out = [0u8; 4];
+    let mut items = n.items();
+    for to in &mut out {
+        *to = u8::try_from(uint(items.next()?)?).ok()?;
     }
-    Some(Hitbox {
-        name: text(b, "m_name").unwrap_or_default(),
-        surface_property: text(b, "m_sSurfaceProperty").unwrap_or_default(),
-        bone: text(b, "m_sBoneName")?,
-        min: member(b, "m_vMinBounds").and_then(floats::<3>)?,
-        max: member(b, "m_vMaxBounds").and_then(floats::<3>)?,
-        radius: member(b, "m_flShapeRadius").and_then(float)?,
-        shape: member(b, "m_nShapeType").and_then(int)?.into(),
-        bone_name_hash: word(b, "m_nBoneNameHash").unwrap_or(0),
-        group_id: member(b, "m_nGroupId").and_then(int).and_then(|i| i32::try_from(i).ok()).unwrap_or(0),
-        translation_only: member(b, "m_bTranslationOnly").and_then(|v| v.as_bool()).unwrap_or(false),
-        crc: word(b, "m_CRC").unwrap_or(0),
-        render_color,
-        index: word(b, "m_nHitBoxIndex").unwrap_or(0),
+    items.next().is_none().then_some(out)
+}
+
+// The default when the member is absent; the key back when what is stored does not read.
+fn stored<T: Default>(n: NodeRef<'_>, key: &'static str, f: impl Fn(NodeRef<'_>) -> Option<T>) -> std::result::Result<T, &'static str> {
+    member(n, key).map_or_else(|| Ok(T::default()), |v| f(v).ok_or(key))
+}
+
+type Wrong = (String, &'static str);
+
+fn hitbox(b: NodeRef<'_>) -> std::result::Result<Hitbox, Wrong> {
+    let wrong = |key: &str, want| (format!(".{key}"), want);
+    let need = |key: &str, want| member(b, key).ok_or_else(|| wrong(key, want));
+    let vector = |key| need(key, "a vector").and_then(|v| floats::<3>(v).ok_or_else(|| wrong(key, "a vector")));
+    let or = |want: &'static str| move |key: &'static str| wrong(key, want);
+    Ok(Hitbox {
+        name: stored(b, "m_name", as_text).map_err(or("a string"))?,
+        surface_property: stored(b, "m_sSurfaceProperty", as_text).map_err(or("a string"))?,
+        bone: text(b, "m_sBoneName").ok_or_else(|| wrong("m_sBoneName", "a string"))?,
+        min: vector("m_vMinBounds")?,
+        max: vector("m_vMaxBounds")?,
+        radius: need("m_flShapeRadius", "a number").and_then(|v| float(v).ok_or_else(|| wrong("m_flShapeRadius", "a number")))?,
+        shape: need("m_nShapeType", "an integer").and_then(|v| int(v).ok_or_else(|| wrong("m_nShapeType", "an integer")))?.into(),
+        bone_name_hash: stored(b, "m_nBoneNameHash", as_word).map_err(or("a hash"))?,
+        group_id: stored(b, "m_nGroupId", |v| int(v).and_then(|i| i32::try_from(i).ok())).map_err(or("an integer"))?,
+        translation_only: stored(b, "m_bTranslationOnly", |v| v.as_bool()).map_err(or("a bool"))?,
+        crc: stored(b, "m_CRC", as_word).map_err(or("a checksum"))?,
+        render_color: stored(b, "m_cRenderColor", color).map_err(or("four bytes"))?,
+        index: stored(b, "m_nHitBoxIndex", as_word).map_err(or("an integer"))?,
     })
 }
 
@@ -180,7 +197,43 @@ mod tests {
     #[test]
     fn a_box_without_a_bone_is_an_error() {
         let e = read(&block(vec![("m_flShapeRadius", Value::Double(1.0))]), 4).unwrap_err();
-        assert!(matches!(&e, Error::Field { index: 4, path, .. } if path == "m_hitboxsets[0].value.m_HitBoxes[0]"), "{e}");
+        assert!(matches!(&e, Error::Field { index: 4, path, .. } if path == "m_hitboxsets[0].value.m_HitBoxes[0].m_sBoneName"), "{e}");
+    }
+
+    fn whole() -> Vec<(&'static str, Value)> {
+        vec![
+            ("m_sBoneName", s("head")),
+            ("m_vMinBounds", v3([1.0, 2.0, 3.0])),
+            ("m_vMaxBounds", v3([4.0, 5.0, 6.0])),
+            ("m_flShapeRadius", Value::Double(1.5)),
+            ("m_nShapeType", Value::UInt(1)),
+        ]
+    }
+
+    #[test]
+    fn an_error_names_the_field() {
+        for (name, wrong) in [
+            ("m_name", Value::Int(1)),
+            ("m_sSurfaceProperty", Value::Int(1)),
+            ("m_sBoneName", Value::Int(1)),
+            ("m_vMinBounds", s("x")),
+            ("m_vMaxBounds", s("x")),
+            ("m_flShapeRadius", s("x")),
+            ("m_nShapeType", s("x")),
+            ("m_nBoneNameHash", s("x")),
+            ("m_nGroupId", Value::Int(1 << 40)),
+            ("m_bTranslationOnly", Value::Int(1)),
+            ("m_CRC", Value::Int(1 << 40)),
+            ("m_cRenderColor", Value::Array(vec![Value::UInt(256)])),
+            ("m_nHitBoxIndex", s("x")),
+        ] {
+            let mut fields = whole();
+            fields.retain(|f| f.0 != name);
+            fields.push((name, wrong));
+            let e = read(&block(fields), 4).unwrap_err();
+            let want = format!("m_hitboxsets[0].value.m_HitBoxes[0].{name}");
+            assert!(matches!(&e, Error::Field { index: 4, path, .. } if *path == want), "{name}: {e}");
+        }
     }
 
     #[test]
