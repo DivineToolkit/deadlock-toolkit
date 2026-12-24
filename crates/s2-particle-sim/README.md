@@ -145,7 +145,7 @@ what it needs as plain data:
 
 - `sim.set_model(point, Some(model))` says what stands at a control point. A `ModelShape` has the bones, each with its place in
   the unmoved model, and the hitbox sets. Give it for every control point the effect takes from the hero, as each class names
-  its own.
+  its own. `tests/hero_model.rs` makes one from a `.vmdl_c`, and a pose from a clip.
 - `effect.with_snapshots(load)` reads the snapshots its files name, with `s2_particle::snapshot`, and binds each where its file
   says when the effect plays. `sim.set_snapshot(point, Some(snapshot))` binds one by hand. What emits by a snapshot emits
   nothing without it.
@@ -153,13 +153,26 @@ what it needs as plain data:
   `step`, as often as the model moves; `Pose::rest` is the model as it was built. A pose moves no control point: set those at
   attachments from the same pose.
 
-Both reach the children, and a `clone` of the simulation keeps them. All steps one frame is split into see the same pose. Hitboxes
+The model and its pose reach the children, and a `clone` of the simulation keeps them. All steps one frame is split into see the same pose. Hitboxes
 are remembered from one time to the next, and what is carried along moves by the difference, so a model that jumps between two
 frames takes its particles with it.
 
 Without a call the classes get what the game answers for a point without an object: one box of 16 units round the control point
 for the bones, one of no size at the origin of the world for the hitboxes. Two answers are not the game's: a model without a
 pose stands unmoved at its control point, and a model without hitboxes or `Pose::bounds` has the box round all of its sets.
+
+On such a box, and on that of a point without a model, the game leaves the number of the hitbox unset: whether particles then
+follow the model hangs on what its memory held before. Here they do, and once one was made that way and something reads the
+number, `sim.remarks()` has `Reason::Unnumbered` and `sim.is_exact()` is false.
+
+`C_OP_SetControlPointsToModelParticles` puts control points on the models the system draws itself, one for each particle, for
+its children to go on with. The game gives those points the model's hitboxes and attachments after it has drawn them. Here the
+class only moves the points to the particles, and its report has `Reason::DrawnModel`: after a step, give each of the points the
+model with `set_model`, its pose with `set_pose`, and with `m_bAttachment` the place of the attachment with `set_point`. The
+children then have it a frame later than in the game.
+
+`C_INIT_RandomNamedModelSequence` asks `World::sequences` for the names of a model's sequences; without an answer every name
+counts as one the model does not have, which is -1.
 
 ## Inputs
 
