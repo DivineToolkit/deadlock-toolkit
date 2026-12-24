@@ -194,6 +194,7 @@ mod preemission {
 mod renderer {
     pub mod render_cables;
     pub mod render_models;
+    pub mod render_projected;
     pub mod render_ropes;
     pub mod render_sprites;
     pub mod render_standard_light;
@@ -376,6 +377,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &preemission::stop_after_cp_duration::CLASS,
     &renderer::render_cables::CLASS,
     &renderer::render_models::CLASS,
+    &renderer::render_projected::CLASS,
     &renderer::render_ropes::CLASS,
     &renderer::render_sprites::CLASS,
     &renderer::render_standard_light::CLASS,
