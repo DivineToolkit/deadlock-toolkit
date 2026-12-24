@@ -458,6 +458,15 @@ mod tests {
         assert_eq!((bounds[0].mins, bounds[0].maxs, bounds[0].transform), ([-3.0; 3], [3.0, 3.0, 62.0], place));
     }
 
+    // 4DB40
+    #[test]
+    fn a_model_without_bones_has_one_hitbox() {
+        let shape = ModelShape { bones: Vec::new(), ..(*model()).clone() };
+        let standing = Standing { model: Some(Arc::new(shape)), ..Standing::default() };
+        let all = standing.fill(&ask("default", false, true), true, Transform::IDENTITY);
+        assert_eq!(all.iter().map(|b| b.volume).collect::<Vec<_>>(), [8.0]);
+    }
+
     #[test]
     fn the_first_to_ask_at_a_time_decides() {
         let mut standing = Standing { model: Some(model()), ..Standing::default() };

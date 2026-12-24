@@ -154,3 +154,17 @@ impl Space {
         math::angles_of_rows(&rows).get(which).map_or(0.0, |a| a * 0.017453292)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 365A40
+    #[test]
+    fn the_longest_axis_of_a_space_counts() {
+        let with = |[x, y, z]: Vec3| Space { rows: [[x, 0.0, 0.0], [0.0, y, 0.0], [0.0, 0.0, z]], at: [0.0; 3] }.largest();
+        assert_eq!([[1.0, 3.0, 2.0], [2.0, 1.0, 3.0], [3.0, 2.0, 1.0]].map(with), [3.0; 3]);
+        // The axes are the columns.
+        assert_eq!(Space { rows: [[3.0, 0.0, 0.0], [4.0, 1.0, 0.0], [0.0, 0.0, 1.0]], at: [0.0; 3] }.largest(), 5.0);
+    }
+}

@@ -178,6 +178,30 @@ fn the_texture_of_a_rope_stays_when_its_first_particle_dies() {
     assert_eq!([v(1), v(2), v(3)], [(4, [0.0, 10.0]), (3, [3.0, 13.0]), (3, [3.0, 13.0])]);
 }
 
+// 33BB20: segments are drawn 441 at a time. The length kept is that of the first batch's last segment, here 10, not that of
+// the one which closes the rope, 4980.
+#[test]
+fn a_long_rope_loses_the_length_of_its_first_batch() {
+    let more = class(
+        "C_INIT_InitFloat",
+        vec![
+            ("m_nOutputField", int(Attribute::LIFETIME.index() as i64)),
+            ("m_InputValue", num(f64::from(FRAME) * 1.5)),
+            ("m_nSetMethod", s("PARTICLE_SET_ADD_TO_CURRENT_VALUE")),
+        ],
+    );
+    let b = rope(500.0, 2, vec![init(Attribute::LIFETIME, by_number(9.0)), more], vec![("m_flTextureVWorldSize", num(7.0)), ("m_bClosedLoop", yes())]);
+    assert_eq!((b.particles, b.records.len(), b.records[0].v), (499, 499, [3.0, 13.0]));
+}
+
+// 33BB20: a cut takes three more segments, which the end of a batch ends too.
+#[test]
+fn a_cut_ends_with_its_batch() {
+    let parts = init(Attribute::ROPE_SEGMENT_ID, by_number(1.0 / 439.5));
+    let b = rope(500.0, 1, vec![long_life(), parts, init(Attribute::EXTRA_DATA1, by_number(1.0))], vec![]);
+    assert_eq!((b.records.len(), b.records.last().map(|r| r.extra1)), (497, Some(497.0)));
+}
+
 // 33BB20
 #[test]
 fn a_rope_cuts_its_colours_and_scales_alpha_twice() {
@@ -208,6 +232,8 @@ fn a_trail_ends_at_its_particle() {
     assert_eq!(band(&from_origin(vec![("m_flForwardShift", num(1.0))]))[0], [50.0, 100.0, 150.0, 200.0]);
     assert_eq!(band(&from_origin(vec![("m_flMaxLength", num(20.0))]))[0], [60.0, 80.0, 100.0, 120.0]);
     assert_eq!(band(&from_origin(vec![("m_flConstrainRadiusToLengthRatio", num(0.05))]))[1], [2.5; 4]);
+    // It is one frame old.
+    assert_eq!(band(&from_origin(vec![("m_flLengthFadeInTime", num(f64::from(FRAME) * 2.0))]))[0], [50.0, 75.0, 100.0, 125.0]);
     let tapered = from_origin(vec![("m_flRadiusTaper", num(0.5)), ("m_flTailAlphaScale", num(0.5)), ("m_vecHeadColorScale", nums(&[1.0, 0.0, 1.0]))]);
     assert_eq!(band(&tapered)[1], [0.0, 2.5, 5.0, 7.5]);
     assert_eq!(tapered.colors, [[255, 255, 255, 128], [255, 0, 255, 255]]);

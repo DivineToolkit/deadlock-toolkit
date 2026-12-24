@@ -111,6 +111,8 @@ mod tests {
         let at = |bones, weights| s.now(bones, weights).map(|m| (m[0][0], m[0][3]));
         assert_eq!(at([0, NONE, NONE, NONE], [0.4, 0.0, 0.0]), Some((1.0, 100.0)));
         assert_eq!(at([0, 1, NONE, NONE], [0.25, 0.75, 0.0]), Some((1.0, 175.0)));
+        // Three weights past 1 leave nothing for the fourth.
+        assert_eq!(at([0, 1, NONE, 1], [0.5, 0.75, 0.0]), Some((1.25, 200.0)));
         // What belongs to a missing bone is lost.
         let (scale, x) = at([0, NONE, 1, NONE], [0.5, 0.2, 0.3]).unwrap();
         assert!((scale - 0.8).abs() < 1e-6 && (x - 110.0).abs() < 1e-4);

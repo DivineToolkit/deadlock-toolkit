@@ -143,6 +143,55 @@ fn planes_around_a_point_stand_for_the_world() {
     assert_eq!((down, world.take().len()), (slow, 1));
 }
 
+// ED7E0: a line that meets nothing leaves no plane at its end, 1000 away.
+#[test]
+fn planes_are_only_where_something_was_met() {
+    for mode in [AROUND, "COLLISION_MODE_INITIAL_TRACE_DOWN"] {
+        let mut sim = sim(&effect(members(1.0, vec![("m_nCollisionMode", s(mode)), ("m_flCollisionConfirmationSpeed", num(1e6))])), 1);
+        sim.set_world(Arc::new(Empty));
+        sim.set_point(0, ControlPoint::at([0.0, 0.0, 1002.0]));
+        sim.step(0.05);
+        assert_eq!(at(&sim).0, [4.0, 0.0, 0.0], "{mode}");
+    }
+}
+
+// ED7E0: a point has to go as far as the tolerance, of which the engine takes the square.
+#[test]
+fn planes_are_looked_for_again_when_the_point_has_moved() {
+    let world = Arc::new(Asked::default());
+    let fields = vec![
+        ("m_nCollisionMode", s(AROUND)),
+        ("m_flCollisionConfirmationSpeed", num(1e6)),
+        ("m_flRetestRate", num(-1.0)),
+        ("m_flCpMovementTolerance", num(5.0)),
+    ];
+    let mut sim = falling(Arc::clone(&world) as Arc<dyn World>, fields);
+    assert_eq!(world.take().len(), 26);
+    let lines = [23.0, 24.5, 26.0].map(|z| {
+        sim.set_point(0, ControlPoint::at([0.0, 0.0, z]));
+        sim.step(0.05);
+        world.take().len()
+    });
+    assert_eq!(lines, [0, 0, 26]);
+}
+
+// FFE7A
+#[test]
+fn only_so_many_of_four_ask_for_a_line_of_their_own() {
+    let lines = |most: Option<f64>| {
+        let world = Arc::new(Asked::default());
+        // A bounce has the constraint look once.
+        let mut fields = vec![("m_nCollisionMode", s(AROUND)), ("m_flCollisionConfirmationSpeed", num(24.0)), ("m_flBounceAmount", num(3.0))];
+        fields.extend(most.map(|n| ("m_nMaxTracesPerFrame", num(n))));
+        let mut sim = sim(&effect(members(8.0, fields)), 1);
+        sim.set_world(Arc::clone(&world) as Arc<dyn World>);
+        sim.set_point(0, ControlPoint::at([0.0, 0.0, 20.0]));
+        sim.step(0.05);
+        world.take().len() - 26
+    };
+    assert_eq!([Some(-1.0), Some(2.0), Some(0.0)].map(lines), [8, 4, 0]);
+}
+
 // FE8CE: they are told before the next constraint.
 #[test]
 fn a_child_sees_the_contact_itself() {

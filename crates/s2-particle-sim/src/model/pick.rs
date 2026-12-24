@@ -150,6 +150,19 @@ mod tests {
         }
     }
 
+    // 4F560
+    #[test]
+    fn a_shell_is_a_part_of_half_the_box() {
+        let (one, mut random) = (cubes(&[4.0]), Random::new(Arc::new(Tables::substitute()), 1));
+        let pick = Pick { shell: 0.25, ..PLAIN };
+        let mut deepest = 0.0_f32;
+        for _ in 0..200 {
+            let relative = pick.pick(&one, &mut random, &mut 0).relative;
+            deepest = deepest.max(relative.map(|r| r.min(1.0 - r)).into_iter().fold(1.0, f32::min));
+        }
+        assert!((0.08..=0.125).contains(&deepest), "{deepest}");
+    }
+
     #[test]
     fn a_bias_asks_for_more_tries() {
         let one = cubes(&[10.0]);

@@ -25,6 +25,21 @@ fn fade_and_kill_writes_alpha_and_removes_the_dead() {
     assert_eq!(system(f64::from(FRAME) * 0.5, 3.0, vec![fade(1.0)]).count(), 0);
 }
 
+// 1CFF80
+#[test]
+fn what_can_be_seen_sets_a_number() {
+    let seen = |field: Attribute, to: f64, strength: f64| {
+        let fields =
+            vec![("m_nFieldOutput", int(field.index() as i64)), ("m_flOutputMin", num(0.0)), ("m_flOutputMax", num(to)), ("m_flOpStrength", num(strength))];
+        system(10.0, 5.0, vec![class("C_OP_RemapVisibilityScalar", fields)]).floats(field)
+    };
+    assert_eq!(seen(Attribute::RADIUS, 6.0, 1.0), [6.0; 5]);
+    // Half way from the constant radius.
+    assert_eq!(seen(Attribute::RADIUS, 6.0, 0.5), [5.5; 5]);
+    assert_eq!(seen(Attribute::ALPHA, 0.25, 1.0), [0.25; 5]);
+    assert_eq!(seen(Attribute::ALPHA, 3.0, 1.0), [1.0; 5]);
+}
+
 // 1D3A20
 #[test]
 fn a_simple_ramp_adds_rate_times_step_and_strength() {
