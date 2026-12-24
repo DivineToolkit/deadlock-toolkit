@@ -179,3 +179,36 @@ fn an_effect_comes_with_its_snapshot() {
     let lost = effect.with_snapshots(|name| (name == "two").then(|| Arc::clone(&two)));
     assert_eq!((lost.missing(), play(&lost)), (&["five".to_owned()][..], vec![0, 2]));
 }
+
+/// As the engine does with a snapshot whose contents are replaced before the sixth step; all start at 0.0625.
+#[test]
+fn new_contents_start_the_emitter_anew() {
+    let times = |count: u64, times: Option<&[f32]>| match times {
+        Some(t) => snapshot(count, vec![("creation_time", "float", t.to_vec())]),
+        None => snapshot(count, vec![("radius", "float", vec![0.0; count as usize])]),
+    };
+    let play = |start: f64, first: Arc<Snapshot>, then: Arc<Snapshot>, changed: bool| {
+        let e = from_point("C_OP_InstantaneousEmitter", vec![("m_bResetSnapshotIndexOnChanges", yes()), ("m_flStartTime", num(start))]);
+        let mut sim = sim(&e, 1);
+        assert!(!sim.change_snapshot(2, Arc::clone(&first)));
+        sim.set_snapshot(2, Some(first));
+        for k in 0..10 {
+            if k == 5 && changed {
+                assert!(sim.change_snapshot(2, Arc::clone(&then)));
+            } else if k == 5 {
+                sim.set_snapshot(2, Some(Arc::clone(&then)));
+            }
+            sim.step(0.0625);
+        }
+        values(&sim, Attribute::CREATION_TIME)
+    };
+    let of = |first: usize, then: &[f32]| [vec![0.0625; first], then.to_vec()].concat();
+    let plain = || (times(5, None), times(3, None));
+    assert_eq!(play(0.0, plain().0, plain().1, true), of(5, &[0.375; 3]));
+    let timed = (times(5, Some(&[0.0, 0.0, 0.1, 0.2, 0.3])), times(3, Some(&[0.0, 0.1, 0.2])));
+    assert_eq!(play(0.0, timed.0, timed.1, true), of(2, &[0.375, 0.375 + 0.1, 0.375 + 0.2]));
+    // The start time is left out.
+    assert_eq!(play(0.1, times(4, None), times(6, None), true), of(4, &[0.375; 6]));
+    // Another one from a file is no change.
+    assert_eq!(play(0.0, plain().0, plain().1, false), of(5, &[]));
+}

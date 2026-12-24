@@ -15,17 +15,32 @@ use crate::store::Cell;
 /// The snapshots of one system, by control point.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Snapshots {
-    points: Vec<Option<Arc<Snapshot>>>,
+    points: Vec<Option<(Arc<Snapshot>, i32)>>,
 }
+
+/// The version of every snapshot the engine has read from a file; each change of its contents counts one more (`1FDE0`).
+const FROM_FILE: i32 = 4;
 
 impl Sim {
     /// Puts a snapshot at a control point, or takes it away, for this system and all below it (`36370`); false past the
     /// last point. A restart leaves it there.
     ///
-    /// [`Effect::with_snapshots`](crate::Effect::with_snapshots) does it for those the effect's files name. A change while
-    /// the effect runs is not one that `m_bResetSnapshotIndexOnChanges` heeds: all snapshots from files count as one version.
+    /// [`Effect::with_snapshots`](crate::Effect::with_snapshots) does it for those the effect's files name. Another one put
+    /// there while the effect runs is not a change that `m_bResetSnapshotIndexOnChanges` heeds, because all snapshots from
+    /// files count as one version; [`change_snapshot`](Sim::change_snapshot) is.
     pub fn set_snapshot(&mut self, point: usize, snapshot: Option<Arc<Snapshot>>) -> bool {
-        self.cx.each_child(|c| _ = c.set_snapshot(point, snapshot.clone()));
+        self.put_snapshot(point, snapshot.map(|s| (s, FROM_FILE)))
+    }
+
+    /// Gives the snapshot at a control point other contents, for this system and all below it, as the game does with those
+    /// it makes itself. Emitters with `m_bResetSnapshotIndexOnChanges` then begin with it anew. False when there is none.
+    pub fn change_snapshot(&mut self, point: usize, contents: Arc<Snapshot>) -> bool {
+        let Some(version) = self.cx.snapshot_version(point) else { return false };
+        self.put_snapshot(point, Some((contents, version.wrapping_add(1))))
+    }
+
+    fn put_snapshot(&mut self, point: usize, snapshot: Option<(Arc<Snapshot>, i32)>) -> bool {
+        self.cx.each_child(|c| _ = c.put_snapshot(point, snapshot.clone()));
         if point >= POINTS {
             return false;
         }
@@ -43,7 +58,12 @@ impl Sim {
 impl StepCx {
     /// The snapshot at a control point.
     pub fn snapshot(&self, point: usize) -> Option<&Arc<Snapshot>> {
-        self.snapshots.points.get(point)?.as_ref()
+        self.snapshots.points.get(point)?.as_ref().map(|(s, _)| s)
+    }
+
+    /// What tells whether its contents changed.
+    pub fn snapshot_version(&self, point: usize) -> Option<i32> {
+        self.snapshots.points.get(point)?.as_ref().map(|(_, version)| *version)
     }
 }
 

@@ -39,8 +39,8 @@ struct Left {
     remaining: i32,
     /// The next entry of the snapshot.
     entry: usize,
-    /// Whether the snapshot was seen: all those from files are of the same version.
-    seen: bool,
+    /// The version of the snapshot it began with last.
+    seen: Option<i32>,
     start: f32,
     /// The time of the last restart, added to the start.
     offset: f32,
@@ -51,7 +51,7 @@ struct Left {
 
 impl Default for Left {
     fn default() -> Left {
-        Left { counted: false, count: 0, per_event: 0.0, remaining: 0, entry: 0, seen: false, start: -1.0, offset: 0.0, stopped: false, last: false }
+        Left { counted: false, count: 0, per_event: 0.0, remaining: 0, entry: 0, seen: None, start: -1.0, offset: 0.0, stopped: false, last: false }
     }
 }
 
@@ -118,10 +118,11 @@ impl Burst {
             return;
         };
         if from.by_version {
-            if left.seen {
+            let version = from.point.and_then(|p| cx.snapshot_version(p));
+            if left.seen == version {
                 return;
             }
-            left.seen = true;
+            (left.seen, left.entry) = (version, 0);
             left.start = cx.time.current + self.start.collection(cx);
         }
         let count = snapshot.count();

@@ -156,7 +156,8 @@ what it needs as plain data:
   its own. `tests/hero_model.rs` makes one from a `.vmdl_c`, and a pose from a clip.
 - `effect.with_snapshots(load)` reads the snapshots its files name, with `s2_particle::snapshot`, and binds each where its file
   says when the effect plays. `sim.set_snapshot(point, Some(snapshot))` binds one by hand. What emits by a snapshot emits
-  nothing without it.
+  nothing without it. `sim.change_snapshot(point, contents)` is for one the game writes anew while the effect runs, which an
+  emitter can heed.
 - `sim.set_pose(point, pose)` says where that model and its bones are, in the space of the control points. Call it before a
   `step`, as often as the model moves; `Pose::rest` is the model as it was built. A pose moves no control point: set those at
   attachments from the same pose.
