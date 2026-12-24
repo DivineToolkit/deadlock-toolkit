@@ -49,6 +49,28 @@ sequence 16, sequence1 20.
 
 Colours are sRGB red, green, blue and linear alpha. A segment goes from its second to its third point.
 
+## The bytes of models, projections and lights
+
+Little-endian floats, except where whole numbers or bytes are named. A matrix is 12 floats by rows, from the thing's own space to the
+world; the last of each row moves it.
+
+| Model, 80 bytes | at | Projection, 60 bytes | at | Light, 52 bytes | at |
+|---|---|---|---|---|---|
+| matrix | 0 | matrix | 0 | position | 0 |
+| colour, 4 bytes | 48 | colour, 4 bytes | 48 | range | 12 |
+| model, whole | 52 | material, whole | 52 | colour, linear, with the intensity | 16 |
+| skin, whole | 56 | sequence | 56 | spot direction or capsule end | 28 |
+| sequence, whole | 60 | | | colour at the capsule's end | 40 |
+| time, rate | 64, 68 | | | | |
+| meshes, 2 whole | 72 | | | | |
+
+- After the records of a model or projection batch come its variables, for each record 4 floats per name in the settings.
+- `model` is a position in `ModelSettings::models`, or -1 for the model that stands at the control point `ModelSettings::point`.
+- With `ModelSettings::center`, move the middle of the model's box to its origin before the matrix. The simulation reads no models.
+- `time * rate / frames of the sequence` is how much of the sequence has played: its fraction when it loops, otherwise at most 1.
+- `Meshes` says how the two last numbers pick parts of the model, `Falloff` how a light fades.
+- A projection is a cube of side 1 about the origin, and the matrix makes it the box whose surfaces get the material.
+
 ## Control points and parts of an effect
 
 `FunctionReport::points` lists the control points a function reads and sets, with the field, the component when it is only
