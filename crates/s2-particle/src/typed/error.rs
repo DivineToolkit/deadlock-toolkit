@@ -11,6 +11,8 @@ pub enum ValueError {
     UnknownClass(String),
     #[error("{class} is not a {list} class")]
     WrongList { class: String, list: List },
+    #[error("a {class} cannot be where a {wanted} belongs")]
+    WrongClass { class: &'static str, wanted: &'static str },
     #[error("behavior version {version} drops {class} on load")]
     VersionGate { class: &'static str, version: i64 },
     #[error("{class} has no field {field}")]

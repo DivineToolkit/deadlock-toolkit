@@ -298,20 +298,20 @@ impl<'a> ObjectMut<'a> {
     /// Adds an object with no field stored to a list field at `at` (the end when past it) and returns it to edit: one more
     /// texture layer, for example.
     pub fn add_item(&mut self, name: &str, at: usize) -> Result<ObjectMut<'_>, ValueError> {
-        let at = self.insert_item(name, at, &Part::from_node(Node::new(s2_kv3::WireType::Object, Val::Object(Members::new())))?)?;
+        let (_, declared) = self.item_class(name)?;
+        let at = self.insert_item(name, at, &Part::of_class(declared, Node::new(s2_kv3::WireType::Object, Val::Object(Members::new())))?)?;
         self.item(name, at)
     }
 
     /// Adds an object taken from this or another file to a list field at `at` (the end when past it) and returns its
     /// position. Refuses one of another class and one with a value the engine would refuse or misread.
     pub fn insert_item(&mut self, name: &str, at: usize, part: &Part) -> Result<usize, ValueError> {
-        let (field, declared) = self.item_class(name)?;
-        let class = class_for(declared, part.members().unwrap_or_default())?;
-        if !schema().derives_from(class.name, declared) {
-            return Err(ValueError::WrongType { field: field.name, ty: field.ty, wanted: class.name });
+        let (_, declared) = self.item_class(name)?;
+        if !schema().derives_from(part.class().name, declared) {
+            return Err(ValueError::WrongClass { class: part.class().name, wanted: declared });
         }
-        edit::fits(part, class, self.depth + 1)?;
-        let node = part.node().clone().into_version(self.version);
+        edit::fits(part, self.depth + 1)?;
+        let node = part.stored_as(declared, self.version);
         if self.list_mut(name).is_none() {
             self.members.push((name.to_owned(), Node::new(s2_kv3::WireType::Array, Val::Array(Vec::new()))));
         }

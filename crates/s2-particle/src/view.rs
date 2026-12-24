@@ -12,6 +12,10 @@ pub const DEFINITION_CLASS: &str = "CParticleSystemDefinition";
 /// The `m_nBehaviorVersion` the current compiler writes, and what a new file gets.
 pub const BEHAVIOR_VERSION: i64 = 12;
 
+/// The class of an `m_Children` entry, which stores none.
+#[cfg(feature = "schema")]
+pub(crate) const CHILD_CLASS: &str = "ParticleChildrenInfo_t";
+
 /// The seven function lists of a definition, in the schema's member order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum List {
@@ -143,7 +147,7 @@ impl<'a> System<'a> {
                 _ => None,
             })
             .enumerate()
-            .map(|(index, members)| Child { index, members })
+            .map(|(index, members)| Child { index, members, format: self.format })
             .collect()
     }
 
@@ -224,9 +228,15 @@ impl<'a> Function<'a> {
 pub struct Child<'a> {
     pub index: usize,
     members: &'a [(String, Node)],
+    format: Format,
 }
 
 impl<'a> Child<'a> {
+    /// The format of the file the entry is in.
+    pub fn format(&self) -> Format {
+        self.format
+    }
+
     /// `m_ChildRef`: the child system's name; empty is a null handle.
     pub fn name(&self) -> Option<&'a str> {
         member(self.members, "m_ChildRef").and_then(|n| match &n.value {

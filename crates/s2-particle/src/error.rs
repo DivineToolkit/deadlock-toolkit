@@ -24,6 +24,8 @@ pub enum Error {
     Unconvertible(crate::Format),
     #[error("converting vpcf{from} at {path}: {reason}")]
     Conversion { from: u8, path: Path, reason: &'static str },
+    #[error("the bytes are no part: {0}")]
+    NotAPart(&'static str),
     #[error("there is no file {0}")]
     NoFile(String),
 }

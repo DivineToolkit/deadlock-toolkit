@@ -146,7 +146,7 @@ fn a_part_the_engine_would_drop_or_misread_is_refused() {
     let before = p.write().unwrap();
     let list = List::Operators;
     assert!(matches!(p.insert_part(List::Emitters, 0, &part(sprites())), Err(ValueError::WrongList { .. })));
-    assert!(matches!(p.insert_part(list, 0, &part(obj(vec![]))), Err(ValueError::UnknownClass(_))));
+    assert!(matches!(Part::from_node(obj(vec![])), Err(ValueError::UnknownClass(_))));
     assert!(matches!(p.insert_part(List::Initializers, 0, &part(class("C_INIT_CreateSequentialPath", vec![]))), Err(ValueError::VersionGate { .. })));
     let unflagged = class("C_OP_RenderSprites", vec![("m_vecTexturesInput", typed_objects(vec![obj(vec![("m_hTexture", s("a.vtex"))])]))]);
     let Err(ValueError::Refused(problem)) = p.insert_part(List::Renderers, 0, &part(unflagged)) else { panic!() };
@@ -166,16 +166,56 @@ fn a_part_the_engine_would_drop_or_misread_is_refused() {
 fn a_part_keeps_outside_a_file() {
     let p = with_sprites();
     let part = p.system().functions(List::Renderers)[0].function().unwrap().part().unwrap();
-    assert_eq!(part.class(), Some("C_OP_RenderSprites"));
+    assert_eq!(part.class().name, "C_OP_RenderSprites");
     assert_eq!(Part::from_bytes(&part.to_bytes().unwrap()).unwrap(), part);
     // One kept in an older format is converted as a file is.
     let old = class("C_OP_MaxVelocity", vec![("m_flMaxVelocity", dbl(5.0)), ("m_nOverrideCP", int(3))]);
-    let bytes = block(old.clone(), Version::V5, Format::Vpcf(61));
+    let bytes = block(obj(vec![("class", s("C_OP_MaxVelocity")), ("part", old.clone())]), Version::V5, Format::Vpcf(61));
     let mut f = ParticleFile::read(&file(definition(vec![("m_Operators", typed_objects(vec![old]))]), Version::V5, Format::Vpcf(61))).unwrap();
     f.upgrade().unwrap();
     let want = f.system().functions(List::Operators)[0].function().unwrap().part().unwrap();
     assert_eq!(Part::from_bytes(&bytes).unwrap(), want);
     assert!(Part::from_bytes(b"no block").is_err());
+    // Its class comes back with it, also where the file does not store one.
+    let layer = p.system().functions(List::Renderers)[0].function().unwrap().typed().unwrap().objects("m_vecTexturesInput").unwrap()[0].part();
+    let child = read(sample(), Version::V5).system().children()[0].part().unwrap();
+    for (part, class) in [(layer, "TextureGroup_t"), (child, "ParticleChildrenInfo_t")] {
+        let back = Part::from_bytes(&part.to_bytes().unwrap()).unwrap();
+        assert_eq!((back.class().name, &back), (class, &part));
+    }
+    let kept = |m: Vec<(&str, Node)>| Part::from_bytes(&block(obj(m), Version::V5, Format::CURRENT));
+    for bad in [
+        vec![("part", obj(vec![]))],
+        vec![("class", s("C_OP_Decay"))],
+        vec![("class", s("Nothing")), ("part", obj(vec![]))],
+        vec![("class", s("C_OP_Decay")), ("part", int(1))],
+        vec![("class", s("C_OP_Decay")), ("part", class("C_OP_FadeOut", vec![]))],
+    ] {
+        assert!(matches!(kept(bad), Err(s2_particle::Error::NotAPart(_))));
+    }
+    // One kept without a class of its own stores it where the list needs it.
+    let bare = kept(vec![("class", s("C_OP_Decay")), ("part", obj(vec![]))]).unwrap();
+    let mut to = with_sprites();
+    to.insert_part(List::Operators, 0, &bare).unwrap();
+    assert_eq!(classes(&rewritten(&to), List::Operators), ["C_OP_Decay"]);
+}
+
+#[test]
+fn a_part_goes_only_where_its_class_belongs() {
+    let mut p = with_sprites();
+    p.add_child(0, "particles/a.vpcf").unwrap();
+    let child = p.system().children()[0].part().unwrap();
+    let layer = p.system().functions(List::Renderers)[0].function().unwrap().typed().unwrap().objects("m_vecTexturesInput").unwrap()[0].part();
+    let start = p.clone();
+    let wrong = |class, wanted| ValueError::WrongClass { class, wanted };
+    let refused = p.function_mut(List::Renderers, 0).unwrap().insert_item("m_vecTexturesInput", 0, &child);
+    assert_eq!(refused, Err(wrong("ParticleChildrenInfo_t", "TextureGroup_t")));
+    assert_eq!(p.insert_child(0, &layer), Err(wrong("TextureGroup_t", "ParticleChildrenInfo_t")));
+    assert!(p.insert_part(List::Operators, 0, &child).is_err());
+    assert_eq!(Part::of_class("C_OP_Decay", class("C_OP_FadeOut", vec![])), Err(wrong("C_OP_FadeOut", "C_OP_Decay")));
+    assert_eq!(p.document(), start.document());
+    let old = ParticleFile::read(&file(sample(), Version::V4, Format::Vpcf(61))).unwrap();
+    assert_eq!(old.system().children()[0].part(), Err(ValueError::NotCurrent(Format::Vpcf(61))));
 }
 
 #[test]
@@ -191,7 +231,7 @@ fn children_come_go_and_move() {
     assert_eq!(names(&back), ["particles/b.vpcf", "particles/c.vpcf", "particles/child.vpcf"]);
     assert_eq!((back.system().children()[0].delay(), back.system().children()[2].end_cap()), (0.5, true));
     assert!(validate(&back, None).is_clean());
-    let part = back.system().children()[2].part();
+    let part = back.system().children()[2].part().unwrap();
     p.remove_child(1).unwrap();
     assert_eq!(p.insert_child(0, &part), Ok(0));
     p.child_mut(0).unwrap().set("m_ChildRef", &Value::Resource("particles/d.vpcf".into())).unwrap();
@@ -217,7 +257,7 @@ fn texture_layers_come_go_and_move() {
     r.remove_item(field, 0).unwrap();
     assert!(matches!(r.remove_item(field, 3), Err(ValueError::NoItem { index: 3, .. })));
     assert!(matches!(r.add_item("m_flAlphaScale", 0), Err(ValueError::WrongType { .. })));
-    assert!(matches!(r.insert_item(field, 0, &Part::from_node(class("C_OP_Decay", vec![])).unwrap()), Err(ValueError::WrongType { .. })));
+    assert!(matches!(r.insert_item(field, 0, &Part::from_node(class("C_OP_Decay", vec![])).unwrap()), Err(ValueError::WrongClass { .. })));
     let back = rewritten(&p);
     let r = back.system().functions(List::Renderers)[0].function().unwrap().typed().unwrap();
     let names: Vec<_> = r.objects(field).unwrap().iter().map(|o| o.get("m_hTexture").unwrap()).collect();

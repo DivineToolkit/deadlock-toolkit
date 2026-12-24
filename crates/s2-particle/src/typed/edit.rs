@@ -7,10 +7,9 @@ use super::kv::{self, build, Members};
 use super::{list, ObjectMut, ObjectRef, Part, ValueError};
 use crate::schema::{schema, Class, Type};
 use crate::validate::first_error;
-use crate::view::{member, DEFINITION_CLASS};
+use crate::view::{member, CHILD_CLASS, DEFINITION_CLASS};
 use crate::{Format, Function, List, ParticleFile, System};
 
-const CHILD_CLASS: &str = "ParticleChildrenInfo_t";
 const CHILDREN: &str = "m_Children";
 const FIRST_OVERRIDE: &str = "m_nFirstMultipleOverride_BackwardCompat";
 
@@ -106,13 +105,13 @@ impl ParticleFile {
     /// drops, and one with a value the engine would refuse or misread.
     pub fn insert_part(&mut self, list: List, at: usize, part: &Part) -> Result<usize, ValueError> {
         current(self.format())?;
-        let class = admit(part.class().unwrap_or_default(), list, self.system().behavior_version())?;
+        let class = admit(part.class().name, list, self.system().behavior_version())?;
         let gpu = self.system().get("m_bIsGPUParticleSystem").and_then(|n| n.as_bool()).unwrap_or(false);
         if gpu && !class.gpu && !matches!(list, List::PreEmission | List::Emitters) {
             return Err(ValueError::NotGpu(class.name));
         }
-        fits(part, class, 1)?;
-        self.insert_into(list, at, part.node().clone().into_version(self.kv3_version()))
+        fits(part, 1)?;
+        self.insert_into(list, at, part.stored_as(list.base(), self.kv3_version()))
     }
 
     /// Copies the function at `index` of another file's list to `at` (the end when past it) of the same list here and
@@ -205,7 +204,7 @@ impl ParticleFile {
     pub fn add_child(&mut self, at: usize, name: &str) -> Result<ObjectMut<'_>, ValueError> {
         let mut m = Members::new();
         super::value::set(&mut m, CHILD_CLASS, "m_ChildRef", &super::Value::Resource(name.to_owned()), self.kv3_version())?;
-        let at = self.insert_child(at, &Part::from_node(Node::new(WireType::Object, Val::Object(m)))?)?;
+        let at = self.insert_child(at, &Part::of_class(CHILD_CLASS, Node::new(WireType::Object, Val::Object(m)))?)?;
         self.child_mut(at)
     }
 
@@ -224,12 +223,12 @@ impl ParticleFile {
     }
 }
 
-/// Whether a part can go into a list that is `depth` containers deep, as an instance of `class`.
-pub(super) fn fits(part: &Part, class: &'static Class, depth: usize) -> Result<(), ValueError> {
+/// Whether a part can go into a list that is `depth` containers deep.
+pub(super) fn fits(part: &Part, depth: usize) -> Result<(), ValueError> {
     if depth + kv::depth(part.node()) >= s2_kv3::MAX_DEPTH {
         return Err(ValueError::TooDeep);
     }
-    match first_error(ObjectRef::new(class, part.members().unwrap_or_default())) {
+    match first_error(ObjectRef::new(part.class(), part.members())) {
         Some(p) => Err(ValueError::Refused(Box::new(p))),
         None => Ok(()),
     }
