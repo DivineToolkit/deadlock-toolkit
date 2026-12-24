@@ -78,6 +78,7 @@ mod initializer {
 }
 
 mod operator {
+    pub mod alpha_decay;
     pub mod basic_movement;
     pub mod calculate_vector_attribute;
     pub mod clamp_scalar;
@@ -234,6 +235,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::velocity_from_normal::CLASS,
     &initializer::velocity_radial_random::CLASS,
     &initializer::velocity_random::CLASS,
+    &operator::alpha_decay::CLASS,
     &operator::basic_movement::CLASS,
     &operator::calculate_vector_attribute::CLASS,
     &operator::clamp_scalar::CLASS,
