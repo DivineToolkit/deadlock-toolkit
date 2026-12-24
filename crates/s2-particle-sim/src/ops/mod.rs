@@ -42,6 +42,7 @@ mod initializer {
     pub mod create_sequential_path_v2;
     pub mod create_spiral_sphere;
     pub mod create_within_box;
+    pub mod create_within_cone;
     pub mod create_within_sphere_transform;
     pub mod creation_noise;
     pub mod distance_to_cp_init;
@@ -251,6 +252,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::create_sequential_path_v2::CLASS,
     &initializer::create_spiral_sphere::CLASS,
     &initializer::create_within_box::CLASS,
+    &initializer::create_within_cone::CLASS,
     &initializer::create_within_sphere_transform::CLASS,
     &initializer::creation_noise::CLASS,
     &initializer::distance_to_cp_init::CLASS,
