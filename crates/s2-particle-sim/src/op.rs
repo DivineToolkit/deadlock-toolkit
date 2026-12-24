@@ -397,7 +397,7 @@ pub trait Constraint: Send + Sync + 'static {
     }
 }
 
-/// A renderer. Its `Batch` says what it draws: sprites, strips, models, projections or lights.
+/// A renderer. Its `Batch` says what it draws: sprites, strips, cables, models, projections or lights.
 pub trait Renderer: Send + Sync + 'static {
     type Batch: Batch;
     type State: Clone + Default + Send + 'static;

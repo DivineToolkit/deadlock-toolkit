@@ -1,5 +1,6 @@
 //! What a renderer hands to the page that draws: fixed settings once, values and one record per particle each frame.
 
+mod cable;
 mod light;
 mod look;
 mod model;
@@ -8,6 +9,7 @@ mod record;
 mod sprite;
 mod strip;
 
+pub use cable::{CableBatch, CableParams, CableSettings};
 pub use light::{Falloff, LightBatch, LightKind, LightParams, LightRecord, LightSettings, LIGHT_LEN};
 pub use look::Look;
 pub use model::{Meshes, ModelBatch, ModelRecord, ModelSettings, MODEL_LEN};
@@ -35,6 +37,7 @@ use crate::value::{Now, Scope, Span};
 pub enum RendererSettings {
     Sprite(SpriteSettings),
     Strip(StripSettings),
+    Cable(CableSettings),
     Model(ModelSettings),
     Projected(ProjectedSettings),
     Light(LightSettings),
@@ -46,6 +49,8 @@ pub struct DrawList {
     pub sprites: Vec<SpriteBatch>,
     /// Ropes and trails. Between a system's sprites and strips the smaller `renderer` is drawn first.
     pub strips: Vec<StripBatch>,
+    /// Opaque tubes.
+    pub cables: Vec<CableBatch>,
     /// The scene draws these with its own models.
     pub models: Vec<ModelBatch>,
     pub projected: Vec<ProjectedBatch>,

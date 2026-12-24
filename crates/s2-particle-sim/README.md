@@ -21,7 +21,8 @@ Plays Source 2 particle systems (`vpcf_c`, read by `s2-particle`) by the rules o
   does not change over time (blend mode, textures, sorting, orientation) is in `program.renderers()`. Ropes and trails give
   a `StripBatch` in `list.strips`, one `StripRecord` per segment (148 bytes). The docs of `StripRecord` and `StripSettings`
   say how the engine's shader draws them. `list.models`, `list.projected` and `list.lights` are for the
-  renderers of models, of materials laid on surfaces and of lights, with records of their own; no class makes them yet.
+  renderers of models, of materials laid on surfaces and of lights, with records of their own. `list.cables` has round tubes
+  in the records of strips; the docs of `CableBatch` and `CableSettings` say how they differ.
 - A texture's numbers can have a factor for each particle, and its alpha a cut that differs by particle. The settings of
   sprites and strips carry both (`SpriteTexture::factors`, `alpha_reference`); the shader works them out from the record, and
   the docs of `Factor` and `AlphaReference` say how.
@@ -47,7 +48,8 @@ sequence 16, sequence1 20.
 | | | crop across and along, upright across and along, 4 bytes | 120 |
 | | | normals at both ends | 124, 136 |
 
-Colours are sRGB red, green, blue and linear alpha. A segment goes from its second to its third point.
+Colours are sRGB red, green, blue and linear alpha. A segment goes from its second to its third point. A cable's records are
+segments with zeros for what it does not use; after them come its floats and then its vectors, one for each name in the settings.
 
 ## The bytes of models, projections and lights
 
