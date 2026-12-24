@@ -234,10 +234,12 @@ fn a_field_that_is_turned_off_is_no_use() {
 fn references_get_new_names() {
     let mut p = ParticleFile::read(&file(sample(), Version::V4, Format::Vpcf(61))).unwrap();
     let before = p.write().unwrap();
-    assert_eq!(p.rename_references(|_| None), 0);
-    assert_eq!(p.rename_references(|_| Some(String::new())), 0);
+    assert_eq!(p.rename_references(|_| None).unwrap(), 0);
+    assert_eq!(p.rename_references(|_| Some(String::new())).unwrap(), 0);
+    let bad = p.rename_references(|r| Some(if r.ends_with("child.vpcf") { "a\0b".to_owned() } else { format!("new/{r}") }));
+    assert!(matches!(bad, Err(s2_particle::Error::NulInName(n)) if n == "a\0b"));
     assert_eq!(p.write().unwrap(), before);
-    let n = p.rename_references(|r| (r == "particles/child.vpcf").then(|| "particles/mine/child.vpcf".to_owned()));
+    let n = p.rename_references(|r| (r == "particles/child.vpcf").then(|| "particles/mine/child.vpcf".to_owned())).unwrap();
     let back = ParticleFile::read(&p.write().unwrap()).unwrap();
     assert_eq!((n, back.system().children()[0].name()), (1, Some("particles/mine/child.vpcf")));
 }
@@ -332,7 +334,7 @@ fn every_point_of_the_game_moves_away_and_back() {
         let renamed = (|| {
             let mut p = ParticleFile::read(item.bytes).map_err(|e| e.to_string())?;
             let names: Vec<String> = p.system().references().iter().map(|r| r.name.to_owned()).collect();
-            let n = p.rename_references(|r| Some(format!("mine/{r}")));
+            let n = p.rename_references(|r| Some(format!("mine/{r}"))).map_err(|e| e.to_string())?;
             let mut back = p.write().and_then(|b| ParticleFile::read(&b)).map_err(|e| e.to_string())?;
             let listed = back.block(s2_resource::FourCC::RERL).map(s2_resource::rerl::read).transpose().map_err(|e| e.to_string())?.unwrap_or_default();
             if listed.iter().any(|r| !r.name.starts_with("mine/")) || listed.is_empty() != names.is_empty() {
@@ -345,7 +347,7 @@ fn every_point_of_the_game_moves_away_and_back() {
             if now != names.iter().map(|r| format!("mine/{r}")).collect::<Vec<_>>() {
                 return Err("a name did not change".to_owned());
             }
-            back.rename_references(|r| r.strip_prefix("mine/").map(str::to_owned));
+            back.rename_references(|r| r.strip_prefix("mine/").map(str::to_owned)).map_err(|e| e.to_string())?;
             let (start, end) =
                 (ParticleFile::read(item.bytes).map_err(|e| e.to_string())?, back.write().and_then(|b| ParticleFile::read(&b)).map_err(|e| e.to_string())?);
             let rerl = |p: &ParticleFile| p.block(s2_resource::FourCC::RERL).map(<[u8]>::to_vec);

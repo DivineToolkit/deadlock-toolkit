@@ -208,10 +208,15 @@ impl ParticleFile {
     }
 
     /// Asks for a new name for every resource reference ([`System::references`]) and returns how many changed; `None` and
-    /// an empty name leave it. Works in every format.
-    pub fn rename_references(&mut self, mut rename: impl FnMut(&str) -> Option<String>) -> usize {
+    /// an empty name leave it. Works in every format. A name no file can hold is an error and changes nothing.
+    pub fn rename_references(&mut self, mut rename: impl FnMut(&str) -> Option<String>) -> Result<usize> {
+        let names: Vec<_> = self.system().references().iter().map(|r| rename(r.name)).collect();
+        if let Some(bad) = names.iter().flatten().find(|n| n.contains('\0')) {
+            return Err(Error::NulInName(bad.clone()));
+        }
+        let mut names = names.into_iter();
         let root = &mut self.doc.root;
-        view::rename_refs(root.ty, root.flag, &mut root.value, &mut rename)
+        Ok(view::rename_refs(root.ty, root.flag, &mut root.value, &mut |_| names.next().flatten()))
     }
 
     /// The bytes of the first block of a kind as read (`RERL`, `RED2`); DATA as read, not as edited.

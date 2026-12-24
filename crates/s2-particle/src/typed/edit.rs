@@ -1,7 +1,7 @@
 //! Typed access to a file's definition and functions, and changes to its tree: functions and children added, copied,
 //! removed and moved.
 
-use s2_kv3::{Node, Val, Value as Kv, WireType};
+use s2_kv3::{Compression, Document, Guid, Header, Node, Val, Value as Kv, Version, WireType};
 
 use super::kv::{self, build, Members};
 use super::{list, versions, ObjectMut, ObjectRef, Part, Sides, ValueError};
@@ -90,10 +90,10 @@ impl ParticleFile {
     }
 
     /// Adds a function of a class at `index` (the end when past it) and returns it to edit. Refuses a class the
-    /// engine does not know, one of another list, and one the definition's behavior version drops on load.
+    /// engine does not know, one of another list, and one the definition's behavior version or a GPU system drops on load.
     pub fn insert_function(&mut self, list: List, index: usize, class: &str) -> Result<ObjectMut<'_>, ValueError> {
         current(self.format())?;
-        let c = admit(class, list, self.system().behavior_version())?;
+        let c = self.admits(class, list)?;
         let item = build(&Kv::Object(vec![("_class".to_owned(), Kv::String(c.name.to_owned()))]), self.kv3_version())?;
         let at = self.insert_into(list, index, item, None)?;
         self.function_mut(list, at)
@@ -111,14 +111,19 @@ impl ParticleFile {
     /// to refuse it: it depends on its neighbours.
     pub fn insert_part(&mut self, list: List, at: usize, part: &Part) -> Result<usize, ValueError> {
         current(self.format())?;
-        let behavior = self.system().behavior_version();
-        let class = admit(part.class().name, list, behavior)?;
+        self.admits(part.class().name, list)?;
+        let node = fits(part, list.base(), 1, self.system().behavior_version(), self.kv3_version())?;
+        self.insert_into(list, at, node, part.origin().skips)
+    }
+
+    /// The class, unless the engine would drop it from that list of this system.
+    fn admits(&self, class: &str, list: List) -> Result<&'static Class, ValueError> {
+        let class = admit(class, list, self.system().behavior_version())?;
         let gpu = self.system().get("m_bIsGPUParticleSystem").and_then(|n| n.as_bool()).unwrap_or(false);
         if gpu && !class.gpu && !matches!(list, List::PreEmission | List::Emitters) {
             return Err(ValueError::NotGpu(class.name));
         }
-        fits(part, 1, behavior)?;
-        self.insert_into(list, at, part.stored_as(list.base(), self.kv3_version()), part.origin().skips)
+        Ok(class)
     }
 
     /// Copies the function at `index` of another file's list to `at` (the end when past it) of the same list here and
@@ -235,16 +240,24 @@ impl ParticleFile {
     }
 }
 
-/// Whether a part can go into a list that is `depth` containers deep in a system of a behavior version.
-pub(super) fn fits(part: &Part, depth: usize, behavior: i64) -> Result<(), ValueError> {
+/// The node to store for a part in a list of `declared` that is `depth` containers deep in a system of a behavior version,
+/// if it can go there.
+pub(super) fn fits(part: &Part, declared: &str, depth: usize, behavior: i64, version: Version) -> Result<Node, ValueError> {
     if depth + kv::depth(part.node()) >= s2_kv3::MAX_DEPTH {
         return Err(ValueError::TooDeep);
     }
     let o = ObjectRef::new(part.class(), part.members());
     versions::same_meaning(o, part.origin().behavior.unwrap_or(behavior), behavior)?;
     match first_error(o) {
-        Some(p) => Err(ValueError::Refused(Box::new(p))),
-        None => Ok(()),
+        Some(p) => return Err(ValueError::Refused(Box::new(p))),
+        None => {}
+    }
+    // One made by hand may hold what no file can.
+    let node = part.stored_as(declared, version);
+    let header = Header { version, format: Guid::GENERIC, compression: Compression::None, dict_id: 0 };
+    match Document::new(header, node.clone()).encode() {
+        Ok(_) => Ok(node),
+        Err(e) => Err(ValueError::Unwritable(e.to_string())),
     }
 }
 

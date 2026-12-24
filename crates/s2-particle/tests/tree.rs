@@ -3,7 +3,7 @@
 mod common;
 
 use common::*;
-use s2_kv3::{same_values, Node, Val, Value as Kv, Version, WireType};
+use s2_kv3::{same_values, Flag, Node, Typed, Val, Value as Kv, Version, WireType};
 use s2_particle::schema::Type;
 use s2_particle::typed::{Color, FloatInput, ObjectValue, Part, Value, ValueError};
 use s2_particle::validate::{validate, Rule};
@@ -221,6 +221,42 @@ fn a_part_the_engine_would_drop_or_misread_is_refused() {
     assert_eq!(p.write().unwrap(), before, "a refused part changes nothing");
     let mut gpu = read(definition(vec![("m_nBehaviorVersion", int(12)), ("m_bIsGPUParticleSystem", Node::new(WireType::True, Val::None))]), Version::V5);
     assert_eq!(gpu.insert_part(List::Renderers, 0, &part(class("C_OP_RenderRopes", vec![]))), Err(ValueError::NotGpu("C_OP_RenderRopes")));
+    assert_eq!(gpu.insert_function(List::Renderers, 0, "C_OP_RenderRopes").map(drop), Err(ValueError::NotGpu("C_OP_RenderRopes")));
+    // These two lists run on the CPU in such a system too.
+    assert_eq!(gpu.insert_part(List::Emitters, 0, &part(class("C_OP_InstantaneousEmitter", vec![]))), Ok(0));
+    assert_eq!(gpu.insert_part(List::PreEmission, 0, &part(class("C_OP_SetSingleControlPointPosition", vec![]))), Ok(0));
+}
+
+#[test]
+fn a_part_no_file_can_hold_is_refused() {
+    let ints = |n| Node::new(WireType::ArrayTypedAux, Val::Typed(Typed { elem: WireType::Int32, flag: None, items: vec![Val::Int(1); n] }));
+    let stale = [
+        Node::new(WireType::Int32, Val::String("x".into())),
+        Node { ty: WireType::Int32, flag: Some(Flag::Resource), value: Val::Int(1) },
+        ints(0),
+        s("a\0b"),
+        obj(vec![("a\0b", int(1))]),
+    ];
+    let start = with_sprites();
+    let refused = |r: Result<usize, ValueError>| assert!(matches!(r, Err(ValueError::Unwritable(_))), "{r:?}");
+    for version in [Version::V4, Version::V5] {
+        let mut start = start.clone();
+        if version == Version::V4 {
+            start = read(definition(vec![("m_nBehaviorVersion", int(12)), ("m_Renderers", typed_objects(vec![class("C_OP_RenderSprites", vec![])]))]), version);
+        }
+        for bad in &stale {
+            let mut p = start.clone();
+            refused(p.insert_part(List::Operators, 0, &Part::from_node(class("C_OP_Decay", vec![("stale", bad.clone())])).unwrap()));
+            let layer = Part::of_class("TextureGroup_t", obj(vec![("stale", bad.clone())])).unwrap();
+            refused(p.function_mut(List::Renderers, 0).unwrap().insert_item("m_vecTexturesInput", 0, &layer));
+            assert_eq!(p.document(), start.document());
+        }
+        // What does go in can be written.
+        let mut p = start.clone();
+        if p.insert_part(List::Operators, 0, &Part::from_node(class("C_OP_Decay", vec![("stale", ints(300))])).unwrap()).is_ok() {
+            rewritten(&p);
+        }
+    }
 }
 
 #[test]

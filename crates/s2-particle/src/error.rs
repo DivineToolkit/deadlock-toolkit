@@ -26,6 +26,8 @@ pub enum Error {
     Conversion { from: u8, path: Path, reason: &'static str },
     #[error("the bytes are no part: {0}")]
     NotAPart(&'static str),
+    #[error("the name {0:?} contains a NUL byte, which no file can hold")]
+    NulInName(String),
     #[error("there is no file {0}")]
     NoFile(String),
 }

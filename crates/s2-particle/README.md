@@ -36,12 +36,18 @@ Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game
   - Changes to the tree: `copy_function` (from another file, whichever KV3 version each has), `duplicate_function`,
     `move_function`; `add_child`, `insert_child`, `move_child`, `remove_child`, `child_mut`; and on an object `add_item`,
     `insert_item`, `move_item`, `remove_item` for the objects of a list field. A `Part` is a function, child or list
-    object on its own, as stored, and `Part::to_bytes` keeps one outside a file. A part the engine would drop or misread
-    is refused and changes nothing. In systems below behavior version 6 the position in
-    `m_nFirstMultipleOverride_BackwardCompat` follows its initializers.
+    object on its own, as stored, and `Part::to_bytes` keeps one outside a file. A `Part` is refused, and
+    nothing changes, when the engine would drop it, when it holds a value the engine refuses or misreads or no file can
+    hold, when it is of another class than the list, and when the engine makes something else of it in the behavior version
+    of the system it goes into (`ValueError::VersionMeaning`; the engine has no conversion between those). Keys the engine
+    never reads are not checked. A function list is never set or reset as a whole.
+  - Below behavior version 6 the engine skips the initializers before `m_nFirstMultipleOverride_BackwardCompat` when they
+    set nothing new. That position stays between the same functions; only a function moved past another there changes
+    sides. The opposite change brings it back to where it was, as long as the file is not written and read in between
+    (a `Part` keeps its side, a moved function does not).
   - `System::points()` lists every control point the system names (fields, inputs, lists, defaults of absent fields), and
     `ParticleFile::renumber_points` gives them other numbers at once, or names the uses that cannot follow and changes
-    nothing.
+    nothing. It refuses to make two points in use one; `merge_points` does.
   - Defaults come from the dump, from the type's own default in classes the dump instantiated, and from the engine's
     constructors (`DefaultSource`): the function base, and every resource handle (six named defaults, such as the base
     sprite texture, the rest null); renderer base fields differ per renderer class and stay unknown.

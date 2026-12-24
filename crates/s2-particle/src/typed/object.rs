@@ -328,8 +328,7 @@ impl<'a> ObjectMut<'a> {
         if !schema().derives_from(part.class().name, declared) {
             return Err(ValueError::WrongClass { class: part.class().name, wanted: declared });
         }
-        edit::fits(part, self.depth + 1, self.behavior)?;
-        let node = part.stored_as(declared, self.version);
+        let node = edit::fits(part, declared, self.depth + 1, self.behavior, self.version)?;
         if self.list_mut(name).is_none() {
             self.members.push((name.to_owned(), Node::new(s2_kv3::WireType::Array, Val::Array(Vec::new()))));
         }
