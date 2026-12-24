@@ -99,6 +99,7 @@ mod operator {
     pub mod decay;
     pub mod distance_between_transforms;
     pub mod distance_to_transform;
+    pub mod end_cap_decay;
     pub mod end_cap_timed_decay;
     pub mod fade_and_kill;
     pub mod fade_in;
@@ -301,6 +302,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::decay::CLASS,
     &operator::distance_between_transforms::CLASS,
     &operator::distance_to_transform::CLASS,
+    &operator::end_cap_decay::CLASS,
     &operator::end_cap_timed_decay::CLASS,
     &operator::fade_and_kill::CLASS,
     &operator::fade_in::CLASS,
