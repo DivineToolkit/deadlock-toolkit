@@ -116,6 +116,7 @@ mod operator {
     pub mod inherit_from_parent_particles;
     pub mod inherit_from_parent_particles_v2;
     pub mod interpolate_radius;
+    pub mod lag_compensation;
     pub mod lerp_end_cap_scalar;
     pub mod lerp_end_cap_vector;
     pub mod lerp_scalar;
@@ -337,6 +338,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::inherit_from_parent_particles::CLASS,
     &operator::inherit_from_parent_particles_v2::CLASS,
     &operator::interpolate_radius::CLASS,
+    &operator::lag_compensation::CLASS,
     &operator::lerp_end_cap_scalar::CLASS,
     &operator::lerp_end_cap_vector::CLASS,
     &operator::lerp_scalar::CLASS,
