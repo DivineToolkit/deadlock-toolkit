@@ -248,9 +248,8 @@ pub(super) fn fits(part: &Part, declared: &str, depth: usize, behavior: i64, ver
     }
     let o = ObjectRef::new(part.class(), part.members());
     versions::same_meaning(o, part.origin().behavior.unwrap_or(behavior), behavior)?;
-    match first_error(o) {
-        Some(p) => return Err(ValueError::Refused(Box::new(p))),
-        None => {}
+    if let Some(p) = first_error(o) {
+        return Err(ValueError::Refused(Box::new(p)));
     }
     // One made by hand may hold what no file can.
     let node = part.stored_as(declared, version);
