@@ -188,6 +188,7 @@ mod operator {
     pub mod spin_yaw;
     pub mod vector_noise;
     pub mod velocity_decay;
+    pub mod velocity_matching_force;
 }
 
 mod preemission {
@@ -404,6 +405,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::spin_yaw::CLASS,
     &operator::vector_noise::CLASS,
     &operator::velocity_decay::CLASS,
+    &operator::velocity_matching_force::CLASS,
     &preemission::choose_random_children_in_group::CLASS,
     &preemission::distance_between_cps_to_cp::CLASS,
     &preemission::force_control_point_stub::CLASS,
