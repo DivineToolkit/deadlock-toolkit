@@ -187,6 +187,7 @@ mod operator {
 }
 
 mod preemission {
+    pub mod choose_random_children_in_group;
     pub mod distance_between_cps_to_cp;
     pub mod force_control_point_stub;
     pub mod hsv_shift_to_cp;
@@ -394,6 +395,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::spin_yaw::CLASS,
     &operator::vector_noise::CLASS,
     &operator::velocity_decay::CLASS,
+    &preemission::choose_random_children_in_group::CLASS,
     &preemission::distance_between_cps_to_cp::CLASS,
     &preemission::force_control_point_stub::CLASS,
     &preemission::hsv_shift_to_cp::CLASS,
