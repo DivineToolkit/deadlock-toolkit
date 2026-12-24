@@ -66,7 +66,7 @@ pub enum Feathering {
 /// - 3: extra1. 4: extra2. 5: the colour's alpha. 6: the record's radius. 7: roll. 8: yaw. 9: pitch.
 /// - 10: h. 11: 2 * (h - 0.5). 12: age * h + 1. 13: 2 * (h - 0.5) * age + sign(h - 0.5).
 ///
-/// h is `fract(random * k)`, where k is another number for each use: see [`FactorSeeds`].
+/// h is `fract(random * k)`, where k is another number for each use: see [`FactorSeeds`](super::FactorSeeds).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Factor(pub u8);
 
@@ -130,7 +130,7 @@ pub struct SpriteTexture {
     pub channels: i64,
     /// `ParticleTextureLayerBlendType_t`; 0 is multiply.
     pub blend_mode: i64,
-    /// Adds `fract(random * randomize)` of [`FactorSeeds`] to the texture's place.
+    /// Adds `fract(random * randomize)` of [`FactorSeeds`](super::FactorSeeds) to the texture's place.
     pub randomize_offsets: bool,
     pub clamp_uvs: bool,
     pub factors: TextureFactors,
