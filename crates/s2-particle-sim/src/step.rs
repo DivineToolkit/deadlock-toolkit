@@ -35,6 +35,7 @@ const MOST_FRAMES_AGAIN: u32 = 4096;
 
 /// A system's clocks, in seconds.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Time {
     /// Simulated time. Below 0 a child still waits: for its delay, or without end when it is asleep.
     pub current: f32,

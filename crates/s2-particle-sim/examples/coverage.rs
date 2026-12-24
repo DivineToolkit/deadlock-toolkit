@@ -78,6 +78,7 @@ fn print_file(f: &FileCoverage) {
             State::Implemented => println!("  {} {}", g.path, g.class),
             State::Approximate(r) => println!("  {} {}: {}", g.path, g.class, r.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")),
             State::Missing(r) => println!("  {} {}: missing, {r}", g.path, g.class),
+            _ => {}
         }
     }
     f.children.iter().for_each(|c| println!("  child {c}"));

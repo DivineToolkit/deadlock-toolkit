@@ -7,7 +7,7 @@ use std::sync::Arc;
 use common::*;
 use s2_kv3::Node;
 use s2_particle_sim::op::prelude::*;
-use s2_particle_sim::{ChildReport, Options, Program, Sim, Tables};
+use s2_particle_sim::{Options, Program, Sim, Tables};
 
 const STEP: f32 = 0.0625;
 const PLAY: Stop = Stop { infinite_only: false, remove_all: false, wake_on_stop: false, play_endcap: true };
@@ -198,7 +198,9 @@ fn a_restart_leaves_the_endcap() {
     // What was asked for before a restart is forgotten.
     sim.stop(PLAY);
     sim.restart();
-    assert_eq!((sim.count(), sim.time(), sim.is_stopped()), (0, Time { previous: 0.0, previous_dt: 0.0, endcap_start: 0.0, ..Time::default() }, false));
+    let mut time = Time::default();
+    (time.previous, time.previous_dt, time.endcap_start) = (0.0, 0.0, 0.0);
+    assert_eq!((sim.count(), sim.time(), sim.is_stopped()), (0, time, false));
     assert_eq!(steps(&mut sim, 4), 6);
     assert_eq!((sim.floats(Attribute::RADIUS), sim.is_finished()), (vec![5.0; 6], false));
 }
@@ -310,6 +312,8 @@ fn the_report_says_what_waits_for_the_stop() {
     let children = arr(vec![child("particles/a.vpcf", false), child("particles/b.vpcf", true)]);
     let p = program(&effect(vec![("m_Children", children), ("m_Operators", arr(vec![ramp(1.0, -1), ramp(1.0, 0), ramp(1.0, 1)]))]));
     assert_eq!(p.report().functions.iter().map(|f| f.endcap_only).collect::<Vec<_>>(), [false, false, true]);
-    let [a, b] = [("particles/a.vpcf", false), ("particles/b.vpcf", true)].map(|(n, endcap_only)| ChildReport { name: n.to_owned(), endcap_only });
-    assert_eq!(p.report().children, [a, b]);
+    assert_eq!(
+        p.report().children.iter().map(|c| (c.name.as_str(), c.endcap_only)).collect::<Vec<_>>(),
+        [("particles/a.vpcf", false), ("particles/b.vpcf", true)]
+    );
 }

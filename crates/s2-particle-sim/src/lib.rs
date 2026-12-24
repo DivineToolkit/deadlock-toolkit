@@ -28,6 +28,7 @@ pub mod model;
 mod needs;
 #[doc(hidden)]
 pub mod noise;
+#[doc(hidden)]
 pub mod op;
 mod ops;
 mod point;
@@ -43,6 +44,7 @@ pub mod tables;
 pub mod traits;
 mod tree;
 mod usage;
+#[doc(hidden)]
 pub mod value;
 pub mod world;
 

@@ -66,6 +66,7 @@ impl PointKind {
 
 /// One use of a control point by a field.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct PointUse {
     pub point: usize,
     /// 0 to 2 when only one number of its position counts.

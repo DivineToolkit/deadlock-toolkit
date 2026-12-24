@@ -2,8 +2,10 @@ use super::{Batch, DrawList, RendererSettings, SpriteRecord};
 use crate::math::{truncate, Vec3};
 
 /// How a pixel joins what is behind it (`m_nOutputBlendMode`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum BlendMode {
+    #[default]
     Alpha,
     Add,
     BlendAdd,
@@ -14,8 +16,10 @@ pub enum BlendMode {
 }
 
 /// Which way a sprite faces (`m_nOrientationType`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Orientation {
+    #[default]
     ScreenAligned,
     ScreenZAligned,
     WorldZAligned,
@@ -25,25 +29,31 @@ pub enum Orientation {
 }
 
 /// The order inside a renderer (`m_nSortMethod`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Sort {
     /// Far to near.
+    #[default]
     Nearest,
     /// Storage order: records are in creation order.
     CreationTime,
 }
 
 /// What runs a sprite sheet (`m_nAnimationType`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Animation {
+    #[default]
     FixedRate,
     FitLifetime,
     ManualFrames,
 }
 
 /// Soft edges against the scene (`m_nFeatheringMode`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Feathering {
+    #[default]
     Off,
     Optional,
     Required,
@@ -65,6 +75,7 @@ pub struct Factor(pub u8);
 /// With a sheet only the rotation's counts, and for such an entry the rotation is no angle: it is a factor on the
 /// animation's rate, 1 when it comes to 0 (`2CEB2E`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub struct TextureFactors {
     /// For kinds 0 to 2 a factor on the blend; for 3 and 4 a second one on the distortion, and the blend stays (`2C985C`).
     pub blend: Factor,
@@ -86,6 +97,7 @@ pub struct TextureFactors {
 /// `m * saturate((window + low - a) / soft)`. A soft of 0 makes a hard edge. Then it is times the particle's alpha, unless
 /// `opaque_particle` (`2CB730` and the shader).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AlphaReference {
     /// Never 0.
     pub reference: Factor,
@@ -97,6 +109,7 @@ pub struct AlphaReference {
 
 /// One enabled entry of `m_vecTexturesInput`. The first is the base, the others are layers over it.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct SpriteTexture {
     /// The texture's name, `None` for an empty handle or a gradient.
     pub name: Option<String>,
@@ -124,7 +137,8 @@ pub struct SpriteTexture {
 }
 
 /// A sprite renderer's fixed settings.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
 pub struct SpriteSettings {
     pub blend: BlendMode,
     pub orientation: Orientation,
@@ -149,6 +163,7 @@ pub struct SpriteSettings {
 
 /// A sprite renderer's values for one frame.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub struct SpriteParams {
     pub self_illum: f32,
     /// 0 is unlit.
@@ -181,6 +196,7 @@ pub struct SpriteParams {
 
 /// A texture entry's values for one frame.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub struct TextureParams {
     pub blend: f32,
     pub scale: [f32; 2],
@@ -193,6 +209,7 @@ pub struct TextureParams {
 
 /// What one sprite renderer draws in a frame.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct SpriteBatch {
     /// The renderer's position in `m_Renderers`; its settings come from [`crate::Program::renderers`].
     pub renderer: usize,

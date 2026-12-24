@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use s2_kv3::Node;
-use s2_particle_sim::draw::{AlphaReference, BlendMode, DrawList, Factor, Orientation, RendererSettings, Sort, TextureFactors};
+use s2_particle_sim::draw::{BlendMode, DrawList, Factor, Orientation, RendererSettings, Sort, TextureFactors};
 use s2_particle_sim::{Attribute, ControlPoint, Options, Reason, Reciprocal, Sim, Tables};
 use std::sync::Arc;
 
@@ -304,7 +304,8 @@ fn a_sprite_says_what_each_particle_multiplies() {
         (settings, list.sprites[0].params.alpha_softness)
     };
     let (plain, _) = sprites(vec![("m_nPerParticleAlphaRefWindow", s("SPRITECARD_TEXTURE_PP_SCALE_ROLL"))]);
-    let factors = TextureFactors { blend: Factor(1), offset: [Factor(0), Factor(7)], distortion: Factor(3), ..TextureFactors::default() };
+    let mut factors = TextureFactors::default();
+    (factors.blend, factors.offset, factors.distortion) = (Factor(1), [Factor(0), Factor(7)], Factor(3));
     assert_eq!((plain.textures[0].factors, plain.alpha_reference), (factors, None));
 
     let (cut, softness) = sprites(vec![
@@ -312,8 +313,8 @@ fn a_sprite_says_what_each_particle_multiplies() {
         ("m_nAlphaReferenceType", s("PARTICLE_ALPHA_REFERENCE_ALPHA_OPAQUE")),
         ("m_flAlphaReferenceSoftness", num(0.25)),
     ]);
-    let reference = AlphaReference { reference: Factor(3), window: Factor(0), opaque_texture: false, opaque_particle: true };
-    assert_eq!((cut.alpha_reference, softness), (Some(reference), 0.25));
+    let a = cut.alpha_reference.unwrap();
+    assert_eq!((a.reference, a.window, a.opaque_texture, a.opaque_particle, softness), (Factor(3), Factor(0), false, true, 0.25));
 }
 
 // 4821A

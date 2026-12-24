@@ -168,6 +168,7 @@ fn state(sim: &Sim) -> Vec<u32> {
                     Cell::Vector(v) => out.extend(v.map(f32::to_bits)),
                     Cell::Int(v) => out.push(v as u32),
                     Cell::Bones(v) => out.extend(v.map(u32::from)),
+                    _ => {}
                 }
             }
         }

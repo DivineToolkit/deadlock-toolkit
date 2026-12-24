@@ -34,7 +34,10 @@ impl Renderer for Models {
     }
 
     fn settings(&self) -> ModelSettings {
-        ModelSettings { models: vec![Some("a.vmdl".into()), None], variables: vec!["$ALPHA".into()], ..ModelSettings::default() }
+        let mut s = ModelSettings::default();
+        s.models = vec![Some("a.vmdl".into()), None];
+        s.variables = vec!["$ALPHA".into()];
+        s
     }
 
     fn remember(&self, state: &mut Self::State, cx: &mut DrawCx<'_>) {
@@ -83,7 +86,9 @@ impl Renderer for Projected {
     }
 
     fn settings(&self) -> ProjectedSettings {
-        ProjectedSettings { flip: true, ..ProjectedSettings::default() }
+        let mut s = ProjectedSettings::default();
+        s.flip = true;
+        s
     }
 
     fn draw(&self, (): &(), cx: &mut DrawCx<'_>, out: &mut ProjectedBatch) {
@@ -104,7 +109,9 @@ impl Renderer for Lights {
     }
 
     fn settings(&self) -> LightSettings {
-        LightSettings { kind: LightKind::Fx, ..LightSettings::default() }
+        let mut s = LightSettings::default();
+        s.kind = LightKind::Fx;
+        s
     }
 
     fn draw(&self, (): &(), cx: &mut DrawCx<'_>, out: &mut LightBatch) {

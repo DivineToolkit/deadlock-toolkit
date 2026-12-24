@@ -49,6 +49,7 @@ impl StepCx {
 
 /// The entry of a snapshot's column that goes into the attribute `to`; `None` when there is no such column or it holds
 /// another kind (`15C910`).
+#[doc(hidden)]
 pub fn stored(snapshot: &Snapshot, from: Attribute, to: Attribute, i: usize) -> Option<Cell> {
     let column = u8::try_from(from.index()).ok()?;
     match to.kind() {
@@ -59,6 +60,7 @@ pub fn stored(snapshot: &Snapshot, from: Attribute, to: Attribute, i: usize) -> 
 }
 
 /// One of `count` entries at random: by the system's counter, or by a seed of its own and the draws made with it.
+#[doc(hidden)]
 pub fn drawn_entry(random: &mut Random, seed: i32, draws: &mut i32, count: usize) -> usize {
     let draw = if seed == 0 {
         random.query()
@@ -72,6 +74,7 @@ pub fn drawn_entry(random: &mut Random, seed: i32, draws: &mut i32, count: usize
 
 /// Goes through a snapshot's entries, one particle after another, as the skinned classes do.
 #[derive(Debug, Clone, Copy)]
+#[doc(hidden)]
 pub struct Steps {
     pub count: usize,
     pub step: i32,
@@ -99,6 +102,7 @@ impl Steps {
 
 /// The space of a control point, with the length of its axes (`498A0`).
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[doc(hidden)]
 pub struct Space {
     pub rows: [Vec3; 3],
     pub at: Vec3,

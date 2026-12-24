@@ -243,6 +243,7 @@ struct Entry {
 
 /// A control point one system sets for one of its children.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ChildPoint {
     /// Positions in [`Effect::systems`], as is `child`.
     pub system: usize,

@@ -6,6 +6,7 @@ pub const LIGHT_LEN: usize = 52;
 
 /// `ParticleLightTypeChoiceList_t`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum LightKind {
     #[default]
     Point,
@@ -18,6 +19,7 @@ pub enum LightKind {
 
 /// How a light fades with the distance d (`380B70`, `380A00`). Past its range there is none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Falloff {
     /// `(10000 * (1 - l) + 100 * l) / ((1 - l) * d * d + l * d)` with l = `linearity`: 1 at a distance of 100.
     #[default]
@@ -51,6 +53,7 @@ impl LightRecord {
 
 /// A light renderer's fixed settings.
 #[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
 pub struct LightSettings {
     pub kind: LightKind,
     pub falloff: Falloff,
@@ -61,6 +64,7 @@ pub struct LightSettings {
 
 /// A light renderer's values for one frame.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub struct LightParams {
     /// From 0 to 1.
     pub linearity: f32,
@@ -72,6 +76,7 @@ pub struct LightParams {
 
 /// What one light renderer adds in a frame.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct LightBatch {
     /// The renderer's position in `m_Renderers`.
     pub renderer: usize,

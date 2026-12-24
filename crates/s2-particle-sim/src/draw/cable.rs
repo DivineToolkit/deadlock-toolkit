@@ -3,6 +3,7 @@ use crate::math::Vec3;
 
 /// A cable renderer's fixed settings: a round tube through the particles, lit and opaque (`C48D0`).
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct CableSettings {
     pub material: Option<String>,
     /// The least and most steps of a segment's curve (`C7910`). Between them it has
@@ -21,6 +22,7 @@ pub struct CableSettings {
 
 /// How a cable's textures lie.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub struct CableParams {
     /// Repeats round the tube, and along it for each 1 of the records' `v`.
     pub repeats: [f32; 2],
@@ -35,6 +37,7 @@ pub struct CableParams {
 /// a [strip's](StripRecord) is, but as a tube: `normals` are where the way round begins at both ends. A radius that comes out
 /// below 0 is none. Only the points, `colors`, `v` and `normals` are set.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct CableBatch {
     /// The renderer's position in `m_Renderers`.
     pub renderer: usize,

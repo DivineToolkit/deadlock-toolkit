@@ -5,6 +5,7 @@ pub const MODEL_LEN: usize = 80;
 
 /// How a model picks the parts it shows (`m_nSubModelFieldType`), by [`ModelRecord::meshes`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Meshes {
     /// Those it shows by itself.
     #[default]
@@ -49,6 +50,7 @@ impl ModelRecord {
 
 /// A model renderer's fixed settings.
 #[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
 pub struct ModelSettings {
     pub models: Vec<Option<String>>,
     /// The control point whose model comes before those of the list.
@@ -77,6 +79,7 @@ pub struct ModelSettings {
 
 /// What one model renderer draws in a frame.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct ModelBatch {
     /// The renderer's position in `m_Renderers`.
     pub renderer: usize,

@@ -5,9 +5,7 @@ mod common;
 use common::*;
 use s2_kv3::Node;
 use s2_particle::ParticleFile;
-use s2_particle_sim::draw::{
-    Animation, BlendMode, DrawCx, DrawList, Feathering, Orientation, RendererSettings, Sort, StripBatch, StripPoint, StripRecord, StripSettings, StripTexture,
-};
+use s2_particle_sim::draw::{DrawCx, DrawList, RendererSettings, Sort, StripBatch, StripPoint, StripRecord, StripSettings};
 use s2_particle_sim::op::prelude::*;
 use s2_particle_sim::Options;
 
@@ -29,28 +27,9 @@ impl Renderer for Ropes {
     }
 
     fn settings(&self) -> StripSettings {
-        StripSettings {
-            alpha_reference: None,
-            blend: BlendMode::Alpha,
-            orientation: Orientation::ScreenAligned,
-            sort: Sort::CreationTime,
-            textures: Vec::new(),
-            crops: true,
-            gamma_correct_colors: true,
-            animation: Animation::FixedRate,
-            animation_rate: 0.1,
-            animate_in_fps: false,
-            blend_frames: true,
-            start_fade_dot: 1.0,
-            end_fade_dot: 2.0,
-            feathering: Feathering::Off,
-            disable_depth_test: false,
-            limits_size: false,
-            clamp_v: false,
-            texture: StripTexture::Along,
-            steps: [1, 128],
-            step_scale: 1.0,
-        }
+        let mut s = StripSettings::default();
+        (s.sort, s.steps, s.step_scale) = (Sort::CreationTime, [1, 128], 1.0);
+        s
     }
 
     fn remember(&self, state: &mut (u32, usize), cx: &mut DrawCx<'_>) {

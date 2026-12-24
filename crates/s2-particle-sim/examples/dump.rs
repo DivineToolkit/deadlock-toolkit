@@ -79,6 +79,7 @@ fn cell(c: Cell) -> String {
         Cell::Vector(v) => list(v.into_iter().map(number)),
         Cell::Int(v) => v.to_string(),
         Cell::Bones(v) => list(v.into_iter().map(|b| b.to_string())),
+        _ => "null".to_owned(),
     }
 }
 

@@ -202,7 +202,7 @@ fn every_effect_builds_and_runs() {
             let state = match &f.state {
                 State::Implemented => 0,
                 State::Approximate(_) => 1,
-                State::Missing(_) => 2,
+                _ => 2,
             };
             states[state] += 1;
         }

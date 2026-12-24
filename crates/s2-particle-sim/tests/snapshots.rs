@@ -25,6 +25,7 @@ fn values(sim: &Sim, a: Attribute) -> Vec<f32> {
             Cell::Vector([x, ..]) | Cell::Float(x) => x,
             Cell::Int(n) => n as f32,
             Cell::Bones([b, ..]) => f32::from(b),
+            _ => f32::NAN,
         })
         .collect()
 }

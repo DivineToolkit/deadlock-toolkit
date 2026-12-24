@@ -23,6 +23,7 @@ use crate::value::{input_reads, Setup};
 
 /// The system's own fields.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Definition {
     pub behavior_version: i64,
     /// Limited to what the engine allows.

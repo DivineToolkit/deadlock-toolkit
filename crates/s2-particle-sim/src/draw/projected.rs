@@ -30,6 +30,7 @@ impl ProjectedRecord {
 
 /// The fixed settings of a renderer that projects.
 #[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
 pub struct ProjectedSettings {
     pub materials: Vec<Option<String>>,
     /// Mirrors the texture's u.
@@ -41,6 +42,7 @@ pub struct ProjectedSettings {
 
 /// What one such renderer draws in a frame. It changes surfaces before the scene lights them.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct ProjectedBatch {
     /// The renderer's position in `m_Renderers`.
     pub renderer: usize,

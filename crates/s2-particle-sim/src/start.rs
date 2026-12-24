@@ -55,6 +55,7 @@ impl Anchor {
 
 /// How a file attaches one control point.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Driver {
     pub point: usize,
     pub anchor: Anchor,
@@ -69,6 +70,7 @@ pub struct Driver {
 
 /// A named set of control points in a file, `preview` or `game` mostly.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Configuration {
     pub name: String,
     pub drivers: Vec<Driver>,
@@ -79,6 +81,7 @@ pub struct Configuration {
 
 /// Where a starting point comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Origin {
     /// A configuration of the file.
     File,
@@ -90,6 +93,7 @@ pub enum Origin {
 
 /// A control point as it starts.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct StartPoint {
     pub point: usize,
     pub origin: Origin,
@@ -132,6 +136,7 @@ impl StartPoint {
 
 /// The control points an effect starts with.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct Start {
     /// The configuration they are from, by its place in the file.
     pub configuration: Option<usize>,

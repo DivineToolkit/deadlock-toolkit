@@ -14,6 +14,7 @@ pub const PARENT_GONE: i32 = i32::MIN;
 
 /// One particle's value of an attribute.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub enum Cell {
     Float(f32),
     Vector([f32; 3]),

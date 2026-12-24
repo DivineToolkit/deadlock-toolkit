@@ -3,6 +3,7 @@ use crate::math::Vec3;
 /// The numbers the engine's vertex programs make a texture's random values with, for each of its uses: `fract(random * k)` with
 /// the [`random`](super::SpriteRecord::random) of the particle.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct FactorSeeds {
     pub scale: f32,
     pub offset: [f32; 2],

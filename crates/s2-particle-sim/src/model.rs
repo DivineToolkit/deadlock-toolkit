@@ -14,7 +14,9 @@ use crate::op::{Build, BuildError, StepCx};
 use crate::point::{Transform, POINTS};
 use crate::report::Reason;
 use crate::step::Sim;
+#[doc(hidden)]
 pub use pick::{Pick, Picked};
+#[doc(hidden)]
 pub use skin::Skin;
 
 /// What of a model does not change while it moves.
@@ -132,6 +134,7 @@ impl Transform {
 
 /// A hitbox where it was at a moment, or a bone with a box round it.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[doc(hidden)]
 pub struct Placed {
     pub mins: Vec3,
     pub maxs: Vec3,
@@ -152,6 +155,7 @@ impl Placed {
 
 /// The hitboxes of what stands at a control point, now and the time before when a class asked.
 #[derive(Debug, Clone)]
+#[doc(hidden)]
 pub struct Hitboxes {
     pub now: Arc<[Placed]>,
     pub before: Arc<[Placed]>,
@@ -178,6 +182,7 @@ impl Hitboxes {
 
 /// Which hitboxes a class asks for.
 #[derive(Debug, Clone, PartialEq)]
+#[doc(hidden)]
 pub struct HitboxInput {
     /// `None` when the function names no model.
     point: Option<usize>,

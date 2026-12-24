@@ -73,16 +73,19 @@ impl StripRecord {
 }
 
 /// Which way the texture runs along a strip.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum StripTexture {
     /// By the records' `v`, over the whole rope. With a sheet each segment has all of its frame, by `upright`.
+    #[default]
     Along,
     /// Each segment has all of it, by `upright`: from 0 at a trail's head, the second point, to 1 at its tail.
     HeadToTail,
 }
 
 /// A rope or trail renderer's fixed settings. What a sprite renderer has too means the same.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
 pub struct StripSettings {
     pub blend: BlendMode,
     /// Which way the width goes: across the curve and the camera's direction, or the world's up, or the normals.
@@ -148,6 +151,7 @@ impl StripSettings {
 
 /// What one rope or trail renderer draws in a frame.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct StripBatch {
     /// The renderer's position in `m_Renderers`; its settings come from [`crate::Program::renderers`].
     pub renderer: usize,

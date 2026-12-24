@@ -153,6 +153,7 @@ pub fn reasons(file: &ParticleFile) -> Vec<Reason> {
         State::Implemented => None,
         State::Approximate(r) => Some(r.clone()),
         State::Missing(r) => Some(vec![r.clone()]),
+        _ => None,
     });
     found.unwrap_or_default()
 }

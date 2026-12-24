@@ -12,12 +12,17 @@ mod sprite;
 mod strip;
 
 pub use cable::{CableBatch, CableParams, CableSettings};
-pub use lamp::{falloff_curve, linear, shine, LightSlots};
+pub use lamp::{falloff_curve, linear};
+#[doc(hidden)]
+pub use lamp::{shine, LightSlots};
 pub use light::{Falloff, LightBatch, LightKind, LightParams, LightRecord, LightSettings, LIGHT_LEN};
+#[doc(hidden)]
 pub use look::Look;
 pub use model::{Meshes, ModelBatch, ModelRecord, ModelSettings, MODEL_LEN};
 pub use projected::{ProjectedBatch, ProjectedRecord, ProjectedSettings, PROJECTED_LEN};
-pub use record::{scaled, tinted, Scales, SpriteRecord, RECORD_LEN};
+#[doc(hidden)]
+pub use record::{scaled, tinted, Scales};
+pub use record::{SpriteRecord, RECORD_LEN};
 pub use seeds::{FactorSeeds, FACTOR_SEEDS, REFERENCE_SEEDS, SHEET_RATE_SEEDS};
 pub use sprite::{
     AlphaReference, Animation, BlendMode, Factor, Feathering, Orientation, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, TextureFactors,
@@ -49,6 +54,7 @@ pub enum RendererSettings {
 
 /// One frame of one system. Reuse it: its buffers are kept.
 #[derive(Debug, Clone, Default, PartialEq)]
+#[non_exhaustive]
 pub struct DrawList {
     pub sprites: Vec<SpriteBatch>,
     /// Ropes and trails. Between a system's sprites and strips the smaller `renderer` is drawn first.
@@ -62,6 +68,7 @@ pub struct DrawList {
 }
 
 /// What one renderer fills in for one frame: one kind of [`DrawList`]'s batches.
+#[doc(hidden)]
 pub trait Batch: Default + 'static {
     /// What does not change while an effect plays.
     type Settings: Into<RendererSettings>;
@@ -77,6 +84,7 @@ fn put(out: &mut Vec<u8>, v: &[f32]) {
 }
 
 /// What a renderer reads.
+#[doc(hidden)]
 pub struct DrawCx<'a> {
     particles: &'a Particles,
     points: &'a ControlPoints,

@@ -74,6 +74,7 @@ impl fmt::Display for Reason {
 
 /// How a function runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum State {
     Implemented,
     /// Runs, with these differences.
@@ -94,6 +95,7 @@ impl State {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct FunctionReport {
     /// Where the function is in the file.
     pub path: Path,
@@ -122,6 +124,7 @@ impl FunctionReport {
 
 /// A system the file names as a child. Only an [`Effect`](crate::Effect) plays it with its parent.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct ChildReport {
     pub name: String,
     /// Starts only when its parent is stopped and plays the endcap: see [`Sim::stop_now`](crate::Sim::stop_now).
@@ -130,6 +133,7 @@ pub struct ChildReport {
 
 /// What a system's program runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct SystemReport {
     /// Every function of the file, in engine order.
     pub functions: Vec<FunctionReport>,

@@ -7,6 +7,7 @@ pub const ATTRIBUTES: usize = 49;
 
 /// What an attribute holds for each particle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum AttributeKind {
     Float,
     Vector,

@@ -9,6 +9,7 @@ use crate::step::Sim;
 
 mod planes;
 
+#[doc(hidden)]
 pub use planes::{Again, Look, Plane, Planes};
 
 /// The world a simulation plays in, set with [`Sim::set_world`]. The engine's classes only ever ask for lines.
@@ -25,6 +26,7 @@ pub trait World: Debug + Send + Sync {
 
 /// A line and what it can meet.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct Ray {
     pub start: Vec3,
     pub end: Vec3,
@@ -54,6 +56,7 @@ pub enum Group {
 
 /// `m_nTraceSet`: the objects a line can meet, by how they move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum TraceSet {
     #[default]
     All,
