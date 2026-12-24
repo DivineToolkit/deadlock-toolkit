@@ -121,6 +121,7 @@ mod operator {
     pub mod ramp_scalar_linear;
     pub mod ramp_scalar_linear_simple;
     pub mod ramp_scalar_spline;
+    pub mod remap_control_point_orientation_to_rotation;
     pub mod remap_cp_to_scalar;
     pub mod remap_cross_product_of_two_vectors_to_vector;
     pub mod remap_direction_to_cp_to_vector;
@@ -282,6 +283,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::ramp_scalar_linear::CLASS,
     &operator::ramp_scalar_linear_simple::CLASS,
     &operator::ramp_scalar_spline::CLASS,
+    &operator::remap_control_point_orientation_to_rotation::CLASS,
     &operator::remap_cp_to_scalar::CLASS,
     &operator::remap_cross_product_of_two_vectors_to_vector::CLASS,
     &operator::remap_direction_to_cp_to_vector::CLASS,
