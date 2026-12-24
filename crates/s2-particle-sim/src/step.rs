@@ -554,8 +554,20 @@ impl Sim {
                 self.cx.random.salt += SALT;
             }
         }
-        let most = self.most;
-        self.each_renderer(|r, state, cx, shown| r.follow_with(state, cx, shown, most));
+        self.follow(program);
+    }
+
+    /// What the renderers do in every step. Their inputs draw from the system's own random numbers.
+    fn follow(&mut self, program: &Program) {
+        let mut random = self.cx.random.clone();
+        for (i, f) in program.list(List::Renderers) {
+            let mut cx = DrawCx::new(&self.cx, &mut random);
+            let shown = f.gate.strength(&mut cx).is_some();
+            if let (Some(Role::Renderer(r)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) {
+                r.follow_with(state, &mut cx, shown, self.most);
+            }
+        }
+        self.cx.random = random;
     }
 
     /// Emits for the step, or for an event of the parent's particles (`44500`).
