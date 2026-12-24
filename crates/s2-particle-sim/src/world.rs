@@ -38,6 +38,13 @@ pub struct Ray {
     pub ignore: Option<usize>,
 }
 
+impl Ray {
+    /// A line to ask a [`World`] with: an empty mask, no group, all objects and none left out. Set the other fields as needed.
+    pub fn new(start: Vec3, end: Vec3) -> Ray {
+        Ray { start, end, mask: 0, group: Group::None, set: TraceSet::All, ignore: None }
+    }
+}
+
 /// The bits a class adds to [`Ray::mask`] when its lines stop at water.
 pub const WATER: u64 = 0x18000;
 
@@ -156,7 +163,7 @@ impl Build<'_> {
             3 => TraceSet::Dynamic,
             _ => TraceSet::All,
         };
-        Ok(Ray { start: [0.0; 3], end: [0.0; 3], mask, group, set, ignore: usize::try_from(ignore).ok() })
+        Ok(Ray { mask, group, set, ignore: usize::try_from(ignore).ok(), ..Ray::new([0.0; 3], [0.0; 3]) })
     }
 }
 
@@ -164,12 +171,8 @@ impl Build<'_> {
 mod tests {
     use super::*;
 
-    fn line(start: Vec3, end: Vec3) -> Ray {
-        Ray { start, end, mask: 0, group: Group::None, set: TraceSet::All, ignore: None }
-    }
-
     fn met(z: f32, start: Vec3, end: Vec3) -> Option<(f32, Vec3)> {
-        FlatGround { z }.trace(&line(start, end)).map(|h| (h.fraction, h.position))
+        FlatGround { z }.trace(&Ray::new(start, end)).map(|h| (h.fraction, h.position))
     }
 
     // Client 187C598
@@ -188,7 +191,7 @@ mod tests {
     // Client 187C97E
     #[test]
     fn a_line_that_meets_nothing_ends_at_its_end() {
-        let miss = Hit::miss(&line([0.0, 0.0, 50.0], [0.0, 0.0, 10.0]));
+        let miss = Hit::miss(&Ray::new([0.0, 0.0, 50.0], [0.0, 0.0, 10.0]));
         assert_eq!((miss.fraction, miss.position, miss.normal), (1.0, [0.0, 0.0, 10.0], [0.0, 0.0, 1.0]));
         assert!(!miss.start_solid);
     }

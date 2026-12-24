@@ -37,6 +37,12 @@ fn its_line_counts_as_unproven() {
     assert!(matches!(why[..], [Reason::Unproven(_)]), "{why:?}");
 }
 
+#[test]
+fn a_caller_can_ask_a_world() {
+    let ray = Ray::new([1.0, 2.0, 30.0], [1.0, 2.0, -10.0]);
+    assert_eq!(FlatGround::default().trace(&ray).map(|h| h.position), Some([1.0, 2.0, 0.0]));
+}
+
 // 289180
 #[test]
 fn the_point_goes_to_where_the_line_ends() {
