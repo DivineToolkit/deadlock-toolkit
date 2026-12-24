@@ -584,6 +584,11 @@ impl Sim {
         self.fill(self.cx.pending, &new);
         self.cx.pending = AttributeSet::EMPTY;
         self.cx.span = Span::default();
+        for (_, f) in program.list(List::Renderers).filter(|(_, f)| !f.gate.is_disabled()) {
+            if let Some(Role::Renderer(r)) = f.built.as_ref().map(|b| &b.role) {
+                r.created_with(&mut self.cx, new.clone());
+            }
+        }
         self.cx.particles.keep_initial(new);
     }
 

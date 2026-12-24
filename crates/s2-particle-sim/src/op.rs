@@ -391,9 +391,10 @@ pub trait Renderer: Send + Sync + 'static {
     fn access(&self) -> Access;
     /// What does not change while the effect plays.
     fn settings(&self) -> <Self::Batch as Batch>::Settings;
-    /// Keeps what one frame leaves to the next, such as the length a rope lost at its start or the model of each particle. The engine does it while it
-    /// draws; here it runs once at the end of each frame, so that drawing changes nothing.
-    /// A restart keeps it.
+    /// The class's slot 50: particles were made and have their values. It runs whatever the function's strength is.
+    fn created(&self, _cx: &mut StepCx, _new: Range<usize>) {}
+    /// Keeps what one frame leaves to the next, such as the length a rope lost at its start. The engine does it while it
+    /// draws; here it runs once at the end of each frame, so that drawing changes nothing. A restart keeps it.
     fn remember(&self, _state: &mut Self::State, _cx: &mut DrawCx<'_>) {}
     /// Fills in this frame's values and records.
     fn draw(&self, state: &Self::State, cx: &mut DrawCx<'_>, out: &mut Self::Batch);
@@ -402,6 +403,7 @@ pub trait Renderer: Send + Sync + 'static {
 pub(crate) trait AnyRenderer: Send + Sync {
     fn new_state(&self) -> State;
     fn settings(&self) -> RendererSettings;
+    fn created_with(&self, cx: &mut StepCx, new: Range<usize>);
     /// Whether it has anything to keep.
     fn remembers(&self) -> bool;
     fn remember_with(&self, state: &mut State, cx: &mut DrawCx<'_>);
@@ -416,6 +418,12 @@ impl<T: Renderer> AnyRenderer for T {
 
     fn settings(&self) -> RendererSettings {
         Renderer::settings(self).into()
+    }
+
+    fn created_with(&self, cx: &mut StepCx, new: Range<usize>) {
+        cx.span = Span { first: new.start, end: new.end, ..cx.span };
+        self.created(cx, new);
+        cx.span = Span::default();
     }
 
     fn remembers(&self) -> bool {
@@ -785,6 +793,8 @@ pub struct Build<'a> {
     /// Where this object is in the function, as a prefix of its fields' paths.
     at: String,
     slots: Rc<Slots>,
+    /// How many functions of the system keep a model for each particle.
+    pub(crate) models: usize,
     read: BTreeSet<String>,
     pub(crate) setup: Setup,
     pub(crate) reasons: Vec<Reason>,
@@ -813,8 +823,8 @@ macro_rules! plain {
 }
 
 impl<'a> Build<'a> {
-    pub(crate) fn new(object: ObjectRef<'a>, definition: &'a Definition, setup: Setup, slots: Slots) -> Self {
-        Build { object, definition, at: String::new(), slots: Rc::new(slots), read: BTreeSet::new(), setup, reasons: Vec::new() }
+    pub(crate) fn new(object: ObjectRef<'a>, definition: &'a Definition, setup: Setup, slots: Slots, models: usize) -> Self {
+        Build { object, definition, at: String::new(), slots: Rc::new(slots), models, read: BTreeSet::new(), setup, reasons: Vec::new() }
     }
 
     /// The system the function is in.
@@ -1009,15 +1019,23 @@ impl<'a> Build<'a> {
             definition: self.definition,
             at: format!("{}{at}.", self.at),
             slots: Rc::clone(&self.slots),
+            models: self.models,
             read: BTreeSet::new(),
             setup: self.setup.clone(),
             reasons: Vec::new(),
         };
         let out = f(&mut inner).map_err(|e| BuildError(e.0.inside(at)));
         inner.check_unread();
-        self.setup = inner.setup;
+        (self.setup, self.models) = (inner.setup, inner.models);
         self.reasons.extend(inner.reasons.into_iter().map(|r| r.inside(at)));
         out
+    }
+
+    /// An attribute of its own that keeps the number of a model for each particle. A system has four.
+    pub fn model_slot(&mut self) -> Result<Attribute, BuildError> {
+        let slot = Attribute::MODELS.get(self.models).copied();
+        self.models += 1;
+        slot.ok_or_else(|| BuildError(Reason::Field { field: "m_ModelList".to_owned() }))
     }
 
     /// The name of a texture or other resource; `None` for an empty handle.

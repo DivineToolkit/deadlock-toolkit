@@ -162,7 +162,7 @@ pub struct Particles {
 impl Particles {
     /// `defaults` gives the value of an attribute nothing sets.
     pub fn new(capacity: usize, masks: Masks, defaults: impl Fn(Attribute) -> Cell) -> Particles {
-        let column = |used: AttributeSet, a: Attribute| (used.contains(a) && a.kind() != AttributeKind::Opaque).then(|| Data::new(a.kind()));
+        let column = |used: AttributeSet, a: Attribute| used.contains(a).then(|| Data::new(a.kind()));
         Particles {
             count: 0,
             capacity,

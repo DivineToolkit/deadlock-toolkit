@@ -13,7 +13,8 @@ pub enum AttributeKind {
     Int,
     /// Four bones of a model.
     Bones,
-    /// A pointer of the running game: never simulated.
+    /// A pointer of the running game, which no function can name. Only those of the model renderers hold something here: which
+    /// model a particle has.
     Opaque,
 }
 
@@ -95,6 +96,8 @@ impl Attribute {
     pub const ALPHA2: Attribute = Attribute(16);
     /// What a function writes to when it should write nothing.
     pub const UNUSED: Attribute = Attribute(19);
+    /// What the model renderers of a system keep each particle's model in, one each.
+    pub(crate) const MODELS: [Attribute; 4] = [Attribute(25), Attribute(35), Attribute(36), Attribute(37)];
     pub const PITCH: Attribute = Attribute(20);
     pub const NORMAL: Attribute = Attribute(21);
     pub const GLOW: Attribute = Attribute(22);

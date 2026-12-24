@@ -1,0 +1,356 @@
+// Draws a model at each particle.
+use s2_particle_sim::draw::{tinted, DrawCx, Meshes, ModelBatch, ModelRecord, ModelSettings};
+use s2_particle_sim::op::prelude::*;
+
+pub static CLASS: ClassDef = ClassDef {
+    name: "C_OP_RenderModels",
+    list: List::Renderers,
+    engine: &[0x2E7400, 0x2E7860, 0x2E8BC0, 0x2E9C30, 0x2EE000, 0x2EB070, 0x2E93F0],
+    notes: &[],
+    build,
+};
+
+/// The model of the control point.
+const GIVEN: i32 = -1;
+const NONE: i32 = -2;
+
+const DEGREES: f32 = f32::from_bits(0x4265_2EE0);
+
+struct Models {
+    settings: ModelSettings,
+    /// The chance of each model of the list, 0 for one that is not there.
+    chances: Vec<f32>,
+    manual: Option<FloatValue>,
+    /// Keeps the model of each particle.
+    slot: Attribute,
+    shown: FloatValue,
+    skin: FloatValue,
+    place: Placing,
+    animation: Animated,
+    parts: [Attribute; 2],
+    color: Coloring,
+    variables: Vec<(Attribute, f32)>,
+}
+
+struct Placing {
+    offset: VectorValue,
+    rotation: VectorValue,
+    scale: VectorValue,
+    /// `None` leaves the radius out.
+    radius: Option<FloatValue>,
+    roll: FloatValue,
+    scale_point: Option<usize>,
+    /// Whether the scale follows the model's own axes.
+    local: bool,
+    ignore_normal: bool,
+    /// Whether the normal is the model's z, otherwise its x.
+    normal_up: bool,
+}
+
+struct Animated {
+    /// What the animation reads whether it uses it or not.
+    read: [Attribute; 3],
+    rate: FloatValue,
+    rate_scale: Option<Attribute>,
+    sequence: Option<Attribute>,
+    frame: Option<Attribute>,
+    from_endcap: bool,
+}
+
+struct Coloring {
+    /// `None` keeps the model's own colour.
+    scale: Option<VectorValue>,
+    blend: i64,
+    alpha: FloatValue,
+    alpha2: Attribute,
+}
+
+// The defaults are those of the constructor, `2E7400`.
+fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
+    let list = b.objects("m_ModelList", |b| Ok((b.resource("m_model")?, b.float("m_flRelativeProbabilityOfSpawn")?)))?;
+    let chances = list.iter().map(|(model, chance)| if model.is_some() { chance.max(0.0) } else { 0.0 }).collect();
+    let variables =
+        b.objects("m_MaterialVars", |b| Ok((b.text_or("m_strVariable", String::new())?, b.attribute("m_nVariableField")?, b.float("m_flScale")?)))?;
+    let meshes = match b.choice("m_nSubModelFieldType")? {
+        0 => Meshes::BodyGroup,
+        1 => Meshes::Group,
+        2 => Meshes::Mask,
+        _ => Meshes::Default,
+    };
+    let settings = ModelSettings {
+        models: list.into_iter().map(|(model, _)| model).collect(),
+        point: b.model_input("m_modelInput")?,
+        center: b.bool_or("m_bCenterOffset", false)?,
+        animated: b.bool_or("m_bAnimated", false)?,
+        sequence: b.text_or("m_SequenceName", String::new())?,
+        activity: b.text_or("m_ActivityName", String::new())?,
+        looping: b.bool_or("m_bForceLoopingAnimation", false)?,
+        meshes,
+        material: b.resource("m_hOverrideMaterial").unwrap_or_default(),
+        replaces_all: b.bool("m_bOverrideTranslucentMaterials")?,
+        variables: variables.iter().map(|(name, ..)| name.clone()).collect(),
+        shadows: !b.bool_or("m_bDisableShadows", false)?,
+    };
+    unsupported(b)?;
+    let place = placing(b)?;
+    let animation = animated(b)?;
+    let suppress = b.bool_or("m_bSuppressTint", false)?;
+    let scale = b.vector_input("m_vecColorScale")?;
+    Ok(Built::renderer(Models {
+        settings,
+        chances,
+        manual: Some(b.float_input("m_flManualModelSelection")?).filter(|v| v.literal() != Some(-1.0)),
+        slot: b.model_slot()?,
+        shown: b.float_input("m_flRenderFilter")?,
+        skin: b.float_input_or("m_nSkin", 0.0)?,
+        place,
+        animation,
+        parts: [b.attribute("m_nBodyGroupField")?, b.attribute("m_nSubModelField")?],
+        color: Coloring {
+            scale: (!suppress).then_some(scale),
+            blend: b.choice("m_nColorBlendType")?,
+            alpha: b.float_input("m_flAlphaScale")?,
+            alpha2: b.attribute("m_nAlpha2Field")?,
+        },
+        variables: variables.into_iter().map(|(_, a, scale)| (a, scale)).collect(),
+    }))
+}
+
+fn placing(b: &mut Build<'_>) -> Result<Placing, BuildError> {
+    let radius = b.float_input("m_flRadiusScale")?;
+    Ok(Placing {
+        offset: b.vector_input_or("m_vecLocalOffset", [0.0; 3])?,
+        rotation: b.vector_input_or("m_vecLocalRotation", [0.0; 3])?,
+        scale: b.vector_input("m_vecComponentScale")?,
+        radius: (!b.bool_or("m_bIgnoreRadius", false)?).then_some(radius),
+        roll: b.float_input("m_flRollScale")?,
+        scale_point: usize::try_from(b.int("m_nModelScaleCP")?).ok(),
+        local: b.bool_or("m_bLocalScale", false)?,
+        ignore_normal: b.bool_or("m_bIgnoreNormal", false)?,
+        normal_up: b.bool_or("m_bOrientZ", false)?,
+    })
+}
+
+fn animated(b: &mut Build<'_>) -> Result<Animated, BuildError> {
+    let (scales, by_frame) = (b.bool_or("m_bScaleAnimationRate", false)?, b.bool_or("m_bManualAnimFrame", false)?);
+    let read = [b.attribute("m_nAnimationField")?, b.attribute("m_nAnimationScaleField")?, b.attribute("m_nManualFrameField")?];
+    let [sequence, rate_scale, frame] = read.map(|a| Some(a).filter(|a| *a != Attribute::UNUSED));
+    Ok(Animated {
+        read,
+        sequence,
+        rate_scale: rate_scale.filter(|_| scales),
+        frame: frame.filter(|_| by_frame),
+        rate: b.float_input("m_flAnimationRate")?,
+        from_endcap: b.bool_or("m_bResetAnimOnStop", false)?,
+    })
+}
+
+fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
+    for off in [
+        "m_bOnlyRenderInEffectsBloomPass",
+        "m_bOnlyRenderInEffectsWaterPass",
+        "m_bOnlyRenderInEffecsGameOverlay",
+        "m_bEnableClothSimulation",
+        "m_bOriginalModel",
+    ] {
+        b.expect_false(off)?;
+    }
+    for name in ["m_szRenderAttribute", "m_EconSlotName", "m_strLightStyle"] {
+        let v = b.text_or(name, String::new())?;
+        b.expect(name, v.is_empty());
+    }
+    b.ignore(&[
+        "m_nLOD",
+        "m_nSizeCullBloat",
+        "m_flLightStyleTime",
+        "m_ClothEffectName",
+        "m_bDisableClothGroundCollision",
+        "m_bDisableDepthPrepass",
+        "m_bAcceptsDecals",
+        "m_bUseMixedResolutionRendering",
+        "m_bForceDrawInterlevedWithSiblings",
+        "m_bDoNotDrawInParticlePass",
+        "m_bAllowApproximateTransforms",
+        "m_bCannotBeRefracted",
+    ]);
+    Ok(())
+}
+
+impl Placing {
+    /// The matrix without the way to the model's middle (`2EB070`).
+    fn of(&self, cx: &DrawCx<'_>, i: usize, radius: f32, roll: f32, [offset, rotation, scale]: [Vec3; 3]) -> [[f32; 4]; 3] {
+        let p = cx.particles();
+        let base = if self.ignore_normal { math::IDENTITY_ROWS } else { stand(p.vector(Attribute::NORMAL, i), self.normal_up) };
+        let angles = [Attribute::PITCH, Attribute::YAW, Attribute::ROTATION].map(|a| p.float(a, i));
+        let own = math::rows_of_angles([angles[0] * DEGREES, angles[1] * DEGREES, angles[2] * roll * DEGREES]);
+        let turned = product(&own, &math::rows_of_angles(rotation));
+        let size = if self.radius.is_some() { (radius * p.float(Attribute::RADIUS, i)).max(1e-4) } else { 1.0 };
+        let by_point = self.scale_point.map_or([1.0; 3], |point| cx.points().get(point).position);
+        let scale: Vec3 = std::array::from_fn(|k| (scale[k] * size * by_point[k]).max(f32::EPSILON));
+        let scaled = |rows: [Vec3; 3]| rows.map(|r| math::mul(r, scale));
+        let rows = if self.local { scaled(product(&base, &turned)) } else { product(&scaled(base), &turned) };
+        let at = math::add(math::turn(&rows, offset), p.vector(Attribute::POSITION, i));
+        std::array::from_fn(|k| [rows[k][0], rows[k][1], rows[k][2], at[k]])
+    }
+}
+
+fn dot([x, y, z]: Vec3, [a, b, c]: Vec3) -> f32 {
+    (y * b + z * c) + x * a
+}
+
+/// The rows of a rotation that stands on the normal, with its z or its x along it (`2E93F0`).
+fn stand(normal: Vec3, up: bool) -> [Vec3; 3] {
+    let length = dot(normal, normal).sqrt();
+    if length == 0.0 || !length.is_finite() {
+        return math::IDENTITY_ROWS;
+    }
+    let n = math::unit(normal);
+    let [x, y, z] = n;
+    let side = math::unit([(1.0 - z) * (y * y) + z, 0.0, -x]);
+    let side = math::unit(math::sub(side, math::scale(n, dot(side, n))));
+    let third = math::cross(n, side);
+    let [a, b, c] = if up { [third, math::scale(side, -1.0), n] } else { [n, side, third] };
+    std::array::from_fn(|k| [a[k], b[k], c[k]])
+}
+
+fn product(a: &[Vec3; 3], b: &[Vec3; 3]) -> [Vec3; 3] {
+    a.map(|r| std::array::from_fn(|k| r[2] * b[2][k] + r[1] * b[1][k] + r[0] * b[0][k]))
+}
+
+impl Models {
+    fn total(&self) -> f32 {
+        self.chances.iter().sum()
+    }
+
+    fn exists(&self, n: i32) -> bool {
+        usize::try_from(n).is_ok_and(|n| self.settings.models.get(n).is_some_and(Option::is_some))
+    }
+
+    /// By chance, with the next number of the system (`2EE000`).
+    fn draw_one(&self, cx: &mut StepCx) -> i32 {
+        let total = self.total();
+        if total <= 0.0 {
+            return NONE;
+        }
+        let mut left = total * cx.random.query();
+        let mut last = NONE;
+        for (n, chance) in self.chances.iter().enumerate().filter(|(_, chance)| **chance > 0.0) {
+            last = n as i32;
+            left -= chance;
+            if left <= 0.0 {
+                break;
+            }
+        }
+        last
+    }
+
+    /// The number that says which parts show; -1 when nothing sets one.
+    fn parts(&self, cx: &DrawCx<'_>, i: usize) -> [i32; 2] {
+        let p = cx.particles();
+        let [group, part] = self.parts;
+        if self.settings.meshes == Meshes::Default || !(p.is_stored(group) || p.is_stored(part)) {
+            return [-1; 2];
+        }
+        let part = if p.is_stored(part) && part != Attribute::UNUSED { p.float(part, i) } else { 1.0 };
+        [truncate(p.float(group, i)), truncate(part)]
+    }
+
+    fn variable(cx: &DrawCx<'_>, i: usize, (a, scale): (Attribute, f32)) -> [f32; 4] {
+        let p = cx.particles();
+        if a.kind() == AttributeKind::Vector {
+            let [x, y, z] = math::scale(p.vector(a, i), scale);
+            [x, y, z, 0.0]
+        } else {
+            [p.float(a, i) * scale; 4]
+        }
+    }
+}
+
+impl Renderer for Models {
+    type Batch = ModelBatch;
+    type State = ();
+
+    // `2E7860`
+    fn access(&self) -> Access {
+        let own = [
+            Attribute::POSITION,
+            Attribute::RADIUS,
+            Attribute::ROTATION,
+            Attribute::TINT,
+            Attribute::ALPHA,
+            Attribute::CREATION_TIME,
+            Attribute::SEQUENCE,
+            Attribute::YAW,
+            Attribute::PITCH,
+            Attribute::NORMAL,
+            self.color.alpha2,
+        ];
+        let read = self.parts.into_iter().chain(self.animation.read).chain(self.variables.iter().map(|(a, _)| *a));
+        let reads = own.into_iter().chain(read).fold(self.slot.set(), AttributeSet::with);
+        Access { reads, writes: self.slot.set(), ..Access::default() }
+    }
+
+    fn settings(&self) -> ModelSettings {
+        self.settings.clone()
+    }
+
+    fn created(&self, cx: &mut StepCx, new: Range<usize>) {
+        let given = cx.has_model(self.settings.point);
+        let manual = self.manual.as_ref().map(|v| v.reader_from_zero(cx));
+        for i in new {
+            let model = if given {
+                GIVEN
+            } else {
+                // The engine takes the values of the first particles for the new ones.
+                let chosen = manual.as_ref().map(|v| truncate(v.at(cx, i))).filter(|n| self.exists(*n));
+                chosen.unwrap_or_else(|| self.draw_one(cx))
+            };
+            cx.particles.set(self.slot, i, Cell::Int(model));
+        }
+    }
+
+    fn draw(&self, (): &(), cx: &mut DrawCx<'_>, out: &mut ModelBatch) {
+        if !cx.has_model(self.settings.point) && self.total() <= 0.0 {
+            return;
+        }
+        let place = &self.place;
+        let radius = place.radius.as_ref().map_or(1.0, |v| v.collection(cx));
+        let alpha = self.color.alpha.collection(cx);
+        let roll = place.roll.collection(cx);
+        let color = self.color.scale.as_ref().map(|v| v.collection(cx));
+        let scales = place.scale.reader(cx);
+        let mut vectors = [place.offset.reader(cx), place.rotation.reader(cx), scales];
+        let [skin, rate, shown] = [&self.skin, &self.animation.rate, &self.shown].map(|v| v.reader(cx));
+        let manual = self.manual.as_ref().filter(|v| v.literal().is_none()).map(|v| v.reader(cx));
+        let time = *cx.time();
+        for i in 0..cx.particles().len() {
+            let vectors = vectors.each_mut().map(|v| v.at(cx, i));
+            let cx = &*cx;
+            let p = cx.particles();
+            let float = |a| p.float(a, i);
+            let model = p.int(self.slot, i);
+            if model == NONE || shown.at(cx, i) < 1.0 {
+                continue;
+            }
+            let a = &self.animation;
+            let seconds = if a.from_endcap && time.in_endcap { time.endcap_age() } else { time.current - float(Attribute::CREATION_TIME) };
+            let rate = rate.at(cx, i) * a.rate_scale.map_or(1.0, float);
+            let [red, green, blue] = color.map_or([255; 3], |scale| {
+                let own = p.vector(Attribute::TINT, i).map(|v| truncate(v * 255.0) as u8);
+                tinted(own, self.color.blend, scale)
+            });
+            let opacity = alpha * (float(self.color.alpha2) * float(Attribute::ALPHA));
+            out.records.push(ModelRecord {
+                model: manual.as_ref().map(|v| truncate(v.at(cx, i))).filter(|n| self.exists(*n)).unwrap_or(model),
+                transform: place.of(cx, i, radius, roll, vectors),
+                color: [red, green, blue, math::round(math::saturate(opacity) * 255.0) as u8],
+                skin: truncate(skin.at(cx, i)),
+                sequence: a.sequence.map_or(-1, |a| truncate(float(a))),
+                time: a.frame.map_or(seconds, float),
+                rate: if a.frame.is_some() { 1.0 } else { rate },
+                meshes: self.parts(cx, i),
+            });
+            out.variables.extend(self.variables.iter().map(|v| Self::variable(cx, i, *v)));
+        }
+    }
+}

@@ -237,11 +237,11 @@ impl Program {
             children: system.children().into_iter().map(child).collect(),
             points: usage::of_system(object),
         };
-        let (mut functions, mut slots, mut keep_order, mut parent_ids, mut delays_children) = (Vec::new(), 0, false, false, false);
+        let (mut functions, mut slots, mut models, mut keep_order, mut parent_ids, mut delays_children) = (Vec::new(), 0, 0, false, false, false);
         let mut places = Vec::new();
         let mut values = 0;
         for stored in List::ALL.into_iter().flat_map(|l| system.functions(l)).filter_map(Entry::function) {
-            let (function, state, access) = compile_function(&stored, &definition, registry, &mut slots);
+            let (function, state, access) = compile_function(&stored, &definition, registry, &mut slots, &mut models);
             // From version 5 on the engine removes disabled functions on load.
             let disabled = function.as_ref().map_or(is_disabled(&stored), |f| f.gate.is_disabled());
             let endcap_only = function.as_ref().is_some_and(|f| f.gate.is_endcap_only());
@@ -350,7 +350,13 @@ fn rounding(class: &str, registry: &[&ClassDef]) -> Vec<&'static str> {
     notes.iter().filter_map(why).collect()
 }
 
-fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&ClassDef], slots: &mut usize) -> (Option<Function>, State, Access) {
+fn compile_function(
+    stored: &Stored<'_>,
+    definition: &Definition,
+    registry: &[&ClassDef],
+    slots: &mut usize,
+    models: &mut usize,
+) -> (Option<Function>, State, Access) {
     let version = definition.behavior_version;
     let object = match stored.typed() {
         Ok(o) => o,
@@ -364,7 +370,7 @@ fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&C
     let mut next = *slots;
     let own = Slots::assign(object, &mut next);
     let hidden = if own.hidden { Attribute::ID.set() } else { AttributeSet::EMPTY };
-    let mut b = Build::new(object, definition, Setup::new(stored.list, version, next), own);
+    let mut b = Build::new(object, definition, Setup::new(stored.list, version, next), own, *models);
     let gate = Gate::read(&mut b);
     let (emitter, run_once) = common(&mut b, stored.list);
     let def = registry.iter().find(|d| d.name == class.name);
@@ -398,7 +404,7 @@ fn compile_function(stored: &Stored<'_>, definition: &Definition, registry: &[&C
     if gate.is_disabled() && version >= 5 {
         return (None, state, Access::default());
     }
-    *slots = next;
+    (*slots, *models) = (next, b.models);
     let function = Function {
         list: stored.list,
         index: stored.index,

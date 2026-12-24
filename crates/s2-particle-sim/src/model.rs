@@ -189,6 +189,10 @@ impl Models {
         }
         self.points.get_mut(point)
     }
+
+    pub(crate) fn has(&self, point: Option<usize>) -> bool {
+        point.and_then(|p| self.points.get(p)).is_some_and(|s| s.model.is_some())
+    }
 }
 
 /// Round a bone, each way.
@@ -289,6 +293,11 @@ impl StepCx {
         let standing = self.models.at(point)?;
         standing.refresh(input, volume, now, Transform { scale: 1.0, ..at });
         Some(standing.hitboxes.clone())
+    }
+
+    /// Whether a control point has a model.
+    pub fn has_model(&self, point: Option<usize>) -> bool {
+        self.models.has(point)
     }
 }
 

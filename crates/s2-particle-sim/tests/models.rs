@@ -1,0 +1,187 @@
+//! `C_OP_RenderModels`: which model, where it stands, what it plays and how it looks.
+
+mod common;
+
+use std::sync::Arc;
+
+use common::*;
+use s2_kv3::Node;
+use s2_particle_sim::draw::{DrawList, Meshes, ModelBatch, ModelSettings, RendererSettings};
+use s2_particle_sim::{Attribute, ControlPoint, ModelShape, Sim, Stop};
+
+fn listed(models: &[(&str, f64)]) -> Node {
+    arr(models.iter().map(|(name, chance)| obj(vec![("m_model", res(name)), ("m_flRelativeProbabilityOfSpawn", num(*chance))])).collect())
+}
+
+/// This many particles of radius 2 at (10, 20, 30), drawn with these fields.
+fn drawn_as(count: f64, mut fields: Vec<(&str, Node)>, inits: Vec<Node>) -> Sim {
+    if fields.iter().all(|(name, _)| *name != "m_ModelList") {
+        fields.push(("m_ModelList", listed(&[("models/a.vmdl", 1.0)])));
+    }
+    let mut all = vec![class("C_INIT_CreateWithinSphereTransform", vec![]), init(Attribute::RADIUS, num(2.0))];
+    all.extend(inits);
+    let e = effect(vec![("m_Emitters", arr(vec![burst(count)])), ("m_Initializers", arr(all)), ("m_Renderers", arr(vec![class("C_OP_RenderModels", fields)]))]);
+    assert_eq!(reasons(&e), []);
+    let mut sim = sim(&e, 1);
+    sim.set_point(0, ControlPoint::at([10.0, 20.0, 30.0]));
+    sim
+}
+
+fn frame(sim: &mut Sim) -> ModelBatch {
+    sim.step(FRAME);
+    let mut list = DrawList::default();
+    sim.draw(&mut list);
+    list.models.pop().unwrap_or_default()
+}
+
+fn one(fields: Vec<(&str, Node)>, inits: Vec<Node>) -> ModelBatch {
+    frame(&mut drawn_as(1.0, fields, inits))
+}
+
+fn settings(sim: &Sim) -> ModelSettings {
+    match sim.program().renderers().next() {
+        Some((_, RendererSettings::Model(m))) => m,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn close(transform: [[f32; 4]; 3], rows: [[f32; 4]; 3]) {
+    let near = transform.as_flattened().iter().zip(rows.as_flattened()).all(|(a, b)| (a - b).abs() < 1e-4);
+    assert!(near, "{transform:?} is not {rows:?}");
+}
+
+#[test]
+fn a_model_stands_on_its_normal() {
+    let up = one(vec![("m_bOrientZ", yes())], vec![]);
+    close(up.records[0].transform, [[0.0, -2.0, 0.0, 10.0], [2.0, 0.0, 0.0, 20.0], [0.0, 0.0, 2.0, 30.0]]);
+    let along = one(vec![], vec![]);
+    close(along.records[0].transform, [[0.0, 2.0, 0.0, 10.0], [0.0, 0.0, 2.0, 20.0], [2.0, 0.0, 0.0, 30.0]]);
+    let plain = one(vec![("m_bIgnoreNormal", yes()), ("m_vecLocalOffset", nums(&[1.0, 0.0, 0.0]))], vec![]);
+    close(plain.records[0].transform, [[2.0, 0.0, 0.0, 12.0], [0.0, 2.0, 0.0, 20.0], [0.0, 0.0, 2.0, 30.0]]);
+}
+
+#[test]
+fn the_scale_goes_before_or_after_the_turn() {
+    let fields = |local: bool| {
+        let mut all = vec![("m_bIgnoreNormal", yes()), ("m_bIgnoreRadius", yes()), ("m_vecComponentScale", nums(&[3.0, 1.0, 1.0]))];
+        if local {
+            all.push(("m_bLocalScale", yes()));
+        }
+        all
+    };
+    let quarter = || vec![init(Attribute::YAW, num(90.0))];
+    close(one(fields(false), quarter()).records[0].transform, [[0.0, -3.0, 0.0, 10.0], [1.0, 0.0, 0.0, 20.0], [0.0, 0.0, 1.0, 30.0]]);
+    close(one(fields(true), quarter()).records[0].transform, [[0.0, -1.0, 0.0, 10.0], [3.0, 0.0, 0.0, 20.0], [0.0, 0.0, 1.0, 30.0]]);
+}
+
+#[test]
+fn a_point_scales_and_the_roll_is_scaled() {
+    let fields = vec![("m_bIgnoreNormal", yes()), ("m_nModelScaleCP", int(3)), ("m_flRadiusScale", num(0.5)), ("m_flRollScale", num(0.5))];
+    let mut sim = drawn_as(1.0, fields, vec![init(Attribute::ROTATION, num(180.0))]);
+    sim.set_point(3, ControlPoint::at([1.0, 2.0, 0.0]));
+    // A quarter turn about x, then the scale; nothing is flatter than the smallest step.
+    close(frame(&mut sim).records[0].transform, [[1.0, 0.0, 0.0, 10.0], [0.0, 0.0, -2.0, 20.0], [0.0, 0.0, 0.0, 30.0]]);
+}
+
+#[test]
+fn chance_picks_and_moves_the_counter() {
+    let list = || vec![("m_ModelList", listed(&[("models/a.vmdl", 1.0), ("", 9.0), ("models/b.vmdl", 0.0), ("models/c.vmdl", 3.0)]))];
+    let mut sim = drawn_as(400.0, list(), vec![]);
+    let batch = frame(&mut sim);
+    let count = |n: i32| batch.records.iter().filter(|r| r.model == n).count();
+    assert_eq!(count(0) + count(3), 400);
+    assert!((60..140).contains(&count(0)), "{}", count(0));
+    // One number for each particle; the same models a frame later.
+    let mut fixed = drawn_as(400.0, vec![("m_ModelList", listed(&[("models/a.vmdl", 1.0)])), ("m_flManualModelSelection", num(0.0))], vec![]);
+    assert!(frame(&mut fixed).records.iter().all(|r| r.model == 0));
+    assert_eq!(sim.random().queries() - fixed.random().queries(), 400);
+    assert_eq!(batch.records.iter().map(|r| r.model).collect::<Vec<_>>(), frame(&mut sim).records.iter().map(|r| r.model).collect::<Vec<_>>());
+    assert!(one(vec![("m_ModelList", listed(&[("models/a.vmdl", 0.0)]))], vec![]).records.is_empty());
+}
+
+#[test]
+fn a_particle_keeps_its_model_when_others_die() {
+    let list = vec![("m_ModelList", listed(&[("models/a.vmdl", 1.0), ("models/b.vmdl", 1.0)]))];
+    let mut all = vec![("m_Renderers", arr(vec![class("C_OP_RenderModels", list), class("C_OP_RenderSprites", vec![])]))];
+    all.extend([
+        ("m_Emitters", arr(vec![burst(40.0)])),
+        ("m_Initializers", arr(vec![init(Attribute::LIFETIME, uniform(0.02, 0.5)), init(Attribute::SEQUENCE, uniform(0.0, 9000.0))])),
+        ("m_Operators", arr(vec![decay()])),
+    ]);
+    let mut sim = unseeded(&effect(all), 1);
+    let mut known = std::collections::HashMap::new();
+    for _ in 0..25 {
+        let batch = frame(&mut sim);
+        for (i, r) in batch.records.iter().enumerate() {
+            let id = sim.particles().float(Attribute::SEQUENCE, i).to_bits();
+            assert_eq!(*known.entry(id).or_insert(r.model), r.model);
+        }
+    }
+    assert!(sim.count() < 30);
+}
+
+#[test]
+fn a_given_model_comes_first() {
+    let fields = || vec![("m_modelInput", obj(vec![("m_nType", s("PM_TYPE_CONTROL_POINT")), ("m_nControlPoint", int(2))]))];
+    let mut sim = drawn_as(1.0, fields(), vec![]);
+    assert_eq!(settings(&sim).point, Some(2));
+    sim.set_model(2, Some(Arc::new(ModelShape::default())));
+    assert_eq!(frame(&mut sim).records[0].model, -1);
+    assert_eq!(frame(&mut drawn_as(1.0, fields(), vec![])).records[0].model, 0);
+}
+
+#[test]
+fn it_plays_by_age_by_the_ending_or_by_hand() {
+    let mut sim = drawn_as(1.0, vec![("m_bAnimated", yes()), ("m_bResetAnimOnStop", yes()), ("m_SequenceName", s("idle"))], vec![]);
+    let known = settings(&sim);
+    assert_eq!((known.animated, known.sequence.as_str(), known.shadows, known.replaces_all), (true, "idle", true, true));
+    frame(&mut sim);
+    let r = frame(&mut sim).records[0];
+    assert!((r.time - 2.0 * FRAME).abs() < 1e-6 && r.rate == 30.0, "{r:?}");
+    sim.stop(Stop { play_endcap: true, ..Stop::default() });
+    let r = frame(&mut sim).records[0];
+    assert_eq!(r.time, sim.time().endcap_age());
+
+    let by_hand = vec![("m_bManualAnimFrame", yes()), ("m_nManualFrameField", int(18)), ("m_nAnimationField", int(19))];
+    let r = one(by_hand, vec![init(Attribute::new(18).unwrap(), num(7.0))]).records[0];
+    assert_eq!((r.time, r.rate, r.sequence), (7.0, 1.0, -1));
+    let r = one(vec![("m_bScaleAnimationRate", yes())], vec![init(Attribute::TRAIL_LENGTH, num(0.5)), init(Attribute::SEQUENCE1, num(3.0))]).records[0];
+    assert_eq!((r.rate, r.sequence), (15.0, 3));
+}
+
+#[test]
+fn colours_blend_as_bytes() {
+    let tint = || class("C_INIT_RandomColor", vec![("m_ColorMin", ints(&[200, 100, 50])), ("m_ColorMax", ints(&[200, 100, 50]))]);
+    let color = |fields: Vec<(&str, Node)>| one(fields, vec![tint(), init(Attribute::ALPHA, num(0.5))]).records[0].color;
+    assert_eq!(color(vec![]), [200, 100, 50, 128]);
+    let blend = |kind: &str| color(vec![("m_vecColorScale", nums(&[0.5, 0.2, 1.0])), ("m_nColorBlendType", s(kind)), ("m_flAlphaScale", num(0.5))]);
+    assert_eq!(blend("PARTICLE_COLOR_BLEND_MULTIPLY"), [100, 20, 50, 64]);
+    assert_eq!(blend("PARTICLE_COLOR_BLEND_MULTIPLY2X"), [200, 40, 100, 64]);
+    assert_eq!(blend("PARTICLE_COLOR_BLEND_ADD"), [255, 151, 255, 64]);
+    assert_eq!(blend("PARTICLE_COLOR_BLEND_MAX"), [200, 100, 255, 64]);
+    assert_eq!(color(vec![("m_bSuppressTint", yes())]), [255, 255, 255, 128]);
+}
+
+#[test]
+fn parts_and_variables_are_the_particle_s() {
+    let none = one(vec![], vec![]);
+    assert_eq!((none.records[0].meshes, none.variables.len()), ([-1, -1], 0));
+    let body = one(vec![], vec![init(Attribute::SEQUENCE, num(2.0))]);
+    assert_eq!(body.records[0].meshes, [2, 1]);
+    let masks = vec![("m_nSubModelFieldType", s("SUBMODEL_AS_MESHGROUP_MASK"))];
+    let sim = drawn_as(1.0, masks.clone(), vec![]);
+    assert_eq!(settings(&sim).meshes, Meshes::Mask);
+    assert_eq!(one(masks, vec![init(Attribute::new(18).unwrap(), num(5.0))]).records[0].meshes[1], 5);
+
+    let variable = |name: &str, field: i64, scale: f64| obj(vec![("m_strVariable", s(name)), ("m_nVariableField", int(field)), ("m_flScale", num(scale))]);
+    let fields = vec![("m_MaterialVars", arr(vec![variable("$GLOW", 3, 2.0), variable("$PLACE", 0, 0.5)]))];
+    let sim = drawn_as(1.0, fields.clone(), vec![]);
+    assert_eq!(settings(&sim).variables, ["$GLOW", "$PLACE"]);
+    assert_eq!(one(fields, vec![]).variables, [[4.0; 4], [5.0, 10.0, 15.0, 0.0]]);
+}
+
+#[test]
+fn a_filter_hides() {
+    let mut half = drawn_as(200.0, vec![("m_flRenderFilter", uniform(0.0, 2.0))], vec![]);
+    assert!((60..140).contains(&frame(&mut half).records.len()));
+}

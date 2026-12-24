@@ -21,6 +21,7 @@ pub use strip::{StripBatch, StripPoint, StripRecord, StripSettings, StripTexture
 
 use crate::attribute::Attribute;
 use crate::math::{Reciprocal, Vec3};
+use crate::model::Models;
 use crate::op::StepCx;
 use crate::point::ControlPoints;
 use crate::random::Random;
@@ -70,6 +71,7 @@ fn put(out: &mut Vec<u8>, v: &[f32]) {
 pub struct DrawCx<'a> {
     particles: &'a Particles,
     points: &'a ControlPoints,
+    models: &'a Models,
     time: Time,
     pub random: &'a mut Random,
     pub reciprocal: Reciprocal,
@@ -82,7 +84,7 @@ impl<'a> DrawCx<'a> {
         let (particles, time) = (&cx.particles, cx.time);
         let ran_past = particles.before(Attribute::POSITION, 0).is_some() && time.current > time.target && time.target >= time.previous;
         let between = ran_past.then(|| (time.target - time.previous) / (time.current - time.previous));
-        DrawCx { particles, points: &cx.points, time, random, reciprocal: cx.reciprocal, between }
+        DrawCx { particles, points: &cx.points, models: &cx.models, time, random, reciprocal: cx.reciprocal, between }
     }
 
     pub fn particles(&self) -> &Particles {
@@ -95,6 +97,11 @@ impl<'a> DrawCx<'a> {
 
     pub fn points(&self) -> &ControlPoints {
         self.points
+    }
+
+    /// Whether a control point has a model.
+    pub fn has_model(&self, point: Option<usize>) -> bool {
+        self.models.has(point)
     }
 
     /// Seconds since a particle's birth, at the time shown.

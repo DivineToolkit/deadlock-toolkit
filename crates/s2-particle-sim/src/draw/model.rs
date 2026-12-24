@@ -32,6 +32,7 @@ pub struct ModelRecord {
     /// `time * rate / frames of the sequence` is how much of it has played: its fraction when it loops, otherwise at most 1.
     pub time: f32,
     pub rate: f32,
+    /// For [`Meshes`]; both -1 when nothing sets them, and the model shows what it does by itself.
     pub meshes: [i32; 2],
 }
 
@@ -56,6 +57,7 @@ pub struct ModelSettings {
     pub center: bool,
     /// Without it the model stands as it was bound.
     pub animated: bool,
+    /// The engine looks this name up in the first model of the list and plays the same number in the others.
     pub sequence: String,
     pub activity: String,
     /// Loops whatever the sequence says.
