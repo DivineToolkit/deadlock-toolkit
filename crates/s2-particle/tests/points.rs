@@ -119,6 +119,64 @@ fn a_range_moves_whole_or_not_at_all() {
     }
 }
 
+/// A path that runs through the points between two ends.
+fn path_file(class_name: &str, start: i64, end: i64) -> ParticleFile {
+    let int64 = |v| Node::new(WireType::Int64, Val::Int(v));
+    let path = obj(vec![("m_nStartControlPointNumber", int64(start)), ("m_nEndControlPointNumber", int64(end))]);
+    read(definition(vec![("m_Initializers", typed_objects(vec![class(class_name, vec![("m_bCPPairs", yes()), ("m_PathParams", path)])]))]))
+}
+
+/// The result, or a panic of the test when it takes long.
+fn soon<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || tx.send(f()));
+    rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap_or_else(|e| panic!("{e}"))
+}
+
+#[test]
+fn any_stored_numbers_are_read_at_once() {
+    let ends = [i64::MIN, i64::MIN + 1, i32::MIN.into(), -1, 0, 5, 63, 64, 100, i32::MAX.into(), 1 << 40, i64::MAX - 1, i64::MAX];
+    for class_name in ["C_INIT_CreateSequentialPath", "C_INIT_CreateSequentialPathV2"] {
+        for (a, b) in ends.iter().flat_map(|a| ends.map(|b| (*a, b))) {
+            let mut p = path_file(class_name, a, b);
+            let points = soon(move || {
+                let points = p.system().points().unwrap_or_else(|e| panic!("{e}"));
+                let _ = p.renumber_points(&[(5, 40)]);
+                points
+            });
+            assert!(points.len() <= 66 && points.iter().all(|u| (0..64).contains(&u.point)), "{a} to {b}");
+        }
+    }
+    for (a, b) in ends.iter().flat_map(|a| ends.map(|b| (*a, b))) {
+        let int64 = |v| Node::new(WireType::Int64, Val::Int(v));
+        let of = |name: &str, first: &str, last: &str| {
+            let list = if name.starts_with("C_INIT") { "m_Initializers" } else { "m_PreEmissionOperators" };
+            read(definition(vec![(list, typed_objects(vec![class(name, vec![(first, int64(a)), (last, int64(b))])]))]))
+        };
+        let files = [
+            of("C_OP_SetChildControlPoints", "m_nFirstControlPoint", "m_nNumControlPoints"),
+            of("C_INIT_CreateFromCPs", "m_nMinCP", "m_nMaxCP"),
+            of("C_OP_SetControlPointPositionToRandomActiveCP", "m_nHeadLocationMin", "m_nHeadLocationMax"),
+        ];
+        for mut p in files {
+            let points = p.system().points().unwrap();
+            assert!(points.len() <= 70 && points.iter().all(|u| (0..64).contains(&u.point)), "{a} and {b}");
+            let _ = p.renumber_points(&[(5, 40)]);
+        }
+    }
+}
+
+#[test]
+fn a_path_past_the_last_point_stays_when_its_points_move() {
+    // Every number past 63 is the last point, so nothing consecutive can be named instead.
+    let mut p = path_file("C_INIT_CreateSequentialPath", 60, 100);
+    assert_eq!(at(&p, "m_Initializers[0].m_PathParams"), [61, 62, 63]);
+    for point in 60..64 {
+        assert!(matches!(p.renumber_points(&[(point, 5)]), Err(ValueError::PointsStay(_))), "{point}");
+    }
+    assert_eq!(p.renumber_points(&[(5, 6)]), Ok(0));
+}
+
 #[test]
 fn a_point_the_function_always_takes_stays() {
     let mut p = read(definition(vec![("m_Constraints", typed_objects(vec![class("C_OP_WorldCollideConstraint", vec![])]))]));

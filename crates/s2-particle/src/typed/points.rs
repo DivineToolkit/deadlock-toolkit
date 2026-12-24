@@ -76,7 +76,7 @@ struct Found {
     stored: bool,
     /// The points, both ends in.
     points: (i64, i64),
-    /// The points that must stay consecutive.
+    /// The points that must stay consecutive; for a path its two ends as stored, which can be any number.
     span: (i64, i64),
     /// Whether the engine cuts none off or takes more of them than the file says.
     whole: bool,
@@ -97,7 +97,7 @@ impl Found {
     /// Whether any number it depends on changes.
     fn moves(&self, new: &impl Fn(i64) -> i64) -> bool {
         let (a, b) = self.span;
-        (a..=b).chain([a, b]).any(|p| new(p) != p)
+        (self.points.0..=self.points.1).any(|p| new(p) != p) || [a, b].into_iter().any(|p| end(p, new) != p)
     }
 
     /// Whether the new numbers name the same points as before.
@@ -106,12 +106,13 @@ impl Found {
         match self.write {
             Write::Fixed => return false,
             // With no point between the ends there must be none after.
-            Write::Between { down } if b - a <= 1 => {
-                let gap = new(b) - new(a);
+            Write::Between { down } if b.saturating_sub(a) <= 1 => {
+                let gap = end(b, new).saturating_sub(end(a, new));
                 return gap <= 1 && (!down || gap >= -1);
             }
             _ => {}
         }
+        // Whole ones lie inside 0 to 63.
         self.whole && (a..=b).all(|p| new(p) - new(a) == p - a)
     }
 
@@ -121,7 +122,19 @@ impl Found {
         if !uses.is_empty() {
             return uses;
         }
-        [self.span.0, self.span.1].map(|point| PointUse { path: self.path.clone(), point, place: PointPlace::Range, stored: self.stored }).into()
+        [self.span.0, self.span.1]
+            .map(|point| point.clamp(0, LAST))
+            .map(|point| PointUse { path: self.path.clone(), point, place: PointPlace::Range, stored: self.stored })
+            .into()
+    }
+}
+
+/// The number the end of a path gets: below 0 it names no point, and past the last one it names that.
+fn end(stored: i64, new: &impl Fn(i64) -> i64) -> i64 {
+    let point = stored.min(LAST);
+    match point < 0 || new(point) == point {
+        true => stored,
+        false => new(point),
     }
 }
 
@@ -229,9 +242,11 @@ impl Walk {
         match *role {
             Role::None => {}
             Role::One if first >= 0 => self.add(path, stored, first, first, Write::Number),
-            Role::Many(count) if field != "m_nChildCP" || first >= 0 => self.add(path, stored, first, first + count - 1, Write::Number),
+            Role::Many(count) if field != "m_nChildCP" || first >= 0 => {
+                self.add(path, stored, first, first.saturating_add(count.saturating_sub(1)), Write::Number)
+            }
             Role::To(end, past) => {
-                let last = int(o, end) - past;
+                let last = int(o, end).saturating_sub(past);
                 self.add(path, stored, first, last, Write::WithEnd { field: end, past, last });
                 // Its end may be counted only while it plays.
                 let counted = matches!(value(o, "m_nDynamicCPCount"), Some(Value::FloatInput(f)) if !matches!(f.source, FloatSource::Literal(v) if v < 0.0));
@@ -326,7 +341,7 @@ impl Walk {
         self.out.push(Found {
             path: at.clone().key("m_PathParams"),
             stored: true,
-            points: ((low + 1).clamp(0, LAST), (high - 1).min(LAST)),
+            points: (low.saturating_add(1).clamp(0, LAST), high.saturating_sub(1).min(LAST)),
             span: (low, high),
             whole: low >= 0 && high <= LAST,
             write: Write::Between { down },
