@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use s2_particle::snapshot::{attribute_number, Column, Data, Snapshot, BONE_INDICES, BONE_WEIGHTS};
+use s2_particle::snapshot::{attribute_number, Column, Data, Limits, Snapshot, BONE_INDICES, BONE_WEIGHTS};
 use s2_testkit::{Corpus, Filter};
 
 #[test]
@@ -18,6 +18,7 @@ fn every_snapshot() {
     corpus.for_each(&filter, |item| {
         let path = item.path;
         let snap = Snapshot::read(item.bytes).unwrap_or_else(|e| panic!("{path}: {e}"));
+        assert!(Snapshot::read_with(item.bytes, Limits::new(1 << 20)).is_ok(), "{path}: over 1 MiB");
         let n = snap.count();
         files += 1;
         with_strings += usize::from(!snap.strings().is_empty());

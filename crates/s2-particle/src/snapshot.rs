@@ -3,13 +3,49 @@
 //! `DATA` names the particle count, the attributes and a string list; `SNAP` holds the attribute arrays, LZ compressed
 //! or stored. [`Snapshot::attributes`] is the file as written; [`Snapshot::column`] is what `particles.dll` makes of it.
 
-use s2_kv3::Value;
+use std::mem::size_of;
+
+use s2_kv3::{DecodeOptions, Document, Node, NodeRef, Val};
 use s2_resource::{FourCC, Resource};
 
-/// The most particles a snapshot is read with.
-pub const MAX_PARTICLES: usize = 1 << 20;
-/// The most bytes `SNAP` unpacks to, and the most the attributes read from it together.
-pub const MAX_DATA: usize = 1 << 26;
+/// Largest heap a snapshot is read into by default: 64 MiB (game files need under 1 MiB).
+pub const MAX_HEAP: u64 = 64 << 20;
+
+/// Memory bounds for reading; build with [`Limits::new`] or `Limits::default()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Limits {
+    /// Counts the decoded `DATA`, the unpacked `SNAP`, the attributes, the strings and the columns.
+    pub max_heap_bytes: u64,
+}
+
+impl Limits {
+    pub const fn new(max_heap_bytes: u64) -> Self {
+        Limits { max_heap_bytes }
+    }
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits::new(MAX_HEAP)
+    }
+}
+
+struct Budget {
+    limit: u64,
+    used: u64,
+}
+
+impl Budget {
+    // Called before the allocation it counts.
+    fn charge(&mut self, count: usize, size: usize) -> Result<()> {
+        self.used = self.used.saturating_add((count as u64).saturating_mul(size as u64));
+        if self.used > self.limit {
+            return Err(Error::TooLarge { need: self.used, limit: self.limit });
+        }
+        Ok(())
+    }
+}
 
 /// The attribute number of the bone indices a skinned snapshot gives.
 pub const BONE_INDICES: u8 = 31;
@@ -80,8 +116,8 @@ pub enum Error {
     Field { path: String, want: &'static str },
     #[error("SNAP: {0}")]
     Compression(&'static str),
-    #[error("{value} {what} are over the limit")]
-    TooLarge { what: &'static str, value: u64 },
+    #[error("the snapshot needs {need} heap bytes, the limit is {limit}")]
+    TooLarge { need: u64, limit: u64 },
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -151,25 +187,35 @@ pub struct Snapshot {
 
 impl Snapshot {
     pub fn read(bytes: &[u8]) -> Result<Self> {
+        Self::read_with(bytes, Limits::default())
+    }
+
+    pub fn read_with(bytes: &[u8], limits: Limits) -> Result<Self> {
         let res = Resource::parse(bytes)?;
         let block = |kind| res.find(kind).map(|(_, b)| b).ok_or(Error::MissingBlock(kind));
-        let root = s2_kv3::decode(block(FourCC::DATA)?)?.root.to_value();
-        let data = unpack(block(FourCC::SNAP)?)?;
-        let count = root.get("num_particles").and_then(Value::as_u64).ok_or_else(|| bad("num_particles", "a count"))?;
-        let count = usize::try_from(count).ok().filter(|&n| n <= MAX_PARTICLES).ok_or(Error::TooLarge { what: "particles", value: count })?;
-        let list = root.get("attributes").and_then(Value::as_array).ok_or_else(|| bad("attributes", "an array"))?;
-        let mut total = 0;
-        let mut attributes = Vec::with_capacity(list.len().min(NAMES.len()));
-        for (i, a) in list.iter().enumerate() {
-            attributes.push(attribute(a, i, count, &data, &mut total)?);
+        let options = DecodeOptions { max_heap_bytes: Some(limits.max_heap_bytes), ..Default::default() };
+        let doc = s2_kv3::decode_with(block(FourCC::DATA)?, options)?;
+        let mut budget = Budget { limit: limits.max_heap_bytes, used: 0 };
+        budget.charge(heap(&doc), 1)?;
+        let data = unpack(block(FourCC::SNAP)?, &mut budget)?;
+        let root = NodeRef { ty: doc.root.ty, flag: doc.root.flag, value: &doc.root.value };
+        let count = member(root, "num_particles").and_then(|n| n.as_u64()).ok_or_else(|| bad("num_particles", "a count"))?;
+        let count = usize::try_from(count).map_err(|_| Error::TooLarge { need: count, limit: limits.max_heap_bytes })?;
+        let list = member(root, "attributes").filter(is_array).ok_or_else(|| bad("attributes", "an array"))?;
+        let mut attributes = Vec::new();
+        for (i, a) in list.items().enumerate() {
+            attributes.push(attribute(a, i, count, &data, &mut budget)?);
         }
-        let strings = match root.get("string_list") {
-            None => Vec::new(),
-            Some(v) => {
-                v.as_array().and_then(|a| a.iter().map(|s| s.as_str().map(str::to_owned)).collect()).ok_or_else(|| bad("string_list", "an array of strings"))?
+        let mut strings = Vec::new();
+        if let Some(list) = member(root, "string_list") {
+            let wrong = || bad("string_list", "an array of strings");
+            for n in Some(list).filter(is_array).ok_or_else(wrong)?.items() {
+                let Val::String(text) = n.value else { return Err(wrong()) };
+                budget.charge(size_of::<String>() + text.len(), 1)?;
+                strings.push(text.clone());
             }
-        };
-        let columns = columns(count, &attributes);
+        }
+        let columns = columns(count, &attributes, &mut budget)?;
         Ok(Self { count, attributes, strings, columns })
     }
 
@@ -250,36 +296,66 @@ fn find<'a>(attributes: &'a [Attribute], name: &str) -> Option<&'a Attribute> {
     attributes.iter().find(|a| a.name.eq_ignore_ascii_case(name))
 }
 
-fn attribute(a: &Value, i: usize, count: usize, data: &[u8], total: &mut usize) -> Result<Attribute> {
+// About the heap a decoded document holds: nodes, values, keys and text.
+fn heap(doc: &Document) -> usize {
+    doc.strings.iter().map(|s| s.len() + size_of::<String>()).sum::<usize>() + node_heap(&doc.root)
+}
+
+fn node_heap(n: &Node) -> usize {
+    size_of::<Node>() + val_heap(&n.value)
+}
+
+fn val_heap(v: &Val) -> usize {
+    match v {
+        Val::String(s) => s.len(),
+        Val::Array(a) => a.iter().map(node_heap).sum(),
+        Val::Object(m) => m.iter().map(|(k, n)| k.len() + size_of::<String>() + node_heap(n)).sum(),
+        Val::Typed(t) => t.items.iter().map(|i| size_of::<Val>() + val_heap(i)).sum(),
+        Val::Blob(b) => b.len(),
+        _ => 0,
+    }
+}
+
+// The first member of this name.
+fn member<'a>(n: NodeRef<'a>, key: &str) -> Option<NodeRef<'a>> {
+    n.members().find(|(k, _)| *k == key).map(|(_, v)| v)
+}
+
+fn is_array(n: &NodeRef<'_>) -> bool {
+    matches!(n.value, Val::Array(_) | Val::Typed(_))
+}
+
+fn attribute(a: NodeRef<'_>, i: usize, count: usize, data: &[u8], budget: &mut Budget) -> Result<Attribute> {
     let path = |key| format!("attributes[{i}].{key}");
-    let text = |key| a.get(key).and_then(Value::as_str).map(str::to_owned).ok_or_else(|| bad(&path(key), "a string"));
-    let number = |key| a.get(key).and_then(Value::as_i64).ok_or_else(|| bad(&path(key), "an integer"));
+    let text = |key| match member(a, key).map(|n| n.value) {
+        Some(Val::String(s)) => Ok(s.as_str()),
+        _ => Err(bad(&path(key), "a string")),
+    };
+    let number = |key| member(a, key).and_then(|n| n.as_i64()).ok_or_else(|| bad(&path(key), "an integer"));
     let (name, type_name) = (text("name")?, text("type")?);
     let (data_offset, data_size) = (number("data_offset")?, number("data_size")?);
-    let element = match type_name.as_str() {
+    budget.charge(size_of::<Attribute>() + name.len() + type_name.len(), 1)?;
+    let element = match type_name {
         "int" | "float" | "string" | "bone" => Some(4),
         "float3" | "vector" => Some(12),
         "skinning" => Some(24),
         _ => None,
     };
-    let bytes = element.filter(|&e| usize::try_from(data_size).is_ok_and(|s| s == count * e)).and_then(|_| {
+    let bytes = element.filter(|&e| usize::try_from(data_size).ok() == count.checked_mul(e)).and_then(|_| {
         let from = usize::try_from(data_offset).ok()?;
         data.get(from..from.checked_add(usize::try_from(data_size).ok()?)?)
     });
     if let Some(b) = bytes {
-        *total += b.len();
-        if *total > MAX_DATA {
-            return Err(Error::TooLarge { what: "attribute bytes", value: *total as u64 });
-        }
+        budget.charge(b.len(), 1)?;
     }
-    let values = bytes.map(|b| match type_name.as_str() {
+    let values = bytes.map(|b| match type_name {
         "int" => Data::Int(words(b).map(u32::cast_signed).collect()),
         "float" => Data::Float(words(b).map(f32::from_bits).collect()),
         "float3" | "vector" => Data::Float3(b.as_chunks::<12>().0.iter().map(|c| three(words(c))).collect()),
         "skinning" => Data::Skinning(b.as_chunks::<24>().0.iter().map(skinning).collect()),
         _ => Data::String(words(b).collect()),
     });
-    Ok(Attribute { name, type_name, data_offset, data_size, data: values })
+    Ok(Attribute { name: name.to_owned(), type_name: type_name.to_owned(), data_offset, data_size, data: values })
 }
 
 fn words(b: &[u8]) -> impl Iterator<Item = u32> + '_ {
@@ -296,10 +372,17 @@ fn skinning(c: &[u8; 24]) -> Skinning {
     Skinning { bones, weights: std::array::from_fn(|_| f32::from_bits(w.next().unwrap_or(0))) }
 }
 
-fn columns(count: usize, attributes: &[Attribute]) -> Vec<(u8, Column)> {
+fn columns(count: usize, attributes: &[Attribute], budget: &mut Budget) -> Result<Vec<(u8, Column)>> {
     let mut out = Vec::new();
     for &(name, number, kind) in NAMES.iter().filter(|n| !n.0.is_empty()) {
         let Some(a) = find(attributes, name) else { continue };
+        budget.charge(
+            count,
+            match kind {
+                Kind::Float | Kind::Int => 4,
+                Kind::Vector => size_of::<[f32; 3]>(),
+            },
+        )?;
         let column = match kind {
             Kind::Float => Column::Float(match &a.data {
                 Some(Data::Float(v)) => v.clone(),
@@ -319,7 +402,8 @@ fn columns(count: usize, attributes: &[Attribute]) -> Vec<(u8, Column)> {
         out.push((number, column));
     }
     let skinned = find(attributes, "skinning");
-    let Some(source) = skinned.or_else(|| find(attributes, "hitbox")) else { return out };
+    let Some(source) = skinned.or_else(|| find(attributes, "hitbox")) else { return Ok(out) };
+    budget.charge(count, size_of::<[u16; 4]>() + size_of::<[f32; 3]>())?;
     let (bones, weights) = match &source.data {
         Some(Data::Skinning(v)) if skinned.is_some() => {
             (v.iter().map(|s| s.bones).collect(), v.iter().map(|s| [s.weights[0], s.weights[1], s.weights[2]]).collect())
@@ -331,7 +415,7 @@ fn columns(count: usize, attributes: &[Attribute]) -> Vec<(u8, Column)> {
     out.push((BONE_INDICES, Column::Bones(bones)));
     out.push((BONE_WEIGHTS, Column::Vector(weights)));
     out.sort_by_key(|c| c.0);
-    out
+    Ok(out)
 }
 
 // As `cvttss2si`: out of range and NaN give the smallest integer.
@@ -344,7 +428,7 @@ fn truncate(x: f32) -> i32 {
 }
 
 // The `SNAP` block: a size word, then the bytes, stored (top bit) or compressed.
-fn unpack(block: &[u8]) -> Result<Vec<u8>> {
+fn unpack(block: &[u8], budget: &mut Budget) -> Result<Vec<u8>> {
     let short = Error::Compression("the block ends early");
     let Some((head, rest)) = block.split_first_chunk::<4>() else { return Err(short) };
     let head = u32::from_le_bytes(*head);
@@ -352,9 +436,7 @@ fn unpack(block: &[u8]) -> Result<Vec<u8>> {
     if size == 0 {
         return Err(Error::Compression("no data"));
     }
-    if size > MAX_DATA {
-        return Err(Error::TooLarge { what: "unpacked bytes", value: size as u64 });
-    }
+    budget.charge(size, 1)?;
     if head >> 31 == 1 {
         return rest.get(..size).map(<[u8]>::to_vec).ok_or(short);
     }
@@ -390,7 +472,7 @@ fn unpack(block: &[u8]) -> Result<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use s2_kv3::{Compression, Document, Guid, Header, Node, Version};
+    use s2_kv3::{Compression, Document, Guid, Header, Node, Value, Version};
     use s2_resource::ResourceBuf;
 
     fn obj(m: Vec<(&str, Value)>) -> Value {
@@ -461,14 +543,64 @@ mod tests {
         assert_eq!(snap.vector(21, 0), Some([0.0; 3]));
     }
 
+    // Every column the engine has, each of a type it skips: all zeros, from a file of a few hundred bytes.
+    #[test]
+    fn columns_of_skipped_arrays_count_against_the_limit() {
+        let mut names: Vec<&str> = NAMES.iter().map(|n| n.0).filter(|n| !n.is_empty()).collect();
+        names.push("skinning");
+        let attributes: Vec<_> = names.iter().map(|&n| (n, "x", 0, 0)).collect();
+        let bytes = file(1 << 20, &attributes, &[], &stored(&[0; 4]));
+        assert!(bytes.len() < 4096);
+        assert!(matches!(Snapshot::read(&bytes), Err(Error::TooLarge { .. })));
+    }
+
+    fn unpacked(block: &[u8]) -> Result<Vec<u8>> {
+        unpack(block, &mut Budget { limit: MAX_HEAP, used: 0 })
+    }
+
+    fn over(bytes: &[u8], limit: u64) -> bool {
+        assert!(Snapshot::read(bytes).is_ok());
+        matches!(Snapshot::read_with(bytes, Limits::new(limit)), Err(Error::TooLarge { .. }))
+    }
+
+    #[test]
+    fn the_unpacked_bytes_count_against_the_limit() {
+        let bytes = file(1, &[("position", "float3", 0, 12)], &[], &stored(&[0; 200_000]));
+        assert!(over(&bytes, 100_000));
+    }
+
+    #[test]
+    fn every_copy_of_an_array_counts_against_the_limit() {
+        let attributes = [("made_up", "float", 0, 4000); 200];
+        assert!(over(&file(1000, &attributes, &[], &stored(&[0; 4000])), 400_000));
+    }
+
+    #[test]
+    fn a_column_counts_against_the_limit() {
+        let bytes = file(100_000, &[("position", "x", 0, 0)], &[], &stored(&[0; 4]));
+        assert!(over(&bytes, 500_000));
+    }
+
+    #[test]
+    fn bone_columns_count_against_the_limit() {
+        let bytes = file(100_000, &[("skinning", "x", 0, 0)], &[], &stored(&[0; 4]));
+        assert!(over(&bytes, 1_000_000));
+    }
+
+    #[test]
+    fn data_is_decoded_within_the_limit() {
+        let bytes = file(1, &[("position", "x", 0, 0)], &[], &stored(&[0; 4]));
+        assert!(Snapshot::read_with(&bytes, Limits::new(64)).is_err());
+    }
+
     #[test]
     fn unpacks_literals_and_overlapping_matches() {
         // Flags: two literals, then a match of 6 at distance 2.
         let block = [8, 0, 0, 0, 0b100, 0, b'a', b'b', 0x13, 0x00];
-        assert_eq!(unpack(&block).unwrap(), b"abababab");
-        assert!(matches!(unpack(&[8, 0, 0, 0, 1, 0, 0x10, 0]), Err(Error::Compression(_))));
-        assert!(matches!(unpack(&[2, 0, 0, 0, 0b10, 0, b'a', 0x00, 0x00]), Err(Error::Compression(_))));
-        assert!(matches!(unpack(&[8, 0, 0, 0, 0, 0, b'a']), Err(Error::Compression(_))));
-        assert!(matches!(unpack(&[4, 0, 0, 0x80, 1]), Err(Error::Compression(_))));
+        assert_eq!(unpacked(&block).unwrap(), b"abababab");
+        assert!(matches!(unpacked(&[8, 0, 0, 0, 1, 0, 0x10, 0]), Err(Error::Compression(_))));
+        assert!(matches!(unpacked(&[2, 0, 0, 0, 0b10, 0, b'a', 0x00, 0x00]), Err(Error::Compression(_))));
+        assert!(matches!(unpacked(&[8, 0, 0, 0, 0, 0, b'a']), Err(Error::Compression(_))));
+        assert!(matches!(unpacked(&[4, 0, 0, 0x80, 1]), Err(Error::Compression(_))));
     }
 }
