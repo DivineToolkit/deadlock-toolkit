@@ -13,9 +13,11 @@ mod nested;
 mod object;
 mod part;
 mod points;
+mod sides;
 mod value;
 
 pub(crate) use colors::ColorIndex;
+pub(crate) use sides::Sides;
 
 pub use colors::{ColorSite, ColorValue, TINT_RGB};
 pub use defaults::{default_node, DefaultSource};

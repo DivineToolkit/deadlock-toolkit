@@ -9,6 +9,7 @@ use super::kv::{self, node_ref, Members};
 use super::value::set;
 use super::{edit, list, ObjectValue, Part, Value, ValueError};
 use crate::schema::{schema, Class, Field, Type};
+use crate::view::Origin;
 
 /// What a field reads as.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,15 +66,24 @@ fn object_class(ty: Type) -> Option<&'static str> {
 pub struct ObjectRef<'a> {
     class: &'static Class,
     members: &'a [(String, Node)],
+    origin: Origin,
 }
 
 impl<'a> ObjectRef<'a> {
     pub(crate) fn new(class: &'static Class, members: &'a [(String, Node)]) -> Self {
-        ObjectRef { class, members }
+        ObjectRef { class, members, origin: Origin::default() }
+    }
+
+    pub(super) fn with_origin(self, origin: Origin) -> Self {
+        ObjectRef { origin, ..self }
+    }
+
+    pub(super) fn origin(&self) -> Origin {
+        self.origin
     }
 
     pub(crate) fn of(declared: &'static str, members: &'a [(String, Node)]) -> Result<Self, ValueError> {
-        Ok(ObjectRef { class: class_for(declared, members)?, members })
+        Ok(ObjectRef::new(class_for(declared, members)?, members))
     }
 
     pub fn class(&self) -> &'static Class {
@@ -189,7 +199,7 @@ impl<'a> ObjectMut<'a> {
     }
 
     pub fn as_ref(&self) -> ObjectRef<'_> {
-        ObjectRef { class: self.class, members: self.members }
+        ObjectRef::new(self.class, self.members)
     }
 
     /// Sets a field; nothing changes when it already reads as the value, stored or by default. The function lists of a

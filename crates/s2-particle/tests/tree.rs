@@ -98,6 +98,67 @@ fn the_override_position_follows_its_initializers() {
     assert_eq!(limit(&p), Some(2));
 }
 
+#[test]
+fn the_opposite_change_brings_the_override_position_back() {
+    let list = List::Initializers;
+    let part = |p: &ParticleFile, i: usize| p.system().functions(list)[i].function().unwrap().part().unwrap();
+    // A negative position means every initializer and stays; one past the end is before none.
+    for l in -1..=7 {
+        let start = old_system(5, l);
+        let same = |p: &ParticleFile, what: &str| assert!(same_values(&p.document().root, &start.document().root), "limit {l}: {what}");
+        for i in 0..5 {
+            let mut p = start.clone();
+            p.remove_function(list, i).unwrap();
+            // Kept outside the file in between.
+            let kept = Part::from_bytes(&part(&start, i).to_bytes().unwrap()).unwrap();
+            p.insert_part(list, i, &kept).unwrap();
+            same(&p, "removed and put back");
+            let at = p.duplicate_function(list, i).unwrap();
+            let l = limit(&p).unwrap();
+            assert!(l < 0 || (i as i64) < l || at as i64 >= l, "a copy is on the side of the first");
+            assert!(l < 0 || (i as i64) >= l || (at as i64) < l, "a copy is on the side of the first");
+            p.remove_function(list, at).unwrap();
+            same(&p, "copied and removed");
+            for to in 0..5 {
+                p.move_function(list, i, to).unwrap();
+                p.move_function(list, to, i).unwrap();
+                same(&p, "moved and back");
+                // Two moves, undone last first.
+                for (a, b) in (0..5).flat_map(|a| (0..5).map(move |b| (a, b))) {
+                    let mut p = start.clone();
+                    p.move_function(list, i, to).unwrap();
+                    p.move_function(list, a, b).unwrap();
+                    p.move_function(list, b, a).unwrap();
+                    p.move_function(list, to, i).unwrap();
+                    same(&p, "two moves and back");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn an_initializer_changes_sides_only_when_it_passes_another() {
+    let list = List::Initializers;
+    // Two before the position, three after; the first goes to each place.
+    let limits = (0..5).map(|to| {
+        let mut p = old_system(5, 2);
+        p.move_function(list, 0, to).unwrap();
+        limit(&p).unwrap()
+    });
+    assert_eq!(limits.collect::<Vec<_>>(), [2, 2, 1, 1, 1]);
+    // A position set by hand is what counts from then on.
+    let mut p = old_system(5, 1);
+    p.move_function(list, 0, 4).unwrap();
+    p.definition_mut().unwrap().set("m_nFirstMultipleOverride_BackwardCompat", &Value::Int(2)).unwrap();
+    p.move_function(list, 4, 2).unwrap();
+    assert_eq!(limit(&p), Some(2));
+    // A part made by hand has no side: at the position it goes after it.
+    let new = Part::from_node(class("C_INIT_InitFloat", vec![])).unwrap();
+    p.insert_part(list, 2, &new).unwrap();
+    assert_eq!(limit(&p), Some(2));
+}
+
 /// A drawing part as a v5 file stores it: numbers in packed arrays, unsigned constants.
 fn sprites() -> Node {
     let scale = |c: f64| obj(vec![("m_nType", s("PVEC_TYPE_LITERAL")), ("m_vLiteralValue", vec3([c, 0.5, 1.0]))]);

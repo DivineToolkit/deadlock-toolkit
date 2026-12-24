@@ -5,27 +5,30 @@ use s2_kv3::{Compression, Document, Header, Node, Val, Version, WireType};
 use super::kv::{self, node_ref, Members};
 use super::{ObjectRef, ValueError};
 use crate::schema::{schema, Class};
-use crate::view::{member, Child, CHILD_CLASS};
+use crate::view::{member, Child, Origin, CHILD_CLASS};
 use crate::{convert, Error, Format, Function};
 
 /// An object of a tree in the current format, exactly as stored: with keys the engine never reads and in the forms of the
 /// KV3 version it comes from, which change to those of the file it is put into. It knows its class, also when that is not
-/// stored with it (children and most list items have no `_class`).
+/// stored with it (children and most list items have no `_class`), and an initializer of a system below behavior version 6
+/// knows whether it was one of those the engine skips when they set nothing new.
 #[derive(Debug, Clone)]
 pub struct Part {
     class: &'static Class,
     node: Node,
+    origin: Origin,
 }
 
 impl PartialEq for Part {
     fn eq(&self, other: &Part) -> bool {
-        self.class.name == other.class.name && self.node == other.node
+        self.class.name == other.class.name && self.node == other.node && self.origin == other.origin
     }
 }
 
 /// The members of a part kept outside a file.
 const CLASS: &str = "class";
 const PART: &str = "part";
+const SKIPS: &str = "skips";
 
 fn known(class: &str) -> Result<&'static Class, ValueError> {
     schema().class(class).ok_or_else(|| ValueError::UnknownClass(class.to_owned()))
@@ -56,7 +59,7 @@ impl Part {
 
     fn new(class: Result<&'static Class, ValueError>, node: Node) -> Result<Part, ValueError> {
         match node.value {
-            Val::Object(_) if node.ty == WireType::Object => Ok(Part { class: class?, node }),
+            Val::Object(_) if node.ty == WireType::Object => Ok(Part { class: class?, node, origin: Origin::default() }),
             _ => Err(ValueError::NotAnObject("the part".to_owned())),
         }
     }
@@ -67,6 +70,10 @@ impl Part {
 
     pub fn class(&self) -> &'static Class {
         self.class
+    }
+
+    pub(super) fn origin(&self) -> Origin {
+        self.origin
     }
 
     pub(super) fn members(&self) -> &[(String, Node)] {
@@ -90,7 +97,10 @@ impl Part {
         let format = Format::CURRENT.guid().ok_or(Error::Unconvertible(Format::CURRENT))?;
         let header = Header { version: Version::V5, format, compression: Compression::None, dict_id: 0 };
         let class = Node::new(WireType::String, Val::String(self.class.name.to_owned()));
-        let members = vec![(CLASS.to_owned(), class), (PART.to_owned(), self.node.clone())];
+        let mut members = vec![(CLASS.to_owned(), class), (PART.to_owned(), self.node.clone())];
+        if let Some(skips) = self.origin.skips {
+            members.push((SKIPS.to_owned(), Node::new(if skips { WireType::True } else { WireType::False }, Val::None)));
+        }
         Ok(Document::new(header, Node::new(WireType::Object, Val::Object(members)).into_version(Version::V5)).encode()?)
     }
 
@@ -99,21 +109,22 @@ impl Part {
         let doc = s2_kv3::decode(bytes)?;
         let Val::Object(mut kept) = doc.root.value else { return Err(Error::RootNotObject(doc.root.ty)) };
         let class = member(&kept, CLASS).and_then(|n| kv::text(node_ref(n))).map(str::to_owned).ok_or(Error::NotAPart("it names no class"))?;
+        let origin = Origin { skips: member(&kept, SKIPS).and_then(|n| node_ref(n).as_bool()) };
         let at = kept.iter().position(|(k, _)| k == PART).ok_or(Error::NotAPart("it holds no object"))?;
         let mut node = kept.swap_remove(at).1;
         // A conversion may give a function another class.
         let own = stored_class(&node) == Some(&class);
         convert::upgrade(&mut node, Format::of(doc.header.format), doc.header.version)?;
         let part = if own { Part::from_node(node) } else { Part::of_class(&class, node) };
-        part.map_err(|e| match e {
+        part.map(|p| Part { origin, ..p }).map_err(|e| match e {
             ValueError::UnknownClass(_) => Error::NotAPart("its class is not one the engine knows"),
             ValueError::WrongClass { .. } => Error::NotAPart("it names two classes"),
             _ => Error::NotAPart("it holds no object"),
         })
     }
 
-    fn of(class: &'static Class, members: &[(String, Node)]) -> Part {
-        Part { class, node: Node::new(WireType::Object, Val::Object(Members::from(members))) }
+    fn of(class: &'static Class, members: &[(String, Node)], origin: Origin) -> Part {
+        Part { class, node: Node::new(WireType::Object, Val::Object(Members::from(members))), origin }
     }
 }
 
@@ -129,12 +140,12 @@ impl Child<'_> {
     /// The entry as a part of its own; an error when the file is not in the current format (upgrade it first).
     pub fn part(&self) -> Result<Part, ValueError> {
         super::edit::current(self.format())?;
-        Ok(Part::of(known(CHILD_CLASS)?, self.members()))
+        Ok(Part::of(known(CHILD_CLASS)?, self.members(), Origin::default()))
     }
 }
 
 impl ObjectRef<'_> {
     pub fn part(&self) -> Part {
-        Part::of(self.class(), self.members())
+        Part::of(self.class(), self.members(), self.origin())
     }
 }

@@ -4,14 +4,13 @@
 use s2_kv3::{Node, Val, Value as Kv, WireType};
 
 use super::kv::{self, build, Members};
-use super::{list, ObjectMut, ObjectRef, Part, ValueError};
+use super::{list, ObjectMut, ObjectRef, Part, Sides, ValueError};
 use crate::schema::{schema, Class, Type};
 use crate::validate::first_error;
-use crate::view::{member, CHILD_CLASS, DEFINITION_CLASS};
+use crate::view::{member, CHILD_CLASS, DEFINITION_CLASS, FIRST_OVERRIDE};
 use crate::{Format, Function, List, ParticleFile, System};
 
 const CHILDREN: &str = "m_Children";
-const FIRST_OVERRIDE: &str = "m_nFirstMultipleOverride_BackwardCompat";
 
 fn definition_class() -> Result<&'static Class, ValueError> {
     schema().class(DEFINITION_CLASS).ok_or_else(|| ValueError::UnknownClass(DEFINITION_CLASS.to_owned()))
@@ -32,7 +31,7 @@ impl<'a> Function<'a> {
     pub fn typed(&self) -> Result<ObjectRef<'a>, ValueError> {
         current(self.format())?;
         let class = schema().class(self.class()).ok_or_else(|| ValueError::UnknownClass(self.class().to_owned()))?;
-        Ok(ObjectRef::new(class, self.members()))
+        Ok(ObjectRef::new(class, self.members()).with_origin(self.origin))
     }
 }
 
@@ -96,13 +95,18 @@ impl ParticleFile {
         current(self.format())?;
         let c = admit(class, list, self.system().behavior_version())?;
         let item = build(&Kv::Object(vec![("_class".to_owned(), Kv::String(c.name.to_owned()))]), self.kv3_version())?;
-        let at = self.insert_into(list, index, item)?;
+        let at = self.insert_into(list, index, item, None)?;
         self.function_mut(list, at)
     }
 
     /// Adds a function taken from this or another file at `at` (the end when past it), with every value as stored there,
     /// and returns its position. Refuses what [`ParticleFile::insert_function`] refuses, a function a GPU system
     /// drops, and one with a value the engine would refuse or misread.
+    ///
+    /// Below behavior version 6 the engine skips the initializers before `m_nFirstMultipleOverride_BackwardCompat` when they
+    /// set nothing new. That position stays between the same functions through every change here, and a part put exactly at
+    /// it goes on the side it was taken from (after it when it came from no such system), so a part put back where it was
+    /// removed leaves everything as before.
     pub fn insert_part(&mut self, list: List, at: usize, part: &Part) -> Result<usize, ValueError> {
         current(self.format())?;
         let class = admit(part.class().name, list, self.system().behavior_version())?;
@@ -111,7 +115,7 @@ impl ParticleFile {
             return Err(ValueError::NotGpu(class.name));
         }
         fits(part, 1)?;
-        self.insert_into(list, at, part.stored_as(list.base(), self.kv3_version()))
+        self.insert_into(list, at, part.stored_as(list.base(), self.kv3_version()), part.origin().skips)
     }
 
     /// Copies the function at `index` of another file's list to `at` (the end when past it) of the same list here and
@@ -131,24 +135,28 @@ impl ParticleFile {
     }
 
     /// Moves the entry at `from` so that it ends at `to` (the end when past it) and returns its position.
+    ///
+    /// Only the function moved can get to the other side of the position [`ParticleFile::insert_part`] tells of: by being
+    /// put past another function there. Put exactly at the position, it goes back to the side it last had there, or else
+    /// keeps its own. So the opposite move undoes this one, as long as the file is not written and read in between: the
+    /// file has no room for that side.
     pub fn move_function(&mut self, list: List, from: usize, to: usize) -> Result<usize, ValueError> {
         current(self.format())?;
+        let len = self.system().functions(list).len();
         let at = self.list_mut(list).and_then(|n| list::shift(n, from, to)).ok_or(ValueError::NoFunction { list, index: from })?;
-        self.move_override(list, |limit| {
-            let without = limit - usize::from(from < limit);
-            // At the limit itself either side is right: it stays on the side it was.
-            without + usize::from(at < without || (at == without && from < limit))
-        })?;
+        self.keep_sides(list, len, |s| s.shift(from, at))?;
         Ok(at)
     }
 
-    /// Removes the entry at `index` (a function or a null).
+    /// Removes the entry at `index` (a function or a null). [`ParticleFile::insert_part`] at `index` with a part taken
+    /// before undoes it.
     pub fn remove_function(&mut self, list: List, index: usize) -> Result<(), ValueError> {
         current(self.format())?;
+        let len = self.system().functions(list).len();
         if !self.list_mut(list).is_some_and(|n| list::remove(n, index)) {
             return Err(ValueError::NoFunction { list, index });
         }
-        self.move_override(list, |limit| limit - usize::from(index < limit))
+        self.keep_sides(list, len, |s| s.remove(index))
     }
 
     fn list_mut(&mut self, list: List) -> Option<&mut Node> {
@@ -158,24 +166,25 @@ impl ParticleFile {
         }
     }
 
-    fn insert_into(&mut self, list: List, at: usize, item: Node) -> Result<usize, ValueError> {
+    fn insert_into(&mut self, list: List, at: usize, item: Node, before: Option<bool>) -> Result<usize, ValueError> {
+        let len = self.system().functions(list).len();
         if let Val::Object(root) = &mut self.document_mut().root.value {
             if member(root, list.key()).is_none() {
                 root.push((list.key().to_owned(), Node::new(WireType::Array, Val::Array(Vec::new()))));
             }
         }
         let at = self.list_mut(list).and_then(|n| list::insert(n, at, item)).ok_or_else(|| ValueError::NotAnObject(list.key().to_owned()))?;
-        self.move_override(list, |limit| limit + usize::from(at < limit))?;
+        self.keep_sides(list, len, |s| s.insert(at, before))?;
         Ok(at)
     }
 
-    /// Below behavior version 6 the engine skips an initializer that sets nothing new only before this position, so it
-    /// moves with the initializers around it.
-    fn move_override(&mut self, list: List, to: impl Fn(usize) -> usize) -> Result<(), ValueError> {
-        let sys = self.system();
-        let limit = sys.get(FIRST_OVERRIDE).and_then(|n| n.as_i64()).and_then(|l| usize::try_from(l).ok());
-        let Some(limit) = limit.filter(|_| list == List::Initializers && sys.behavior_version() < 6) else { return Ok(()) };
-        let new = to(limit);
+    /// Moves the first-override position with a list that had `len` entries before the change.
+    fn keep_sides(&mut self, list: List, len: usize, change: impl FnOnce(&mut Sides)) -> Result<(), ValueError> {
+        let Some(limit) = self.system().first_override(list) else { return Ok(()) };
+        let mut sides = std::mem::take(&mut self.sides).at(limit, len);
+        change(&mut sides);
+        let new = sides.limit();
+        self.sides = sides;
         if new == limit {
             return Ok(());
         }

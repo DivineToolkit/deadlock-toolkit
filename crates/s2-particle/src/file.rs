@@ -38,6 +38,9 @@ pub struct ParticleFile {
     /// The colour sites of the tree as it is; every edit drops it.
     #[cfg(feature = "schema")]
     pub(crate) color_index: Option<crate::typed::ColorIndex>,
+    /// The sides moved initializers were on; see [`ParticleFile::move_function`].
+    #[cfg(feature = "schema")]
+    pub(crate) sides: crate::typed::Sides,
 }
 
 impl ParticleFile {
@@ -99,6 +102,8 @@ impl ParticleFile {
             tail: res.trailing().to_vec(),
             #[cfg(feature = "schema")]
             color_index: None,
+            #[cfg(feature = "schema")]
+            sides: Default::default(),
         })
     }
 

@@ -81,12 +81,43 @@ fn change_all(p: &mut ParticleFile, count: &mut usize) -> Result<(), String> {
     Ok(())
 }
 
+/// Each initializer to each place and back, and taken out and put back. Whether the override position is inside the list.
+fn every_initializer_away_and_back(start: &ParticleFile) -> Result<bool, String> {
+    let list = List::Initializers;
+    let functions = start.system().functions(list);
+    let of = |p: &ParticleFile| p.system().get("m_nFirstMultipleOverride_BackwardCompat").and_then(|n| n.as_i64());
+    let same = |p: &ParticleFile, what: String| match first_difference(&p.document().root, &start.document().root) {
+        Some(at) => Err(format!("{what}: differs at {at}")),
+        None => Ok(()),
+    };
+    for (i, f) in functions.iter().enumerate() {
+        for to in 0..functions.len() {
+            let mut p = start.clone();
+            p.move_function(list, i, to).map_err(why)?;
+            p.move_function(list, to, i).map_err(why)?;
+            same(&p, format!("initializer {i} to {to} and back"))?;
+        }
+        let Some(f) = f.function() else { continue };
+        let mut p = start.clone();
+        p.remove_function(list, i).map_err(why)?;
+        p.insert_part(list, i, &f.part().map_err(why)?).map_err(why)?;
+        same(&p, format!("initializer {i} out and in"))?;
+        let copy = p.duplicate_function(list, i).map_err(why)?;
+        if of(&p).is_some_and(|l| l >= 0 && ((i as i64) < l) != ((copy as i64) < l)) {
+            return Err(format!("the copy of initializer {i} is on the other side"));
+        }
+        p.remove_function(list, copy).map_err(why)?;
+        same(&p, format!("initializer {i} copied"))?;
+    }
+    Ok(of(start).is_some_and(|l| l > 0 && l < functions.len() as i64))
+}
+
 #[test]
 #[ignore = "reads the installed game"]
 fn every_file_takes_every_change_and_its_undo() {
     let Some(corpus) = Corpus::open() else { return };
     let mut report = Report::default();
-    let (mut lists, mut identical, mut kept_before) = (0, 0, 0);
+    let (mut lists, mut identical, mut old, mut inside) = (0, 0, 0, 0);
     corpus.for_each(&filter(), |item| {
         let changed = open(item.bytes).and_then(|start| {
             let mut p = start.clone();
@@ -95,15 +126,9 @@ fn every_file_takes_every_change_and_its_undo() {
             if start.system().get("m_Children").is_none() {
                 p.definition_mut().and_then(|mut d| d.reset("m_Children")).map_err(why)?;
             }
-            // The last initializer, first in line for a while, counts as one of those before the limit after that.
-            let limit = "m_nFirstMultipleOverride_BackwardCompat";
-            let of = |p: &ParticleFile| p.system().get(limit).and_then(|n| n.as_i64());
-            if let (Some(old), Some(new)) = (of(&start), of(&p)) {
-                let len = start.system().functions(List::Initializers).len() as i64;
-                if new == old + 1 && new == len && start.system().behavior_version() < 6 {
-                    kept_before += 1;
-                    p.definition_mut().and_then(|mut d| d.set(limit, &Value::Int(old))).map_err(why)?;
-                }
+            if start.system().behavior_version() < 6 {
+                old += 1;
+                inside += usize::from(every_initializer_away_and_back(&start)?);
             }
             identical += usize::from(p.document() == start.document());
             match first_difference(&p.document().root, &start.document().root) {
@@ -116,7 +141,8 @@ fn every_file_takes_every_change_and_its_undo() {
             Err(e) => report.fail("file", item.path, &e),
         }
     });
-    println!("{lists} lists changed; {identical} files stored as before after the undo; {kept_before} limits one further");
+    println!("{lists} lists changed; {identical} files stored as before after the undo");
+    println!("{old} files below behavior version 6, {inside} with the override position inside the list");
     report.print();
     report.assert_all_pass();
 }

@@ -16,6 +16,18 @@ pub const BEHAVIOR_VERSION: i64 = 12;
 #[cfg(feature = "schema")]
 pub(crate) const CHILD_CLASS: &str = "ParticleChildrenInfo_t";
 
+/// Below behavior version 6: the initializers before this position are skipped when they set nothing new.
+#[cfg(feature = "schema")]
+pub(crate) const FIRST_OVERRIDE: &str = "m_nFirstMultipleOverride_BackwardCompat";
+
+/// What the place an object is stored in says of it.
+#[cfg(feature = "schema")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct Origin {
+    /// Whether an initializer is before [`FIRST_OVERRIDE`]; `None` where there is no such position.
+    pub skips: Option<bool>,
+}
+
 /// The seven function lists of a definition, in the schema's member order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum List {
@@ -121,13 +133,30 @@ impl<'a> System<'a> {
         self.get("m_nBehaviorVersion").and_then(|n| n.as_i64()).unwrap_or(0)
     }
 
+    /// The position in the list before which initializers are skipped when they set nothing new, if the engine reads one.
+    /// A negative one, the default, means all of them.
+    #[cfg(feature = "schema")]
+    pub(crate) fn first_override(&self, list: List) -> Option<usize> {
+        let read = list == List::Initializers && self.behavior_version() < 6;
+        self.get(FIRST_OVERRIDE).filter(|_| read).and_then(|n| n.as_i64()).and_then(|l| usize::try_from(l).ok())
+    }
+
     /// The entries of one list; an absent list is empty.
     pub fn functions(&self, list: List) -> Vec<Entry<'a>> {
         let Some(node) = member(self.members, list.key()) else { return Vec::new() };
+        #[cfg(feature = "schema")]
+        let limit = self.first_override(list);
         items(node)
             .enumerate()
             .map(|(index, (ty, v))| match (ty, v) {
-                (WireType::Object, Val::Object(m)) => Entry::Function(Function { list, index, members: m, format: self.format }),
+                (WireType::Object, Val::Object(m)) => Entry::Function(Function {
+                    list,
+                    index,
+                    members: m,
+                    format: self.format,
+                    #[cfg(feature = "schema")]
+                    origin: Origin { skips: limit.map(|l| index < l) },
+                }),
                 _ => Entry::Null,
             })
             .collect()
@@ -185,6 +214,8 @@ pub struct Function<'a> {
     pub index: usize,
     members: &'a [(String, Node)],
     format: Format,
+    #[cfg(feature = "schema")]
+    pub(crate) origin: Origin,
 }
 
 impl<'a> Function<'a> {
