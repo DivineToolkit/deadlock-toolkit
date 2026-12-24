@@ -91,6 +91,7 @@ mod operator {
     pub mod basic_movement;
     pub mod calculate_vector_attribute;
     pub mod clamp_scalar;
+    pub mod clamp_vector;
     pub mod color_interpolate;
     pub mod color_interpolate_random;
     pub mod cycle_scalar;
@@ -289,6 +290,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::basic_movement::CLASS,
     &operator::calculate_vector_attribute::CLASS,
     &operator::clamp_scalar::CLASS,
+    &operator::clamp_vector::CLASS,
     &operator::color_interpolate::CLASS,
     &operator::color_interpolate_random::CLASS,
     &operator::cycle_scalar::CLASS,
