@@ -17,6 +17,7 @@ struct Gate {
     weights: Report,
     joints: Report,
     bounds: Report,
+    remap: Report,
     n: BTreeMap<String, usize>,
     // Weighted influences inside their bone's box, and the same with the weights read in reverse order.
     boxes: [u64; 3],
@@ -111,7 +112,26 @@ fn buffer(g: &mut Gate, item: &Item<'_>, m: &Model<'_>, at: BufferAt, mesh: usiz
     }
 }
 
+// A mesh's run against the other thing that says which bone is which, the two skeletons' names. A run may go on
+// past the mesh's last bone.
+fn remap(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
+    let names: Vec<String> = m.skeleton().unwrap().into_iter().map(|b| b.name).collect();
+    for i in 0..m.mesh_count() {
+        let Ok(sk) = m.mesh(i).unwrap().skeleton() else { continue };
+        let run = m.mesh_remap(i).unwrap();
+        let by_table: Vec<Option<&str>> = run.iter().map(|b| b.and_then(|b| names.get(b)).map(String::as_str)).collect();
+        let by_name: Vec<Option<&str>> = sk.bones.iter().map(|b| names.iter().find(|n| **n == b.name).map(String::as_str)).collect();
+        if by_table.starts_with(&by_name) {
+            g.remap.pass("mesh");
+        } else {
+            let at = by_table.iter().zip(&by_name).position(|(a, b)| a != b);
+            g.remap.fail("mesh", item.path, &format!("mesh {i}: {} and {} bones, first difference {at:?}", by_table.len(), by_name.len()));
+        }
+    }
+}
+
 fn model(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
+    remap(g, item, m);
     for b in m.buffers().unwrap() {
         let mesh = match b.at {
             BufferAt::List { mesh, list: BufferList::Vertex, .. } | BufferAt::Vbib { mesh, index: false, .. } => mesh,
@@ -126,9 +146,6 @@ fn model(g: &mut Gate, item: &Item<'_>, m: &Model<'_>) {
             find(&["BLENDINDICES"]).unwrap_or_else(|| "-".into()),
             find(&["BLENDWEIGHT", "BLENDWEIGHTS"]).unwrap_or_else(|| "-".into())
         );
-        if let Ok(v) = m.vertices(b.at) {
-            assert_eq!(m.mesh_remap(mesh).unwrap(), v.bones, "{}", item.path);
-        }
         buffer(g, item, m, b.at, mesh, &label);
     }
 }
@@ -157,11 +174,12 @@ fn every_vertex_buffer_decodes_its_skinning() {
         ("weights sum to 1 within the stored precision", &g.weights),
         ("every weighted joint is a bone of the mesh and the model", &g.joints),
         ("positions inside the mesh bounds", &g.bounds),
+        ("each mesh bone maps to the model bone of its name", &g.remap),
     ] {
         println!("\n## {name}\n");
         r.print();
     }
-    for r in [&g.decode, &g.weights, &g.joints, &g.bounds] {
+    for r in [&g.decode, &g.weights, &g.joints, &g.bounds, &g.remap] {
         r.assert_all_pass();
     }
 }
