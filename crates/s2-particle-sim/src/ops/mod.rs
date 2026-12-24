@@ -165,6 +165,7 @@ mod operator {
     pub mod remap_vectorto_cp;
     pub mod remap_velocity_to_vector;
     pub mod remap_visibility_scalar;
+    pub mod restart_after_duration;
     pub mod rotate_vector;
     pub mod set_attribute_to_scalar_expression;
     pub mod set_child_control_points;
@@ -385,6 +386,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::remap_vectorto_cp::CLASS,
     &operator::remap_velocity_to_vector::CLASS,
     &operator::remap_visibility_scalar::CLASS,
+    &operator::restart_after_duration::CLASS,
     &operator::rotate_vector::CLASS,
     &operator::set_attribute_to_scalar_expression::CLASS,
     &operator::set_child_control_points::CLASS,
