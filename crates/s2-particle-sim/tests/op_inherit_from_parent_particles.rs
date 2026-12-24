@@ -84,3 +84,46 @@ fn a_random_one_is_drawn_for_each() {
     assert_eq!(sim.systems()[1].random().queries(), run(1.0, 1, false, 1).systems()[1].random().queries() + 5);
     assert!(radii(&sim).iter().all(|r| [1.0, 2.0, 3.0].contains(r)));
 }
+
+// The values are the engine's own: both opacities are held within 0 and 1.
+#[test]
+fn an_opacity_taken_over_stays_within_0_and_1() {
+    let numbered = obj(vec![
+        ("m_nType", s("PF_TYPE_PARTICLE_NUMBER")),
+        ("m_nMapType", s("PF_MAP_TYPE_REMAP")),
+        ("m_flInput0", num(0.0)),
+        ("m_flInput1", num(3.0)),
+        ("m_flOutput0", num(0.25)),
+        ("m_flOutput1", num(1.0)),
+    ]);
+    for (field, scale, expected) in [
+        (Attribute::ALPHA, 2.0, [0.5, 1.0, 1.0, 1.0]),
+        (Attribute::ALPHA2, 2.0, [0.5, 1.0, 1.0, 1.0]),
+        (Attribute::ALPHA, -1.0, [0.0; 4]),
+        (Attribute::ALPHA2, -1.0, [0.0; 4]),
+    ] {
+        let parent = effect(vec![
+            ("m_nMaxParticles", int(16)),
+            ("m_flConstantLifespan", num(100.0)),
+            ("m_Emitters", arr(vec![burst(4.0)])),
+            ("m_Initializers", arr(vec![init(field, numbered.clone())])),
+            ("m_Children", arr(vec![obj(vec![("m_ChildRef", res("a"))])])),
+        ]);
+        let inherit =
+            class("C_OP_InheritFromParentParticles", vec![("m_nFieldOutput", int(field.index() as i64)), ("m_flScale", num(scale)), ("m_nIncrement", int(1))]);
+        let child = file(class(
+            "CParticleSystemDefinition",
+            vec![
+                ("m_nBehaviorVersion", int(8)),
+                ("m_nMaxParticles", int(16)),
+                ("m_flConstantLifespan", num(50.0)),
+                ("m_Emitters", arr(vec![burst(4.0)])),
+                ("m_Operators", arr(vec![inherit])),
+            ],
+        ));
+        let mut sim = play(&vec![("root", parent), ("a", child)]);
+        sim.step(STEP);
+        let p = sim.systems()[1].particles();
+        assert_eq!((0..p.len()).map(|i| p.float(field, i)).collect::<Vec<_>>(), expected, "{field:?} {scale}");
+    }
+}
