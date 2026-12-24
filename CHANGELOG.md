@@ -1,0 +1,103 @@
+# Changelog
+
+Changes to the crates of this repository since the last published state, grouped by crate. A crate not named here has
+no change to its code. **Breaking** marks a change that can stop a caller from compiling.
+
+## [Unreleased]
+
+### s2-anim
+
+#### Added
+
+- Lenient reading, set with `Limits::with_lenient`: clips and skeletons whose `DATA` or `RED2` holds an empty typed
+  array are read and written back mended. `Clip::mended` and `Skeleton::mended` list the mended blocks.
+- `EmbeddedAnimations::holds_offsets` tells whether an animation stores offsets from the rest pose, and
+  `BoneSample::over` puts such a sample on it.
+
+### s2-kv3
+
+#### Added
+
+- `same_values` and `first_difference` compare two trees by value.
+- `Node::from_value_after` builds a node from a value and keeps the old stored form where it can hold the value.
+- `Node::into_version` moves a tree between KV3 versions 4 and 5.
+
+### s2-material
+
+#### Added
+
+- `expr::matrix_color_tint3`. Expressions that call `MatrixColorTint3` now evaluate instead of being reported as
+  unsupported.
+
+#### Changed
+
+- **Breaking:** the public API names types of `s2-texture`, so it follows that crate's breaking release.
+
+### s2-model
+
+#### Added
+
+- Hitboxes: `Hitbox`, `HitboxSet`, `HitboxShape`, `Model::hitbox_sets` and `Mesh::hitbox_sets`.
+- `Model::mesh_remap` is public.
+
+#### Fixed
+
+- A skinned draw call without triangles no longer makes a part of its own in `Model::parts`.
+
+### s2-particle
+
+#### Added
+
+- Snapshot files: the `snapshot` module, with its own memory limits.
+- Checking an effect together with its children: `validate::validate_effect`.
+- `Report::new_since` and `Problem::function`.
+- Editing: `ParticleFile::new` and `rename_references`; inserting, copying, duplicating and moving functions; adding,
+  inserting, removing and moving children; adding, inserting, moving and removing list items.
+- Carrying a function or an object between files as a `Part`.
+- Listing, renumbering and merging control points.
+- `Value` has the new variants `List`, `Object` and `Null`; `ValueError` and `Error` have new variants for the new
+  refusals.
+
+#### Changed
+
+- **Breaking:** `TransformInput`, `Bias` and `Noise` are `#[non_exhaustive]`, so they can no longer be built with a
+  struct literal or destructured without `..`. Use `TransformInput::control_point`, `Bias::new` or `Noise::new`, then
+  set the other fields.
+- `ObjectMut::set` and `ObjectMut::reset` refuse the function lists of a system (`ValueError::FunctionList`). Change
+  them with the function methods; `reset` used to delete a list.
+- `insert_function` refuses a CPU class in a GPU system.
+- Inserting or removing a function keeps the initializer override of older behavior versions on the same functions.
+- `set` and `set_color` keep the stored form of a value where it can hold the new one exactly.
+- Fields that hold lists, objects or pointers read as values instead of failing.
+- Recolouring is faster.
+
+#### Fixed
+
+- A transform input reads even when a field its type ignores holds something unreadable.
+
+### s2-particle-sim
+
+New crate. It plays Source 2 particle systems (`vpcf_c`) on the CPU by the rules of the engine's particle module,
+without drawing them: random draws, time steps, emitters and particle functions, children, control points, models and
+hitboxes, snapshots and ground traces. It returns records of what to draw and names every class and value kind it
+cannot run. It reads the random table from the caller's own `particles.dll` and ships none.
+
+### s2-texture
+
+#### Changed
+
+- **Breaking:** `FrameBlend` is `#[non_exhaustive]`, so it can no longer be built with a struct literal or
+  destructured without `..`.
+- `Texture::display_size` returns the fill size only when the stored size is the fill size padded to a power of two,
+  and the stored size otherwise. Use `Texture::fill_size` for the entry as stored.
+
+#### Removed
+
+- **Breaking:** `Sequence::fps`. Read `Sequence::total_time`, which holds the same value.
+
+### s2-vpk
+
+#### Fixed
+
+- `Layers::opened_game` is true only for `pak01_dir.vpk` in `game/citadel`, not in any folder named `citadel`, and
+  however the path is spelled.
