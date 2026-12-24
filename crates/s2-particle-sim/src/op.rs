@@ -420,13 +420,14 @@ pub trait Renderer: Send + Sync + 'static {
     fn access(&self) -> Access;
     /// What does not change while the effect plays.
     fn settings(&self) -> <Self::Batch as Batch>::Settings;
-    /// The class's slot 50: particles were made and have their values. It runs whatever the function's strength is.
+    /// Slot 50: particles were made and have their values. It runs whatever the function's strength is.
     fn created(&self, _cx: &mut StepCx, _new: Range<usize>) {}
-    /// Keeps what one frame leaves to the next, such as the length a rope lost at its start. The engine does it while it
-    /// draws; here it runs once at the end of each frame, so that drawing changes nothing. A restart keeps it.
+    /// Keeps what one frame leaves to the next, such as the length a rope lost at its start. The engine does it in slot 37,
+    /// where it draws; here it runs once at the end of each frame the caller asks for, so that drawing changes nothing, and
+    /// not in frames simulated anew. A restart keeps it.
     fn remember(&self, _state: &mut Self::State, _cx: &mut DrawCx<'_>) {}
-    /// What the class does in every step, seen or not (its slots 48 and 49): `shown` says whether it is switched on, `most` how many particles the
-    /// system has had at once.
+    /// What the class does at the end of every step, also of those simulated anew: slot 48 when `shown`, slot 49 when its
+    /// strength is 0. `most` is how many particles the system has had at once.
     fn follow(&self, _state: &mut Self::State, _cx: &mut DrawCx<'_>, _shown: bool, _most: usize) {}
     /// The box round what it has the scene draw.
     fn measure(&self, _state: &Self::State, _particles: &Particles) -> Option<[Vec3; 2]> {

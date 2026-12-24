@@ -5,6 +5,7 @@ mod common;
 use common::*;
 use s2_kv3::Node;
 use s2_particle::ParticleFile;
+use s2_particle_sim::draw::DrawList;
 use s2_particle_sim::{Attribute, Sim, Stop};
 
 fn stream(more: Vec<(&'static str, Node)>) -> Node {
@@ -89,6 +90,38 @@ fn children_come_along_by_their_own_time() {
     assert!(is_near(times[0], 6.0) && is_near(times[1], 6.0) && is_near(times[2], 1.5), "{times:?}");
     let counts: Vec<_> = sim.systems().iter().map(|s| s.count()).collect();
     assert!((59..=62).contains(&counts[1]) && (14..=17).contains(&counts[2]), "{counts:?}");
+}
+
+// 2E1FA0: only a frame that is drawn tells a rope what it lost.
+#[test]
+fn a_rope_loses_no_length_before_it_is_seen() {
+    let place = class("C_INIT_CreateWithinSphereTransform", vec![("m_fRadiusMax", num(50.0))]);
+    let e = effect(vec![
+        ("m_flPreSimulationTime", num(6.0)),
+        ("m_nMaxParticles", int(500)),
+        ("m_Emitters", arr(vec![stream(vec![])])),
+        ("m_Initializers", arr(vec![init(Attribute::LIFETIME, num(0.75)), place])),
+        ("m_Operators", arr(vec![decay()])),
+        ("m_Renderers", arr(vec![class("C_OP_RenderRopes", vec![])])),
+    ]);
+    let child = class("ParticleChildrenInfo_t", vec![("m_ChildRef", res("rope"))]);
+    let root = effect(vec![("m_flPreSimulationTime", num(6.0)), ("m_Children", arr(vec![child]))]);
+    for mut sim in [sim(&e, 1), play(&vec![("root", root), ("rope", e)])] {
+        let mut start = || {
+            sim.step(FRAME);
+            let mut list = DrawList::default();
+            sim.systems().iter().for_each(|s| {
+                if list.strips.is_empty() {
+                    s.draw(&mut list)
+                }
+            });
+            assert!(list.strips[0].records.len() > 4);
+            list.strips[0].records[0].v[0]
+        };
+        assert_eq!(start(), 0.0);
+        // From then on its texture stays where it is.
+        assert!((0..30).map(|_| start()).any(|v| v > 0.0));
+    }
 }
 
 // 1059E0

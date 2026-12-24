@@ -339,7 +339,29 @@ impl Sim {
     /// frame length, as it does in the game. A `dt` that is not a positive number only starts the effect.
     pub fn step(&mut self, dt: f32) -> u32 {
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
-        self.cx.clock += f64::from(dt) * 1000.0;
+        self.tick(f64::from(dt) * 1000.0);
+        let steps = self.advance(dt);
+        self.remember();
+        steps
+    }
+
+    /// The machine's clock stands still in frames simulated anew.
+    fn tick(&mut self, milliseconds: f64) {
+        self.cx.clock += milliseconds;
+        self.cx.each_child(|c| c.tick(milliseconds));
+    }
+
+    /// Lets the renderers keep what they do when a frame is drawn, which those simulated anew never are.
+    fn remember(&mut self) {
+        self.each_renderer(|r, state, cx, shown| {
+            if shown {
+                r.remember_with(state, cx);
+            }
+        });
+        self.cx.each_child(Sim::remember);
+    }
+
+    fn advance(&mut self, dt: f32) -> u32 {
         for stop in std::mem::take(&mut self.stops) {
             self.stop_now(stop);
         }
@@ -364,12 +386,7 @@ impl Sim {
             return 0;
         }
         let steps = self.run_frame(dt);
-        self.cx.each_child(|c| _ = c.step(dt));
-        self.each_renderer(|r, state, cx, shown| {
-            if shown {
-                r.remember_with(state, cx);
-            }
-        });
+        self.cx.each_child(|c| _ = c.advance(dt));
         self.settle(dt);
         if self.program.asks_bounds {
             self.cx.bounds = self.measure().unwrap_or(bounds::NOTHING);
@@ -414,7 +431,7 @@ impl Sim {
         let (mut steps, mut frames) = (0, 0);
         while to > at && frames < MOST_FRAMES_AGAIN {
             self.cx.time.current = at;
-            steps += self.step(frame);
+            steps += self.advance(frame);
             at += frame;
             frames += 1;
         }
