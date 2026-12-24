@@ -13,9 +13,9 @@ mod sprite;
 mod strip;
 
 pub use cable::{CableBatch, CableParams, CableSettings};
-pub use lamp::{falloff_curve, linear};
 #[doc(hidden)]
 pub use lamp::{facing, shine, LightSlots};
+pub use lamp::{falloff_curve, linear};
 pub use light::{Falloff, LightBatch, LightKind, LightParams, LightRecord, LightSettings, LIGHT_LEN};
 #[doc(hidden)]
 pub use look::Look;

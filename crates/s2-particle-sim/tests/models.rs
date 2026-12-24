@@ -123,6 +123,23 @@ fn chance_picks_and_moves_the_counter() {
 }
 
 #[test]
+fn a_model_chosen_by_hand_is_chosen_in_each_frame() {
+    let later = obj(vec![
+        ("m_nType", s("PF_TYPE_COLLECTION_AGE")),
+        ("m_nMapType", s("PF_MAP_TYPE_REMAP")),
+        ("m_nInputMode", s("PF_INPUT_MODE_CLAMPED")),
+        ("m_flInput0", num(0.05)),
+        ("m_flInput1", num(0.051)),
+        ("m_flOutput0", num(0.0)),
+        ("m_flOutput1", num(1.0)),
+    ]);
+    let list = listed(&[("models/a.vmdl", 1.0), ("models/b.vmdl", 1.0)]);
+    let mut sim = drawn_as(1.0, vec![("m_ModelList", list), ("m_flManualModelSelection", later)], vec![]);
+    let seen: Vec<_> = (0..6).map(|_| frame(&mut sim).records[0].model).collect();
+    assert_eq!((seen[0], seen[5]), (0, 1), "{seen:?}");
+}
+
+#[test]
 fn a_particle_keeps_its_model_when_others_die() {
     let list = vec![("m_ModelList", listed(&[("models/a.vmdl", 1.0), ("models/b.vmdl", 1.0)]))];
     let mut all = vec![("m_Renderers", arr(vec![class("C_OP_RenderModels", list), class("C_OP_RenderSprites", vec![])]))];

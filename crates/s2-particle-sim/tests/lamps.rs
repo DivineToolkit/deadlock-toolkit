@@ -66,14 +66,117 @@ fn a_rope_of_lights_points_at_the_next_one() {
     }
 }
 
+fn anywhere() -> Node {
+    class("C_INIT_CreateWithinSphereTransform", vec![("m_fRadiusMax", num(50.0))])
+}
+
+fn any_colour() -> Node {
+    class("C_INIT_RandomColor", vec![("m_ColorMin", ints(&[0, 0, 0])), ("m_ColorMax", ints(&[255, 255, 255]))])
+}
+
+fn places(all: &[DrawList]) -> Vec<Vec<[f32; 3]>> {
+    all.iter().map(|l| l.lights.iter().flat_map(|b| b.records.iter().map(|r| r.position)).collect()).collect()
+}
+
+fn way(r: &LightRecord) -> [f32; 3] {
+    std::array::from_fn(|k| r.to[k] - r.position[k])
+}
+
+fn near(a: [f32; 3], b: [f32; 3]) {
+    assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3), "{a:?} is not {b:?}");
+}
+
 #[test]
-fn a_light_that_goes_makes_room_in_the_same_step() {
-    // One at a time, each for three frames: the next is born in the step in which the last one dies.
+fn a_light_that_goes_out_makes_room_while_its_particle_lives() {
+    // Bright for a tenth of a second. The youngest come first, or the old one would take its slot again.
+    let out = obj(vec![
+        ("m_nType", s("PF_TYPE_PARTICLE_AGE")),
+        ("m_nMapType", s("PF_MAP_TYPE_REMAP")),
+        ("m_nInputMode", s("PF_INPUT_MODE_CLAMPED")),
+        ("m_flInput0", num(0.1)),
+        ("m_flInput1", num(0.101)),
+        ("m_flOutput0", num(1.0)),
+        ("m_flOutput1", num(0.0)),
+    ]);
+    let fade = class("C_OP_SetFloat", vec![("m_nOutputField", int(7)), ("m_InputValue", out)]);
+    let stream = class("C_OP_ContinuousEmitter", vec![("m_flEmitRate", num(20.0))]);
+    let one = class("C_OP_RenderStandardLight", vec![("m_nMaxAllowed", int(1)), ("m_bReverseOrder", yes())]);
+    let lit = places(&shown(one, vec![anywhere()], stream, vec![fade], 60));
+    let mut known: Vec<_> = lit.into_iter().flatten().collect();
+    known.dedup();
+    assert!(known.len() > 4, "{known:?}");
+}
+
+#[test]
+fn a_rope_of_lights_goes_either_way() {
+    let rope = |reverse| {
+        let mut f = vec![("m_nLightType", s("PARTICLE_LIGHT_TYPE_CAPSULE")), ("m_nCapsuleLightBehavior", s("PARTICLE_LIGHT_BEHAVIOR_ROPE"))];
+        if reverse {
+            f.push(("m_bReverseOrder", yes()));
+        }
+        lights(f, vec![anywhere(), any_colour()], 3.0)
+    };
+    let (there, back) = (rope(false), rope(true));
+    assert!((0..3).all(|k| there[k].position == back[2 - k].position && there[k].color == back[2 - k].color));
+    assert_ne!(there[0].color, there[1].color);
+    for all in [there, back] {
+        for w in all.windows(2) {
+            let d: [f32; 3] = std::array::from_fn(|k| w[1].position[k] - w[0].position[k]);
+            let length = d.iter().map(|v| v * v).sum::<f32>().sqrt();
+            near(way(&w[0]), d.map(|v| v / length));
+            assert_eq!(w[0].to_color, w[1].color);
+        }
+    }
+}
+
+#[test]
+fn a_light_with_angles_looks_along_them() {
+    let turned = || vec![at(1.0, 2.0, 3.0), init(Attribute::YAW, num(90.0))];
+    let [spot] = lights(vec![("m_nLightType", s("PARTICLE_LIGHT_TYPE_SPOT"))], turned(), 1.0).try_into().unwrap();
+    near(spot.to, [0.0, 1.0, 0.0]);
+    let fields = vec![("m_nLightType", s("PARTICLE_LIGHT_TYPE_CAPSULE")), ("m_flCapsuleLength", num(7.0))];
+    let [long] = lights(fields, turned(), 1.0).try_into().unwrap();
+    near(long.to, [1.0, 9.0, 3.0]);
+    let cone = class("C_OP_RenderStandardLight", vec![("m_flTheta", num(10.0)), ("m_flPhi", num(20.0))]);
+    assert_eq!(shown(cone, vec![], burst(1.0), vec![], 1)[0].lights[0].params.cone, [10.0, 20.0]);
+}
+
+#[test]
+fn a_light_trails_behind_its_particle() {
+    // 60 units a second along x, so one in each frame.
+    let trail = |more: Vec<(&'static str, Node)>, frames: usize| {
+        let mut f = vec![("m_nLightType", s("PARTICLE_LIGHT_TYPE_CAPSULE")), ("m_nCapsuleLightBehavior", s("PARTICLE_LIGHT_BEHAVIOR_TRAILS"))];
+        f.extend(more);
+        let speed = || nums(&[60.0, 0.0, 0.0]);
+        let fast = class("C_INIT_VelocityRandom", vec![("m_LocalCoordinateSystemSpeedMin", speed()), ("m_LocalCoordinateSystemSpeedMax", speed())]);
+        let inits = vec![fast, init(Attribute::TRAIL_LENGTH, num(0.5))];
+        let all = shown(class("C_OP_RenderStandardLight", f), inits, burst(1.0), vec![class("C_OP_BasicMovement", vec![])], frames);
+        let to = way(&all[frames - 1].lights[0].records[0]);
+        assert_eq!((to[1], to[2]), (0.0, 0.0));
+        -to[0]
+    };
+    let is = |v: f32, expected: f32| assert!((v - expected).abs() < 0.01, "{v} is not {expected}");
+    is(trail(vec![], 7), 30.0);
+    is(trail(vec![("m_bIgnoreDT", yes()), ("m_flLengthScale", num(4.0))], 7), 2.0);
+    is(trail(vec![("m_flMaxLength", num(12.0))], 7), 12.0);
+    is(trail(vec![("m_flMinLength", num(40.0))], 7), 40.0);
+    let growing = |frames| trail(vec![("m_flLengthFadeInTime", num(1.0))], frames);
+    // Half a unit longer with each frame.
+    is(growing(13) - growing(7), 3.0);
+}
+
+#[test]
+fn a_light_that_goes_makes_room_for_the_next_step() {
+    // One at a time, each for three frames: the next is born in the step in which the last one dies, and has to wait for one more.
     let stream = class("C_OP_ContinuousEmitter", vec![("m_flEmitRate", num(20.0))]);
     let one = class("C_OP_RenderStandardLight", vec![("m_nMaxAllowed", int(1))]);
-    let all = shown(one, vec![init(Attribute::LIFETIME, num(0.05))], stream, vec![decay()], 30);
-    let lit: Vec<_> = all.iter().map(|l| l.lights.first().map_or(0, |b| b.records.len())).collect();
-    assert!(lit.iter().all(|n| *n <= 1) && lit.contains(&1), "{lit:?}");
+    let lit = places(&shown(one, vec![anywhere(), init(Attribute::LIFETIME, num(0.05))], stream, vec![decay()], 30));
+    assert!(lit.iter().all(|l| l.len() <= 1), "{lit:?}");
+    let first = lit.iter().position(|l| !l.is_empty()).unwrap();
+    assert!(lit[first..].windows(2).all(|w| !w.concat().is_empty()), "{lit:?}");
+    let mut known = lit.concat();
+    known.dedup();
+    assert!((8..=10).contains(&known.len()), "{lit:?}");
     let many = shown(class("C_OP_RenderStandardLight", vec![("m_nMaxAllowed", int(4))]), vec![], burst(9.0), vec![], 2);
     assert_eq!(many[1].lights[0].records.len(), 4);
 }
@@ -156,14 +259,12 @@ fn a_deferred_light_is_no_light() {
 // The engine evaluates it in every step, and what it draws is missing from then on.
 #[test]
 fn a_renderer_draws_from_the_random_numbers_of_its_system() {
-    let places = |strength: Option<Node>| {
+    let lit = |strength: Option<Node>| {
         let fields = strength.map(|v| ("m_flOpStrength", v)).into_iter().collect();
         let stream = class("C_OP_ContinuousEmitter", vec![("m_flEmitRate", num(60.0))]);
-        let inside = class("C_INIT_CreateWithinSphereTransform", vec![("m_fRadiusMax", num(50.0))]);
-        let all = shown(class("C_OP_RenderStandardLight", fields), vec![inside], stream, vec![], 6);
-        all[5].lights[0].records.iter().map(|r| r.position).collect::<Vec<_>>()
+        places(&shown(class("C_OP_RenderStandardLight", fields), vec![anywhere()], stream, vec![], 6)).remove(5)
     };
-    let (still, drawn) = (places(None), places(Some(varying(0.5, 1.0))));
+    let (still, drawn) = (lit(None), lit(Some(varying(0.5, 1.0))));
     assert_eq!(still.len(), drawn.len());
     assert_ne!(still, drawn);
 }
