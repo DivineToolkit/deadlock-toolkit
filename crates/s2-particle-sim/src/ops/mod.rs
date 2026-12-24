@@ -101,6 +101,7 @@ mod operator {
     pub mod cycle_scalar;
     pub mod dampen_to_cp;
     pub mod decay;
+    pub mod decay_maintain_count;
     pub mod distance_between_transforms;
     pub mod distance_to_transform;
     pub mod end_cap_decay;
@@ -310,6 +311,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::cycle_scalar::CLASS,
     &operator::dampen_to_cp::CLASS,
     &operator::decay::CLASS,
+    &operator::decay_maintain_count::CLASS,
     &operator::distance_between_transforms::CLASS,
     &operator::distance_to_transform::CLASS,
     &operator::end_cap_decay::CLASS,
