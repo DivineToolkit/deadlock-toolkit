@@ -201,6 +201,7 @@ mod preemission {
     pub mod distance_between_cps_to_cp;
     pub mod force_control_point_stub;
     pub mod hsv_shift_to_cp;
+    pub mod lightning_snapshot_generator;
     pub mod play_end_cap_when_finished;
     pub mod remap_cp_to_cp;
     pub mod remap_speed_to_cp;
@@ -422,6 +423,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &preemission::distance_between_cps_to_cp::CLASS,
     &preemission::force_control_point_stub::CLASS,
     &preemission::hsv_shift_to_cp::CLASS,
+    &preemission::lightning_snapshot_generator::CLASS,
     &preemission::play_end_cap_when_finished::CLASS,
     &preemission::remap_cp_to_cp::CLASS,
     &preemission::remap_speed_to_cp::CLASS,

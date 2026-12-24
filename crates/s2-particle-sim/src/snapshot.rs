@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-pub use s2_particle::snapshot::Snapshot;
+pub use s2_particle::snapshot::{Column, Snapshot};
 
 use crate::attribute::{Attribute, AttributeKind};
 use crate::math::{self, Reciprocal, Vec3, IDENTITY_ROWS};
@@ -29,22 +29,30 @@ impl Sim {
     /// there while the effect runs is not a change that `m_bResetSnapshotIndexOnChanges` heeds, because all snapshots from
     /// files count as one version; [`change_snapshot`](Sim::change_snapshot) is.
     pub fn set_snapshot(&mut self, point: usize, snapshot: Option<Arc<Snapshot>>) -> bool {
-        self.put_snapshot(point, snapshot.map(|s| (s, FROM_FILE)))
+        self.cx.put_snapshot(point, snapshot.map(|s| (s, FROM_FILE)))
     }
 
     /// Gives the snapshot at a control point other contents, for this system and all below it, as the game does with those
     /// it makes itself. Emitters with `m_bResetSnapshotIndexOnChanges` then begin with it anew. False when there is none.
     pub fn change_snapshot(&mut self, point: usize, contents: Arc<Snapshot>) -> bool {
         let Some(version) = self.cx.snapshot_version(point) else { return false };
-        self.put_snapshot(point, Some((contents, version.wrapping_add(1))))
+        self.cx.put_snapshot(point, Some((contents, version.wrapping_add(1))))
+    }
+}
+
+impl StepCx {
+    /// Puts a snapshot a function made at a control point, for this system and all below it. Each one is a change.
+    pub fn write_snapshot(&mut self, point: usize, contents: Snapshot) -> bool {
+        let version = self.snapshot_version(point).map_or(1, |v| v.wrapping_add(1));
+        self.put_snapshot(point, Some((Arc::new(contents), version)))
     }
 
     fn put_snapshot(&mut self, point: usize, snapshot: Option<(Arc<Snapshot>, i32)>) -> bool {
-        self.cx.each_child(|c| _ = c.put_snapshot(point, snapshot.clone()));
+        self.each_child(|c| _ = c.cx.put_snapshot(point, snapshot.clone()));
         if point >= POINTS {
             return false;
         }
-        let points = &mut self.cx.snapshots.points;
+        let points = &mut self.snapshots.points;
         if points.len() <= point {
             points.resize(point + 1, None);
         }
@@ -53,9 +61,7 @@ impl Sim {
         }
         true
     }
-}
 
-impl StepCx {
     /// The snapshot at a control point.
     pub fn snapshot(&self, point: usize) -> Option<&Arc<Snapshot>> {
         self.snapshots.points.get(point)?.as_ref().map(|(s, _)| s)
