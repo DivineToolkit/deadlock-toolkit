@@ -128,7 +128,8 @@ impl Renderer for Trails {
         if self.flips {
             reads |= Attribute::YAW.set() | Attribute::PITCH.set();
         }
-        Access { reads, keep_order: self.keep_order, ..Access::default() }
+        let reach = Reach { max: self.length.max, per_second: self.length.per_second };
+        Access { reads, keep_order: self.keep_order, reach: Some(reach), ..Access::default() }
     }
 
     fn settings(&self) -> StripSettings {

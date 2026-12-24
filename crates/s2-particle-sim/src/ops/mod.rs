@@ -180,6 +180,7 @@ mod preemission {
     pub mod set_control_point_position_to_random_active_cp;
     pub mod set_control_point_positions;
     pub mod set_control_point_rotation;
+    pub mod set_control_point_to_center;
     pub mod set_control_point_to_impact_point;
     pub mod set_control_point_to_vector_expression;
     pub mod set_cp_orientation_to_point_at_cp;
@@ -361,6 +362,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &preemission::set_control_point_position_to_random_active_cp::CLASS,
     &preemission::set_control_point_positions::CLASS,
     &preemission::set_control_point_rotation::CLASS,
+    &preemission::set_control_point_to_center::CLASS,
     &preemission::set_control_point_to_impact_point::CLASS,
     &preemission::set_control_point_to_vector_expression::CLASS,
     &preemission::set_cp_orientation_to_point_at_cp::CLASS,

@@ -12,6 +12,7 @@ use s2_particle::typed::{default_node, Color, FloatSource, ObjectRef, Value};
 use s2_particle::List;
 
 use crate::attribute::{Attribute, AttributeKind, AttributeSet};
+use crate::bounds::Reach;
 use crate::draw::{Batch, DrawCx, DrawList, RendererSettings};
 use crate::math::{finite, Reciprocal, Vec3};
 use crate::model::Models;
@@ -31,6 +32,7 @@ use crate::world::{Planes, World};
 pub mod prelude {
     pub use super::{Access, Build, BuildError, Built, ClassDef, Constraint, Emitter, Force, Initializer, Note, Operator, Renderer, StepCx};
     pub use crate::attribute::{Attribute, AttributeKind, AttributeSet};
+    pub use crate::bounds::Reach;
     pub use crate::math::{self, round, truncate, Reciprocal, Vec3};
     pub use crate::model::{HitboxInput, Hitboxes, Pick, Placed, Skin};
     pub use crate::point::{ControlPoint, Transform};
@@ -69,7 +71,7 @@ pub enum Note {
 }
 
 /// The attributes a function touches besides those its inputs read.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Access {
     pub reads: AttributeSet,
     pub writes: AttributeSet,
@@ -81,6 +83,10 @@ pub struct Access {
     pub keep_order: bool,
     /// Whether the parent's particles must have ids, the class's slot 24, bit 8.
     pub parent_ids: bool,
+    /// Whether it asks for the [box](StepCx::bounds) round the particles.
+    pub bounds: bool,
+    /// What a renderer adds to that box behind each particle.
+    pub reach: Option<Reach>,
 }
 
 /// A program and the memory of its force generators and constraints, by function.
@@ -124,6 +130,7 @@ pub struct StepCx {
     pub(crate) answered: Events,
     pub(crate) models: Models,
     pub(crate) snapshots: Snapshots,
+    pub(crate) bounds: [Vec3; 2],
 }
 
 impl StepCx {
@@ -248,6 +255,12 @@ impl StepCx {
         }
         drop(constraints);
         self.lent = Some((program, lent));
+    }
+
+    /// The box round the particles of the system and of those below it at the end of the last frame, as the engine draws it
+    /// round their radius and their trails. Without any its middle is 0. Only for a class that says so in its [`Access`].
+    pub fn bounds(&self) -> [Vec3; 2] {
+        self.bounds
     }
 
     /// Whether this step ran past the frame, which only a minimum time step does.

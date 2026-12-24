@@ -13,6 +13,7 @@
 extern crate self as s2_particle_sim;
 
 mod attribute;
+mod bounds;
 #[doc(hidden)]
 pub mod coverage;
 pub mod draw;

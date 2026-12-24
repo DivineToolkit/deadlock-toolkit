@@ -10,6 +10,7 @@ use s2_particle::List;
 pub use stop::Stop;
 
 use crate::attribute::{Attribute, AttributeSet};
+use crate::bounds;
 use crate::draw::{DrawCx, DrawList};
 use crate::error::{Limits, SimError};
 use crate::math::Reciprocal;
@@ -199,6 +200,7 @@ impl Sim {
             planes: Default::default(),
             answered,
             models: Models::default(),
+            bounds: bounds::NOTHING,
             snapshots: Snapshots::default(),
         };
         program.functions.iter().filter_map(|f| f.built.as_ref()).for_each(|b| b.begin(&mut cx));
@@ -317,6 +319,9 @@ impl Sim {
         self.cx.each_child(|c| _ = c.step(dt));
         self.remember_drawn();
         self.settle(dt);
+        if self.program.asks_bounds {
+            self.cx.bounds = self.measure().unwrap_or(bounds::NOTHING);
+        }
         self.frozen = self.cx.time.current > self.program.definition.stop_after;
         steps
     }

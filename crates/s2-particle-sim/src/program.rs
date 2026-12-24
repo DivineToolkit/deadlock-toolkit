@@ -6,6 +6,7 @@ use s2_particle::typed::{Color, ObjectRef, Value, ValueError};
 use s2_particle::{Child, Entry, Format, Function as Stored, List, ParticleFile, System, LATEST};
 
 use crate::attribute::{Attribute, AttributeSet};
+use crate::bounds::Reach;
 use crate::draw::RendererSettings;
 use crate::error::SimError;
 use crate::gate::Gate;
@@ -52,6 +53,8 @@ pub struct Definition {
     pub snapshot: Option<(String, usize)>,
     first_override: i32,
     pub(crate) hitboxes_or_bounds: bool,
+    /// Added to the box round the particles; `None` for a system without one.
+    pub(crate) margin: Option<[Vec3; 2]>,
 }
 
 impl Definition {
@@ -63,6 +66,10 @@ impl Definition {
         let int = |name: &str| match o.effective(name)?.value() {
             Some(Value::Int(v)) => Ok::<i32, SimError>((*v).clamp(i32::MIN.into(), i32::MAX.into()) as i32),
             _ => Ok(0),
+        };
+        let vector = |name: &str| match o.effective(name)?.value() {
+            Some(Value::Vector(v)) => Ok::<Vec3, SimError>(v.map(finite)),
+            _ => Ok([0.0; 3]),
         };
         let color = match o.effective("m_ConstantColor")?.value() {
             Some(Value::Color(c)) => *c,
@@ -102,6 +109,10 @@ impl Definition {
             },
             first_override: int("m_nFirstMultipleOverride_BackwardCompat")?,
             hitboxes_or_bounds: !matches!(o.effective("m_bShouldHitboxesFallbackToRenderBounds")?.value(), Some(Value::Bool(false))),
+            margin: match o.effective("m_bInfiniteBounds")?.value() {
+                Some(Value::Bool(true)) => None,
+                _ => Some([vector("m_BoundingBoxMin")?, vector("m_BoundingBoxMax")?]),
+            },
         })
     }
 
@@ -172,6 +183,10 @@ pub struct Program {
     pub(crate) events: Events,
     /// Whether its parent's particles must have ids.
     pub(crate) parent_ids: bool,
+    /// Whether a function asks for the box round the particles.
+    pub(crate) asks_bounds: bool,
+    /// The last renderer's that has one.
+    pub(crate) reach: Option<Reach>,
     /// Whether children without a delay miss the first frame (`38B80`, slot 37).
     pub(crate) delays_children: bool,
     configurations: Vec<Configuration>,
@@ -239,6 +254,7 @@ impl Program {
         };
         let (mut functions, mut slots, mut models, mut keep_order, mut parent_ids, mut delays_children) = (Vec::new(), 0, 0, false, false, false);
         let mut places = Vec::new();
+        let mut bounds = (false, None);
         let mut values = 0;
         for stored in List::ALL.into_iter().flat_map(|l| system.functions(l)).filter_map(Entry::function) {
             let (function, state, access) = compile_function(&stored, &definition, registry, &mut slots, &mut models);
@@ -255,6 +271,7 @@ impl Program {
             if let Some(f) = function {
                 keep_order |= access.keep_order;
                 parent_ids |= access.parent_ids;
+                bounds = (bounds.0 | access.bounds, access.reach.or(bounds.1));
                 delays_children |= stored.class() == "C_OP_SetControlPointsToModelParticles";
                 functions.push((f, access));
                 places.push(report.functions.len() - 1);
@@ -269,6 +286,7 @@ impl Program {
                 unstored.iter().for_each(|a| r.state.differs(Reason::Unstored(a)));
             }
         }
+        let (asks_bounds, reach) = bounds;
         let events = functions.iter().map(Function::events).fold(Events::NONE, |a, b| a | b);
         Ok(Program {
             definition,
@@ -278,6 +296,8 @@ impl Program {
             keep_order,
             events,
             parent_ids,
+            asks_bounds,
+            reach,
             delays_children,
             configurations: start::configurations(object)?,
             report,
