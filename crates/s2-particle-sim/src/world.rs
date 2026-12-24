@@ -22,6 +22,12 @@ pub trait World: Debug + Send + Sync {
     fn sequences(&self, _model: &str) -> Option<Vec<String>> {
         None
     }
+
+    /// The total time the sheet of a texture gives each of its sequences, by the sequence's number and 0 for a number it does
+    /// not have; `None` when the texture has no sheet. Asked once by each function that sets lifetimes by it.
+    fn sequence_times(&self, _texture: &str) -> Option<Vec<f32>> {
+        None
+    }
 }
 
 /// A line and what it can meet.
@@ -141,6 +147,11 @@ impl StepCx {
     /// What a model's sequences are called; see [`World::sequences`].
     pub fn sequences(&self, model: &str) -> Option<Vec<String>> {
         self.world.sequences(model)
+    }
+
+    /// How long the sequences of a texture's sheet take; see [`World::sequence_times`].
+    pub fn sequence_times(&self, texture: &str) -> Option<Vec<f32>> {
+        self.world.sequence_times(texture)
     }
 
     /// The planes of one kind, 0 to 2, that the topmost system keeps for all below it (+216).

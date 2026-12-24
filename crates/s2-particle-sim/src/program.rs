@@ -56,6 +56,8 @@ pub struct Definition {
     pub(crate) hitboxes_or_bounds: bool,
     /// The model its renderers draw first; the inner is `None` when none of them names one.
     pub drawn_model: Option<Option<String>>,
+    /// The first texture of each renderer of sprites, ropes or trails, in their order: where the sheet comes from.
+    pub sheet_textures: Vec<String>,
     /// Added to the box round the particles; `None` for a system without one.
     pub(crate) margin: Option<[Vec3; 2]>,
 }
@@ -113,6 +115,7 @@ impl Definition {
             first_override: int("m_nFirstMultipleOverride_BackwardCompat")?,
             hitboxes_or_bounds: !matches!(o.effective("m_bShouldHitboxesFallbackToRenderBounds")?.value(), Some(Value::Bool(false))),
             drawn_model: None,
+            sheet_textures: Vec::new(),
             margin: match o.effective("m_bInfiniteBounds")?.value() {
                 Some(Value::Bool(true)) => None,
                 _ => Some([vector("m_BoundingBoxMin")?, vector("m_BoundingBoxMax")?]),
@@ -245,6 +248,23 @@ fn drawn_model(system: &System<'_>, version: i64) -> Option<Option<String>> {
     Some(first.or_else(|| models.flatten().next()))
 }
 
+/// What each renderer would take a sheet from (slot 34, `2CA910`).
+fn sheet_textures(system: &System<'_>, version: i64) -> Vec<String> {
+    let first = |f: &Stored<'_>| {
+        if !matches!(f.class(), "C_OP_RenderSprites" | "C_OP_RenderRopes" | "C_OP_RenderTrails") {
+            return None;
+        }
+        let is = |o: ObjectRef<'_>, field: &str| matches!(o.effective(field).ok()?.value(), Some(Value::Bool(true))).then_some(());
+        let entry = f.typed().ok()?.objects("m_vecTexturesInput").ok()?.into_iter().find(|o| is(*o, "m_bEnabled").is_some())?;
+        match entry.effective("m_hTexture").ok()?.value() {
+            Some(Value::Resource(s)) if !s.is_empty() && is(entry, "m_bReplaceTextureWithGradient").is_none() => Some(s.clone()),
+            _ => None,
+        }
+    };
+    let renderers = system.functions(List::Renderers).into_iter().filter_map(Entry::function);
+    renderers.filter(|f| version < 5 || !is_disabled(f)).filter_map(|f| first(&f)).collect()
+}
+
 impl Program {
     /// Compiles a file with every class this crate has. An older file is converted first, as the engine does. What
     /// cannot run is in the report; the rest runs without it.
@@ -268,6 +288,7 @@ impl Program {
         let object = system.typed()?;
         let mut definition = Definition::read(object)?;
         definition.drawn_model = drawn_model(system, definition.behavior_version);
+        definition.sheet_textures = sheet_textures(system, definition.behavior_version);
         let child = |c: Child<'_>| ChildReport { name: c.name().unwrap_or_default().to_owned(), endcap_only: c.end_cap() };
         let mut report = SystemReport {
             functions: Vec::new(),

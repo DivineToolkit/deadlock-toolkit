@@ -79,6 +79,7 @@ mod initializer {
     pub mod remap_transform_orientation_to_rotations;
     pub mod remap_transform_to_vector;
     pub mod ring_wave;
+    pub mod sequence_life_time;
     pub mod set_attribute_to_scalar_expression;
     pub mod set_float_attribute_to_vector_expression;
     pub mod set_hitbox_to_closest;
@@ -305,6 +306,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::remap_transform_orientation_to_rotations::CLASS,
     &initializer::remap_transform_to_vector::CLASS,
     &initializer::ring_wave::CLASS,
+    &initializer::sequence_life_time::CLASS,
     &initializer::set_attribute_to_scalar_expression::CLASS,
     &initializer::set_float_attribute_to_vector_expression::CLASS,
     &initializer::set_hitbox_to_closest::CLASS,
