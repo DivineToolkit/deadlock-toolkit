@@ -116,6 +116,7 @@ mod operator {
     pub mod pin_particle_to_cp;
     pub mod plane_cull;
     pub mod position_lock;
+    pub mod radius_decay;
     pub mod ramp_scalar_linear;
     pub mod ramp_scalar_linear_simple;
     pub mod ramp_scalar_spline;
@@ -273,6 +274,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::pin_particle_to_cp::CLASS,
     &operator::plane_cull::CLASS,
     &operator::position_lock::CLASS,
+    &operator::radius_decay::CLASS,
     &operator::ramp_scalar_linear::CLASS,
     &operator::ramp_scalar_linear_simple::CLASS,
     &operator::ramp_scalar_spline::CLASS,
