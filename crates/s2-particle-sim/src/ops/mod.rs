@@ -55,6 +55,7 @@ mod initializer {
     pub mod init_vec;
     pub mod initial_repulsion_velocity;
     pub mod initial_velocity_noise;
+    pub mod move_between_points;
     pub mod normal_align_to_cp;
     pub mod normal_offset;
     pub mod orient_2d_rel_to_cp;
@@ -265,6 +266,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::init_vec::CLASS,
     &initializer::initial_repulsion_velocity::CLASS,
     &initializer::initial_velocity_noise::CLASS,
+    &initializer::move_between_points::CLASS,
     &initializer::normal_align_to_cp::CLASS,
     &initializer::normal_offset::CLASS,
     &initializer::orient_2d_rel_to_cp::CLASS,
