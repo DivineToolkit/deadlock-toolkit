@@ -365,6 +365,52 @@ fn texture_layers_come_go_and_move() {
 }
 
 #[test]
+fn a_layer_comes_in_the_form_of_the_file_it_goes_into() {
+    let from = with_sprites();
+    let field = "m_vecTexturesInput";
+    let layer = from.system().functions(List::Renderers)[0].function().unwrap().typed().unwrap().objects(field).unwrap()[0].part();
+    // Numbers in packed arrays are what only version 5 has.
+    let packed = |n| Node::new(WireType::ArrayTypedAux, Val::Typed(Typed { elem: WireType::Int32, flag: None, items: vec![Val::Int(7); n] }));
+    let Val::Object(mut m) = layer.node().value.clone() else { panic!() };
+    m.push(("stale".to_owned(), packed(3)));
+    let layer = Part::of_class("TextureGroup_t", Node::new(WireType::Object, Val::Object(m))).unwrap();
+    for version in [Version::V4, Version::V5] {
+        let mut to = read(definition(vec![("m_nBehaviorVersion", int(12))]), version);
+        to.insert_function(List::Renderers, 0, "C_OP_RenderSprites").unwrap().insert_item(field, 0, &layer).unwrap();
+        let back = rewritten(&to);
+        let copy = back.system().functions(List::Renderers)[0].function().unwrap().typed().unwrap().objects(field).unwrap()[0].part();
+        assert!(same_values(copy.node(), layer.node()));
+    }
+}
+
+#[test]
+fn a_layer_nests_as_deep_as_a_file_can() {
+    let deep = |n| Part::of_class("TextureGroup_t", obj(vec![("stale", (0..n).fold(int(1), |n, _| arr(vec![n])))])).unwrap();
+    let mut p = with_sprites();
+    let insert = |p: &mut ParticleFile, part: &Part| p.function_mut(List::Renderers, 0).unwrap().insert_item("m_vecTexturesInput", 0, part);
+    assert_eq!(insert(&mut p.clone(), &deep(60)), Err(ValueError::TooDeep));
+    insert(&mut p, &deep(59)).unwrap();
+    rewritten(&p);
+}
+
+#[test]
+fn a_long_list_set_as_a_value_can_be_written() {
+    let field = "m_vecTexturesInput";
+    let mut p = with_sprites();
+    let mut r = p.function_mut(List::Renderers, 0).unwrap();
+    let Some(Value::List(two)) = r.as_ref().get(field).unwrap() else { panic!() };
+    for n in [255, 256, 300, 3] {
+        let list = Value::List(two.iter().cycle().take(n).cloned().collect());
+        r.set(field, &list).unwrap();
+        assert_eq!(r.as_ref().get(field).unwrap(), Some(list));
+    }
+    let many = Value::List(two.iter().cycle().take(300).cloned().collect());
+    r.set(field, &many).unwrap();
+    let back = rewritten(&p);
+    assert_eq!(back.system().functions(List::Renderers)[0].function().unwrap().typed().unwrap().get(field).unwrap(), Some(many));
+}
+
+#[test]
 fn a_function_list_never_goes_as_a_whole() {
     let mut p = with_sprites();
     let start = p.clone();

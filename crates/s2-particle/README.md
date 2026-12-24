@@ -40,7 +40,7 @@ Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game
     nothing changes, when the engine would drop it, when it holds a value the engine refuses or misreads or no file can
     hold, when it is of another class than the list, and when the engine makes something else of it in the behavior version
     of the system it goes into (`ValueError::VersionMeaning`; the engine has no conversion between those). Keys the engine
-    never reads are not checked. A function list is never set or reset as a whole.
+    never reads go in as they are. A function list is never set or reset as a whole.
   - Below behavior version 6 the engine skips the initializers before `m_nFirstMultipleOverride_BackwardCompat` when they
     set nothing new. That position stays between the same functions; only a function moved past another there changes
     sides. The opposite change brings it back to where it was, as long as the file is not written and read in between

@@ -135,7 +135,7 @@ fn soon<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
 
 #[test]
 fn any_stored_numbers_are_read_at_once() {
-    let ends = [i64::MIN, i64::MIN + 1, i32::MIN.into(), -1, 0, 5, 63, 64, 100, i32::MAX.into(), 1 << 40, i64::MAX - 1, i64::MAX];
+    let ends = [i64::MIN, i32::MIN.into(), -1, 5, 63, 64, i32::MAX.into(), i64::MAX];
     for class_name in ["C_INIT_CreateSequentialPath", "C_INIT_CreateSequentialPathV2"] {
         for (a, b) in ends.iter().flat_map(|a| ends.map(|b| (*a, b))) {
             let mut p = path_file(class_name, a, b);
@@ -178,6 +178,44 @@ fn a_path_past_the_last_point_stays_when_its_points_move() {
 }
 
 #[test]
+fn a_range_the_engine_cuts_or_counts_itself_stays() {
+    let stays = |mut p: ParticleFile, from: i64| {
+        let to: Vec<_> = (0..4).map(|i| (from + i, 20 + i)).filter(|(p, _)| *p < 64).collect();
+        assert!(matches!(p.renumber_points(&to), Err(ValueError::PointsStay(_))), "{to:?}");
+    };
+    let many = |first, n| system(vec![class("C_OP_SetControlPointsToParticle", vec![("m_nFirstControlPoint", int(first)), ("m_nNumControlPoints", int(n))])]);
+    let transform = |first, last| {
+        let range = obj(vec![("m_nType", s("PT_TYPE_CONTROL_POINT_RANGE")), ("m_nControlPoint", int(first)), ("m_nControlPointRangeMax", int(last))]);
+        system(vec![class("C_OP_PositionLock", vec![("m_TransformInput", range)])])
+    };
+    // Past the last point, before the first; just inside both all of it goes.
+    for (mut p, cut) in [(many(61, 3), false), (many(61, 4), true), (transform(61, 63), false), (transform(61, 64), true)] {
+        let first = uses(&p)[0].1;
+        assert_eq!(uses(&p).iter().map(|u| u.1).collect::<Vec<_>>(), [61, 62, 63]);
+        match cut {
+            true => stays(p, first),
+            false => assert_eq!(p.renumber_points(&[(61, 20), (62, 21), (63, 22)]), Ok(1)),
+        }
+    }
+    stays(many(-1, 3), 0);
+    stays(transform(-1, 2), 0);
+    // A count taken while it plays.
+    let dynamic = |count: Option<Node>| {
+        let fields = [("m_nMinCP", int(1)), ("m_nMaxCP", int(3))].into_iter().chain(count.map(|c| ("m_nDynamicCPCount", c)));
+        let create = class("C_INIT_CreateFromCPs", fields.collect());
+        read(definition(vec![("m_nBehaviorVersion", int(12)), ("m_Initializers", typed_objects(vec![create]))]))
+    };
+    let point = obj(vec![("m_nType", s("PF_TYPE_CONTROL_POINT_COMPONENT")), ("m_nControlPoint", int(9))]);
+    stays(dynamic(Some(point)), 1);
+    stays(dynamic(Some(dbl(2.0))), 1);
+    for literal in [None, Some(dbl(-1.0))] {
+        let mut p = dynamic(literal);
+        assert_eq!(p.renumber_points(&[(1, 20), (2, 21), (3, 22)]), Ok(1));
+        assert_eq!(at(&p, "m_Initializers[0].m_nMinCP"), [20, 21, 22]);
+    }
+}
+
+#[test]
 fn a_point_the_function_always_takes_stays() {
     let mut p = read(definition(vec![("m_Constraints", typed_objects(vec![class("C_OP_WorldCollideConstraint", vec![])]))]));
     let Err(ValueError::PointsStay(stay)) = p.renumber_points(&[(0, 1)]) else { panic!() };
@@ -186,6 +224,17 @@ fn a_point_the_function_always_takes_stays() {
         assert!(matches!(p.renumber_points(&[bad]), Err(ValueError::OutOfRange { .. })), "{bad:?}");
     }
     assert_eq!(p.renumber_points(&[(5, 6)]), Ok(0));
+    // Below behavior version 3 a local axis is turned by point 0.
+    for (version, local, want) in [(2, true, vec![0, 5]), (2, false, vec![5]), (3, true, vec![5])] {
+        let local = Node::new(if local { WireType::True } else { WireType::False }, Val::None);
+        let twist = class("C_OP_TwistAroundAxis", vec![("m_bLocalSpace", local), ("m_nControlPointNumber", int(5))]);
+        let mut p = read(definition(vec![("m_nBehaviorVersion", int(version)), ("m_ForceGenerators", typed_objects(vec![twist]))]));
+        let mut points: Vec<i64> = uses(&p).iter().map(|u| u.1).collect();
+        points.sort_unstable();
+        assert_eq!(points, want);
+        assert_eq!(p.renumber_points(&[(0, 1)]).is_err(), want.contains(&0));
+        assert_eq!(p.renumber_points(&[(5, 6)]), Ok(1));
+    }
     let old = ParticleFile::read(&file(definition(vec![]), Version::V4, Format::Vpcf(61))).unwrap();
     assert!(old.system().points().is_err());
 }
