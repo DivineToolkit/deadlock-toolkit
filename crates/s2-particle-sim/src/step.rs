@@ -703,7 +703,6 @@ impl Sim {
         }
     }
 
-    /// Runs `f` for the renderers that keep something, with whether each is switched on.
     pub(crate) fn renderers(&self) -> impl Iterator<Item = (&dyn AnyRenderer, &State)> {
         self.program.list(List::Renderers).filter_map(|(i, f)| match f.built.as_ref().map(|b| &b.role) {
             Some(Role::Renderer(r)) => Some((&**r, self.states.get(i)?)),
@@ -711,6 +710,7 @@ impl Sim {
         })
     }
 
+    /// Runs `f` for the renderers that keep something, with whether each is switched on.
     fn each_renderer(&mut self, mut f: impl FnMut(&dyn AnyRenderer, &mut State, &mut DrawCx<'_>, bool)) {
         let program = Arc::clone(&self.program);
         let mut random: Option<Random> = None;
