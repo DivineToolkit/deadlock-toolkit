@@ -1,7 +1,7 @@
 use super::{put, Batch, DrawList, RendererSettings};
 
 /// Bytes of one encoded projection.
-pub const PROJECTED_LEN: usize = 60;
+pub const PROJECTED_LEN: usize = 64;
 
 /// A material that one particle lays on the surfaces inside its box (`2F2B50`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -14,15 +14,17 @@ pub struct ProjectedRecord {
     /// A position in [`ProjectedSettings::materials`].
     pub material: i32,
     pub sequence: f32,
+    /// That of the second texture, not rounded.
+    pub sequence1: f32,
 }
 
 impl ProjectedRecord {
-    /// Little-endian, `PROJECTED_LEN` bytes: transform 0, colour 48, material 52, sequence 56.
+    /// Little-endian, `PROJECTED_LEN` bytes: transform 0, colour 48, material 52, sequence 56, sequence1 60.
     pub fn write(&self, out: &mut Vec<u8>) {
         self.transform.iter().for_each(|row| put(out, row));
         out.extend(self.color);
         out.extend(self.material.to_le_bytes());
-        put(out, &[self.sequence]);
+        put(out, &[self.sequence, self.sequence1]);
     }
 }
 
@@ -42,13 +44,14 @@ pub struct ProjectedSettings {
 pub struct ProjectedBatch {
     /// The renderer's position in `m_Renderers`.
     pub renderer: usize,
+    /// In storage order, which is that of birth only with [`ProjectedSettings::variables`].
     pub records: Vec<ProjectedRecord>,
     /// For each record one value per name of [`ProjectedSettings::variables`].
     pub variables: Vec<[f32; 4]>,
 }
 
 impl ProjectedBatch {
-    /// Appends every record, 60 bytes each, and then the variables.
+    /// Appends every record, 64 bytes each, and then the variables.
     pub fn write(&self, out: &mut Vec<u8>) {
         self.records.iter().for_each(|r| r.write(out));
         self.variables.iter().for_each(|v| put(out, v));
@@ -82,12 +85,12 @@ mod tests {
     #[test]
     fn the_layout_is_as_said() {
         let transform = [[1.0, 2.0, 3.0, 4.0], [5.0, 6.0, 7.0, 8.0], [9.0, 10.0, 11.0, 12.0]];
-        let r = ProjectedRecord { transform, color: [1, 2, 3, 4], material: 2, sequence: 13.0 };
+        let r = ProjectedRecord { transform, color: [1, 2, 3, 4], material: 2, sequence: 13.0, sequence1: 13.5 };
         let mut b = Vec::new();
         ProjectedBatch { renderer: 0, records: vec![r], variables: vec![[14.0; 4]] }.write(&mut b);
         assert_eq!(b.len(), PROJECTED_LEN + 16);
         let word = |at: usize| [b[at], b[at + 1], b[at + 2], b[at + 3]];
-        assert_eq!([0, 16, 44, 56, 60].map(|at| f32::from_le_bytes(word(at))), [1.0, 5.0, 12.0, 13.0, 14.0]);
+        assert_eq!([0, 16, 44, 56, 60, 64].map(|at| f32::from_le_bytes(word(at))), [1.0, 5.0, 12.0, 13.0, 13.5, 14.0]);
         assert_eq!([word(48), word(52)], [[1, 2, 3, 4], [2, 0, 0, 0]]);
     }
 }

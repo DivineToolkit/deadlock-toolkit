@@ -129,6 +129,7 @@ impl Renderer for Projected {
                 color: [r, g, b, scaled(strength, alpha)],
                 material,
                 sequence: truncate(p.float(Attribute::SEQUENCE, i)) as f32,
+                sequence1: p.float(Attribute::SEQUENCE1, i),
             });
             out.variables.extend(self.variables.iter().map(|v| variable(p, i, *v)));
         }
