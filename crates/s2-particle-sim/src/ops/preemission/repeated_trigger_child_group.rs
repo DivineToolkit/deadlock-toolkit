@@ -2,7 +2,13 @@
 use s2_particle_sim::op::prelude::*;
 use s2_particle_sim::Sim;
 
-pub static CLASS: ClassDef = ClassDef { name: "C_OP_RepeatedTriggerChildGroup", list: List::PreEmission, engine: &[0x28D810, 0x28D7A0], notes: &[], build };
+pub static CLASS: ClassDef = ClassDef {
+    name: "C_OP_RepeatedTriggerChildGroup",
+    list: List::PreEmission,
+    engine: &[0x28D810, 0x28D7A0],
+    notes: &[Note::Unproven("a child whose emission the game's own code paused is started like the others")],
+    build,
+};
 
 struct Repeat {
     group: i64,
