@@ -1,6 +1,7 @@
 use super::DrawCx;
 use crate::attribute::Attribute;
 use crate::math::Vec3;
+use crate::store::Particles;
 
 /// A byte of an sRGB colour as linear light (the table at `45EB20`).
 pub fn linear(byte: u8) -> f32 {
@@ -15,6 +16,15 @@ pub fn linear(byte: u8) -> f32 {
 /// The colour of a light: linear, dimmed by the strength and by the particle's alpha (`2F6A80`).
 pub fn shine(rgb: [u8; 3], strength: f32, alpha: f32) -> Vec3 {
     rgb.map(|v| linear(v) * strength * alpha)
+}
+
+const DEGREES: f32 = 57.295776;
+
+/// Where a particle with angles looks.
+pub fn facing(p: &Particles, i: usize) -> Vec3 {
+    let [pitch, yaw] = [Attribute::PITCH, Attribute::YAW].map(|a| p.float(a, i) * DEGREES * 0.017_453_292);
+    let ((sp, cp), (sy, cy)) = (pitch.sin_cos(), yaw.sin_cos());
+    [cy * cp, sy * cp, -sp]
 }
 
 /// The falloff `1 / (c + l * d + q * d * d)` of [`Falloff::New`](super::Falloff::New) as `[c, l, q]`, from the distances where the light should be

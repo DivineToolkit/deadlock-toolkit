@@ -1,5 +1,7 @@
 // Each particle is a light of the scene.
-use s2_particle_sim::draw::{falloff_curve, shine, tinted, DrawCx, Falloff, LightBatch, LightKind, LightParams, LightRecord, LightSettings, LightSlots};
+use s2_particle_sim::draw::{
+    facing, falloff_curve, shine, tinted, DrawCx, Falloff, LightBatch, LightKind, LightParams, LightRecord, LightSettings, LightSlots,
+};
 use s2_particle_sim::op::prelude::*;
 use s2_particle_sim::Particles;
 
@@ -24,6 +26,9 @@ struct Light {
     half: FloatValue,
     zero: FloatValue,
     cone: [FloatValue; 2],
+    fog: FloatValue,
+    bounce: FloatValue,
+    style_time: FloatValue,
 }
 
 /// Where a capsule's other end is.
@@ -98,15 +103,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let fog = b.choice_or("m_nFogLightingMode", 0)?;
     b.expect("m_nFogLightingMode", fog == 0);
     b.expect_false("m_bDynamicBounce")?;
-    b.ignore(&[
-        "m_flLightStyleTime",
-        "m_flBounceScale",
-        "m_flFogContribution",
-        "m_nPriority",
-        "m_bIgnoreParticleLightsDisabled",
-        "m_flConstrainRadiusToLengthRatio",
-        "m_bCannotBeRefracted",
-    ]);
+    b.ignore(&["m_nPriority", "m_bIgnoreParticleLightsDisabled", "m_flConstrainRadiusToLengthRatio", "m_bCannotBeRefracted"]);
     Ok(Built::renderer(Light {
         settings,
         capsule,
@@ -120,15 +117,23 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         half: b.float_input_or("m_flFiftyPercentFalloff", 0.5)?,
         zero: b.float_input_or("m_flZeroPercentFalloff", 1.0)?,
         cone: [b.float_input_or("m_flTheta", 45.0)?, b.float_input_or("m_flPhi", 60.0)?],
+        fog: b.float_input_or("m_flFogContribution", 1.0)?,
+        bounce: b.float_input_or("m_flBounceScale", 1.0)?,
+        style_time: b.float_input_or("m_flLightStyleTime", 0.0)?,
     }))
 }
 
 impl Light {
+    // In the engine's order, and all of it: what is not used here may still draw random numbers.
     fn params(&self, cx: &mut DrawCx<'_>) -> LightParams {
         let linearity = math::saturate(self.linearity.collection(cx));
         let half = self.half.collection(cx);
         let zero = self.zero.collection(cx).max(f32::EPSILON * 2.0);
+        self.fog.collection(cx);
         let outer = self.cone[1].collection(cx);
+        let inner = self.cone[0].collection(cx);
+        self.bounce.collection(cx);
+        self.style_time.reader(cx);
         LightParams {
             linearity: match linearity {
                 _ if self.settings.kind == LightKind::Fx || 1.0 - linearity < 0.001 => 1.0,
@@ -137,7 +142,7 @@ impl Light {
             },
             half: half.max(f32::EPSILON).min(zero - f32::EPSILON),
             zero,
-            cone: [self.cone[0].collection(cx), outer],
+            cone: [inner, outer],
         }
     }
 
@@ -160,7 +165,7 @@ impl Light {
         let p = cx.particles();
         let at = p.vector(Attribute::POSITION, i);
         match self.capsule {
-            Capsule::Along(length) => math::scale(forward(p, i), length),
+            Capsule::Along(length) => math::scale(facing(p, i), length),
             Capsule::Rope => {
                 let way = math::unit(math::sub(p.vector(Attribute::POSITION, next), at));
                 if way == [0.0; 3] {
@@ -180,14 +185,6 @@ impl Light {
             }
         }
     }
-}
-
-const DEGREES: f32 = 57.295776;
-
-fn forward(p: &Particles, i: usize) -> Vec3 {
-    let [pitch, yaw] = [Attribute::PITCH, Attribute::YAW].map(|a| p.float(a, i) * DEGREES * 0.017_453_292);
-    let ((sp, cp), (sy, cy)) = (pitch.sin_cos(), yaw.sin_cos());
-    [cy * cp, sy * cp, -sp]
 }
 
 /// The range, cut where the light is down to a thousandth (`37F930`).
@@ -213,9 +210,17 @@ fn reach([r, g, b]: Vec3, near: f32, linearity: f32, square: f32, range: f32) ->
     }
 }
 
+/// The lights there are. While the range is 0 they stay as they were.
+#[derive(Debug, Clone, Default)]
+struct Lights {
+    slots: LightSlots,
+    params: LightParams,
+    lit: Vec<LightRecord>,
+}
+
 impl Renderer for Light {
     type Batch = LightBatch;
-    type State = LightSlots;
+    type State = Lights;
 
     // `2F6450`
     fn access(&self) -> Access {
@@ -233,34 +238,38 @@ impl Renderer for Light {
         self.settings.clone()
     }
 
-    fn follow(&self, slots: &mut LightSlots, cx: &mut DrawCx<'_>, shown: bool, most: usize) {
-        slots.grow(most.min(self.max));
+    fn follow(&self, state: &mut Lights, cx: &mut DrawCx<'_>, shown: bool, most: usize) {
+        state.slots.grow(most.min(self.max));
         if !shown {
-            slots.assign(cx, std::iter::empty(), |_| false);
-        } else if self.range.collection(cx) != 0.0 {
-            let strengths = self.strengths(cx);
-            slots.assign(cx, self.wanted(&strengths).map(|(_, i, _)| i), |i| shines(cx.particles(), i));
+            state.slots.assign(cx, std::iter::empty(), |_| false);
+            state.lit.clear();
+            return;
         }
-    }
-
-    fn draw(&self, slots: &LightSlots, cx: &mut DrawCx<'_>, out: &mut LightBatch) {
         let scale = self.color.collection(cx);
+        if cx.particles().is_empty() {
+            state.slots.assign(cx, std::iter::empty(), |_| false);
+            state.lit.clear();
+            return;
+        }
         let range = self.range.collection(cx);
+        let params = self.params(cx);
         if range == 0.0 {
             return;
         }
-        out.params = self.params(cx);
+        state.params = params;
+        state.lit.clear();
         let strengths = self.strengths(cx);
         let cx = &*cx;
         let p = cx.particles();
-        for (strength, i, next) in self.wanted(&strengths).filter(|(_, i, _)| slots.has(p.int(Attribute::ID, *i)) && shines(p, *i)) {
+        state.slots.assign(cx, self.wanted(&strengths).map(|(_, i, _)| i), |i| shines(p, i));
+        for (strength, i, next) in self.wanted(&strengths).filter(|(_, i, _)| state.slots.has(p.int(Attribute::ID, *i)) && shines(p, *i)) {
             // Both ends have the alpha of the particle itself.
             let alpha = p.float(Attribute::ALPHA, i);
             let color = |i| shine(tinted(p.vector(Attribute::TINT, i).map(byte), self.blend, scale), strength, alpha);
             let position = p.vector(Attribute::POSITION, i);
             let mut r = LightRecord { position, range: range * p.float(Attribute::RADIUS, i), color: color(i), ..LightRecord::default() };
             match self.settings.kind {
-                LightKind::Spot => r.to = forward(p, i),
+                LightKind::Spot => r.to = facing(p, i),
                 LightKind::Capsule => {
                     r.to = math::add(position, self.capsule_end(cx, i, next));
                     r.to_color = r.color;
@@ -271,7 +280,7 @@ impl Renderer for Light {
                 }
                 _ => {}
             }
-            let LightParams { linearity, half, zero, .. } = out.params;
+            let LightParams { linearity, half, zero, .. } = state.params;
             if self.settings.falloff == Falloff::Old {
                 let square = 1.0 - linearity;
                 r.range = reach(r.color, square * 10000.0 + linearity * 100.0, linearity, square, r.range);
@@ -282,8 +291,13 @@ impl Renderer for Light {
                     r.range = reach(r.color, 1.0, linear, square, r.range);
                 }
             }
-            out.records.push(r);
+            state.lit.push(r);
         }
+    }
+
+    fn draw(&self, state: &Lights, _cx: &mut DrawCx<'_>, out: &mut LightBatch) {
+        out.params = state.params;
+        out.records.extend_from_slice(&state.lit);
     }
 }
 

@@ -14,7 +14,7 @@ mod strip;
 pub use cable::{CableBatch, CableParams, CableSettings};
 pub use lamp::{falloff_curve, linear};
 #[doc(hidden)]
-pub use lamp::{shine, LightSlots};
+pub use lamp::{facing, shine, LightSlots};
 pub use light::{Falloff, LightBatch, LightKind, LightParams, LightRecord, LightSettings, LIGHT_LEN};
 #[doc(hidden)]
 pub use look::Look;
