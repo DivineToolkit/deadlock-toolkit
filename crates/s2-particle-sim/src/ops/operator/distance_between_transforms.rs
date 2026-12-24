@@ -21,7 +21,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let end = b.transform("m_TransformEnd")?;
     let remap = [b.float_input("m_flInputMin")?, b.float_input("m_flInputMax")?, b.float_input("m_flOutputMin")?, b.float_input("m_flOutputMax")?];
     let method = b.choice("m_nSetMethod")?;
-    // The line of sight asks the world, which is not there.
+    // The line of sight asks the world, which is not done yet.
     b.expect_false("m_bLOS")?;
     b.ignore(&["m_CollisionGroupName", "m_nTraceSet", "m_flMaxTraceLength", "m_flLOSScale"]);
     Ok(Built::operator(Between { field, start, end, remap, method }))

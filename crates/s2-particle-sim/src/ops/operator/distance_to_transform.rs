@@ -26,7 +26,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let method = b.choice("m_nSetMethod")?;
     let active_range = b.bool("m_bActiveRange")?;
     let additive = b.bool("m_bAdditive")?;
-    // The line of sight asks the world, which is not there.
+    // The line of sight asks the world, which is not done yet.
     b.expect_false("m_bLOS")?;
     b.ignore(&["m_CollisionGroupName", "m_nTraceSet", "m_flMaxTraceLength", "m_flLOSScale"]);
     Ok(Built::operator(Distance { field, transform, scale, remap, method, active_range, additive }))
