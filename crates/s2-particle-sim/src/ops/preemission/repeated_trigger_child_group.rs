@@ -92,7 +92,8 @@ impl Operator for Repeat {
             state.begun = true;
             state.size = size;
         }
-        // One that has nothing left to do goes back to sleep.
+        // One that has nothing left to do goes back to sleep. The game leaves out those whose emission its own code
+        // paused (`4C8D0`), which no function of an effect does.
         let done: Vec<usize> = self.group(cx).into_iter().filter(|k| cx.children().nth(*k).is_some_and(Sim::is_finished)).collect();
         for k in done {
             cx.put_child_to_sleep(k);
