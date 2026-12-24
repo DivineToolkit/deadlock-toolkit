@@ -409,6 +409,9 @@ pub trait Renderer: Send + Sync + 'static {
     /// Keeps what one frame leaves to the next, such as the length a rope lost at its start. The engine does it while it
     /// draws; here it runs once at the end of each frame, so that drawing changes nothing. A restart keeps it.
     fn remember(&self, _state: &mut Self::State, _cx: &mut DrawCx<'_>) {}
+    /// What the class does in every step, seen or not (its slots 48 and 49): `shown` says whether it is switched on, `most` how many particles the
+    /// system has had at once.
+    fn follow(&self, _state: &mut Self::State, _cx: &mut DrawCx<'_>, _shown: bool, _most: usize) {}
     /// Fills in this frame's values and records.
     fn draw(&self, state: &Self::State, cx: &mut DrawCx<'_>, out: &mut Self::Batch);
 }
@@ -420,6 +423,7 @@ pub(crate) trait AnyRenderer: Send + Sync {
     /// Whether it has anything to keep.
     fn remembers(&self) -> bool;
     fn remember_with(&self, state: &mut State, cx: &mut DrawCx<'_>);
+    fn follow_with(&self, state: &mut State, cx: &mut DrawCx<'_>, shown: bool, most: usize);
     /// Adds the batch of the renderer at `index` to `out`, with the buffers of one in `spare`.
     fn draw_with(&self, state: &State, cx: &mut DrawCx<'_>, index: usize, spare: &mut DrawList, out: &mut DrawList);
 }
@@ -446,6 +450,12 @@ impl<T: Renderer> AnyRenderer for T {
     fn remember_with(&self, state: &mut State, cx: &mut DrawCx<'_>) {
         if let Some(s) = state.get_mut() {
             self.remember(s, cx);
+        }
+    }
+
+    fn follow_with(&self, state: &mut State, cx: &mut DrawCx<'_>, shown: bool, most: usize) {
+        if let Some(s) = state.get_mut() {
+            self.follow(s, cx, shown, most);
         }
     }
 

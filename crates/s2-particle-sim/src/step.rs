@@ -15,7 +15,7 @@ use crate::draw::{DrawCx, DrawList};
 use crate::error::{Limits, SimError};
 use crate::math::Reciprocal;
 use crate::model::Models;
-use crate::op::{Role, State, StepCx};
+use crate::op::{AnyRenderer, Role, State, StepCx};
 use crate::point::{ControlPoint, ControlPoints};
 use crate::program::{Function, Program};
 use crate::random::Random;
@@ -142,6 +142,8 @@ pub struct Sim {
     starting: u8,
     /// Whether the points' last places were set since the system was new or restarted (the system's +8C4, bit 1).
     settled: bool,
+    /// The most particles it had right after some were born.
+    most: usize,
 }
 
 impl StepCx {
@@ -235,6 +237,7 @@ impl Sim {
             asleep: false,
             starting: 0,
             settled: false,
+            most: 0,
         })
     }
 
@@ -334,7 +337,11 @@ impl Sim {
         }
         let steps = self.run_frame(dt);
         self.cx.each_child(|c| _ = c.step(dt));
-        self.remember_drawn();
+        self.each_renderer(|r, state, cx, shown| {
+            if shown {
+                r.remember_with(state, cx);
+            }
+        });
         self.settle(dt);
         if self.program.asks_bounds {
             self.cx.bounds = self.measure().unwrap_or(bounds::NOTHING);
@@ -501,6 +508,8 @@ impl Sim {
                 self.cx.random.salt += SALT;
             }
         }
+        let most = self.most;
+        self.each_renderer(|r, state, cx, shown| r.follow_with(state, cx, shown, most));
     }
 
     /// Emits for the step, or for an event of the parent's particles (`44500`).
@@ -610,6 +619,7 @@ impl Sim {
             }
         }
         self.cx.particles.keep_initial(new);
+        self.most = self.most.max(self.cx.particles.len());
     }
 
     fn fill(&mut self, set: AttributeSet, new: &Range<usize>) {
@@ -633,19 +643,18 @@ impl Sim {
         }
     }
 
-    /// What renderers keep from one frame to the next.
-    fn remember_drawn(&mut self) {
+    /// Runs `f` for the renderers that keep something, with whether each is switched on.
+    fn each_renderer(&mut self, mut f: impl FnMut(&dyn AnyRenderer, &mut State, &mut DrawCx<'_>, bool)) {
         let program = Arc::clone(&self.program);
         let mut random: Option<Random> = None;
-        for (i, f) in program.list(List::Renderers) {
-            if let (Some(Role::Renderer(r)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) {
+        for (i, def) in program.list(List::Renderers) {
+            if let (Some(Role::Renderer(r)), Some(state)) = (def.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) {
                 if !r.remembers() {
                     continue;
                 }
                 let mut cx = DrawCx::new(&self.cx, random.get_or_insert_with(|| self.cx.random.clone()));
-                if f.gate.strength(&mut cx).is_some() {
-                    r.remember_with(state, &mut cx);
-                }
+                let shown = def.gate.strength(&mut cx).is_some();
+                f(&**r, state, &mut cx, shown);
             }
         }
     }
