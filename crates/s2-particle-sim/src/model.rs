@@ -63,11 +63,23 @@ pub struct Hitbox {
     pub shape: HitboxShape,
 }
 
+/// A hitbox's form. The game's particles take each as the box around it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum HitboxShape {
-    Box { mins: Vec3, maxs: Vec3 },
-    Sphere { center: Vec3, radius: f32 },
-    Capsule { ends: [Vec3; 2], radius: f32 },
+    /// Its least and greatest corner.
+    Box {
+        mins: Vec3,
+        maxs: Vec3,
+    },
+    Sphere {
+        center: Vec3,
+        radius: f32,
+    },
+    /// Everything within `radius` of the line between the ends.
+    Capsule {
+        ends: [Vec3; 2],
+        radius: f32,
+    },
 }
 
 impl HitboxShape {

@@ -108,10 +108,12 @@ impl<'a> DrawCx<'a> {
         DrawCx { particles, points: &cx.points, models: &cx.models, time, random, reciprocal: cx.reciprocal, between }
     }
 
+    /// As the last step left them; [`float`](Self::float) and [`vector`](Self::vector) give them at the time shown.
     pub fn particles(&self) -> &Particles {
         self.particles
     }
 
+    /// That of the last step.
     pub fn time(&self) -> &Time {
         &self.time
     }
@@ -121,6 +123,7 @@ impl<'a> DrawCx<'a> {
         self.models.size(name)
     }
 
+    /// The control points as they are now.
     pub fn points(&self) -> &ControlPoints {
         self.points
     }
@@ -155,6 +158,7 @@ impl<'a> DrawCx<'a> {
         }
     }
 
+    /// As [`float`](Self::float), for an attribute of three numbers.
     pub fn vector(&self, a: Attribute, i: usize) -> Vec3 {
         let now = self.particles.vector(a, i);
         match (self.between, self.particles.before(a, i)) {

@@ -52,6 +52,7 @@ impl ModelRecord {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct ModelSettings {
+    /// `m_ModelList`; an entry without a model draws nothing.
     pub models: Vec<Option<String>>,
     /// The control point whose model comes before those of the list.
     pub point: Option<usize>,
@@ -62,18 +63,23 @@ pub struct ModelSettings {
     /// Drawn among the system's other renderers from the start. The game also does it for a model with sequences and blended
     /// materials unless `apart` is set, and leaves it out for models without sequences (`2E91F0`).
     pub interleaved: bool,
+    /// Never drawn among the system's other renderers (`m_bDoNotDrawInParticlePass`).
     pub apart: bool,
     /// The engine looks this name up in the first model of the list and plays the same number in the others.
     pub sequence: String,
+    /// `m_ActivityName`; empty when it names none.
     pub activity: String,
     /// Loops whatever the sequence says.
     pub looping: bool,
+    /// What [`ModelRecord::meshes`] means.
     pub meshes: Meshes,
+    /// Replaces the model's own materials.
     pub material: Option<String>,
     /// Whether `material` also replaces translucent ones and those that refuse it.
     pub replaces_all: bool,
     /// The names that the materials' expressions read [`ModelBatch::variables`] by.
     pub variables: Vec<String>,
+    /// Whether the models cast shadows.
     pub shadows: bool,
 }
 
