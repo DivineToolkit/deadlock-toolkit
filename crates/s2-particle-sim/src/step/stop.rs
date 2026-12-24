@@ -139,6 +139,9 @@ impl Sim {
 
     /// Starts over at time 0 without particles, and out of the endcap (`3FCB0`), with all below it. The random counters run
     /// on, as in the engine, so the result differs; so does it with a child that has a delay, which does not come back.
+    ///
+    /// The hitboxes and bones stay those of the last step until time has moved on, as in the engine: what is born at time 0
+    /// on a model that has moved since starts at its old place. A new `Sim` does not have this.
     pub fn restart(&mut self) {
         self.stops.clear();
         self.stop_now(Stop { remove_all: true, ..Stop::default() });
