@@ -27,6 +27,14 @@ pub enum Reason {
     /// An initializer's input reads an attribute nothing stores. For later particles the engine then reads past the
     /// default, whatever its memory holds there; here it stays the default.
     Unstored(Attribute),
+    /// Chosen by numbers the game draws from a stream that everything shares.
+    Random { what: &'static str },
+    /// The points stand on the models that the system draws. The caller, who draws them, has to say where that is:
+    /// [`Sim::set_model`](crate::Sim::set_model), and [`Sim::set_point`](crate::Sim::set_point) for an attachment.
+    DrawnModel,
+    /// On a model without hitboxes, or with none at the point, the game leaves the hitbox of these particles unset, and
+    /// what follows hitboxes may leave them behind. Here it is the first, and they follow.
+    Unnumbered,
     /// The field cannot be read.
     Unreadable(String),
 }
@@ -52,6 +60,9 @@ impl fmt::Display for Reason {
             Reason::Unproven(what) => write!(f, "not proven: {what}"),
             Reason::UnprovenInput { field, why } => write!(f, "{field} is not proven: {why}"),
             Reason::Unstored(a) => write!(f, "an input reads {a}, which nothing stores, and the engine reads past its memory"),
+            Reason::Random { what } => write!(f, "{what} is chosen by random numbers of the game's own"),
+            Reason::DrawnModel => f.write_str("its points stand on the models the system draws, which have to be given"),
+            Reason::Unnumbered => f.write_str("on a model without hitboxes the game leaves open whether the particles follow it"),
             Reason::Unreadable(why) => f.write_str(why),
         }
     }

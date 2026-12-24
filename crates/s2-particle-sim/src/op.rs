@@ -1070,6 +1070,16 @@ impl<'a> Build<'a> {
         }
     }
 
+    /// A list of names.
+    pub fn texts(&mut self, field: &str) -> Result<Vec<String>, BuildError> {
+        let all = match self.value(field)? {
+            Some(Value::List(all)) => all,
+            Some(_) => return Err(self.shape(field)),
+            None => Vec::new(),
+        };
+        all.into_iter().map(|v| if let Value::String(s) = v { Ok(s) } else { Err(self.shape(field)) }).collect()
+    }
+
     /// The texture a gradient stands for; one without colours is white.
     pub fn gradient_texels(&mut self, field: &str) -> Result<[[u8; 4]; 64], BuildError> {
         match self.value(field)? {
@@ -1096,6 +1106,11 @@ impl<'a> Build<'a> {
         if !does_nothing {
             self.reasons.push(Reason::Field { field: field.to_owned() });
         }
+    }
+
+    /// Reports a difference to the game that the fields bring with them.
+    pub fn differs(&mut self, reason: Reason) {
+        self.reasons.push(reason);
     }
 
     pub(crate) fn check_unread(&mut self) {

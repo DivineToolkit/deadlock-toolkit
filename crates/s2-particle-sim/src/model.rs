@@ -3,6 +3,7 @@
 mod pick;
 mod skin;
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use s2_particle::typed::Value;
@@ -34,6 +35,19 @@ pub struct Bone {
 pub struct HitboxSet {
     pub name: String,
     pub boxes: Vec<Hitbox>,
+}
+
+impl ModelShape {
+    /// Those of a set; of `default` when there is none of that name.
+    fn hitboxes(&self, set: &str) -> &[Hitbox] {
+        let find = |name: &str| self.hitbox_sets.iter().find(|s| s.name.eq_ignore_ascii_case(name));
+        find(set).or_else(|| find("default")).map_or(&[], |s| &s.boxes)
+    }
+
+    fn placed(&self, b: &Hitbox, pose: &Pose) -> Placed {
+        let bone = self.bones.iter().position(|bone| bone.name.eq_ignore_ascii_case(&b.bone));
+        Placed::of(b.shape.bounds(), bone.map_or(pose.place, |k| pose.bone(k)))
+    }
 }
 
 /// A volume that moves with a bone, in that bone's space.
@@ -80,6 +94,10 @@ impl Pose {
     pub fn rest(shape: &ModelShape, place: Transform) -> Pose {
         Pose { place, bones: shape.bones.iter().map(|b| place.then(b.bind)).collect(), bounds: None }
     }
+
+    fn bone(&self, k: usize) -> Transform {
+        self.bones.get(k).map_or(self.place, |t| Transform { scale: t.scale.abs(), ..*t })
+    }
 }
 
 impl Transform {
@@ -102,6 +120,12 @@ impl Transform {
     /// Where a transform relative to this one is: a bone from its parent's place and its own.
     pub fn then(&self, inner: Transform) -> Transform {
         Transform { position: self.place(inner.position), rotation: math::product(self.rotation, inner.rotation), scale: self.scale * inner.scale }
+    }
+
+    /// The way back from [`place`](Transform::place) (client `187CA70`).
+    pub fn relative(&self, v: Vec3) -> Vec3 {
+        let [x, y, z, w] = self.rotation;
+        math::rotate([-x, -y, -z, w], math::sub(v, self.position).map(|d| d / self.scale))
     }
 }
 
@@ -134,11 +158,13 @@ pub struct Hitboxes {
     pub time_before: f32,
     /// The sum of the volumes; the number of hitboxes when the first class to ask had no use for them.
     pub volume: f32,
+    /// Whether the only one is the box round the model, for want of hitboxes.
+    pub is_bounds: bool,
 }
 
 impl Default for Hitboxes {
     fn default() -> Self {
-        Hitboxes { now: Arc::new([]), before: Arc::new([]), time: -1.0, time_before: 0.0, volume: 0.0 }
+        Hitboxes { now: Arc::new([]), before: Arc::new([]), time: -1.0, time_before: 0.0, volume: 0.0, is_bounds: false }
     }
 }
 
@@ -170,6 +196,8 @@ impl HitboxInput {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Models {
     points: Vec<Standing>,
+    /// Whether particles got a hitbox whose number the game leaves unset.
+    pub(crate) unnumbered: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -205,7 +233,9 @@ impl Standing {
             return;
         }
         let new: Arc<[Placed]> = self.fill(input, volume, at).into();
+        let is_bounds = input.or_bounds && !input.bones && self.model.as_deref().is_none_or(|m| m.hitboxes(&input.set).is_empty());
         let h = &mut self.hitboxes;
+        h.is_bounds = is_bounds;
         h.volume = new.iter().fold(0.0, |all, b| b.volume + all);
         h.before = std::mem::replace(&mut h.now, new);
         (h.time_before, h.time) = (h.time, now);
@@ -218,42 +248,40 @@ impl Standing {
             // What the game answers for a point without an object (client `1869560`, `186A950`).
             return match input {
                 HitboxInput { bones: true, .. } => vec![bone(at)],
-                HitboxInput { or_bounds: true, .. } => vec![Placed::of([[0.0; 3]; 2], Transform::IDENTITY)],
+                HitboxInput { or_bounds: true, .. } => vec![self.bounds(at)],
                 _ => Vec::new(),
             };
         };
-        let rest;
-        let pose = match self.pose.as_deref() {
-            Some(pose) => pose,
-            None => {
-                rest = Pose::rest(model, at);
-                &rest
-            }
-        };
-        let of_bone = |k: usize| pose.bones.get(k).map_or(pose.place, |t| Transform { scale: t.scale.abs(), ..*t });
+        let pose = self.pose(model, at);
         if input.bones {
             // `4E750`
-            return if model.bones.is_empty() { vec![bone(pose.place)] } else { (0..model.bones.len()).map(|k| bone(of_bone(k))).collect() };
+            return if model.bones.is_empty() { vec![bone(pose.place)] } else { (0..model.bones.len()).map(|k| bone(pose.bone(k))).collect() };
         }
-        let place = |b: &Hitbox| {
-            let transform = model.bones.iter().position(|bone| bone.name.eq_ignore_ascii_case(&b.bone)).map_or(pose.place, of_bone);
-            Placed::of(b.shape.bounds(), transform)
-        };
-        let set = |name: &str| model.hitbox_sets.iter().find(|s| s.name.eq_ignore_ascii_case(name));
-        let mut all: Vec<Placed> = set(&input.set).or_else(|| set("default")).map_or(&[][..], |s| &s.boxes).iter().map(place).collect();
+        let mut all: Vec<Placed> = model.hitboxes(&input.set).iter().map(|b| model.placed(b, &pose)).collect();
         if model.bones.is_empty() {
             // `4DB40`
             all.truncate(1);
         }
-        // The game never sets this box's number, so particles name any hitbox there; here it is the first.
         if all.is_empty() && input.or_bounds {
-            let bounds = pose.bounds.unwrap_or_else(|| around(model.hitbox_sets.iter().flat_map(|s| &s.boxes).map(place), pose.place.position));
-            return vec![Placed::of(bounds, Transform { position: pose.place.position, ..Transform::IDENTITY })];
+            return vec![self.bounds(at)];
         }
         if !volume {
             all.iter_mut().for_each(|b| b.volume = 1.0);
         }
         all
+    }
+
+    fn pose(&self, model: &ModelShape, at: Transform) -> Cow<'_, Pose> {
+        self.pose.as_deref().map_or_else(|| Cow::Owned(Pose::rest(model, at)), Cow::Borrowed)
+    }
+
+    /// The box round the model, along the axes of the world.
+    fn bounds(&self, at: Transform) -> Placed {
+        let Some(model) = self.model.as_deref() else { return Placed::of([[0.0; 3]; 2], Transform::IDENTITY) };
+        let pose = self.pose(model, at);
+        let position = pose.place.position;
+        let bounds = pose.bounds.unwrap_or_else(|| around(model.hitbox_sets.iter().flat_map(|s| &s.boxes).map(|b| model.placed(b, &pose)), position));
+        Placed::of(bounds, Transform { position, ..Transform::IDENTITY })
     }
 }
 
@@ -293,6 +321,22 @@ impl StepCx {
         let standing = self.models.at(point)?;
         standing.refresh(input, volume, now, Transform { scale: 1.0, ..at });
         Some(standing.hitboxes.clone())
+    }
+
+    /// A place for a new particle; see [`Pick::pick`]. The game never sets the number of the box round a model, so
+    /// particles name any hitbox there; here it is the first, and [`Sim::remarks`] tells.
+    pub fn pick(&mut self, pick: &Pick, hitboxes: &Hitboxes, number: &mut i32) -> Picked {
+        self.models.unnumbered |= hitboxes.is_bounds;
+        pick.pick(hitboxes, &mut self.random, number)
+    }
+
+    /// The least and greatest corner of the box round the model of `input`, in the world; `None` without a model.
+    pub fn model_bounds(&mut self, input: &HitboxInput) -> Option<[Vec3; 2]> {
+        let point = input.point?;
+        let at = self.points.get(point).transform();
+        let standing = self.models.at(point).filter(|s| s.model.is_some())?;
+        let b = standing.bounds(Transform { scale: 1.0, ..at });
+        Some([math::add(b.mins, b.transform.position), math::add(b.maxs, b.transform.position)])
     }
 
     /// Whether a control point has a model.

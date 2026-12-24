@@ -106,7 +106,7 @@ impl Initializer for OnModel {
         let pick = Pick { tries: self.tries, hitbox, scale, shell, bias, even: self.even, by_volume: self.by_volume, from: from.position };
         let mut number = cx.batch_number();
         for i in new {
-            let picked = pick.pick(&hitboxes, &mut cx.random, &mut number);
+            let picked = cx.pick(&pick, &hitboxes, &mut number);
             if cx.is_pending(Attribute::HITBOX) {
                 cx.particles.set(Attribute::HITBOX, i, Cell::Int(picked.hitbox));
             }
