@@ -110,6 +110,7 @@ mod operator {
     pub mod lerp_end_cap_scalar;
     pub mod lerp_end_cap_vector;
     pub mod lerp_scalar;
+    pub mod lerp_vector;
     pub mod lock_to_bone;
     pub mod lock_to_saved_sequential_path_v2;
     pub mod maintain_sequential_path;
@@ -310,6 +311,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::lerp_end_cap_scalar::CLASS,
     &operator::lerp_end_cap_vector::CLASS,
     &operator::lerp_scalar::CLASS,
+    &operator::lerp_vector::CLASS,
     &operator::lock_to_bone::CLASS,
     &operator::lock_to_saved_sequential_path_v2::CLASS,
     &operator::maintain_sequential_path::CLASS,
