@@ -161,7 +161,8 @@ what it needs as plain data:
   `step`, as often as the model moves; `Pose::rest` is the model as it was built. A pose moves no control point: set those at
   attachments from the same pose.
 - `sim.set_model_box(name, corners)` says how large a model is that the effect draws itself. Only a few effects need it, those
-  that ask for the middle of all they show; `sim.remarks()` then has `Reason::ModelBox` until it is given.
+  that ask for the middle of all they show; `sim.remarks()` then has `Reason::ModelBox` until it is given. An animated model
+  is as large as the sequence it plays: `sim.set_model_sequences(name, sequences)` gives theirs.
 
 The model and its pose reach the children, and a `clone` of the simulation keeps them. All steps one frame is split into see the same pose. Hitboxes
 are remembered from one time to the next, and what is carried along moves by the difference, so a model that jumps between two

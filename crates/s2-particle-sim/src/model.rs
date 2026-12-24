@@ -42,6 +42,28 @@ pub struct Bone {
     pub bind: Transform,
 }
 
+/// What of a model's sequence counts for the size of the model while it plays.
+#[derive(Debug, Clone, PartialEq, Default)]
+#[non_exhaustive]
+pub struct ModelSequence {
+    pub name: String,
+    /// The activities it can stand for.
+    pub activities: Vec<String>,
+    /// The least and greatest corner of its box, in the model's own space.
+    pub corners: [Vec3; 2],
+}
+
+impl ModelSequence {
+    pub fn new(name: impl Into<String>, corners: [Vec3; 2]) -> ModelSequence {
+        ModelSequence { name: name.into(), activities: Vec::new(), corners }
+    }
+
+    pub fn with_activity(mut self, activity: impl Into<String>) -> ModelSequence {
+        self.activities.push(activity.into());
+        self
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct HitboxSet {
     pub name: String,
@@ -224,6 +246,7 @@ pub(crate) struct Models {
     points: Vec<Standing>,
     /// Of the models that renderers draw, by name.
     boxes: Arc<BTreeMap<String, [Vec3; 2]>>,
+    sequences: Arc<BTreeMap<String, Vec<ModelSequence>>>,
     /// Whether particles got a hitbox whose number the game leaves unset.
     pub(crate) unnumbered: bool,
 }
@@ -251,6 +274,10 @@ impl Models {
     /// The box of a model a renderer draws.
     pub(crate) fn size(&self, name: &str) -> Option<[Vec3; 2]> {
         self.boxes.get(name).copied()
+    }
+
+    pub(crate) fn sequences(&self, name: &str) -> &[ModelSequence] {
+        self.sequences.get(name).map_or(&[], Vec::as_slice)
     }
 
     pub(crate) fn has(&self, point: Option<usize>) -> bool {
@@ -348,12 +375,19 @@ impl Sim {
     }
 
     /// Says how large a model is that the system or one below it draws, by its name in
-    /// [`ModelSettings::models`](crate::draw::ModelSettings::models): the least and greatest corner in its own space. The
-    /// game takes the box of the sequence that plays, or for a model that stands still the one round all its meshes. Only
-    /// what asks for the middle of the system reads it.
+    /// [`ModelSettings::models`](crate::draw::ModelSettings::models): the least and greatest corner of all its meshes, in its
+    /// own space. Only what asks for the middle of the system reads it.
     pub fn set_model_box(&mut self, name: &str, corners: [Vec3; 2]) {
         self.cx.each_child(|c| c.set_model_box(name, corners));
         Arc::make_mut(&mut self.cx.models.boxes).insert(name.to_owned(), corners);
+    }
+
+    /// Gives the sequences of such a model, all and in its order. While it is animated the box of the one that plays counts
+    /// and not that of the meshes. Of several with the activity a renderer names the first counts, where the game's
+    /// client picks one.
+    pub fn set_model_sequences(&mut self, name: &str, sequences: Vec<ModelSequence>) {
+        self.cx.each_child(|c| c.set_model_sequences(name, sequences.clone()));
+        Arc::make_mut(&mut self.cx.models.sequences).insert(name.to_owned(), sequences);
     }
 
     /// Moves the model at a control point from the next frame on, below this system too; false past the last point. The

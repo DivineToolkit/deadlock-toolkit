@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use common::*;
 use s2_kv3::Node;
+use s2_particle_sim::model::ModelSequence;
 use s2_particle_sim::{Attribute, ControlPoint, ModelShape, Reason, Sim};
 
 fn before_emission(class: Node, mut members: Vec<(&str, Node)>) -> s2_particle::ParticleFile {
@@ -139,6 +140,37 @@ fn a_drawn_model_counts() {
     let mut middle = draws(vec![("m_bCenterOffset", yes())]);
     middle.set_model_box("models/a.vmdl", [[0.0, 0.0, 0.0], [20.0, 40.0, 100.0]]);
     assert_eq!(after(&mut middle, 3), [0.0; 3]);
+}
+
+// 180352 of the scene system: only animated, by the number the first model has for the name, else by the attribute.
+#[test]
+fn an_animated_model_is_as_large_as_its_sequence() {
+    let height = |more: Vec<(&'static str, Node)>, number: f64| {
+        let list = arr(vec![obj(vec![("m_model", res("models/a.vmdl")), ("m_flRelativeProbabilityOfSpawn", num(1.0))])]);
+        let mut fields = vec![("m_ModelList", list), ("m_bIgnoreNormal", yes()), ("m_nAnimationField", int(Attribute::EXTRA_DATA1.index() as i64))];
+        fields.extend(more);
+        let members = vec![
+            ("m_BoundingBoxMin", nums(&[0.0; 3])),
+            ("m_BoundingBoxMax", nums(&[0.0; 3])),
+            ("m_Emitters", arr(vec![burst(1.0)])),
+            ("m_Initializers", arr(vec![init(Attribute::RADIUS, num(1.0)), init(Attribute::EXTRA_DATA1, num(number))])),
+            ("m_Renderers", arr(vec![class("C_OP_RenderModels", fields)])),
+        ];
+        let mut sim = sim(&before_emission(class("C_OP_SetControlPointToCenter", vec![("m_nCP1", int(3))]), members), 1);
+        let up = |z: f32| [[0.0; 3], [0.0, 0.0, z]];
+        sim.set_model_box("models/a.vmdl", up(9.0));
+        let sequences = [("idle", 21.0), ("Open", 41.0), ("shut", 61.0)].map(|(name, z)| ModelSequence::new(name, up(z)));
+        let [idle, open, shut] = sequences;
+        sim.set_model_sequences("models/a.vmdl", vec![idle, open, shut.with_activity("ACT_SHUT")]);
+        // From the particle's own radius below 0.
+        after(&mut sim, 3)[2] * 2.0 + 1.0
+    };
+    let animated = |name: &'static str, value: &str| vec![("m_bAnimated", yes()), (name, s(value))];
+    assert_eq!(height(vec![], 1.0), 9.0);
+    assert_eq!([0.0, 2.0, 7.0].map(|n| height(vec![("m_bAnimated", yes())], n)), [21.0, 61.0, 21.0]);
+    assert_eq!(height(animated("m_SequenceName", "open"), 2.0), 41.0);
+    assert_eq!(height(animated("m_ActivityName", "ACT_SHUT"), 1.0), 61.0);
+    assert_eq!(height(animated("m_SequenceName", "none"), 2.0), 61.0);
 }
 
 #[test]

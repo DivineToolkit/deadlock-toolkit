@@ -34,7 +34,7 @@ pub use strip::{StripBatch, StripPoint, StripRecord, StripSettings, StripTexture
 
 use crate::attribute::Attribute;
 use crate::math::{Reciprocal, Vec3};
-use crate::model::Models;
+use crate::model::{ModelSequence, Models};
 use crate::op::StepCx;
 use crate::point::ControlPoints;
 use crate::random::Random;
@@ -121,6 +121,11 @@ impl<'a> DrawCx<'a> {
     /// The box a model has in its own space, if [`Sim::set_model_box`](crate::Sim::set_model_box) told it.
     pub fn model_box(&self, name: &str) -> Option<[Vec3; 2]> {
         self.models.size(name)
+    }
+
+    /// The sequences of a model, if [`Sim::set_model_sequences`](crate::Sim::set_model_sequences) told them.
+    pub fn model_sequences(&self, name: &str) -> &[ModelSequence] {
+        self.models.sequences(name)
     }
 
     /// The control points as they are now.

@@ -319,8 +319,22 @@ impl Models {
         [truncate(p.float(group, i)), truncate(part)]
     }
 
+    /// The number of the sequence the settings name, found in the first model of the list (`2EE262`).
+    fn named(&self, cx: &DrawCx<'_>) -> Option<usize> {
+        let sequences = cx.model_sequences(self.settings.models.first()?.as_deref()?);
+        let ModelSettings { sequence, activity, .. } = &self.settings;
+        if !sequence.is_empty() {
+            return sequences.iter().position(|s| s.name.eq_ignore_ascii_case(sequence));
+        }
+        sequences.iter().position(|s| s.activities.iter().any(|a| a.eq_ignore_ascii_case(activity)))
+    }
+
     /// Measures each model whose size was given, where it stands now.
-    fn put(&self, boxes: &mut Vec<(u64, [Vec3; 2])>, cx: &mut DrawCx<'_>, shared: &Shared) {
+    fn put(&self, kept: &mut Kept, cx: &mut DrawCx<'_>, shared: &Shared) {
+        // Scene system `180040`: an animated one has the box of its sequence, by default the first.
+        let animated = self.settings.animated || self.settings.interleaved || kept.faded;
+        let named = self.named(cx);
+        let boxes = &mut kept.boxes;
         let sizes: Vec<_> = self.settings.models.iter().map(|name| cx.model_box(name.as_deref()?)).collect();
         let mut readers = self.readers(cx);
         boxes.clear();
@@ -332,8 +346,15 @@ impl Models {
             let vectors = readers.vectors(cx, i);
             let model = readers.model(self, cx, i, own);
             let p = cx.particles();
-            let Some([min, max]) = usize::try_from(model).ok().and_then(|n| *sizes.get(n)?) else { continue };
+            let Some(n) = usize::try_from(model).ok() else { continue };
+            let Some([mut min, mut max]) = sizes.get(n).copied().flatten() else { continue };
             let from = if self.settings.center { math::scale(math::add(min, max), 0.5) } else { [0.0; 3] };
+            let name = self.settings.models.get(n).and_then(Option::as_deref).filter(|_| animated);
+            if let Some([first, ..]) = name.map(|name| cx.model_sequences(name)).filter(|s| !s.is_empty()) {
+                let own = self.animation.sequence.and_then(|a| usize::try_from(truncate(p.float(a, i))).ok());
+                let all = cx.model_sequences(name.unwrap_or_default());
+                [min, max] = named.or(own).and_then(|k| all.get(k)).unwrap_or(first).corners;
+            }
             let own = [math::sub(min, from), math::sub(max, from)];
             boxes.push((p.birth(i), turned_box(own, &self.place.of(cx, i, shared, vectors))));
         }
@@ -456,7 +477,7 @@ impl Renderer for Models {
             let p = cx.particles();
             kept.faded = (0..p.len()).any(|i| p.float(self.color.alpha2, i) * p.float(Attribute::ALPHA, i) * shared.alpha < 1.0);
         }
-        self.put(&mut kept.boxes, cx, &shared);
+        self.put(kept, cx, &shared);
     }
 
     // `49F60`
