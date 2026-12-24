@@ -8,7 +8,7 @@ use common::*;
 use s2_kv3::Node;
 use s2_particle_sim::model::{Bone, Hitbox, HitboxSet, HitboxShape};
 use s2_particle_sim::world::{Hit, Ray, World};
-use s2_particle_sim::{Attribute, ModelShape, Pose, Reason, Sim, State, Transform};
+use s2_particle_sim::{Attribute, ControlPoint, ModelShape, Pose, Reason, Sim, State, Transform};
 
 fn at(position: [f32; 3]) -> Transform {
     Transform { position, ..Transform::IDENTITY }
@@ -224,6 +224,218 @@ fn the_nearest_hitbox_draws_a_particle_onto_it() {
     assert_eq!(run(vec![alive(), start([20.0, 1.0, 0.0]), closest.clone()]), ([12.0, 1.0, 0.0], 1));
     // A place that comes after it is the one that counts.
     assert_eq!(run(vec![alive(), closest, start([20.0, 1.0, 0.0])]).0, [20.0, 1.0, 0.0]);
+}
+
+#[test]
+fn particles_at_a_height_are_no_faster_than_allowed() {
+    let emitter = class("C_OP_ContinuousEmitter", vec![("m_flEmitRate", num(60.0))]);
+    let fields = vec![("m_flHitboxVelocityScale", num(1.0)), ("m_flMaxBoneVelocity", num(60.0))];
+    let mut sim = play(emitter, vec![alive(), at_height(60.0, fields)], vec![class("C_OP_BasicMovement", vec![])]);
+    for k in 0..6 {
+        stand(&mut sim, [6.0 * k as f32, 0.0, 0.0]);
+        sim.step(FRAME);
+    }
+    let i = sim.count() - 1;
+    // 60 a second instead of 360.
+    let before = sim.particles().vector(Attribute::PREVIOUS_POSITION, i);
+    assert!((position(&sim, i)[0] - before[0] - 1.0).abs() < 1e-3, "{before:?}");
+}
+
+#[test]
+fn a_hitbox_on_its_head_crosses_the_height_too() {
+    let mut sim = play(burst(1.0), vec![alive(), at_height(63.0, vec![])], vec![]);
+    let mut pose = Pose::rest(&model(), at([0.0; 3]));
+    pose.bones[0].rotation = [1.0, 0.0, 0.0, 0.0];
+    assert!(sim.set_pose(0, Arc::new(pose)));
+    sim.step(FRAME);
+    assert_eq!((sim.particles().float(Attribute::LIFETIME, 0), sim.particles().int(Attribute::HITBOX, 0)), (9.0, 0));
+}
+
+/// Cubes of 2 round these places, one bone each.
+fn cubes(places: &[[f32; 3]]) -> Arc<ModelShape> {
+    let names: Vec<String> = (0..places.len()).map(|k| k.to_string()).collect();
+    let boxes = names.iter().map(|n| Hitbox { bone: n.as_str().into(), shape: HitboxShape::Box { mins: [-1.0; 3], maxs: [1.0; 3] } }).collect();
+    let bones = names.iter().zip(places).map(|(n, p)| Bone { name: n.as_str().into(), bind: at(*p) }).collect();
+    Arc::new(ModelShape { bones, hitbox_sets: vec![HitboxSet { name: "default".into(), boxes }] })
+}
+
+fn count_in(sim: &Sim, hitbox: i32) -> usize {
+    (0..sim.count()).filter(|i| sim.particles().int(Attribute::HITBOX, *i) == hitbox).count()
+}
+
+#[test]
+fn a_local_bias_turns_with_the_control_point() {
+    let shape = cubes(&[[50.0, 0.0, 0.0], [0.0, 50.0, 0.0], [-50.0, 0.0, 0.0], [0.0, -50.0, 0.0]]);
+    let most = |mut fields: Vec<(&'static str, Node)>| {
+        fields.push(("m_vecDirectionBias", nums(&[1000.0, 0.0, 0.0])));
+        let mut sim = play(burst(40.0), vec![alive(), at_height(0.0, fields)], vec![]);
+        sim.set_model(0, Some(Arc::clone(&shape)));
+        sim.set_pose(0, Arc::new(Pose::rest(&shape, at([0.0; 3]))));
+        // Its forward is y.
+        sim.set_point(0, ControlPoint { forward: [0.0, 1.0, 0.0], left: [-1.0, 0.0, 0.0], ..ControlPoint::at([0.0; 3]) });
+        sim.step(FRAME);
+        (0..4).max_by_key(|k| count_in(&sim, *k))
+    };
+    assert_eq!(most(vec![]), Some(0));
+    assert_eq!(most(vec![("m_bLocalCoords", yes())]), Some(1));
+}
+
+#[test]
+fn hitboxes_that_move_can_be_preferred() {
+    let shape = cubes(&[[50.0, 0.0, 0.0], [-50.0, 0.0, 0.0]]);
+    let on_the_moving = |mut fields: Vec<(&'static str, Node)>| {
+        // Too little to count, enough for six tries.
+        fields.push(("m_vecDirectionBias", nums(&[0.001, 0.0, 0.0])));
+        let emitter = class("C_OP_ContinuousEmitter", vec![("m_flEmitRate", num(1200.0))]);
+        let mut sim = play(emitter, vec![alive(), at_height(0.0, fields)], vec![]);
+        sim.set_model(0, Some(Arc::clone(&shape)));
+        let mut seen = 0;
+        for k in 0..4 {
+            let mut pose = Pose::rest(&shape, at([0.0; 3]));
+            pose.bones[1].position[1] = k as f32;
+            sim.set_pose(0, Arc::new(pose));
+            sim.step(FRAME);
+            // The first question has nothing to compare with.
+            if k == 0 {
+                seen = sim.count();
+            }
+        }
+        let late = seen..sim.count();
+        let all = late.len();
+        (late.filter(|i| sim.particles().int(Attribute::HITBOX, *i) == 1).count(), all)
+    };
+    let (moving, all) = on_the_moving(vec![("m_bPreferMovingBoxes", yes())]);
+    assert!(all >= 40 && moving * 10 >= all * 9, "{moving} of {all}");
+    let (moving, all) = on_the_moving(vec![]);
+    assert!(moving * 10 < all * 7, "{moving} of {all}");
+}
+
+/// Where the first particles are in the only hitbox that crosses the height.
+fn drawn_at_height(seed: u32, bias: f64) -> Vec<[f32; 3]> {
+    let node = class("C_INIT_CreateOnModelAtHeight", vec![("m_flDesiredHeight", num(60.0)), ("m_vecDirectionBias", nums(&[bias, 0.0, 0.0]))]);
+    let file = effect(vec![("m_Emitters", arr(vec![burst(2.0)])), ("m_Initializers", arr(vec![alive(), node]))]);
+    let mut sim = sim(&file, seed);
+    sim.set_model(0, Some(model()));
+    sim.step(FRAME);
+    (0..2).map(|i| sim.particles().vector(Attribute::HITBOX_RELATIVE, i)).collect()
+}
+
+// `4FF60`: with the seed twice in the index, the next seed starts two numbers later in the table.
+#[test]
+fn the_seed_counts_twice_for_a_place_at_a_height() {
+    let first: Vec<_> = (1..=40).map(|seed| drawn_at_height(seed, 0.0)[0]).collect();
+    let later = |by: usize| first.windows(2).filter(|w| w[1][0] == w[0][by]).count();
+    assert!(later(2) >= 10 && later(1) == 0, "{} {}", later(2), later(1));
+}
+
+// Five numbers for each try and the seed twice: the second particle starts where the first one of a later seed does.
+#[test]
+fn a_bias_asks_for_six_tries_at_a_height_instead_of_two() {
+    for (bias, later, other) in [(0.0, 5, 15), (0.001, 15, 5)] {
+        let drawn: Vec<_> = (1..=315).map(|seed| drawn_at_height(seed, bias)).collect();
+        let same = |by: usize| (0..300).filter(|k| drawn[*k][1] == drawn[k + by][0]).count();
+        assert!(same(later) >= 10 && same(later) > 4 * same(other), "{bias}: {} {}", same(later), same(other));
+    }
+}
+
+#[test]
+fn a_model_without_hitboxes_culls_nothing() {
+    let bare = Arc::new(ModelShape { hitbox_sets: vec![], ..ModelShape::clone(&model()) });
+    let left = |shape: Arc<ModelShape>| {
+        let cull = class("C_OP_ModelCull", vec![("m_bCullOutside", yes()), ("m_bBoundBox", yes())]);
+        let mut sim = play(burst(1.0), vec![alive(), start([100.0, 0.0, 0.0])], vec![cull]);
+        sim.set_model(0, Some(Arc::clone(&shape)));
+        sim.set_pose(0, Arc::new(Pose { bounds: Some([[-5.0; 3], [5.0; 3]]), ..Pose::rest(&shape, at([0.0; 3])) }));
+        (0..2).for_each(|_| _ = sim.step(FRAME));
+        sim.count()
+    };
+    assert_eq!((left(bare), left(model())), (1, 0));
+}
+
+#[test]
+fn children_hear_of_what_a_model_culls() {
+    let heard = |event: &str| {
+        let parent = effect(vec![
+            ("m_Emitters", arr(vec![burst(3.0)])),
+            ("m_Initializers", arr(vec![alive(), start([10.0, 0.0, 0.0])])),
+            ("m_Operators", arr(vec![class("C_OP_ModelCull", vec![])])),
+            ("m_Children", arr(vec![obj(vec![("m_ChildRef", res("a"))])])),
+        ]);
+        let fields = vec![("m_nParticlesToEmit", num(1.0)), ("m_flInitFromKilledParentParticles", num(2.0)), ("m_nEventType", s(event))];
+        let child = effect(vec![("m_Emitters", arr(vec![class("C_OP_InstantaneousEmitter", fields)]))]);
+        let mut sim = common::play(&vec![("root", parent), ("a", child)]);
+        sim.set_model(0, Some(model()));
+        sim.step(0.0625);
+        sim.systems()[1].particles().len()
+    };
+    assert_eq!(heard("PARTICLE_EVENT_TYPE_MASK_KILLED_ON_CULL"), 6);
+    assert_eq!(heard("PARTICLE_EVENT_TYPE_MASK_CULLED_ON_SPAWN"), 0);
+}
+
+#[test]
+fn the_previous_position_can_go_a_part_of_the_pull() {
+    let half = pull(vec![("m_flInterpolation", num(0.5)), ("m_flPrevPosScale", num(0.5))]);
+    let mut sim = play(burst(1.0), vec![alive(), start([0.0; 3]), belongs_to(1)], vec![half]);
+    (0..2).for_each(|_| _ = sim.step(FRAME));
+    assert_eq!((position(&sim, 0), sim.particles().vector(Attribute::PREVIOUS_POSITION, 0)), ([5.0, 0.0, 0.0], [2.5, 0.0, 0.0]));
+}
+
+#[test]
+fn a_pull_by_age_starts_at_its_age() {
+    let frames = |n: f64| num(n * f64::from(FRAME));
+    let to = class("C_OP_MoveToHitbox", vec![("m_flLifeTimeLerpStart", frames(2.5)), ("m_flLifeTimeLerpEnd", frames(10.5))]);
+    let mut sim = play(burst(1.0), vec![alive(), start([0.0; 3]), belongs_to(1)], vec![to]);
+    let mut from = 0.0;
+    for _ in 0..6 {
+        sim.step(FRAME);
+        let age = (sim.time().current - sim.particles().float(Attribute::CREATION_TIME, 0)) / FRAME;
+        let part = if age > 2.5 { (age - 2.5) / 8.0 } else { 0.0 };
+        from += (10.0 - from) * part;
+        assert!((position(&sim, 0)[0] - from).abs() < 1e-3, "{age}: {} {from}", position(&sim, 0)[0]);
+    }
+    assert!(from > 1.0);
+}
+
+#[test]
+fn the_nearest_hitbox_moves_only_when_asked_and_leaves_no_speed() {
+    let run = |mut fields: Vec<(&str, Node)>| {
+        fields.push(("m_bUseClosestPointOnHitbox", yes()));
+        let mut sim = play(burst(1.0), vec![alive(), start([20.0, 1.0, 0.0]), class("C_INIT_SetHitboxToClosest", fields)], vec![]);
+        sim.step(FRAME);
+        [position(&sim, 0), sim.particles().vector(Attribute::PREVIOUS_POSITION, 0)]
+    };
+    // The start sets no previous position.
+    assert_eq!(run(vec![]), [[20.0, 1.0, 0.0], [0.0; 3]]);
+    assert_eq!(run(vec![("m_bUpdatePosition", yes())]), [[12.0, 1.0, 0.0]; 2]);
+}
+
+/// The places of 150 particles in their hitboxes; the first `count` ask for hitbox 0 and the others for any.
+fn kept(count: f64) -> Vec<[f32; 3]> {
+    let hitbox = obj(vec![
+        ("m_nType", s("PF_TYPE_PARTICLE_NUMBER")),
+        ("m_nMapType", s("PF_MAP_TYPE_REMAP")),
+        ("m_nInputMode", s("PF_INPUT_MODE_CLAMPED")),
+        ("m_flInput0", num(count - 1.0)),
+        ("m_flInput1", num(count)),
+        ("m_flOutput0", num(0.0)),
+        ("m_flOutput1", num(-1.0)),
+    ]);
+    let keeps = class("C_INIT_SetHitboxToModel", vec![("m_bMaintainHitbox", yes()), ("m_vecDirectionBias", nums(&[0.0, 0.0, 1000.0]))]);
+    let file = effect(vec![("m_Emitters", arr(vec![burst(150.0)])), ("m_Initializers", arr(vec![alive(), init(Attribute::HITBOX, hitbox), keeps]))]);
+    // An explicit seed would bring them one by one.
+    let mut sim = common::unseeded(&file, 1);
+    sim.set_model(0, Some(model()));
+    sim.step(FRAME);
+    assert_eq!(sim.count(), 150);
+    (0..150).map(|i| sim.particles().vector(Attribute::HITBOX_RELATIVE, i)).collect()
+}
+
+#[test]
+fn a_hundred_particles_keep_to_the_hitbox_of_the_first() {
+    let (first, all, none) = (kept(1.0), kept(150.0), kept(0.0));
+    assert!(all[..100] != none[..100] && all[100..] != none[100..]);
+    assert_eq!(first[..100], all[..100]);
+    assert_eq!(first[100..], none[100..]);
 }
 
 #[test]
