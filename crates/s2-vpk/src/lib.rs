@@ -297,6 +297,23 @@ mod tests {
     }
 
     #[test]
+    fn the_games_pak_is_known_however_its_path_is_spelled() {
+        let root = tmp_dir("opened-spelled");
+        let dir = root.join("game/citadel");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(root.join("game/bin/win64")).unwrap();
+        let pak = build(&dir, &[tf("ui/a.vtex_c", b"AAA")], 2);
+        let name = pak.file_name().unwrap().to_str().unwrap();
+        for (cwd, path) in [("game", format!("citadel/{name}")), ("game/bin/win64", format!("../../citadel/{name}")), ("game/citadel", name.to_owned())] {
+            assert!(crate::layers::is_game_pak(std::path::Path::new(&path), &root.join(cwd)), "{path} in {cwd}");
+        }
+        assert!(!crate::layers::is_game_pak(std::path::Path::new(&format!("citadel/{name}")), &root));
+        let dotted = root.join("game/bin/../citadel").join(name);
+        assert!(Layers::new(VpkArchive::open(dotted).unwrap(), None).opened_game());
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn pack_callback_sees_only_changed_files_the_game_also_has() {
         let (layers, root, _) = layered("mod-callback");
         let edits = std::collections::BTreeMap::from([

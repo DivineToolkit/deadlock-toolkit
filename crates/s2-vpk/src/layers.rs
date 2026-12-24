@@ -38,6 +38,15 @@ pub struct LayeredListing<'a> {
     pub files: Vec<(Origin, VpkEntry<'a>)>,
 }
 
+// Whether `path`, opened in `cwd`, is `game/citadel/pak01_dir.vpk`: as spelled once made absolute, or as it
+// resolves on disk, so that neither `..` nor a linked folder hides the game.
+pub(crate) fn is_game_pak(path: &Path, cwd: &Path) -> bool {
+    let named = |p: &Path, name: &str| p.file_name().is_some_and(|s| s.eq_ignore_ascii_case(name));
+    let in_game = |p: PathBuf| named(&p, "pak01_dir.vpk") && p.ancestors().skip(1).zip(["citadel", "game"]).filter(|(p, name)| named(p, name)).count() == 2;
+    let full = cwd.join(path);
+    std::path::absolute(&full).is_ok_and(in_game) || std::fs::canonicalize(&full).is_ok_and(in_game)
+}
+
 #[derive(Debug)]
 pub struct Layers {
     top: VpkArchive,
@@ -86,9 +95,7 @@ impl Layers {
     /// Opening the installed game directly starts an empty mod. An addon can
     /// itself be named pak01_dir.vpk, so the folders above matter.
     pub fn opened_game(&self) -> bool {
-        let path = self.top.dir_path();
-        path.file_name().is_some_and(|s| s.eq_ignore_ascii_case("pak01_dir.vpk"))
-            && path.ancestors().skip(1).zip(["citadel", "game"]).filter(|(p, name)| p.file_name().is_some_and(|s| s.eq_ignore_ascii_case(name))).count() == 2
+        is_game_pak(self.top.dir_path(), &std::env::current_dir().unwrap_or_default())
     }
 
     /// The game supplies its own unchanged files. Only compare at the same
