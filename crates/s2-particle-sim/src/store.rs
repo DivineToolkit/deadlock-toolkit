@@ -18,6 +18,7 @@ pub enum Cell {
     Float(f32),
     Vector([f32; 3]),
     Int(i32),
+    Bones([u16; 4]),
 }
 
 impl Cell {
@@ -25,6 +26,7 @@ impl Cell {
         match kind {
             AttributeKind::Float => Cell::Float(0.0),
             AttributeKind::Vector => Cell::Vector([0.0; 3]),
+            AttributeKind::Bones => Cell::Bones([0; 4]),
             AttributeKind::Int | AttributeKind::Opaque => Cell::Int(0),
         }
     }
@@ -34,6 +36,7 @@ impl Cell {
             Cell::Float(v) => v,
             Cell::Int(v) => v as f32,
             Cell::Vector(v) => v[0],
+            Cell::Bones(_) => 0.0,
         }
     }
 
@@ -57,6 +60,7 @@ enum Data {
     Float(Vec<f32>),
     Vector(Vec<[f32; 3]>),
     Int(Vec<i32>),
+    Bones(Vec<[u16; 4]>),
 }
 
 impl Data {
@@ -64,6 +68,7 @@ impl Data {
         match kind {
             AttributeKind::Float => Data::Float(Vec::new()),
             AttributeKind::Vector => Data::Vector(Vec::new()),
+            AttributeKind::Bones => Data::Bones(Vec::new()),
             AttributeKind::Int | AttributeKind::Opaque => Data::Int(Vec::new()),
         }
     }
@@ -74,6 +79,7 @@ impl Data {
             Data::Float(v) if v.len() < len => v.resize(len, 0.0),
             Data::Vector(v) if v.len() < len => v.resize(len, [0.0; 3]),
             Data::Int(v) if v.len() < len => v.resize(len, 0),
+            Data::Bones(v) if v.len() < len => v.resize(len, [0; 4]),
             _ => {}
         }
     }
@@ -83,6 +89,7 @@ impl Data {
             Data::Float(v) => v.get(i).map(|x| Cell::Float(*x)),
             Data::Vector(v) => v.get(i).map(|x| Cell::Vector(*x)),
             Data::Int(v) => v.get(i).map(|x| Cell::Int(*x)),
+            Data::Bones(v) => v.get(i).map(|x| Cell::Bones(*x)),
         }
     }
 
@@ -103,6 +110,11 @@ impl Data {
                     *x = cell.int();
                 }
             }
+            Data::Bones(v) => {
+                if let (Some(x), Cell::Bones(bones)) = (v.get_mut(i), cell) {
+                    *x = bones;
+                }
+            }
         }
     }
 
@@ -117,6 +129,7 @@ impl Data {
             (Data::Float(a), Data::Float(b)) => a.iter_mut().zip(b).take(count).for_each(|(a, b)| *a = *b),
             (Data::Vector(a), Data::Vector(b)) => a.iter_mut().zip(b).take(count).for_each(|(a, b)| *a = *b),
             (Data::Int(a), Data::Int(b)) => a.iter_mut().zip(b).take(count).for_each(|(a, b)| *a = *b),
+            (Data::Bones(a), Data::Bones(b)) => a.iter_mut().zip(b).take(count).for_each(|(a, b)| *a = *b),
             _ => {}
         }
     }

@@ -32,7 +32,7 @@ pub mod prelude {
     pub use super::{Access, Build, BuildError, Built, ClassDef, Constraint, Emitter, Force, Initializer, Note, Operator, Renderer, StepCx};
     pub use crate::attribute::{Attribute, AttributeKind, AttributeSet};
     pub use crate::math::{self, round, truncate, Reciprocal, Vec3};
-    pub use crate::model::{HitboxInput, Hitboxes, Pick, Placed};
+    pub use crate::model::{HitboxInput, Hitboxes, Pick, Placed, Skin};
     pub use crate::point::{ControlPoint, Transform};
     pub use crate::random::Random;
     pub use crate::report::Reason;
@@ -863,7 +863,7 @@ impl<'a> Build<'a> {
 
     fn known_attribute(&self, field: &str, index: i32) -> Result<Attribute, BuildError> {
         match Attribute::new(index.into()) {
-            Some(a) if a.kind() != AttributeKind::Opaque => Ok(a),
+            Some(a) if !matches!(a.kind(), AttributeKind::Bones | AttributeKind::Opaque) => Ok(a),
             _ => Err(BuildError(Reason::Field { field: format!("{field} = {index}") })),
         }
     }

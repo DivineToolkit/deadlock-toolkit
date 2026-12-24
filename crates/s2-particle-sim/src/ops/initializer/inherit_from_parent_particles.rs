@@ -61,7 +61,7 @@ impl Inherit {
                 let color = self.field == Attribute::TINT || self.field == Attribute::GLOW;
                 Cell::Vector(if color { v.map(unit) } else { v })
             }
-            Cell::Int(v) => Cell::Int(v),
+            Cell::Int(_) | Cell::Bones(_) => value,
         }
     }
 }

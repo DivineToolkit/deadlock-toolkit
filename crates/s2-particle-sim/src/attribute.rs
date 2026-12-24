@@ -11,7 +11,9 @@ pub enum AttributeKind {
     Float,
     Vector,
     Int,
-    /// A pointer or bone index of the running game: never simulated.
+    /// Four bones of a model.
+    Bones,
+    /// A pointer of the running game: never simulated.
     Opaque,
 }
 
@@ -19,7 +21,7 @@ pub enum AttributeKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Attribute(u8);
 
-use AttributeKind::{Float, Int, Opaque, Vector};
+use AttributeKind::{Bones, Float, Int, Opaque, Vector};
 
 const TABLE: [(&str, AttributeKind); ATTRIBUTES] = [
     ("XYZ", Vector),
@@ -53,7 +55,7 @@ const TABLE: [(&str, AttributeKind); ATTRIBUTES] = [
     ("SCENEOBJECTPTR_NOFREE", Opaque),
     ("REFCOUNTED_PTR", Opaque),
     ("SCRATCH_VEC2", Vector),
-    ("BONE_INDICES", Opaque),
+    ("BONE_INDICES", Bones),
     ("BONE_WEIGHTS", Vector),
     ("PARENT_PARTICLE_INDEX", Int),
     ("FORCE_SCALE", Float),
@@ -97,6 +99,8 @@ impl Attribute {
     pub const NORMAL: Attribute = Attribute(21);
     pub const GLOW: Attribute = Attribute(22);
     pub const GLOW_ALPHA: Attribute = Attribute(23);
+    pub const BONES: Attribute = Attribute(31);
+    pub const BONE_WEIGHTS: Attribute = Attribute(32);
     pub const PARENT_INDEX: Attribute = Attribute(33);
     pub const FORCE_SCALE: Attribute = Attribute(34);
     pub const EXTRA_DATA1: Attribute = Attribute(39);

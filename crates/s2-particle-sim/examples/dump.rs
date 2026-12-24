@@ -62,7 +62,7 @@ fn state(sim: &Sim, lanes: bool) -> String {
     let clocks = [("current", t.current), ("previous", t.previous), ("target", t.target), ("dt", t.dt), ("previous_dt", t.previous_dt)];
     let counters = [("ids", r.id_counter()), ("queries", r.queries()), ("seed", r.seed()), ("salt", r.salt())];
     let clocks = members(clocks.map(|(k, v)| (k, number(v))).into_iter().chain(counters.map(|(k, v)| (k, v.to_string()))));
-    let stored: Vec<Attribute> = Attribute::all().filter(|a| a.kind() != AttributeKind::Opaque && p.is_stored(*a)).collect();
+    let stored: Vec<Attribute> = Attribute::all().filter(|a| !matches!(a.kind(), AttributeKind::Bones | AttributeKind::Opaque) && p.is_stored(*a)).collect();
     let places = if lanes { p.lanes() } else { p.len() };
     let now = members(stored.iter().map(|a| (a.name(), list((0..places).map(|i| cell(p.get(*a, i)))))));
     let initial = members(stored.iter().map(|a| (a.name(), at_creation(p, *a))));
@@ -78,6 +78,7 @@ fn cell(c: Cell) -> String {
         Cell::Float(v) => number(v),
         Cell::Vector(v) => list(v.into_iter().map(number)),
         Cell::Int(v) => v.to_string(),
+        Cell::Bones(v) => list(v.into_iter().map(|b| b.to_string())),
     }
 }
 

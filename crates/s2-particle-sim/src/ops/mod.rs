@@ -46,6 +46,7 @@ mod initializer {
     pub mod inherit_velocity;
     pub mod init_float;
     pub mod init_from_parent_killed;
+    pub mod init_skinned_position_from_cp_snapshot;
     pub mod init_vec;
     pub mod initial_repulsion_velocity;
     pub mod initial_velocity_noise;
@@ -106,6 +107,7 @@ mod operator {
     pub mod max_velocity;
     pub mod movement_place_on_ground;
     pub mod movement_rotate_particle_around_axis;
+    pub mod movement_skinned_position_from_cp_snapshot;
     pub mod noise;
     pub mod normal_lock;
     pub mod orient_2d_rel_to_cp;
@@ -148,6 +150,8 @@ mod operator {
     pub mod set_to_cp;
     pub mod set_vec;
     pub mod set_vector_attribute_to_vector_expression;
+    pub mod snapshot_rigid_skin_to_bones;
+    pub mod snapshot_skin_to_bones;
     pub mod spin;
     pub mod spin_update;
     pub mod spin_yaw;
@@ -218,6 +222,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::inherit_velocity::CLASS,
     &initializer::init_float::CLASS,
     &initializer::init_from_parent_killed::CLASS,
+    &initializer::init_skinned_position_from_cp_snapshot::CLASS,
     &initializer::init_vec::CLASS,
     &initializer::initial_repulsion_velocity::CLASS,
     &initializer::initial_velocity_noise::CLASS,
@@ -275,6 +280,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::max_velocity::CLASS,
     &operator::movement_place_on_ground::CLASS,
     &operator::movement_rotate_particle_around_axis::CLASS,
+    &operator::movement_skinned_position_from_cp_snapshot::CLASS,
     &operator::noise::CLASS,
     &operator::normal_lock::CLASS,
     &operator::orient_2d_rel_to_cp::CLASS,
@@ -317,6 +323,8 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::set_to_cp::CLASS,
     &operator::set_vec::CLASS,
     &operator::set_vector_attribute_to_vector_expression::CLASS,
+    &operator::snapshot_rigid_skin_to_bones::CLASS,
+    &operator::snapshot_skin_to_bones::CLASS,
     &operator::spin::CLASS,
     &operator::spin_update::CLASS,
     &operator::spin_yaw::CLASS,

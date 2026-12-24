@@ -86,7 +86,7 @@ fn still(tables: &Arc<Tables>, age: f32) -> Still {
             let cell = match a.kind() {
                 AttributeKind::Float => Cell::Float(some(4.0)),
                 AttributeKind::Vector => Cell::Vector([some(500.0), some(500.0), some(500.0)]),
-                AttributeKind::Int | AttributeKind::Opaque => Cell::Int(some(100.0) as i32),
+                AttributeKind::Bones | AttributeKind::Int | AttributeKind::Opaque => Cell::Int(some(100.0) as i32),
             };
             s.particles.set(a, i, cell);
         }

@@ -309,6 +309,7 @@ impl OfParticle {
                 Cell::Float(v) => v,
                 Cell::Vector([x, ..]) => x,
                 Cell::Int(v) => v as f32,
+                Cell::Bones(_) => 0.0,
             })
         };
         let position = |a| particles.vector(a, i);

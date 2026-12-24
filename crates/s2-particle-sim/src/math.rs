@@ -295,9 +295,14 @@ pub fn between(now: &Matrix, before: &Matrix) -> Matrix {
         let moved = -((before[2][3] * row[2] + before[1][3] * row[1]) + before[0][3] * row[0]);
         [row[0] * part, row[1] * part, row[2] * part, moved * part]
     });
-    std::array::from_fn(|r| {
-        let mut row: [f32; 4] = std::array::from_fn(|k| (now[r][2] * back[2][k] + now[r][1] * back[1][k]) + now[r][0] * back[0][k]);
-        row[3] += now[r][3];
+    after(now, &back)
+}
+
+/// `first` and then `then` (`364E20`).
+pub fn after(then: &Matrix, first: &Matrix) -> Matrix {
+    then.map(|m| {
+        let mut row: [f32; 4] = std::array::from_fn(|k| (m[2] * first[2][k] + m[1] * first[1][k]) + m[0] * first[0][k]);
+        row[3] += m[3];
         row
     })
 }

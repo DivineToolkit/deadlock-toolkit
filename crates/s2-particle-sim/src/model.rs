@@ -1,6 +1,7 @@
 //! What stands at a control point: some classes put particles on its hitboxes or bones and carry them along.
 
 mod pick;
+mod skin;
 
 use std::sync::Arc;
 
@@ -12,6 +13,7 @@ use crate::point::{Transform, POINTS};
 use crate::report::Reason;
 use crate::step::Sim;
 pub use pick::{Pick, Picked};
+pub use skin::Skin;
 
 /// What of a model does not change while it moves.
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -81,6 +83,22 @@ impl Pose {
 }
 
 impl Transform {
+    /// The rows of its matrix (`369280`).
+    pub fn matrix(&self) -> math::Matrix {
+        let rows = math::to_rows(self.rotation);
+        std::array::from_fn(|r| {
+            let [x, y, z] = if self.scale == 1.0 { rows[r] } else { math::scale(rows[r], self.scale) };
+            [x, y, z, self.position[r]]
+        })
+    }
+
+    /// What undoes it.
+    fn back(&self) -> Transform {
+        let [x, y, z, w] = self.rotation;
+        let turn = Transform { position: [0.0; 3], rotation: [-x, -y, -z, w], scale: if self.scale == 0.0 { 1.0 } else { 1.0 / self.scale } };
+        Transform { position: turn.place(math::scale(self.position, -1.0)), ..turn }
+    }
+
     /// Where a transform relative to this one is: a bone from its parent's place and its own.
     pub fn then(&self, inner: Transform) -> Transform {
         Transform { position: self.place(inner.position), rotation: math::product(self.rotation, inner.rotation), scale: self.scale * inner.scale }
