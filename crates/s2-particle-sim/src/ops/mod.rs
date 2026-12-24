@@ -37,6 +37,7 @@ mod initializer {
     pub mod create_on_grid;
     pub mod create_on_model;
     pub mod create_on_model_at_height;
+    pub mod create_phyllotaxis;
     pub mod create_sequential_path;
     pub mod create_sequential_path_v2;
     pub mod create_spiral_sphere;
@@ -245,6 +246,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::create_on_grid::CLASS,
     &initializer::create_on_model::CLASS,
     &initializer::create_on_model_at_height::CLASS,
+    &initializer::create_phyllotaxis::CLASS,
     &initializer::create_sequential_path::CLASS,
     &initializer::create_sequential_path_v2::CLASS,
     &initializer::create_spiral_sphere::CLASS,
