@@ -59,10 +59,14 @@ impl Operator for Cull {
             return;
         }
         let centre = math::add(point, self.offset);
+        let tells = cx.answers(Events::CULLED);
         for i in 0..cx.particles.len() {
             let way = math::sub(cx.particles.vector(self.field, i), centre);
             let square = (way[1] * way[1] + way[0] * way[0]) + way[2] * way[2];
             if if self.inside { square < radius * radius } else { radius * radius < square } {
+                if tells {
+                    cx.raise(Events::CULLED, i);
+                }
                 cx.kill(i);
             }
         }
