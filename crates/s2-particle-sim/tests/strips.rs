@@ -239,6 +239,34 @@ fn a_trail_ends_at_its_particle() {
     assert_eq!(band(&moved(vec![("m_bIgnoreDT", yes())]))[0][1], 50.0);
 }
 
+// 2CDDF0, 2CFA80
+#[test]
+fn the_shared_fields_reach_a_strip() {
+    let entry = |kind: &str| obj(vec![("m_nTextureType", s(kind))]);
+    let shown = |force: Option<&str>, kind: &str| {
+        let mut fields = vec![
+            ("m_flCenterYOffset", num(1.0)),
+            ("m_nHSVShiftControlPoint", int(62)),
+            ("m_vecTexturesInput", arr(vec![entry("SPRITECARD_TEXTURE_DIFFUSE"), entry(kind)])),
+        ];
+        fields.extend(force.map(|v| ("m_nCropTextureOverride", s(v))));
+        let e = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(vec![class("C_OP_RenderTrails", fields)]))]);
+        let mut sim = sim(&e, 1);
+        assert_eq!(reasons(&e), []);
+        sim.set_point(62, ControlPoint::at([0.5, 0.25, -0.5]));
+        sim.step(FRAME);
+        let mut list = DrawList::default();
+        sim.draw(&mut list);
+        let Some((_, RendererSettings::Strip(settings))) = sim.program().renderers().next() else { panic!() };
+        (settings.crops, list.strips[0].params.hsv_shift, list.strips[0].params.center_offset)
+    };
+    let [table, bends] = ["SPRITECARD_TEXTURE_1D_COLOR_LOOKUP", "SPRITECARD_TEXTURE_UVDISTORTION"];
+    assert_eq!(shown(None, table), (true, [0.5, 0.25, -0.5], [0.0; 2]));
+    assert!(!shown(None, bends).0);
+    assert!(shown(Some("PARTICLE_SEQUENCE_CROP_OVERRIDE_FORCE_ON"), bends).0);
+    assert!(!shown(Some("PARTICLE_SEQUENCE_CROP_OVERRIDE_FORCE_OFF"), table).0);
+}
+
 // 3339A0
 #[test]
 fn a_trail_can_be_flipped_and_cropped() {

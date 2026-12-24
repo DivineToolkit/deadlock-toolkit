@@ -1,5 +1,5 @@
 use super::{Batch, DrawList, RendererSettings, SpriteRecord};
-use crate::math::truncate;
+use crate::math::{truncate, Vec3};
 
 /// How a pixel joins what is behind it (`m_nOutputBlendMode`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,6 +172,11 @@ pub struct SpriteParams {
     pub alpha_to_one: f32,
     /// For [`AlphaReference`].
     pub alpha_softness: f32,
+    /// Changes the textures' colour times the particle's, before the desaturation: the hue goes on by the first, where 1 is a
+    /// full turn, the saturation is times 1 + the second and the value times 1 + the third, each at most 1. The colour is
+    /// divided by its largest part first, where that is above 1, and gets it back after. The place of
+    /// `m_nHSVShiftControlPoint`, 0 without one.
+    pub hsv_shift: Vec3,
 }
 
 /// A texture entry's values for one frame.

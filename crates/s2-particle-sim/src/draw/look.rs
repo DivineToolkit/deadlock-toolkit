@@ -16,6 +16,7 @@ pub struct Look {
     color_scale: VectorValue,
     alpha2: Attribute,
     center: [FloatValue; 2],
+    hsv_point: Option<usize>,
     self_illum: FloatValue,
     diffuse: FloatValue,
     add_self: FloatValue,
@@ -72,6 +73,7 @@ impl Look {
                 b.float_input_or("m_flFeatheringFilter", 0.0)?,
             ],
             depth_bias: b.float_input_or("m_flDepthBias", 0.0)?,
+            hsv_point: usize::try_from(b.int_or("m_nHSVShiftControlPoint", -1)?).ok().map(|p| p.min(63)),
             textures: texture_inputs,
         })
     }
@@ -102,6 +104,7 @@ impl Look {
 
     /// This frame's values, without the four sizes, and one entry for each texture.
     pub fn params(&self, cx: &mut DrawCx<'_>, textures: &mut Vec<TextureParams>) -> SpriteParams {
+        let hsv_shift = self.hsv_point.map_or([0.0; 3], |p| cx.points().get(p).position);
         let mut get = |f: &FloatValue| f.collection(cx);
         let params = SpriteParams {
             self_illum: get(&self.self_illum),
@@ -117,6 +120,7 @@ impl Look {
             alpha_to_zero: get(&self.alpha_to[0]),
             alpha_to_one: get(&self.alpha_to[1]),
             alpha_softness: get(&self.alpha_softness),
+            hsv_shift,
             ..SpriteParams::default()
         };
         textures.extend(self.textures.iter().map(|t| TextureParams {
@@ -285,10 +289,8 @@ fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
         let v = b.choice_or(field, none)?;
         b.expect(field, v == none);
     }
-    for field in ["m_nLightingControlPoint", "m_nHSVShiftControlPoint"] {
-        let v = b.int_or(field, -1)?;
-        b.expect(field, v == -1);
-    }
+    let lighting = b.int_or("m_nLightingControlPoint", -1)?;
+    b.expect("m_nLightingControlPoint", lighting == -1);
     // Fields of effects that are off, that no shader reads, or that only change the speed.
     b.ignore(&[
         "m_flRefractAmount",
