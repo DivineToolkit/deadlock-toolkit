@@ -45,6 +45,7 @@ mod initializer {
     pub mod inherit_from_parent_particles;
     pub mod inherit_velocity;
     pub mod init_float;
+    pub mod init_from_cp_snapshot;
     pub mod init_from_parent_killed;
     pub mod init_skinned_position_from_cp_snapshot;
     pub mod init_vec;
@@ -146,6 +147,7 @@ mod operator {
     pub mod set_float;
     pub mod set_float_attribute_to_vector_expression;
     pub mod set_float_collection;
+    pub mod set_from_cp_snapshot;
     pub mod set_per_child_control_point;
     pub mod set_to_cp;
     pub mod set_vec;
@@ -221,6 +223,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::inherit_from_parent_particles::CLASS,
     &initializer::inherit_velocity::CLASS,
     &initializer::init_float::CLASS,
+    &initializer::init_from_cp_snapshot::CLASS,
     &initializer::init_from_parent_killed::CLASS,
     &initializer::init_skinned_position_from_cp_snapshot::CLASS,
     &initializer::init_vec::CLASS,
@@ -319,6 +322,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::set_float::CLASS,
     &operator::set_float_attribute_to_vector_expression::CLASS,
     &operator::set_float_collection::CLASS,
+    &operator::set_from_cp_snapshot::CLASS,
     &operator::set_per_child_control_point::CLASS,
     &operator::set_to_cp::CLASS,
     &operator::set_vec::CLASS,
