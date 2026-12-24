@@ -209,9 +209,13 @@ impl<'a> ObjectMut<'a> {
         set(self.members, self.class.name, name, value, self.version)
     }
 
-    /// Removes a field so the engine reads its default; returns whether it was stored.
+    /// Removes a field so the engine reads its default; returns whether it was stored. The function lists of a definition
+    /// are refused as in [`ObjectMut::set`].
     pub fn reset(&mut self, name: &str) -> Result<bool, ValueError> {
-        lookup(self.class, name)?;
+        let (_, field) = lookup(self.class, name)?;
+        if let Some(list) = edit::function_list(self.class, name, field.ty) {
+            return Err(ValueError::FunctionList(list));
+        }
         let before = self.members.len();
         self.members.retain(|(k, _)| k != name);
         Ok(self.members.len() != before)

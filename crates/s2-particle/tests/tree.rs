@@ -228,6 +228,25 @@ fn texture_layers_come_go_and_move() {
 }
 
 #[test]
+fn a_function_list_never_goes_as_a_whole() {
+    let mut p = with_sprites();
+    let start = p.clone();
+    for list in List::ALL {
+        let (k, refused) = (list.key(), ValueError::FunctionList(list));
+        let mut d = p.definition_mut().unwrap();
+        assert_eq!(d.reset(k), Err(refused.clone()));
+        assert_eq!(d.set(k, &Value::List(vec![])), Err(refused.clone()));
+        assert_eq!(d.remove_item(k, 0), Err(refused.clone()));
+        assert_eq!(d.move_item(k, 0, 1), Err(refused.clone()));
+        assert_eq!(d.add_item(k, 0).map(drop), Err(refused));
+        assert!(matches!(d.remove_unknown(k), Err(ValueError::KnownField { .. })));
+        assert!(matches!(d.object(k), Err(ValueError::WrongType { .. })));
+    }
+    assert_eq!(p.document(), start.document());
+    assert_eq!(p.definition_mut().unwrap().reset("m_nBehaviorVersion"), Ok(true));
+}
+
+#[test]
 fn a_texture_list_is_one_value() {
     let p = with_sprites();
     let sys = p.system();
