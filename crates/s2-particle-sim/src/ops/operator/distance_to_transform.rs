@@ -1,7 +1,8 @@
 // Turns a particle's distance from a transform into one of its numbers.
 use s2_particle_sim::op::prelude::*;
+use s2_particle_sim::world::Group;
 
-pub static CLASS: ClassDef = ClassDef { name: "C_OP_DistanceToTransform", list: List::Operators, engine: &[0x1E97B0, 0x1E93C0], notes: &[], build };
+pub static CLASS: ClassDef = ClassDef { name: "C_OP_DistanceToTransform", list: List::Operators, engine: &[0x1E97B0, 0x1E93C0, 0x1E9A00], notes: &[], build };
 
 struct Distance {
     field: Attribute,
@@ -13,7 +14,19 @@ struct Distance {
     /// Leaves particles outside the two distances alone.
     active_range: bool,
     additive: bool,
+    sight: Option<Sight>,
 }
+
+/// The line from the transform to a particle; what it meets shortens the distance that is remapped.
+struct Sight {
+    ray: Ray,
+    /// -1 for no limit.
+    longest: f32,
+    scale: f32,
+}
+
+/// The bits of what stops the line.
+const SIGHT: u64 = 0x8_0080;
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let field = b.attribute("m_nFieldOutput")?;
@@ -26,10 +39,16 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let method = b.choice("m_nSetMethod")?;
     let active_range = b.bool("m_bActiveRange")?;
     let additive = b.bool("m_bAdditive")?;
-    // The line of sight asks the world, which is not done yet.
-    b.expect_false("m_bLOS")?;
-    b.ignore(&["m_CollisionGroupName", "m_nTraceSet", "m_flMaxTraceLength", "m_flLOSScale"]);
-    Ok(Built::operator(Distance { field, transform, scale, remap, method, active_range, additive }))
+    let sight = if b.bool("m_bLOS")? {
+        // The name of the group is not asked.
+        let mut ray = b.ray(SIGHT, -1)?;
+        ray.group = Group::None;
+        Some(Sight { ray, longest: b.float("m_flMaxTraceLength")?, scale: b.float("m_flLOSScale")? })
+    } else {
+        b.ignore(&["m_CollisionGroupName", "m_nTraceSet", "m_flMaxTraceLength", "m_flLOSScale"]);
+        None
+    };
+    Ok(Built::operator(Distance { field, transform, scale, remap, method, active_range, additive, sight }))
 }
 
 /// What the formula takes for one particle.
@@ -42,6 +61,8 @@ struct One {
     output: [f32; 2],
     current: f32,
     initial: f32,
+    /// What the line of sight leaves of the square.
+    seen: f32,
 }
 
 impl Distance {
@@ -57,7 +78,7 @@ impl Distance {
         }
         let span = if p.far == p.near { 1.0 } else { p.far - p.near };
         // The remap is between the squares of the distances.
-        let value = (output[1] - output[0]) * math::saturate((p.square - p.near) / span) + output[0];
+        let value = (output[1] - output[0]) * math::saturate((p.square * p.seen - p.near) / span) + output[0];
         let value = match self.method {
             1 => value * p.initial,
             2 => value + p.initial,
@@ -71,6 +92,25 @@ impl Distance {
             (change * weight + p.current) + p.current
         } else {
             weight * change + p.current
+        }
+    }
+}
+
+impl Sight {
+    /// The part of the square distance that is left for particle `i` (`1EA000`).
+    fn along(&self, cx: &StepCx, centre: Vec3, i: usize, square: f32) -> f32 {
+        let mut end = cx.particles.vector(Attribute::POSITION, i);
+        // The limit is held against the square, and shortens the way from the origin.
+        if self.longest != -1.0 && self.longest < square {
+            let all = end[2] * end[2] + (end[1] * end[1] + end[0] * end[0]);
+            let by = cx.reciprocal.root(all.max(f32::MIN_POSITIVE));
+            end = math::add(math::scale(math::scale(end, by), self.longest), centre);
+        }
+        let part = cx.trace(&Ray { start: centre, end, ..self.ray }).fraction;
+        if part != 1.0 {
+            part * self.scale
+        } else {
+            1.0
         }
     }
 }
@@ -99,11 +139,20 @@ impl Operator for Distance {
                     output: [low.at(cx, i), high.at(cx, i)],
                     current: cx.particles.float(self.field, i),
                     initial: if matches!(self.method, 1 | 2) { cx.particles.initial_float(self.field, i) } else { 0.0 },
+                    seen: 1.0,
                 }
             });
             // Four neighbours are written together once one of them is in range.
             if !four.iter().any(|p| self.inside(p)) {
                 continue;
+            }
+            let mut four = four;
+            if let Some(sight) = &self.sight {
+                for (k, p) in four.iter_mut().enumerate() {
+                    if self.inside(p) {
+                        p.seen = sight.along(cx, centre, first + k, p.square);
+                    }
+                }
             }
             for (k, p) in four.iter().enumerate() {
                 let weight = if self.inside(p) { strength } else { 0.0 };
@@ -126,12 +175,13 @@ mod tests {
             method,
             active_range: true,
             additive,
+            sight: None,
         }
     }
 
     /// Between distances of 1 and 3, giving 10 to 90.
     fn one(square: f32) -> One {
-        One { square, near: 1.0, far: 9.0, output: [10.0, 90.0], current: 2.0, initial: 3.0 }
+        One { square, near: 1.0, far: 9.0, output: [10.0, 90.0], current: 2.0, initial: 3.0, seen: 1.0 }
     }
 
     // 1EA283 to 1EA2C1: the part between the two is one of the squares.
