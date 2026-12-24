@@ -2,9 +2,11 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use common::*;
 use s2_kv3::Node;
-use s2_particle_sim::{Attribute, ControlPoint, Reason, Sim};
+use s2_particle_sim::{Attribute, ControlPoint, ModelShape, Reason, Sim};
 
 fn before_emission(class: Node, mut members: Vec<(&str, Node)>) -> s2_particle::ParticleFile {
     members.push(("m_PreEmissionOperators", arr(vec![class])));
@@ -129,6 +131,11 @@ fn a_drawn_model_counts() {
     assert_eq!(after(&mut known, 1), [0.0; 3]);
     // Twice the size, in whole units, against the particle's own 2 units and the margin of 10 each way.
     assert_eq!(after(&mut known, 1), [-1.0, 1.0, 4.5]);
+    let mut given = draws(vec![("m_modelInput", obj(vec![("m_nType", s("PM_TYPE_CONTROL_POINT")), ("m_nControlPoint", int(2))]))]);
+    given.set_model_box("models/a.vmdl", [[0.0; 3], [1.0; 3]]);
+    assert_eq!(given.remarks(), []);
+    given.set_model(2, Some(Arc::new(ModelShape::default())));
+    assert_eq!(given.remarks(), [Reason::ModelBox]);
     let mut middle = draws(vec![("m_bCenterOffset", yes())]);
     middle.set_model_box("models/a.vmdl", [[0.0, 0.0, 0.0], [20.0, 40.0, 100.0]]);
     assert_eq!(after(&mut middle, 3), [0.0; 3]);

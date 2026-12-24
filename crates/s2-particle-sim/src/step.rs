@@ -303,10 +303,10 @@ impl Sim {
             .collect()
     }
 
-    /// Whether it draws models nobody gave a box for.
+    /// Whether it draws models nobody gave a box for. That of a control point has no name to give one by.
     fn draws_unmeasured(&self) -> bool {
         self.program.renderers().any(|(_, r)| match r {
-            RendererSettings::Model(m) => m.models.iter().flatten().any(|name| self.cx.models.size(name).is_none()),
+            RendererSettings::Model(m) => self.cx.models.has(m.point) || m.models.iter().flatten().any(|name| self.cx.models.size(name).is_none()),
             _ => false,
         })
     }
