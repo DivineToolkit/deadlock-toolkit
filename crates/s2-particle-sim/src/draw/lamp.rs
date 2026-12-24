@@ -1,3 +1,7 @@
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
+use std::hash::Hash;
+
 use super::DrawCx;
 use crate::attribute::Attribute;
 use crate::math::Vec3;
@@ -52,52 +56,93 @@ pub fn falloff_curve(half: f32, zero: f32) -> [f32; 3] {
 }
 
 /// Which particles have a light, when a renderer may only have so many. A particle keeps its light while it lives.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct LightSlots(Vec<Slot>);
+#[derive(Debug, Clone, Default)]
+pub struct LightSlots<Id = i32> {
+    most: usize,
+    /// By the particles' ids. Which of the engine's slots one has is seen nowhere.
+    held: HashMap<Id, Slot>,
+}
 
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default)]
 struct Slot {
-    id: i32,
-    taken: bool,
     lit: bool,
+    used: bool,
+}
+
+impl<Id: Eq + Hash> LightSlots<Id> {
+    /// They are never fewer again (`2F6390`).
+    pub fn grow(&mut self, n: usize) {
+        self.most = self.most.max(n);
+    }
+
+    fn give(&mut self, wanted: impl Iterator<Item = (Id, usize)>, shines: impl Fn(usize) -> bool) {
+        self.held.values_mut().for_each(|s| s.used = false);
+        for (id, i) in wanted {
+            let room = self.held.len() < self.most;
+            let slot = match self.held.entry(id) {
+                Entry::Occupied(slot) => slot.into_mut(),
+                Entry::Vacant(free) if room => free.insert(Slot::default()),
+                Entry::Vacant(_) => continue,
+            };
+            if shines(i) {
+                *slot = Slot { lit: true, used: true };
+            }
+        }
+        self.held.retain(|_, s| s.used || !s.lit);
+    }
+
+    /// Whether the particle with this id has a light.
+    pub fn has(&self, id: Id) -> bool {
+        self.held.contains_key(&id)
+    }
 }
 
 impl LightSlots {
-    /// They are never fewer again (`2F6390`).
-    pub fn grow(&mut self, n: usize) {
-        if self.0.len() < n {
-            self.0.resize(n, Slot::default());
-        }
-    }
-
     /// Gives the wanted particles their lights in this order; `shines` says whether one has any light to give. A slot whose particle
     /// never shone is not given back: the engine only takes back lights (`2F6970`).
     pub fn assign(&mut self, cx: &DrawCx<'_>, wanted: impl Iterator<Item = usize>, shines: impl Fn(usize) -> bool) {
         let p = cx.particles();
-        let mut used = vec![false; self.0.len()];
-        for i in wanted {
-            let id = p.int(Attribute::ID, i);
-            let Some(k) = self.0.iter().position(|s| s.taken && s.id == id).or_else(|| self.0.iter().position(|s| !s.taken)) else { continue };
-            let slot = &mut self.0[k];
-            slot.lit &= slot.taken;
-            (slot.id, slot.taken) = (id, true);
-            if shines(i) {
-                (slot.lit, used[k]) = (true, true);
-            }
-        }
-        for (slot, _) in self.0.iter_mut().zip(used).filter(|(s, used)| s.lit && !used) {
-            *slot = Slot::default();
-        }
-    }
-
-    pub fn has(&self, id: i32) -> bool {
-        self.0.iter().any(|s| s.taken && s.id == id)
+        self.give(wanted.map(|i| (p.int(Attribute::ID, i), i)), shines);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local!(static COMPARED: Cell<usize> = const { Cell::new(0) });
+
+    #[derive(Default)]
+    struct Counted(usize);
+
+    impl Hash for Counted {
+        fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+            self.0.hash(state);
+        }
+    }
+
+    impl Eq for Counted {}
+
+    impl PartialEq for Counted {
+        fn eq(&self, other: &Self) -> bool {
+            COMPARED.set(COMPARED.get() + 1);
+            self.0 == other.0
+        }
+    }
+
+    #[test]
+    fn a_light_is_found_without_a_search() {
+        const MANY: usize = 20_000;
+        let mut slots = LightSlots::<Counted>::default();
+        slots.grow(MANY);
+        for step in 0..4 {
+            slots.give((step..step + MANY).map(|i| (Counted(i), i)), |_| true);
+            assert!((step..MANY).all(|i| slots.has(Counted(i))));
+        }
+        // Few for each question, where a search would take thousands.
+        assert!(COMPARED.get() < 8 * MANY * 4, "{}", COMPARED.get());
+    }
 
     #[test]
     fn bytes_become_linear_as_in_the_engine() {

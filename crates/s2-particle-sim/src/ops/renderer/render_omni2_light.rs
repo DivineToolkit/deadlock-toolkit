@@ -1,4 +1,6 @@
 // Each particle is a light of the scene that is as bright as so many lumens or candelas.
+use std::collections::HashMap;
+
 use s2_particle_sim::draw::{facing, shine, tinted, DrawCx, LightSlots, OmniBatch, OmniRecord, OmniSettings};
 use s2_particle_sim::op::prelude::*;
 
@@ -144,7 +146,7 @@ impl Renderer for Omni {
         let brightness = if self.in_lumens { lumens } else { candelas };
         let wanted: Vec<usize> = (0..cx.particles().len()).filter(|&i| range.at(cx, i) > 0.0 && brightness.at(cx, i) != 0.0).collect();
         state.slots.assign(cx, wanted.iter().copied(), |_| true);
-        let old = std::mem::take(&mut state.lit);
+        let old: HashMap<_, _> = state.lit.drain(..).collect();
         for i in wanted {
             let id = cx.particles().int(Attribute::ID, i);
             if !state.slots.has(id) || self.barn {
@@ -162,7 +164,7 @@ impl Renderer for Omni {
             let inner = angle(inner.at(cx, i), outer);
             let Some(strength) = strength(self.in_lumens, brightness.at(cx, i), [inner, outer]) else {
                 // Its light stays as it was.
-                state.lit.extend(old.iter().find(|l| l.0 == id));
+                state.lit.extend(old.get(&id).map(|r| (id, *r)));
                 continue;
             };
             let position = p.vector(Attribute::POSITION, i);
