@@ -586,10 +586,13 @@ dependencies = [
 name = "s2-particle-sim"
 version = "0.1.0"
 dependencies = [
+ "s2-anim",
  "s2-kv3",
+ "s2-model",
  "s2-particle",
  "s2-resource",
  "s2-testkit",
+ "s2-vpk",
  "thiserror",
 ]
 
