@@ -65,6 +65,7 @@ mod initializer {
     pub mod random_named_model_sequence;
     pub mod random_second_sequence;
     pub mod random_sequence;
+    pub mod random_vector;
     pub mod random_yaw_flip;
     pub mod remap_initial_direction;
     pub mod remap_initial_transform_direction_to_rotation;
@@ -265,6 +266,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::random_named_model_sequence::CLASS,
     &initializer::random_second_sequence::CLASS,
     &initializer::random_sequence::CLASS,
+    &initializer::random_vector::CLASS,
     &initializer::random_yaw_flip::CLASS,
     &initializer::remap_initial_direction::CLASS,
     &initializer::remap_initial_transform_direction_to_rotation::CLASS,
