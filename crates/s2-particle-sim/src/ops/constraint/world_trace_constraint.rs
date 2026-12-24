@@ -45,7 +45,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let ignore = b.int("m_nIgnoreCP")?;
     let ray = b.ray(if brush_only { 0x3001 } else { 0xC_3001 } | water, ignore)?;
     let fixed = world_only || brush_only || matches!(ray.set, TraceSet::Static | TraceSet::StaticAndKeyframed);
-    // The least one only counts at a lower particle detail than the game's highest.
+    // The least one only counts at a lower particle detail than the game's highest; the engine never reads the other.
     b.ignore(&["m_nCollisionModeMin", "m_flTraceTolerance"]);
     let point = usize::try_from(b.int("m_nCP")?).unwrap_or(0);
     let offset = b.vector("m_vecCpOffset")?;

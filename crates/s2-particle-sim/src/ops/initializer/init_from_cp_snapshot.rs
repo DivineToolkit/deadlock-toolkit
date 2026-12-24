@@ -49,7 +49,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     };
     // The engine would read a matrix nobody set.
     b.expect("m_nLocalSpaceCP", angle.is_none() || local.is_some());
-    // All snapshots from files are of the same version.
+    // It starts anew only for a greater version (`15D350`), and all snapshots from files are of the same one.
     b.ignore(&["m_bResetSnapshotIndexOnChanges"]);
     Ok(Built::initializer(FromSnapshot {
         point: usize::try_from(point).ok().filter(|_| !named),
