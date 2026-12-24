@@ -56,13 +56,13 @@ segments with zeros for what it does not use; after them come its floats and the
 Little-endian floats, except where whole numbers or bytes are named. A matrix is 12 floats by rows, from the thing's own space to the
 world; the last of each row moves it.
 
-| Model, 80 bytes | at | Projection, 60 bytes | at | Light, 52 bytes | at |
+| Model, 80 bytes | at | Projection, 64 bytes | at | Light, 52 bytes | at |
 |---|---|---|---|---|---|
 | matrix | 0 | matrix | 0 | position | 0 |
 | colour, 4 bytes | 48 | colour, 4 bytes | 48 | range | 12 |
 | model, whole | 52 | material, whole | 52 | colour, linear, with the intensity | 16 |
 | skin, whole | 56 | sequence | 56 | spot direction or capsule end | 28 |
-| sequence, whole | 60 | | | colour at the capsule's end | 40 |
+| sequence, whole | 60 | sequence of the second texture | 60 | colour at the capsule's end | 40 |
 | time, rate | 64, 68 | | | | |
 | meshes, 2 whole | 72 | | | | |
 
