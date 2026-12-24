@@ -170,7 +170,7 @@ impl Sim {
             }
         }
         let particles = Particles::new(wanted, masks, |a| program.definition.default(a));
-        let cx = StepCx {
+        let mut cx = StepCx {
             particles,
             points: ControlPoints::default().with_values(values),
             time: Time::default(),
@@ -199,6 +199,7 @@ impl Sim {
             answered,
             models: Models::default(),
         };
+        program.functions.iter().filter_map(|f| f.built.as_ref()).for_each(|b| b.begin(&mut cx));
         Ok(Sim {
             program,
             cx,

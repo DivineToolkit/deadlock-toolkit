@@ -64,6 +64,23 @@ fn every_entry_moves_the_seed_on() {
     assert_eq!(seeds(4), [487, 358, 358, 616, 616]);
 }
 
+// 28D7A0
+#[test]
+fn a_group_to_be_triggered_sleeps_under_a_parent_that_waits() {
+    let trigger = class("C_OP_RepeatedTriggerChildGroup", vec![("m_nChildGroupID", int(3)), ("m_flClusterRefireTime", num(100.0))]);
+    let a = effect(vec![children(&["b", "c"]), ("m_PreEmissionOperators", arr(vec![trigger]))]);
+    let burst = || emitters(vec![class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(2.0))])]);
+    let b = effect(vec![("m_nGroupID", int(3)), ("m_flConstantLifespan", num(100.0)), burst()]);
+    let c = effect(vec![("m_nGroupID", int(4)), ("m_flConstantLifespan", num(100.0)), burst()]);
+    let root = effect(vec![("m_Children", arr(vec![child("a", vec![("m_flDelay", num(0.25))])]))]);
+    let mut sim = play(&vec![("root", root), ("a", a), ("b", b), ("c", c)]);
+    let clocks = |s: &Sim| s.systems()[2..].iter().map(|s| s.time().current).collect::<Vec<_>>();
+    assert_eq!(clocks(&sim), [f32::MIN, 0.0]);
+    after(&mut sim, 1);
+    assert_eq!(clocks(&sim)[0], f32::MIN);
+    assert_eq!(after(&mut sim, 7), [0, 0, 2, 2]);
+}
+
 #[test]
 fn unseeded_systems_draw_apart() {
     let files = vec![("root", effect(vec![children(&["a", "a"])])), ("a", effect(vec![]))];

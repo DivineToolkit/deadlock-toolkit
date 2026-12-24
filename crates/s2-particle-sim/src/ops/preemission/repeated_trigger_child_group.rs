@@ -2,7 +2,7 @@
 use s2_particle_sim::op::prelude::*;
 use s2_particle_sim::Sim;
 
-pub static CLASS: ClassDef = ClassDef { name: "C_OP_RepeatedTriggerChildGroup", list: List::Operators, engine: &[0x28D810, 0x28D7A0], notes: &[], build };
+pub static CLASS: ClassDef = ClassDef { name: "C_OP_RepeatedTriggerChildGroup", list: List::PreEmission, engine: &[0x28D810, 0x28D7A0], notes: &[], build };
 
 struct Repeat {
     group: i64,
@@ -70,7 +70,12 @@ impl Operator for Repeat {
         Access::default()
     }
 
-    /// A restart puts the children to sleep like the start of the effect.
+    /// The children sleep before the system first runs, so also under one that waits.
+    fn begin(&self, cx: &mut StepCx) {
+        self.sleep_all(cx);
+    }
+
+    /// The same as when it is created.
     fn restart(&self, state: &mut Bunch, cx: &mut StepCx) {
         *state = Bunch::default();
         self.sleep_all(cx);

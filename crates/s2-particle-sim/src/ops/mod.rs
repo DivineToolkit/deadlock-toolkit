@@ -135,7 +135,6 @@ mod operator {
     pub mod remap_vectorto_cp;
     pub mod remap_velocity_to_vector;
     pub mod remap_visibility_scalar;
-    pub mod repeated_trigger_child_group;
     pub mod rotate_vector;
     pub mod set_attribute_to_scalar_expression;
     pub mod set_child_control_points;
@@ -159,6 +158,7 @@ mod preemission {
     pub mod hsv_shift_to_cp;
     pub mod play_end_cap_when_finished;
     pub mod remap_speed_to_cp;
+    pub mod repeated_trigger_child_group;
     pub mod set_control_point_field_from_vector_expression;
     pub mod set_control_point_field_to_scalar_expression;
     pub mod set_control_point_orientation;
@@ -303,7 +303,6 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::remap_vectorto_cp::CLASS,
     &operator::remap_velocity_to_vector::CLASS,
     &operator::remap_visibility_scalar::CLASS,
-    &operator::repeated_trigger_child_group::CLASS,
     &operator::rotate_vector::CLASS,
     &operator::set_attribute_to_scalar_expression::CLASS,
     &operator::set_child_control_points::CLASS,
@@ -324,6 +323,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &preemission::hsv_shift_to_cp::CLASS,
     &preemission::play_end_cap_when_finished::CLASS,
     &preemission::remap_speed_to_cp::CLASS,
+    &preemission::repeated_trigger_child_group::CLASS,
     &preemission::set_control_point_field_from_vector_expression::CLASS,
     &preemission::set_control_point_field_to_scalar_expression::CLASS,
     &preemission::set_control_point_orientation::CLASS,
