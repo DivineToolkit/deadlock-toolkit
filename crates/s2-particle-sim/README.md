@@ -224,6 +224,9 @@ what the instructions give on one maker's processors, bit for bit, on every mach
 `Options::world_time` is the machine's clock when the effect is made, which 26 effects move their noise by.
 `Options::limits` caps the particles of a system; more is an error from `Sim::new`. Non-finite numbers in a file read as 0.
 
+The records are not filtered. A world, model, snapshot, control point or file with extreme numbers can still lead to NaN or
+infinity in them, as it does in the engine; check what comes from strangers before it goes to a graphics card.
+
 ## Adding a class
 
 1. Write `src/ops/<list>/<class>.rs` with a `pub static CLASS: ClassDef`, importing only `s2_particle_sim::op::prelude`.
