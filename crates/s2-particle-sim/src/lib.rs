@@ -1,6 +1,7 @@
 //! Plays Source 2 particle systems (`vpcf_c`) by the engine's own rules: [`Program::build`] compiles a file and
 //! reports by name what it cannot run, [`Sim::step`] simulates frames of any length as the game does, and
-//! [`Sim::draw`] gives one record per sprite in the engine's layout.
+//! [`Sim::draw`] gives what each renderer shows in a frame: sprites, ropes and trails, cables, models, projections and
+//! lights.
 //!
 //! The engine's random and noise tables are not part of this crate: [`Tables::from_particles_dll`] reads them from an
 //! installed game.
