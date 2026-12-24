@@ -35,6 +35,7 @@ impl Renderer for Ropes {
             orientation: Orientation::ScreenAligned,
             sort: Sort::CreationTime,
             textures: Vec::new(),
+            crops: true,
             gamma_correct_colors: true,
             animation: Animation::FixedRate,
             animation_rate: 0.1,

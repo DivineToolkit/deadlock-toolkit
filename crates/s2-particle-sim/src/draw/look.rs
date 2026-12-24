@@ -44,10 +44,15 @@ impl Look {
         let overbright = b.float_input_or("m_flOverbrightFactor", 1.0)?;
         let settings = settings(b, &overbright)?;
         let entries = b.objects("m_vecTexturesInput", texture)?;
-        let (textures, texture_inputs) = entries.into_iter().flatten().unzip();
+        let (textures, texture_inputs): (Vec<SpriteTexture>, _) = entries.into_iter().flatten().unzip();
+        // 2CFA80
+        let crops = match b.choice_or("m_nCropTextureOverride", -1)? {
+            -1 => textures.iter().skip(1).all(|t| t.kind == 2),
+            forced => forced == 1,
+        };
         unsupported(b)?;
         Ok(Look {
-            settings: SpriteSettings { textures, ..settings },
+            settings: SpriteSettings { textures, crops, ..settings },
             radius_scale: b.float_input_or("m_flRadiusScale", 1.0)?,
             alpha_scale: b.float_input_or("m_flAlphaScale", 1.0)?,
             roll_scale: b.float_input_or("m_flRollScale", 1.0)?,
@@ -181,6 +186,7 @@ fn settings(b: &mut Build<'_>, overbright: &FloatValue) -> Result<SpriteSettings
         orientation: orientation(b)?,
         sort: if b.choice_or("m_nSortMethod", 0)? == 1 { Sort::CreationTime } else { Sort::Nearest },
         textures: Vec::new(),
+        crops: true,
         gamma_correct_colors: b.bool_or("m_bGammaCorrectVertexColors", true)?,
         animation,
         animation_rate: b.float_or("m_flAnimationRate", 0.1)?,
@@ -275,7 +281,7 @@ fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
     ] {
         b.expect_false(off)?;
     }
-    for (field, none) in [("m_nShaderType", 0), ("m_nCropTextureOverride", -1), ("m_nFogType", 0)] {
+    for (field, none) in [("m_nShaderType", 0), ("m_nFogType", 0)] {
         let v = b.choice_or(field, none)?;
         b.expect(field, v == none);
     }

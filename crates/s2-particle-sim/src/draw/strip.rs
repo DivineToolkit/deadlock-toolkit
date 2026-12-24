@@ -90,6 +90,8 @@ pub struct StripSettings {
     /// [`Sort::CreationTime`] for ropes, [`Sort::Nearest`] for trails, whatever the file says.
     pub sort: Sort,
     pub textures: Vec<SpriteTexture>,
+    /// See [`SpriteSettings::crops`].
+    pub crops: bool,
     pub gamma_correct_colors: bool,
     pub animation: super::Animation,
     pub animation_rate: f32,
@@ -124,6 +126,7 @@ impl StripSettings {
             orientation: look.orientation,
             sort,
             textures: look.textures.clone(),
+            crops: look.crops,
             gamma_correct_colors: look.gamma_correct_colors,
             animation: look.animation,
             animation_rate: look.animation_rate,

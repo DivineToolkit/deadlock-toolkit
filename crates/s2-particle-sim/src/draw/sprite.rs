@@ -130,6 +130,10 @@ pub struct SpriteSettings {
     pub orientation: Orientation,
     pub sort: Sort,
     pub textures: Vec<SpriteTexture>,
+    /// Whether the quad shrinks to the part of the picture the base texture's sheet says is not empty (`m_nCropTextureOverride`).
+    /// The base looks the same either way, but a layer without a sheet has all of its texture on the smaller quad. A strip only
+    /// gets narrower, not shorter. Without a sheet it does nothing.
+    pub crops: bool,
     /// Vertex colours are sRGB and become linear in the shader.
     pub gamma_correct_colors: bool,
     pub animation: Animation,
