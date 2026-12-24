@@ -104,7 +104,7 @@ impl Sim {
         for (point, ..) in &points {
             self.cx.give(*point, None);
         }
-        for (_, f) in program.list(s2_particle::List::Renderers) {
+        for (k, f) in program.list(s2_particle::List::Renderers) {
             let Some(Role::Renderer(r)) = f.built.as_ref().map(|b| &b.role) else { continue };
             let RendererSettings::Model(settings) = r.settings() else { continue };
             let mut random = self.cx.random.clone();
@@ -113,7 +113,8 @@ impl Sim {
                 continue;
             }
             let ids: Vec<i32> = (0..self.cx.particles.len()).map(|i| self.cx.particles.int(Attribute::ID, i)).collect();
-            let records = r.models_with(&mut cx);
+            let Some(state) = self.states.get(k) else { continue };
+            let records = r.models_with(state, &mut cx);
             for (i, record) in records {
                 for (point, _, hold) in points.iter().filter(|(_, id, _)| ids.get(i) == Some(id)) {
                     let attachment = hold.attachment.as_deref();

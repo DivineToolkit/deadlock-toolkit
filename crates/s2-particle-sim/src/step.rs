@@ -133,7 +133,7 @@ impl Options {
 pub struct Sim {
     program: Arc<Program>,
     pub(crate) cx: StepCx,
-    states: Vec<State>,
+    pub(crate) states: Vec<State>,
     /// Whether initializers take one particle at a time.
     single: bool,
     first_frame: bool,
@@ -575,6 +575,7 @@ impl Sim {
         for (i, f) in program.list(List::Renderers).filter(|(_, f)| !f.gate.is_disabled()) {
             let mut cx = DrawCx::new(&self.cx, &mut random);
             let shown = f.gate.strength(&mut cx).is_some();
+            cx.gate = Some(&f.gate);
             if let (Some(Role::Renderer(r)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) {
                 r.follow_with(state, &mut cx, shown, self.most);
             }

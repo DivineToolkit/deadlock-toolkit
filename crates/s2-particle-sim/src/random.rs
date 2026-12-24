@@ -64,6 +64,12 @@ impl Random {
         first
     }
 
+    /// Puts the query counter somewhere and returns where it was, to draw the same numbers again.
+    #[doc(hidden)]
+    pub fn go_to(&mut self, query: i32) -> i32 {
+        std::mem::replace(&mut self.query, query)
+    }
+
     /// The number the query counter gives at `query`.
     pub fn drawn(&self, query: i32) -> f32 {
         self.at(self.seed.wrapping_add(query))

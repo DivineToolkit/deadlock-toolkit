@@ -33,6 +33,7 @@ pub use sprite::{
 pub use strip::{StripBatch, StripPoint, StripRecord, StripSettings, StripTexture, STRIP_LEN};
 
 use crate::attribute::Attribute;
+use crate::gate::Gate;
 use crate::math::{Reciprocal, Vec3};
 use crate::model::{ModelSequence, Models};
 use crate::op::StepCx;
@@ -98,6 +99,9 @@ pub struct DrawCx<'a> {
     pub reciprocal: Reciprocal,
     /// How far the frame is into a last step that ran past it.
     between: Option<f32>,
+    pub(crate) gate: Option<&'a Gate>,
+    /// Where inputs start to read.
+    pub first: usize,
 }
 
 impl<'a> DrawCx<'a> {
@@ -105,7 +109,12 @@ impl<'a> DrawCx<'a> {
         let (particles, time) = (&cx.particles, cx.time);
         let ran_past = particles.before(Attribute::POSITION, 0).is_some() && time.current > time.target && time.target >= time.previous;
         let between = ran_past.then(|| (time.target - time.previous) / (time.current - time.previous));
-        DrawCx { particles, points: &cx.points, models: &cx.models, time, random, reciprocal: cx.reciprocal, between }
+        DrawCx { particles, points: &cx.points, models: &cx.models, time, random, reciprocal: cx.reciprocal, between, gate: None, first: 0 }
+    }
+
+    /// Evaluates the strength of the function once more, as some do in the step, and says whether it is above 0.
+    pub fn is_on_again(&mut self) -> bool {
+        self.gate.is_none_or(|gate| gate.strength(self).is_some())
     }
 
     /// As the last step left them; [`float`](Self::float) and [`vector`](Self::vector) give them at the time shown.
@@ -175,7 +184,7 @@ impl<'a> DrawCx<'a> {
 
 impl Scope for DrawCx<'_> {
     fn now(&self) -> Now<'_> {
-        Now { particles: self.particles, points: self.points, time: &self.time, random: self.random, span: Span::default() }
+        Now { particles: self.particles, points: self.points, time: &self.time, random: self.random, span: Span { first: self.first, ..Span::default() } }
     }
 
     fn random(&mut self) -> &mut Random {

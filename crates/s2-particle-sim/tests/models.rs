@@ -85,9 +85,9 @@ fn what_models_draw_moves_the_system_with_or_without_a_size() {
         assert_eq!(with(false), with(true), "{field}");
         assert_ne!(with(false), plain, "{field}");
     }
-    // One that is off still reads what all its models share.
+    // One that is off reads nothing.
     let off = |field| places(vec![("m_flOpStrength", num(0.0)), (field, varying(1.0, 2.0))], false);
-    assert_eq!(off("m_flRollScale"), places(vec![("m_flRollScale", varying(1.0, 2.0))], false));
+    assert_eq!(off("m_flRollScale"), plain);
     assert_eq!(off("m_nSkin"), plain);
 }
 
@@ -265,4 +265,79 @@ fn parts_and_variables_are_the_particle_s() {
 fn a_filter_hides() {
     let mut half = drawn_as(200.0, vec![("m_flRenderFilter", uniform(0.0, 2.0))], vec![]);
     assert!((60..140).contains(&frame(&mut half).records.len()));
+}
+
+/// A step evaluates every input in the engine's order, and what draws moves the system's own counter (`2E9C30`, `2EB070`).
+#[test]
+fn inputs_draw_from_the_system_in_every_step() {
+    let any = || {
+        obj(vec![
+            ("m_nType", s("PF_TYPE_RANDOM_UNIFORM")),
+            ("m_flRandomMin", num(1.0)),
+            ("m_flRandomMax", num(2.0)),
+            ("m_nRandomMode", s("PF_RANDOM_MODE_VARYING")),
+        ])
+    };
+    let turn = || obj(vec![("m_nType", s("PVEC_TYPE_RANDOM_UNIFORM")), ("m_vRandomMin", nums(&[1.0; 3])), ("m_vRandomMax", nums(&[2.0; 3]))]);
+    let taken = |particles: f64, field: &str, input: Node| {
+        let play = |fields| {
+            let mut sim = drawn_as(particles, fields, vec![]);
+            sim.step(FRAME);
+            let mut drawn = DrawList::default();
+            sim.draw(&mut drawn);
+            (sim.random().queries(), drawn.models.pop().unwrap_or_default().records)
+        };
+        play(vec![(field, input)]).0 - play(vec![]).0
+    };
+    // One for the system, or one for each four particles.
+    assert_eq!(["m_flRadiusScale", "m_flAlphaScale", "m_flRollScale"].map(|f| taken(5.0, f, any())), [1; 3]);
+    assert_eq!(["m_nSkin", "m_flAnimationRate", "m_flRenderFilter"].map(|f| taken(5.0, f, any())), [2; 3]);
+    // Also asked at their birth.
+    assert_eq!(taken(5.0, "m_flManualModelSelection", any()), 4);
+    assert_eq!(["m_vecComponentScale", "m_vecLocalOffset", "m_vecLocalRotation"].map(|f| taken(5.0, f, turn())), [24; 3]);
+    assert_eq!(taken(5.0, "m_vecColorScale", turn()), 12);
+    // The strength is asked twice.
+    assert_eq!(taken(5.0, "m_flOpStrength", any()), 2);
+    // From 64 on in batches of 32, each of which reads on to the last particle.
+    assert_eq!([63.0, 64.0].map(|n| taken(n, "m_nSkin", any())), [16, 16 + 8]);
+    assert_eq!([63.0, 64.0].map(|n| taken(n, "m_flLightStyleTime", any())), [16, 32]);
+}
+
+#[test]
+fn what_is_drawn_is_what_the_step_drew() {
+    let any = obj(vec![
+        ("m_nType", s("PF_TYPE_RANDOM_UNIFORM")),
+        ("m_flRandomMin", num(0.0)),
+        ("m_flRandomMax", num(1.0)),
+        ("m_nRandomMode", s("PF_RANDOM_MODE_VARYING")),
+    ]);
+    let mut sim = drawn_as(1.0, vec![("m_bIgnoreNormal", yes()), ("m_flRadiusScale", any)], vec![]);
+    let before = {
+        sim.step(FRAME);
+        sim.random().queries()
+    };
+    for k in 0..3 {
+        let expected = sim.random().drawn(before - 1 + k) * 2.0;
+        let mut list = DrawList::default();
+        sim.draw(&mut list);
+        assert_eq!(list.models[0].records[0].transform[0][0], expected);
+        sim.step(FRAME);
+    }
+}
+
+// 2EE000
+#[test]
+fn new_particles_have_the_model_chosen_for_all() {
+    let any = obj(vec![
+        ("m_nType", s("PF_TYPE_RANDOM_UNIFORM")),
+        ("m_flRandomMin", num(0.0)),
+        ("m_flRandomMax", num(0.5)),
+        ("m_nRandomMode", s("PF_RANDOM_MODE_VARYING")),
+    ]);
+    let list = listed(&[("models/a.vmdl", 1.0)]);
+    let by_hand = class("C_OP_RenderModels", vec![("m_ModelList", list), ("m_flManualModelSelection", any)]);
+    let mut sim = sim(&effect(vec![("m_Emitters", arr(vec![burst(8.0), burst(1.0)])), ("m_Renderers", arr(vec![by_hand]))]), 1);
+    sim.step(FRAME);
+    // Eight, then all nine, then nine in the step.
+    assert_eq!(sim.random().queries(), 2 + 3 + 3);
 }

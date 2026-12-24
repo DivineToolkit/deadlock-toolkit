@@ -217,6 +217,13 @@ impl Renderer for Ropes {
         self.settings.clone()
     }
 
+    // `2E0E30`
+    fn follow(&self, _lost: &mut Lost, cx: &mut DrawCx<'_>, shown: bool, _most: usize) {
+        if shown {
+            cx.is_on_again();
+        }
+    }
+
     fn remember(&self, lost: &mut Lost, cx: &mut DrawCx<'_>) {
         if cx.particles().len() < 2 {
             return;

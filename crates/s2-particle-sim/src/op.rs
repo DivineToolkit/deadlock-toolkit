@@ -449,7 +449,7 @@ pub trait Renderer: Send + Sync + 'static {
         None
     }
     /// The model of each particle, also of those that are not shown.
-    fn models(&self, _cx: &mut DrawCx<'_>) -> Vec<(usize, ModelRecord)> {
+    fn models(&self, _state: &Self::State, _cx: &mut DrawCx<'_>) -> Vec<(usize, ModelRecord)> {
         Vec::new()
     }
     /// Fills in this frame's values and records.
@@ -465,7 +465,7 @@ pub(crate) trait AnyRenderer: Send + Sync {
     fn remember_with(&self, state: &mut State, cx: &mut DrawCx<'_>);
     fn follow_with(&self, state: &mut State, cx: &mut DrawCx<'_>, shown: bool, most: usize);
     fn measure_with(&self, state: &State, particles: &Particles) -> Option<[Vec3; 2]>;
-    fn models_with(&self, cx: &mut DrawCx<'_>) -> Vec<(usize, ModelRecord)>;
+    fn models_with(&self, state: &State, cx: &mut DrawCx<'_>) -> Vec<(usize, ModelRecord)>;
     /// Adds the batch of the renderer at `index` to `out`, with the buffers of one in `spare`.
     fn draw_with(&self, state: &State, cx: &mut DrawCx<'_>, index: usize, spare: &mut DrawList, out: &mut DrawList);
 }
@@ -505,8 +505,8 @@ impl<T: Renderer> AnyRenderer for T {
         self.measure(state.get()?, particles)
     }
 
-    fn models_with(&self, cx: &mut DrawCx<'_>) -> Vec<(usize, ModelRecord)> {
-        self.models(cx)
+    fn models_with(&self, state: &State, cx: &mut DrawCx<'_>) -> Vec<(usize, ModelRecord)> {
+        state.get().map(|s| self.models(s, cx)).unwrap_or_default()
     }
 
     fn draw_with(&self, state: &State, cx: &mut DrawCx<'_>, index: usize, spare: &mut DrawList, out: &mut DrawList) {
