@@ -34,7 +34,6 @@ struct Along {
 // The defaults are those of the constructor, `2DFF20`.
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let look = Look::new(b)?;
-    b.expect("m_flCenterXOffset", look.is_centered());
     for off in ["m_bSortBySegmentID", "m_bDrawAsOpaque", "m_bGenerateNormals"] {
         b.expect_false(off)?;
     }
@@ -241,7 +240,7 @@ impl Renderer for Ropes {
         let [world_size, scroll, offset] = self.along.values(cx);
         out.v = [offset, 1.0 / world_size];
         let [min_size, max_size, start_fade_size, end_fade_size] = self.size;
-        out.params = SpriteParams { min_size, max_size, start_fade_size, end_fade_size, ..self.look.params(cx, &mut out.textures) };
+        out.params = SpriteParams { min_size, max_size, start_fade_size, end_fade_size, center_offset: [0.0; 2], ..self.look.params(cx, &mut out.textures) };
         out.lit = self.look.is_lit(&out.params);
         let s = self.look.scales(cx);
         if cx.particles().len() < 2 || s.alpha == 0.0 || s.radius == 0.0 {

@@ -45,7 +45,6 @@ struct End {
 // The defaults are those of the constructor, `2DA0C0`.
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let look = Look::new(b)?;
-    b.expect("m_flCenterXOffset", look.is_centered());
     b.ignore(&["m_flSubPixelAAScale"]);
     let from = b.attribute_or("m_nPrevPntSource", Attribute::PREVIOUS_POSITION)?;
     let settings = StripSettings {
@@ -139,7 +138,7 @@ impl Renderer for Trails {
     fn draw(&self, (): &(), cx: &mut DrawCx<'_>, out: &mut StripBatch) {
         let [start_fade_size, end_fade_size] = self.fade_size.each_ref().map(|v| v.collection(cx));
         let [min_size, max_size] = self.size;
-        out.params = SpriteParams { min_size, max_size, start_fade_size, end_fade_size, ..self.look.params(cx, &mut out.textures) };
+        out.params = SpriteParams { min_size, max_size, start_fade_size, end_fade_size, center_offset: [0.0; 2], ..self.look.params(cx, &mut out.textures) };
         out.lit = self.look.is_lit(&out.params);
         let scales = self.look.scales(cx);
         let ends = self.ends.each_ref().map(|e| (e.radius.reader(cx), e.color.collection(cx), e.alpha.reader(cx)));

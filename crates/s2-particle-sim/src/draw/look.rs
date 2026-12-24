@@ -76,11 +76,6 @@ impl Look {
         &self.settings
     }
 
-    /// Whether the centre stays where it is.
-    pub fn is_centered(&self) -> bool {
-        self.center.iter().all(|v| v.literal() == Some(0.0))
-    }
-
     /// What every one of the classes reads.
     pub fn reads(&self) -> AttributeSet {
         [

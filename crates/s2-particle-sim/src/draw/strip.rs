@@ -148,7 +148,7 @@ impl StripSettings {
 pub struct StripBatch {
     /// The renderer's position in `m_Renderers`; its settings come from [`crate::Program::renderers`].
     pub renderer: usize,
-    /// As a sprite renderer's; the centre's offset stays 0.
+    /// As a sprite renderer's; the engine's strip programs have no use for the centre's offset, so it is 0.
     pub params: SpriteParams,
     /// Particles of the system, for the number of steps.
     pub particles: usize,
