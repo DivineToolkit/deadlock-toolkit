@@ -99,6 +99,25 @@ fn the_override_position_follows_its_initializers() {
 }
 
 #[test]
+fn a_part_from_a_system_that_skips_all_stays_skipped() {
+    let list = List::Initializers;
+    let limit_after = |from: &ParticleFile| {
+        let part = from.system().functions(list)[4].function().unwrap().part().unwrap();
+        let mut to = old_system(5, 2);
+        to.insert_part(list, 2, &Part::from_bytes(&part.to_bytes().unwrap()).unwrap()).unwrap();
+        limit(&to)
+    };
+    let absent = read(
+        definition(vec![("m_nBehaviorVersion", int(5)), ("m_Initializers", typed_objects(INITS.iter().map(|c| class(c, vec![])).collect()))]),
+        Version::V4,
+    );
+    assert_eq!(limit_after(&old_system(5, -1)), Some(3));
+    assert_eq!(limit_after(&absent), Some(3));
+    assert_eq!(limit_after(&old_system(5, 2)), Some(2));
+    assert_eq!(limit_after(&old_system(6, -1)), Some(2));
+}
+
+#[test]
 fn the_opposite_change_brings_the_override_position_back() {
     let list = List::Initializers;
     let part = |p: &ParticleFile, i: usize| p.system().functions(list)[i].function().unwrap().part().unwrap();
