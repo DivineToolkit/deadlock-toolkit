@@ -14,8 +14,8 @@ pub struct Limits {
     /// 4096 bytes per byte of it plus 1 MiB, whatever this says. The poses [`crate::Clip::frames`] returns may not
     /// take more either; the largest of the game's clips needs 3.6 MB.
     pub max_kv3_heap: u64,
-    /// Also read clips and skeletons whose `DATA` holds an empty typed array, as older tools wrote them and the game
-    /// refuses; what is then written is mended.
+    /// Also read clips and skeletons whose `DATA` or `RED2` holds an empty typed array, as older tools wrote them and
+    /// the game refuses; both blocks are then written mended.
     pub lenient: bool,
 }
 
@@ -130,6 +130,8 @@ fn val_heap(v: &Val) -> u64 {
 pub(crate) struct Data {
     buf: ResourceBuf,
     index: usize,
+    /// Blocks a lenient read mended, in file order.
+    pub(crate) mended: Vec<usize>,
     /// The `DATA` block's KV3 header (version, format, compression).
     pub(crate) header: Header,
     /// The saver that wrote the file stored unsigned 0 and 1 as signed constants (`RED2` user data `Int64Zero`).
@@ -143,18 +145,26 @@ impl Data {
     pub(crate) fn parse(bytes: &[u8], limits: Limits) -> Result<(Data, Document, Budget)> {
         let res = Resource::parse(bytes)?;
         let (index, block) = res.find(FourCC::DATA).ok_or(Error::MissingBlock(FourCC::DATA))?;
+        let mut buf = res.to_buf();
+        let mut mended = Vec::new();
         // RED2 is dropped before DATA decodes, so each may use the whole budget.
-        let old_saver = res
-            .find(FourCC::RED2)
-            .and_then(|(_, b)| Budget::new(limits).decode(b, limits.lenient).ok())
-            .and_then(|r| r.get(&OLD_SAVER_MARK.parse().ok()?).map(|n| n.ty == WireType::Int64Zero))
-            .unwrap_or(false);
+        let mut old_saver = false;
+        if let Some((i, mut red)) = res.find(FourCC::RED2).and_then(|(i, b)| Some((i, Budget::new(limits).decode(b, limits.lenient).ok()?))) {
+            old_saver = OLD_SAVER_MARK.parse().ok().and_then(|p| red.get(&p)).is_some_and(|n| n.ty == WireType::Int64Zero);
+            if red.has_empty_typed() {
+                red.normalize();
+                buf.replace(i, red.encode_kept(None)?)?;
+                mended.push(i);
+            }
+        }
         let mut budget = Budget::new(limits);
         let mut doc = budget.decode(block, limits.lenient)?;
         if doc.has_empty_typed() {
             doc.normalize();
+            mended.push(index);
+            mended.sort_unstable();
         }
-        Ok((Data { buf: res.to_buf(), index, header: doc.header, old_saver, limits }, doc, budget))
+        Ok((Data { buf, index, mended, header: doc.header, old_saver, limits }, doc, budget))
     }
 
     pub(crate) fn version(&self) -> u16 {

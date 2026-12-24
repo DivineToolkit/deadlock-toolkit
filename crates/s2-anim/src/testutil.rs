@@ -59,12 +59,12 @@ pub(crate) fn file(data: &Value) -> Vec<u8> {
     buf.encode()
 }
 
-/// `file` with `member` of its `DATA` made an empty typed array, which the encoder refuses: written with one item,
+/// `file` with `member` of its `kind` block made an empty typed array, which the encoder refuses: written with one item,
 /// then the count, the only byte two items change, is zeroed.
-pub(crate) fn with_empty_typed(file: &[u8], member: &str) -> Vec<u8> {
+pub(crate) fn with_empty_typed(file: &[u8], kind: FourCC, member: &str) -> Vec<u8> {
     let res = s2_resource::Resource::parse(file).unwrap();
     let block = |count| {
-        let mut doc = s2_kv3::decode(res.find(FourCC::DATA).unwrap().1).unwrap();
+        let mut doc = s2_kv3::decode(res.find(kind).unwrap().1).unwrap();
         doc.header.compression = Compression::None;
         let Val::Object(m) = &mut doc.root.value else { panic!("not an object") };
         let node = &mut m.iter_mut().find(|(k, _)| k.as_str() == member).unwrap().1;
@@ -77,7 +77,7 @@ pub(crate) fn with_empty_typed(file: &[u8], member: &str) -> Vec<u8> {
     assert_eq!((one.len(), at.len()), (two.len(), 1));
     one[at[0]] = 0;
     let mut out = res.to_buf();
-    out.replace_kind(FourCC::DATA, one).unwrap();
+    out.replace_kind(kind, one).unwrap();
     out.encode()
 }
 
@@ -220,5 +220,20 @@ pub(crate) mod heap {
         let out = f();
         let (_, peak) = HELD.with(Cell::get);
         (out, usize::try_from(peak - base).unwrap())
+    }
+}
+
+/// `clean` with an empty typed array in `RED2` and one in `DATA`'s `member`, and the blocks `written` must hold the
+/// values of `clean` again, strictly read.
+pub(crate) fn both_blocks_empty_typed(clean: &[u8], member: &str) -> Vec<u8> {
+    let f = with_empty_typed(clean, FourCC::RED2, "m_InputDependencies");
+    with_empty_typed(&f, FourCC::DATA, member)
+}
+
+pub(crate) fn assert_same_values(written: &[u8], clean: &[u8]) {
+    let (a, b) = (s2_resource::Resource::parse(written).unwrap(), s2_resource::Resource::parse(clean).unwrap());
+    for kind in [FourCC::RED2, FourCC::DATA] {
+        let root = |r: &s2_resource::Resource<'_>| s2_kv3::decode(r.find(kind).unwrap().1).unwrap().root;
+        assert_eq!(root(&a), root(&b), "{kind}");
     }
 }

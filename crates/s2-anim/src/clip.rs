@@ -234,6 +234,11 @@ impl Clip {
         self.data.version()
     }
 
+    /// Blocks that a lenient read found with empty typed arrays and mended; [`Clip::to_bytes`] writes them mended.
+    pub fn mended(&self) -> &[usize] {
+        &self.data.mended
+    }
+
     /// `m_skeleton`: the skeleton's resource name, without `_c`.
     pub fn skeleton(&self) -> &str {
         &self.skeleton
@@ -379,10 +384,15 @@ mod tests {
 
     #[test]
     fn an_empty_typed_list_is_read_only_leniently_and_written_mended() {
-        let f = crate::testutil::with_empty_typed(&crate::testutil::still_clip(2, 1), "m_secondaryAnimations");
+        let clean = crate::testutil::still_clip(2, 1);
+        let f = crate::testutil::both_blocks_empty_typed(&clean, "m_secondaryAnimations");
         assert!(matches!(Clip::parse(&f), Err(crate::Error::Kv3(s2_kv3::Error::EmptyTypedArray))));
-        let read = Clip::parse_with(&f, crate::Limits::default().with_lenient(true)).unwrap();
-        Clip::parse(&read.to_bytes().unwrap()).unwrap();
+        let lenient = crate::Limits::default().with_lenient(true);
+        let read = Clip::parse_with(&f, lenient).unwrap();
+        assert_eq!(read.mended(), [0, 1]);
+        let out = read.to_bytes().unwrap();
+        crate::testutil::assert_same_values(&out, &clean);
+        assert!(Clip::parse_with(&out, lenient).unwrap().mended().is_empty());
     }
 
     #[test]
