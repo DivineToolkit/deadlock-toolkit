@@ -85,10 +85,46 @@ fn byte(v: f32) -> u8 {
     (v * 255.0 + 8_388_608.0).to_bits() as u8
 }
 
-/// A byte of a colour times a factor. The engine rounds, then packs to 16 and to 8 bits: a product past 32767 comes out as 0.
+/// A byte of a colour times a factor.
 pub fn scaled(v: u8, scale: f32) -> u8 {
-    let wide = truncate((f32::from(v) * scale).round_ties_even()).clamp(0, 0xFFFF) as u16 as i16;
+    byte_of(f32::from(v) * scale)
+}
+
+/// The engine rounds, then packs to 16 and to 8 bits: what is past 32767 comes out as 0.
+fn byte_of(v: f32) -> u8 {
+    let wide = truncate(v.round_ties_even()).clamp(0, 0xFFFF) as u16 as i16;
     wide.clamp(0, 255) as u8
+}
+
+/// The luma of red, green and blue in a sprite's or model's own arithmetic.
+const LUMA: Vec3 = [0.2125, 0.7154, 0.0721];
+
+/// A colour in bytes under the colour scale of a renderer that blends the two (`A0810`), by the number of
+/// `m_nColorBlendType`.
+pub fn tinted(rgb: [u8; 3], blend: i64, scale: Vec3) -> [u8; 3] {
+    let scale = scale.map(|s| match blend {
+        1 | 5 => s * 2.0,
+        3 | 4 | 7..=10 => s * 255.0,
+        6 => 1.0 - s,
+        _ => s,
+    });
+    let luma = scale[1] * LUMA[1] + scale[0] * LUMA[0] + scale[2] * LUMA[2];
+    std::array::from_fn(|k| {
+        let (v, s) = (f32::from(rgb[k]), scale[k]);
+        byte_of(match blend {
+            2 => v / s,
+            3 => v + s,
+            4 => v - s,
+            6 => 255.0 - (255.0 - v) * s,
+            7 => v.max(s),
+            8 => v.min(s),
+            9 => s,
+            10 => (v + s) * 0.5,
+            11 => 255.0 - v * s,
+            12 => v * luma,
+            _ => v * s,
+        })
+    })
 }
 
 fn whole(v: f32) -> f32 {

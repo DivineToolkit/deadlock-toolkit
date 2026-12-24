@@ -12,7 +12,7 @@ pub use light::{Falloff, LightBatch, LightKind, LightParams, LightRecord, LightS
 pub use look::Look;
 pub use model::{Meshes, ModelBatch, ModelRecord, ModelSettings, MODEL_LEN};
 pub use projected::{ProjectedBatch, ProjectedRecord, ProjectedSettings, PROJECTED_LEN};
-pub use record::{scaled, Scales, SpriteRecord, RECORD_LEN};
+pub use record::{scaled, tinted, Scales, SpriteRecord, RECORD_LEN};
 pub use sprite::{
     AlphaReference, Animation, BlendMode, Factor, Feathering, Orientation, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, TextureFactors,
     TextureParams,
