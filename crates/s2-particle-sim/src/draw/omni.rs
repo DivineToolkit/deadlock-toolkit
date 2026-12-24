@@ -4,7 +4,9 @@ use crate::math::Vec3;
 /// Bytes of one encoded omni light.
 pub const OMNI_LEN: usize = 56;
 
-/// One light that fades with the square of the distance (`2F9650`, `3826E0`).
+/// One light that fades with the square of the distance (`2F9650`, `3826E0`): at the distance d the scene gets
+/// `color / max(1, d * d)`, times `smoothstep((range - d) / (range - fade))` and the cone's
+/// `clamp((cos a - cos outer) / (cos inner - cos outer))`.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 #[non_exhaustive]
 pub struct OmniRecord {

@@ -67,7 +67,12 @@ world; the last of each row moves it.
 | meshes, 2 whole | 72 | | | | |
 
 An omni light has 56 bytes: position 0, range 12, linear colour 16, direction 28, start of the fade 40, radius of the sphere 44, inner and
-outer half angle 48. It fades with the square of the distance; `LightRecord` lights fade as `Falloff` says.
+outer half angle 48. `LightRecord` lights fade as `Falloff` says; what a surface gets of an omni light at the distance d is
+
+    color / max(1, d²) * smoothstep((range - d) / (range - fade)) * clamp((cos a - cos outer) / (cos inner - cos outer), 0, 1)
+
+with distances in units and `a` the angle off the direction. The 1 is in units too, so the light grows until it is one unit away. The
+engine multiplies this by the surface's colour and the cosine to its normal, and does not divide by π. At 180 and 180 leave the cone out.
 
 - After the records of a model or projection batch come its variables, for each record 4 floats per name in the settings.
 - `model` is a position in `ModelSettings::models`, or -1 for the model that stands at the control point `ModelSettings::point`.
