@@ -360,8 +360,8 @@ pub trait Operator: Send + Sync + 'static {
     fn create(&self, _random: &mut Random) -> Self::State {
         Self::State::default()
     }
-    /// What slot 11 does to the systems below, once they are there.
-    fn begin(&self, _cx: &mut StepCx) {}
+    /// What else slot 11 does, once the systems below are there: to them or to the control points.
+    fn begin(&self, _state: &mut Self::State, _cx: &mut StepCx) {}
     /// What a restart does to its memory, the class's slot 21. One without its own keeps the memory and must say so here.
     fn restart(&self, state: &mut Self::State, _cx: &mut StepCx) {
         *state = Self::State::default();
@@ -647,7 +647,7 @@ impl<T: Initializer> AnyInitializer for T {
 pub(crate) trait AnyOperator: Send + Sync {
     fn forced(&self) -> bool;
     fn new_state(&self, random: &mut Random) -> State;
-    fn begin_with(&self, cx: &mut StepCx);
+    fn begin_with(&self, state: &mut State, cx: &mut StepCx);
     fn run_with(&self, state: &mut State, cx: &mut StepCx, strength: f32);
     fn restart_with(&self, state: &mut State, cx: &mut StepCx);
 }
@@ -661,8 +661,10 @@ impl<T: Operator> AnyOperator for T {
         State::new(self.create(random))
     }
 
-    fn begin_with(&self, cx: &mut StepCx) {
-        self.begin(cx);
+    fn begin_with(&self, state: &mut State, cx: &mut StepCx) {
+        if let Some(s) = state.get_mut() {
+            self.begin(s, cx);
+        }
     }
 
     fn restart_with(&self, state: &mut State, cx: &mut StepCx) {
@@ -774,9 +776,9 @@ impl Built {
         }
     }
 
-    pub(crate) fn begin(&self, cx: &mut StepCx) {
+    pub(crate) fn begin(&self, state: &mut State, cx: &mut StepCx) {
         if let Role::Operator(f) = &self.role {
-            f.begin_with(cx);
+            f.begin_with(state, cx);
         }
     }
 

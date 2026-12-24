@@ -1,13 +1,8 @@
 // Puts a control point at a random place, again and again if asked, on its own or as seen from another one.
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef = ClassDef {
-    name: "C_OP_SetRandomControlPointPosition",
-    list: List::PreEmission,
-    engine: &[0x283F20, 0x283E10, 0x283F00],
-    notes: &[Note::Unproven("when the effect is created the game already puts the point in the world; here the first step does")],
-    build,
-};
+pub static CLASS: ClassDef =
+    ClassDef { name: "C_OP_SetRandomControlPointPosition", list: List::PreEmission, engine: &[0x283F20, 0x283E10, 0x283F00], notes: &[], build };
 
 struct Place {
     point: usize,
@@ -77,9 +72,16 @@ impl Operator for Place {
         Access::default()
     }
 
-    /// The engine draws a place already here, which the first step replaces.
+    /// The engine draws a place already here, for the time until the first step.
     fn create(&self, random: &mut Random) -> Drawn {
         Drawn { place: self.between(three(random)), ..Drawn::default() }
+    }
+
+    // `283ED7`
+    fn begin(&self, state: &mut Drawn, cx: &mut StepCx) {
+        if self.world {
+            cx.place_point(self.point, state.place);
+        }
     }
 
     /// The class has none.

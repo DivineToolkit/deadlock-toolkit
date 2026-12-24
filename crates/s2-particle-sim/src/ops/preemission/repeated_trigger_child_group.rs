@@ -71,7 +71,7 @@ impl Operator for Repeat {
     }
 
     /// The children sleep before the system first runs, so also under one that waits.
-    fn begin(&self, cx: &mut StepCx) {
+    fn begin(&self, _: &mut Bunch, cx: &mut StepCx) {
         self.sleep_all(cx);
     }
 

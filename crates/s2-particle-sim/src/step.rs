@@ -180,7 +180,7 @@ impl Sim {
             Seed::Explicit(seed) => (seed.get(), true),
         };
         let mut random = Random::new(tables, seed);
-        let states = new_states(&program, &mut random);
+        let mut states = new_states(&program, &mut random);
         let mut masks = program.masks;
         let mut values = program.values;
         let (mut answered, below) = (Events::NONE, children.iter().filter_map(Child::sim).map(Sim::program));
@@ -223,7 +223,11 @@ impl Sim {
             bounds: bounds::NOTHING,
             snapshots: Snapshots::default(),
         };
-        program.functions.iter().filter_map(|f| f.built.as_ref()).for_each(|b| b.begin(&mut cx));
+        for (f, state) in program.functions.iter().zip(&mut states) {
+            if let Some(built) = &f.built {
+                built.begin(state, &mut cx);
+            }
+        }
         Ok(Sim {
             program,
             cx,

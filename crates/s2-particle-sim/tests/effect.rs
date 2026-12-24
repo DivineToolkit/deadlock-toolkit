@@ -543,6 +543,21 @@ fn only_the_first_of_the_functions_that_tell_of_an_edge_remembers_it() {
     assert_eq!(told(vec![off, edge(second("PARTICLE_EVENT_TYPE_MASK_USER_2"))]), [3, 0, 3]);
 }
 
+// 283EE1
+#[test]
+fn a_random_place_in_the_world_is_there_before_the_first_step() {
+    let place = |world| {
+        let corner = || nums(&[1.0, 2.0, 3.0]);
+        let mut m = vec![("m_vecCPMinPos", corner()), ("m_vecCPMaxPos", corner())];
+        m.extend(world);
+        let root = effect(vec![("m_PreEmissionOperators", arr(vec![class("C_OP_SetRandomControlPointPosition", m)])), children(&["a"])]);
+        let sim = play(&vec![("root", root), ("a", effect(vec![]))]);
+        sim.systems().iter().map(|s| s.points().get(1).position).collect::<Vec<_>>()
+    };
+    assert_eq!(place(Some(("m_bUseWorldLocation", yes()))), [[1.0, 2.0, 3.0]; 2]);
+    assert_eq!(place(None), [[0.0; 3]; 2]);
+}
+
 // 281BF0
 #[test]
 fn the_points_set_for_children_name_the_child() {
