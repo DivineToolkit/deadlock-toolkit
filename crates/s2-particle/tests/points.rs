@@ -182,10 +182,30 @@ fn a_point_the_function_always_takes_stays() {
     let mut p = read(definition(vec![("m_Constraints", typed_objects(vec![class("C_OP_WorldCollideConstraint", vec![])]))]));
     let Err(ValueError::PointsStay(stay)) = p.renumber_points(&[(0, 1)]) else { panic!() };
     assert_eq!((stay[0].path.to_string(), stay[0].place), ("m_Constraints[0]".to_owned(), PointPlace::Fixed));
-    assert!(matches!(p.renumber_points(&[(1, 64)]), Err(ValueError::OutOfRange { .. })));
+    for bad in [(1, 64), (1, -1), (64, 1), (-1, 1)] {
+        assert!(matches!(p.renumber_points(&[bad]), Err(ValueError::OutOfRange { .. })), "{bad:?}");
+    }
     assert_eq!(p.renumber_points(&[(5, 6)]), Ok(0));
     let old = ParticleFile::read(&file(definition(vec![]), Version::V4, Format::Vpcf(61))).unwrap();
     assert!(old.system().points().is_err());
+}
+
+#[test]
+fn points_become_one_only_when_asked() {
+    let delta = obj(vec![("m_nType", s("PVEC_TYPE_CP_DELTA")), ("m_nControlPoint", int(3)), ("m_nDeltaControlPoint", int(4))]);
+    let start = system(vec![class("C_OP_SetVec", vec![("m_InputValue", delta)])]);
+    let points = |p: &ParticleFile| uses(p).iter().map(|u| u.1).collect::<Vec<_>>();
+    let mut p = start.clone();
+    assert_eq!(p.renumber_points(&[(3, 4)]), Err(ValueError::PointsMerge(3, 4, 4)));
+    assert_eq!(p.renumber_points(&[(3, 9), (4, 9)]), Err(ValueError::PointsMerge(3, 4, 9)));
+    assert_eq!(p.renumber_points(&[(3, 5), (3, 6)]), Err(ValueError::PointTwice(3, 5, 6)));
+    assert_eq!(p.merge_points(&[(3, 5), (4, 5), (3, 6)]), Err(ValueError::PointTwice(3, 5, 6)));
+    assert_eq!(p.document(), start.document());
+    // Points nothing uses do not count, nor does the same pair twice.
+    assert_eq!(p.renumber_points(&[(3, 5), (3, 5), (7, 4), (8, 4)]), Ok(1));
+    assert_eq!(points(&p), [5, 4]);
+    assert_eq!(p.merge_points(&[(5, 4)]), Ok(1));
+    assert_eq!(points(&p), [4, 4]);
 }
 
 #[test]

@@ -1,5 +1,7 @@
 //! The control points a definition names, and giving them other numbers.
 
+use std::collections::BTreeMap;
+
 use s2_kv3::{Path, Seg, Val};
 
 use super::defaults::{class_of, default_node};
@@ -398,13 +400,39 @@ impl ParticleFile {
     /// tells which. So only the files of a child are safe to renumber, not those of an effect the game asks for itself.
     ///
     /// Nothing changes when a use cannot follow ([`ValueError::PointsStay`] names each): a point a function always
-    /// takes, or points of a range that would no longer be consecutive.
+    /// takes, or points of a range that would no longer be consecutive. Nor when two points this file uses would become one
+    /// ([`ValueError::PointsMerge`]), since no later call could tell them apart; see [`ParticleFile::merge_points`]. A field
+    /// something else turns off is no use: it keeps its number.
     pub fn renumber_points(&mut self, to: &[(i64, i64)]) -> Result<usize, ValueError> {
-        if let Some((_, bad)) = to.iter().find(|(_, new)| !(0..=LAST).contains(new)) {
+        self.renumber(to, false)
+    }
+
+    /// [`ParticleFile::renumber_points`], but points in use may become one.
+    pub fn merge_points(&mut self, to: &[(i64, i64)]) -> Result<usize, ValueError> {
+        self.renumber(to, true)
+    }
+
+    fn renumber(&mut self, to: &[(i64, i64)], merge: bool) -> Result<usize, ValueError> {
+        if let Some(bad) = to.iter().flat_map(|(old, new)| [old, new]).find(|p| !(0..=LAST).contains(*p)) {
             return Err(ValueError::OutOfRange { what: "control point", value: bad.to_string() });
         }
+        for (i, (old, new)) in to.iter().enumerate() {
+            if let Some((_, other)) = to.iter().take(i).find(|(o, n)| o == old && n != new) {
+                return Err(ValueError::PointTwice(*old, *other, *new));
+            }
+        }
         let new = |p: i64| to.iter().find(|(old, _)| *old == p).map_or(p, |(_, new)| *new);
-        let moved: Vec<Found> = found(&self.system())?.into_iter().filter(|f| f.moves(&new)).collect();
+        let all = found(&self.system())?;
+        if !merge {
+            let mut taken = BTreeMap::new();
+            for point in all.iter().flat_map(|f| f.points.0..=f.points.1) {
+                match taken.insert(new(point), point) {
+                    Some(other) if other != point => return Err(ValueError::PointsMerge(other.min(point), other.max(point), new(point))),
+                    _ => {}
+                }
+            }
+        }
+        let moved: Vec<Found> = all.into_iter().filter(|f| f.moves(&new)).collect();
         let stay: Vec<PointUse> = moved.iter().filter(|f| !f.follows(&new)).flat_map(Found::stays).collect();
         if !stay.is_empty() {
             return Err(ValueError::PointsStay(stay));

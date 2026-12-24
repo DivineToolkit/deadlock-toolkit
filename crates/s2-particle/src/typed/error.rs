@@ -53,4 +53,8 @@ pub enum ValueError {
     Refused(Box<crate::validate::Problem>),
     #[error("a control point cannot get the new number in {} place(s), the first {}", .0.len(), .0.first().map(|u| u.path.to_string()).unwrap_or_default())]
     PointsStay(Vec<super::PointUse>),
+    #[error("control points {0} and {1} are both in use and would both become {2}")]
+    PointsMerge(i64, i64, i64),
+    #[error("control point {0} is given two new numbers, {1} and {2}")]
+    PointTwice(i64, i64, i64),
 }
