@@ -103,7 +103,10 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let fog = b.choice_or("m_nFogLightingMode", 0)?;
     b.expect("m_nFogLightingMode", fog == 0);
     b.expect_false("m_bDynamicBounce")?;
-    b.ignore(&["m_nPriority", "m_bIgnoreParticleLightsDisabled", "m_flConstrainRadiusToLengthRatio", "m_bCannotBeRefracted"]);
+    b.expect_false("m_bIgnoreParticleLightsDisabled")?;
+    let bounce = b.float_input_or("m_flBounceScale", 1.0)?;
+    b.expect("m_flBounceScale", bounce.literal() == Some(1.0));
+    b.ignore(&["m_nPriority", "m_flConstrainRadiusToLengthRatio", "m_bCannotBeRefracted"]);
     Ok(Built::renderer(Light {
         settings,
         capsule,
@@ -118,7 +121,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         zero: b.float_input_or("m_flZeroPercentFalloff", 1.0)?,
         cone: [b.float_input_or("m_flTheta", 45.0)?, b.float_input_or("m_flPhi", 60.0)?],
         fog: b.float_input_or("m_flFogContribution", 1.0)?,
-        bounce: b.float_input_or("m_flBounceScale", 1.0)?,
+        bounce,
         style_time: b.float_input_or("m_flLightStyleTime", 0.0)?,
     }))
 }

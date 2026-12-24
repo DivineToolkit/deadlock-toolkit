@@ -54,7 +54,11 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     b.expect("m_hLightCookie", cookie.is_none());
     b.expect_false("m_bDynamicBounce")?;
     b.expect_false("m_bFog")?;
-    b.ignore(&["m_bIgnoreParticleLightsDisabled", "m_bSphericalCookie"]);
+    let spherical = b.bool("m_bSphericalCookie")?;
+    b.expect("m_bSphericalCookie", spherical);
+    b.expect_false("m_bIgnoreParticleLightsDisabled")?;
+    let bounce = b.float_input("m_flBounceScale")?;
+    b.expect("m_flBounceScale", bounce.literal() == Some(1.0));
     let mut inputs = |fields: &[&str]| fields.iter().map(|f| b.float_input(f)).collect::<Result<Vec<_>, _>>();
     let idle = [
         inputs(&["m_flFogScale", "m_flLightStyleTime"])?,
@@ -77,7 +81,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         skirt: b.float_input("m_flSkirt")?,
         radius: b.float_input("m_flLuminaireRadius")?,
         cone: [b.float_input("m_flInnerConeAngle")?, b.float_input("m_flOuterConeAngle")?],
-        bounce: b.float_input("m_flBounceScale")?,
+        bounce,
         idle,
     }))
 }

@@ -3,9 +3,9 @@
 mod common;
 
 use common::*;
-use s2_kv3::Node;
+use s2_kv3::{Node, Val, WireType};
 use s2_particle_sim::draw::{falloff_curve, DrawList, LightKind, LightRecord, OmniRecord, ProjectedRecord, RendererSettings};
-use s2_particle_sim::Attribute;
+use s2_particle_sim::{Attribute, Reason};
 
 fn shown(renderer: Node, inits: Vec<Node>, emitter: Node, operators: Vec<Node>, frames: usize) -> Vec<DrawList> {
     let e = effect(vec![
@@ -248,6 +248,20 @@ fn a_light_that_can_not_be_made_leaves_the_old_one() {
     assert_eq!(all[11].omni[0].records.len(), 3);
     assert_eq!(all[11].omni, all[9].omni);
     assert_ne!(all[1].omni, all[0].omni);
+}
+
+#[test]
+fn what_a_light_does_not_heed_is_reported() {
+    for name in ["C_OP_RenderOmni2Light", "C_OP_RenderStandardLight"] {
+        let of = |field: &str, value| reasons(&effect(vec![("m_Renderers", arr(vec![class(name, vec![(field, value)])]))]));
+        let reported = |field: &str| vec![Reason::Field { field: field.to_owned() }];
+        assert_eq!(of("m_flBounceScale", num(1.0)), []);
+        assert_eq!(of("m_flBounceScale", num(0.5)), reported("m_flBounceScale"));
+        assert_eq!(of("m_flBounceScale", uniform(1.0, 1.0)), reported("m_flBounceScale"));
+        assert_eq!(of("m_bIgnoreParticleLightsDisabled", yes()), reported("m_bIgnoreParticleLightsDisabled"));
+    }
+    let flat = class("C_OP_RenderOmni2Light", vec![("m_bSphericalCookie", Node::new(WireType::False, Val::None))]);
+    assert_eq!(reasons(&effect(vec![("m_Renderers", arr(vec![flat]))])), [Reason::Field { field: "m_bSphericalCookie".into() }]);
 }
 
 #[test]
