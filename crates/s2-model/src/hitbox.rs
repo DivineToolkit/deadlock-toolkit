@@ -237,6 +237,55 @@ mod tests {
     }
 
     #[test]
+    fn every_field_of_a_hitbox_and_its_set_is_read() {
+        let fields = vec![
+            ("m_name", s("jaw")),
+            ("m_sSurfaceProperty", s("flesh")),
+            ("m_sBoneName", s("head")),
+            ("m_vMinBounds", v3([1.0, 2.0, 3.0])),
+            ("m_vMaxBounds", v3([4.0, 5.0, 6.0])),
+            ("m_flShapeRadius", Value::Double(1.5)),
+            ("m_nShapeType", Value::UInt(1)),
+            ("m_nBoneNameHash", Value::UInt(11)),
+            ("m_nGroupId", Value::Int(-3)),
+            ("m_bTranslationOnly", Value::Bool(true)),
+            ("m_CRC", Value::UInt(12)),
+            ("m_cRenderColor", Value::Array([9, 8, 7, 6].map(Value::UInt).to_vec())),
+            ("m_nHitBoxIndex", Value::UInt(13)),
+        ];
+        let set = obj(vec![
+            ("m_name", s("gun_fx")),
+            ("m_nNameHash", Value::UInt(14)),
+            ("m_SourceFilename", s("a.vmdl")),
+            ("m_HitBoxes", Value::Array(vec![obj(fields)])),
+        ]);
+        let v = obj(vec![("m_hitboxsets", Value::Array(vec![obj(vec![("key", s("k")), ("value", set)])]))]);
+        let want = Hitbox {
+            name: "jaw".into(),
+            surface_property: "flesh".into(),
+            bone: "head".into(),
+            min: [1.0, 2.0, 3.0],
+            max: [4.0, 5.0, 6.0],
+            radius: 1.5,
+            shape: HitboxShape::Sphere,
+            bone_name_hash: 11,
+            group_id: -3,
+            translation_only: true,
+            crc: 12,
+            render_color: [9, 8, 7, 6],
+            index: 13,
+        };
+        let set = HitboxSet { key: "k".into(), name: "gun_fx".into(), name_hash: 14, source_filename: "a.vmdl".into(), hitboxes: vec![want] };
+        assert_eq!(read(&doc(Version::V4, &v), 0).unwrap(), [set]);
+    }
+
+    #[test]
+    fn each_shape_number_has_its_shape() {
+        let shapes = [0, 1, 2, 3].map(HitboxShape::from);
+        assert_eq!(shapes, [HitboxShape::Box, HitboxShape::Sphere, HitboxShape::Capsule, HitboxShape::Other(3)]);
+    }
+
+    #[test]
     fn no_field_is_no_sets() {
         assert_eq!(read(&doc(Version::V4, &obj(vec![])), 0).unwrap(), []);
     }

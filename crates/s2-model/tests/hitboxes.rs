@@ -25,9 +25,8 @@ fn every_model() {
             Ok(s) => s,
             Err(e) => return report.fail("vmdl_c", item.path, &e.to_string()),
         };
-        if model.meshes().any(|m| m.hitbox_sets().ok().as_ref() != Some(&sets)) {
-            add("models whose meshes differ", 1);
-        }
+        // `Model::hitbox_sets` reads the first mesh only.
+        assert!(model.meshes().all(|m| m.hitbox_sets().ok().as_ref() == Some(&sets)), "{}: the meshes differ", item.path);
         for b in model.meshes().flat_map(|m| m.hitbox_sets().unwrap_or_default()).flat_map(|s| s.hitboxes) {
             add(&format!("over every mesh, shape {:?}", b.shape), 1);
         }
