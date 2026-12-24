@@ -73,6 +73,7 @@ mod initializer {
     pub mod ring_wave;
     pub mod set_attribute_to_scalar_expression;
     pub mod set_float_attribute_to_vector_expression;
+    pub mod set_hitbox_to_closest;
     pub mod set_hitbox_to_model;
     pub mod set_vector_attribute_to_vector_expression;
     pub mod status_effect_citadel;
@@ -266,6 +267,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::ring_wave::CLASS,
     &initializer::set_attribute_to_scalar_expression::CLASS,
     &initializer::set_float_attribute_to_vector_expression::CLASS,
+    &initializer::set_hitbox_to_closest::CLASS,
     &initializer::set_hitbox_to_model::CLASS,
     &initializer::set_vector_attribute_to_vector_expression::CLASS,
     &initializer::status_effect_citadel::CLASS,
