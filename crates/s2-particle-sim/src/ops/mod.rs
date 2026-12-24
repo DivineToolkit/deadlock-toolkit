@@ -121,6 +121,7 @@ mod operator {
     pub mod movement_skinned_position_from_cp_snapshot;
     pub mod noise;
     pub mod normal_lock;
+    pub mod normalize_vector;
     pub mod orient_2d_rel_to_cp;
     pub mod orient_to_2d_direction;
     pub mod oscillate_scalar;
@@ -320,6 +321,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::movement_skinned_position_from_cp_snapshot::CLASS,
     &operator::noise::CLASS,
     &operator::normal_lock::CLASS,
+    &operator::normalize_vector::CLASS,
     &operator::orient_2d_rel_to_cp::CLASS,
     &operator::orient_to_2d_direction::CLASS,
     &operator::oscillate_scalar::CLASS,
