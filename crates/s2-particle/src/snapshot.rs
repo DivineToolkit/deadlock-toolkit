@@ -616,6 +616,73 @@ mod tests {
     }
 
     #[test]
+    fn every_name_has_the_engines_number() {
+        let names = [
+            "position",
+            "lifespan",
+            "velocity",
+            "radius",
+            "rotation",
+            "rotation_speed",
+            "color",
+            "opacity",
+            "creation_time",
+            "sequence_number",
+            "trail_length",
+            "particle_id",
+            "yaw",
+            "sequence_number1",
+            "hitbox",
+            "hitbox_offset",
+            "alpha2",
+            "scratch_vec",
+            "scratch_float",
+            "pitch",
+            "normal",
+            "glow_rgb",
+            "glow_alpha",
+            "force_scale",
+            "manual_animation_frame",
+            "shader_extra_data_1",
+            "shader_extra_data_2",
+            "box_mins",
+            "box_maxs",
+            "box_angles",
+            "rope_segment_id",
+        ];
+        let numbers = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 20, 21, 22, 23, 34, 38, 39, 40, 41, 42, 43, 47];
+        for (name, number) in names.into_iter().zip(numbers) {
+            assert_eq!(attribute_number(name), Some(number), "{name}");
+            assert_eq!(attribute_number(&name.to_ascii_uppercase()), Some(number), "{name}");
+        }
+        assert_eq!((attribute_number("skinning"), attribute_number("")), (None, None));
+    }
+
+    #[test]
+    fn a_float_that_fits_no_integer_reads_as_the_smallest() {
+        let values = [f32::NAN, 3e9, -3e9, -2.7];
+        let bytes = file(4, &[("particle_id", "float", 0, 16)], &[], &stored(&floats(&values)));
+        let snap = Snapshot::read(&bytes).unwrap();
+        assert_eq!(snap.column(11), Some(&Column::Int(vec![i32::MIN, i32::MIN, i32::MIN, -2])));
+    }
+
+    #[test]
+    fn a_block_of_no_bytes_is_refused() {
+        for block in [[0, 0, 0, 0], [0, 0, 0, 0x80]] {
+            assert!(matches!(unpacked(&block), Err(Error::Compression(_))), "{block:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_flag_word_follows_every_sixteen_items() {
+        // Sixteen literals under one word, then a match of 3 at distance 16 under the next.
+        let mut block = vec![19, 0, 0, 0, 0, 0];
+        block.extend(*b"abcdefghijklmnop");
+        block.extend([1, 0, 0xF0, 0x00]);
+        assert_eq!(unpacked(&block).unwrap(), b"abcdefghijklmnopabc");
+    }
+
+    #[test]
     fn unpacks_literals_and_overlapping_matches() {
         // Flags: two literals, then a match of 6 at distance 2.
         let block = [8, 0, 0, 0, 0b100, 0, b'a', b'b', 0x13, 0x00];
