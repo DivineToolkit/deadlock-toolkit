@@ -132,6 +132,7 @@ mod operator {
     pub mod remap_speed;
     pub mod remap_transform_orientation_to_rotations;
     pub mod remap_transform_orientation_to_yaw;
+    pub mod remap_transform_to_velocity;
     pub mod remap_vectorto_cp;
     pub mod remap_velocity_to_vector;
     pub mod remap_visibility_scalar;
@@ -300,6 +301,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::remap_speed::CLASS,
     &operator::remap_transform_orientation_to_rotations::CLASS,
     &operator::remap_transform_orientation_to_yaw::CLASS,
+    &operator::remap_transform_to_velocity::CLASS,
     &operator::remap_vectorto_cp::CLASS,
     &operator::remap_velocity_to_vector::CLASS,
     &operator::remap_visibility_scalar::CLASS,
