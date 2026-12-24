@@ -34,8 +34,6 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let break_points = [b.int("m_nBreakControlPointNumber")?, b.int("m_nBreakControlPointNumber2")?];
     let interpolation = b.float_input("m_flInterpolation")?;
     b.expect_false("m_bRetainInitialVelocity")?;
-    // The distance from the middle of the system's bounds is not measured here.
-    b.expect("m_nPinBreakType", break_type != 5);
     Ok(Built::operator(Pin { point, offset, local, selection, number, break_type, distance, speed, age, value, break_points, interpolation }))
 }
 
@@ -135,6 +133,10 @@ impl Pin {
         let [one, two] = self.break_points;
         match self.break_type {
             0..=3 => length(math::sub(place(held.particle), place(held.other))),
+            5 => {
+                let [min, max] = cx.bounds();
+                length(math::sub(place(held.particle), math::scale(math::add(max, min), 0.5)))
+            }
             6 if one > -1 => to(one),
             7 if one > -1 && two > -1 => to(one).max(to(two)),
             8 if one > -1 && two > -1 => to(one).min(to(two)),
@@ -172,7 +174,13 @@ impl Operator for Pin {
 
     fn access(&self) -> Access {
         let both = Attribute::POSITION.set() | Attribute::PREVIOUS_POSITION.set();
-        Access { reads: Attribute::POSITION.set() | Attribute::ID.set(), writes: both | Attribute::FORCE_SCALE.set(), initial: both, ..Access::default() }
+        Access {
+            reads: Attribute::POSITION.set() | Attribute::ID.set(),
+            writes: both | Attribute::FORCE_SCALE.set(),
+            initial: both,
+            bounds: self.break_type == 5,
+            ..Access::default()
+        }
     }
 
     // The strength is not used.

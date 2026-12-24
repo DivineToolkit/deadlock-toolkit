@@ -135,6 +135,31 @@ fn a_drawn_model_counts() {
 }
 
 #[test]
+fn a_pin_breaks_by_the_way_to_the_middle() {
+    let held = |limit: f64| {
+        let pin = class(
+            "C_OP_PinParticleToCP",
+            vec![("m_nControlPointNumber", int(1)), ("m_nPinBreakType", s("PARTICLE_PIN_DISTANCE_CENTER")), ("m_flBreakDistance", num(limit))],
+        );
+        let mut members = pair();
+        members[1].1 = arr(vec![class("C_INIT_InitVec", vec![("m_nOutputField", int(0)), ("m_InputValue", nums(&[10.0, 0.0, 0.0]))])]);
+        members.push(("m_Operators", arr(vec![pin])));
+        let e = effect(members);
+        assert_eq!(reasons(&e), []);
+        let mut sim = sim(&e, 1);
+        sim.set_point(1, ControlPoint::at([10.0, 0.0, 0.0]));
+        sim.step(FRAME);
+        // Now one is 40 from the other, so 20 from their middle; at first it was 10 from nothing.
+        sim.set_point(1, ControlPoint::at([50.0, 0.0, 0.0]));
+        (0..2).for_each(|_| _ = sim.step(FRAME));
+        sim.set_point(1, ControlPoint::at([60.0, 0.0, 0.0]));
+        sim.step(FRAME);
+        sim.particles().vector(Attribute::POSITION, 0)[0]
+    };
+    assert_eq!([held(1.5), held(9.0)], [50.0, 60.0]);
+}
+
+#[test]
 fn without_a_player_the_point_is_at_the_offset() {
     let fields =
         vec![("m_nCP1", int(3)), ("m_vecCP1Pos", nums(&[1.0, 2.0, 3.0])), ("m_nPosition", int(3)), ("m_nRadiusCP", int(4)), ("m_nRadiusCPField", int(1))];
