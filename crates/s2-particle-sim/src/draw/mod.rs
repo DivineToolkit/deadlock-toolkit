@@ -102,6 +102,11 @@ impl<'a> DrawCx<'a> {
         &self.time
     }
 
+    /// The box a model has in its own space, if [`Sim::set_model_box`](crate::Sim::set_model_box) told it.
+    pub fn model_box(&self, name: &str) -> Option<[Vec3; 2]> {
+        self.models.size(name)
+    }
+
     pub fn points(&self) -> &ControlPoints {
         self.points
     }

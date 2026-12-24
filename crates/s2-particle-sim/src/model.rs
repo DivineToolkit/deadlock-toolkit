@@ -4,6 +4,7 @@ mod pick;
 mod skin;
 
 use std::borrow::Cow;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use s2_particle::typed::Value;
@@ -196,6 +197,8 @@ impl HitboxInput {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Models {
     points: Vec<Standing>,
+    /// Of the models that renderers draw, by name.
+    boxes: Arc<BTreeMap<String, [Vec3; 2]>>,
     /// Whether particles got a hitbox whose number the game leaves unset.
     pub(crate) unnumbered: bool,
 }
@@ -216,6 +219,11 @@ impl Models {
             self.points.resize_with(point + 1, Standing::default);
         }
         self.points.get_mut(point)
+    }
+
+    /// The box of a model a renderer draws.
+    pub(crate) fn size(&self, name: &str) -> Option<[Vec3; 2]> {
+        self.boxes.get(name).copied()
     }
 
     pub(crate) fn has(&self, point: Option<usize>) -> bool {
@@ -302,6 +310,15 @@ impl Sim {
         at.pose = at.pose.take().filter(|_| model.is_some());
         at.model = model;
         true
+    }
+
+    /// Says how large a model is that the system or one below it draws, by its name in
+    /// [`ModelSettings::models`](crate::draw::ModelSettings::models): the least and greatest corner in its own space. The
+    /// game takes the box of the sequence that plays, or for a model that stands still the one round all its meshes. Only
+    /// what asks for the middle of the system reads it.
+    pub fn set_model_box(&mut self, name: &str, corners: [Vec3; 2]) {
+        self.cx.each_child(|c| c.set_model_box(name, corners));
+        Arc::make_mut(&mut self.cx.models.boxes).insert(name.to_owned(), corners);
     }
 
     /// Moves the model at a control point from the next frame on, below this system too; false past the last point. The

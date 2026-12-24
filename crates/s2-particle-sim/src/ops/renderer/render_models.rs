@@ -1,11 +1,13 @@
 // Draws a model at each particle.
+use std::collections::BTreeSet;
+
 use s2_particle_sim::draw::{tinted, DrawCx, Meshes, ModelBatch, ModelRecord, ModelSettings};
 use s2_particle_sim::op::prelude::*;
 
 pub static CLASS: ClassDef = ClassDef {
     name: "C_OP_RenderModels",
     list: List::Renderers,
-    engine: &[0x2E7400, 0x2E7860, 0x2E8BC0, 0x2E9C30, 0x2EE000, 0x2EB070, 0x2E93F0],
+    engine: &[0x49F60, 0x2E7400, 0x2E7860, 0x2E8BC0, 0x2E9C30, 0x2EE000, 0x2EB070, 0x2E93F0],
     notes: &[],
     build,
 };
@@ -15,6 +17,13 @@ const GIVEN: i32 = -1;
 const NONE: i32 = -2;
 
 const DEGREES: f32 = f32::from_bits(0x4265_2EE0);
+
+/// What a renderer keeps of its models.
+#[derive(Debug, Clone, Default)]
+struct Kept {
+    /// Where each was last put, by the particle's id.
+    boxes: Vec<(i32, [Vec3; 2])>,
+}
 
 struct Models {
     settings: ModelSettings,
@@ -255,6 +264,30 @@ impl Models {
         [truncate(p.float(group, i)), truncate(part)]
     }
 
+    /// Measures each model whose size was given, where it stands now.
+    fn put(&self, boxes: &mut Vec<(i32, [Vec3; 2])>, cx: &mut DrawCx<'_>) {
+        let sizes: Vec<_> = self.settings.models.iter().map(|name| cx.model_box(name.as_deref()?)).collect();
+        if sizes.iter().all(Option::is_none) {
+            return;
+        }
+        let place = &self.place;
+        let radius = place.radius.as_ref().map_or(1.0, |v| v.collection(cx));
+        let roll = place.roll.collection(cx);
+        let mut vectors = [&place.offset, &place.rotation, &place.scale].map(|v| v.reader(cx));
+        let manual = self.manual.as_ref().filter(|v| v.literal().is_none()).map(|v| v.reader(cx));
+        boxes.clear();
+        for i in 0..cx.particles().len() {
+            let vectors = vectors.each_mut().map(|v| v.at(cx, i));
+            let cx = &*cx;
+            let p = cx.particles();
+            let model = manual.as_ref().map(|v| truncate(v.at(cx, i))).filter(|n| self.exists(*n)).unwrap_or(p.int(self.slot, i));
+            let Some([min, max]) = usize::try_from(model).ok().and_then(|n| *sizes.get(n)?) else { continue };
+            let from = if self.settings.center { math::scale(math::add(min, max), 0.5) } else { [0.0; 3] };
+            let own = [math::sub(min, from), math::sub(max, from)];
+            boxes.push((p.int(Attribute::ID, i), turned_box(own, &place.of(cx, i, radius, roll, vectors))));
+        }
+    }
+
     fn variable(cx: &DrawCx<'_>, i: usize, (a, scale): (Attribute, f32)) -> [f32; 4] {
         let p = cx.particles();
         if a.kind() == AttributeKind::Vector {
@@ -266,9 +299,21 @@ impl Models {
     }
 }
 
+/// Round a box that was turned, in whole units as the scene keeps it (scene system `4C74B0`, `D8890`).
+fn turned_box([min, max]: [Vec3; 2], rows: &[[f32; 4]; 3]) -> [Vec3; 2] {
+    let middle = math::scale(math::add(max, min), 0.5);
+    let half = math::sub(max, middle);
+    let both = rows.map(|[x, y, z, at]| {
+        let middle = ((x * middle[0] + y * middle[1]) + z * middle[2]) + at;
+        let half = ((half[1] * y).abs() + (half[0] * x).abs()) + (half[2] * z).abs();
+        [(middle - half).floor(), (middle + half).ceil()]
+    });
+    [both.map(|[low, _]| low), both.map(|[_, high]| high)]
+}
+
 impl Renderer for Models {
     type Batch = ModelBatch;
-    type State = ();
+    type State = Kept;
 
     // `2E7860`
     fn access(&self) -> Access {
@@ -309,7 +354,22 @@ impl Renderer for Models {
         }
     }
 
-    fn draw(&self, (): &(), cx: &mut DrawCx<'_>, out: &mut ModelBatch) {
+    // `2E9C30`, `2EB070`
+    fn follow(&self, kept: &mut Kept, cx: &mut DrawCx<'_>, shown: bool, _most: usize) {
+        // Those that are switched off stay where they were.
+        if !shown {
+            return;
+        }
+        self.put(&mut kept.boxes, cx);
+    }
+
+    // `49F60`
+    fn measure(&self, kept: &Kept, particles: &Particles) -> Option<[Vec3; 2]> {
+        let alive: BTreeSet<i32> = (0..particles.len()).map(|i| particles.int(Attribute::ID, i)).collect();
+        kept.boxes.iter().filter(|(id, _)| alive.contains(id)).map(|(_, b)| *b).reduce(math::around_both)
+    }
+
+    fn draw(&self, _: &Kept, cx: &mut DrawCx<'_>, out: &mut ModelBatch) {
         if !cx.has_model(self.settings.point) && self.total() <= 0.0 {
             return;
         }

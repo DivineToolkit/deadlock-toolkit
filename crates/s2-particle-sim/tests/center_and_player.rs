@@ -9,8 +9,7 @@ use s2_particle_sim::{Attribute, ControlPoint, Reason, Sim};
 fn before_emission(class: Node, mut members: Vec<(&str, Node)>) -> s2_particle::ParticleFile {
     members.push(("m_PreEmissionOperators", arr(vec![class])));
     let e = effect(members);
-    let known = [Reason::Unproven("the box leaves out the models a renderer draws")];
-    assert!(reasons(&e).iter().all(|r| known.contains(r)), "{:?}", reasons(&e));
+    assert_eq!(reasons(&e), []);
     e
 }
 
@@ -106,6 +105,33 @@ fn a_box_grows_by_trails_and_by_the_file() {
     let mut none = sim(&none, 1);
     none.set_point(0, ControlPoint::at([5.0; 3]));
     assert_eq!(after(&mut none, 3), [0.0; 3]);
+}
+
+// 49F60
+#[test]
+fn a_drawn_model_counts() {
+    let list = arr(vec![obj(vec![("m_model", res("models/a.vmdl")), ("m_flRelativeProbabilityOfSpawn", num(1.0))])]);
+    let draws = |more: Vec<(&'static str, Node)>| {
+        let mut fields = vec![("m_ModelList", list.clone()), ("m_bIgnoreNormal", yes())];
+        fields.extend(more);
+        let members = vec![
+            ("m_Emitters", arr(vec![burst(1.0)])),
+            ("m_Initializers", arr(vec![init(Attribute::RADIUS, num(2.0))])),
+            ("m_Renderers", arr(vec![class("C_OP_RenderModels", fields)])),
+        ];
+        sim(&before_emission(class("C_OP_SetControlPointToCenter", vec![("m_nCP1", int(3))]), members), 1)
+    };
+    let mut plain = draws(vec![]);
+    assert_eq!((after(&mut plain, 4), plain.remarks()), ([0.0; 3], vec![Reason::ModelBox]));
+    let mut known = draws(vec![]);
+    known.set_model_box("models/a.vmdl", [[-6.6, 0.0, 0.0], [0.0, 7.0, 10.1]]);
+    assert_eq!(known.remarks(), []);
+    assert_eq!(after(&mut known, 1), [0.0; 3]);
+    // Twice the size, in whole units, against the particle's own 2 units and the margin of 10 each way.
+    assert_eq!(after(&mut known, 1), [-1.0, 1.0, 4.5]);
+    let mut middle = draws(vec![("m_bCenterOffset", yes())]);
+    middle.set_model_box("models/a.vmdl", [[0.0, 0.0, 0.0], [20.0, 40.0, 100.0]]);
+    assert_eq!(after(&mut middle, 3), [0.0; 3]);
 }
 
 #[test]

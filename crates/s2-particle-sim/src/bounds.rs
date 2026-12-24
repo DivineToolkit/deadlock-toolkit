@@ -1,7 +1,7 @@
 //! The box round what a system shows, which some functions ask for.
 
 use crate::attribute::Attribute;
-use crate::math::{add, scale, sub, unit, Vec3};
+use crate::math::{add, around_both, scale, sub, unit, Vec3};
 use crate::step::Sim;
 
 /// How far a renderer draws behind each particle.
@@ -15,17 +15,18 @@ pub struct Reach {
 /// The box with nothing in it; the engine starts from it and its middle is 0.
 pub(crate) const NOTHING: [Vec3; 2] = [[f32::MAX; 3], [f32::MIN; 3]];
 
-fn round([a, b]: [Vec3; 2], [c, d]: [Vec3; 2]) -> [Vec3; 2] {
-    [std::array::from_fn(|k| a[k].min(c[k])), std::array::from_fn(|k| b[k].max(d[k]))]
-}
-
 impl Sim {
     /// The box round the particles and round those of the systems below; `None` when there is nothing or the system has no
-    /// box (`4A1E0`). The models a renderer draws are left out.
+    /// box (`4A1E0`).
     pub(crate) fn measure(&self) -> Option<[Vec3; 2]> {
         let margin = self.program().definition().margin?;
         let own = self.measure_own().map(|[a, b]| [add(a, margin[0]), add(b, margin[1])]);
-        self.children().filter_map(Sim::measure).chain(own).reduce(round)
+        self.children().filter_map(Sim::measure).chain(own).chain(self.measure_drawn()).reduce(around_both)
+    }
+
+    /// Round the models (`49F60`).
+    fn measure_drawn(&self) -> Option<[Vec3; 2]> {
+        self.renderers().filter_map(|(r, state)| r.measure_with(state, &self.cx.particles)).reduce(around_both)
     }
 
     // `4A850`
@@ -42,8 +43,8 @@ impl Sim {
             let length = ((way[1] * way[1] + way[0] * way[0]) + way[2] * way[2]).sqrt().max(0.001);
             let along = if i < whole { scale(way, self.cx.reciprocal.refined(length)) } else { unit(way) };
             let end = add(at, scale(along, ((length * p.float(Attribute::TRAIL_LENGTH, i)) * per(r)).min(r.max)));
-            round(around(at, radius), around(end, radius))
+            around_both(around(at, radius), around(end, radius))
         });
-        boxes.reduce(round)
+        boxes.reduce(around_both)
     }
 }

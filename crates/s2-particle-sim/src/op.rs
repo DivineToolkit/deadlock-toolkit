@@ -39,7 +39,7 @@ pub mod prelude {
     pub use crate::random::Random;
     pub use crate::report::Reason;
     pub use crate::step::{Stop, Time};
-    pub use crate::store::{Cell, MAX_PARTICLES, PARENT_GONE};
+    pub use crate::store::{Cell, Particles, MAX_PARTICLES, PARENT_GONE};
     pub use crate::tree::{Events, Parent};
     pub use crate::value::OutputRemap;
     pub use crate::value::{AnyTransform, FloatReader, FloatValue, Scope, TransformValue, VectorReader, VectorValue};
@@ -428,6 +428,10 @@ pub trait Renderer: Send + Sync + 'static {
     /// What the class does in every step, seen or not (its slots 48 and 49): `shown` says whether it is switched on, `most` how many particles the
     /// system has had at once.
     fn follow(&self, _state: &mut Self::State, _cx: &mut DrawCx<'_>, _shown: bool, _most: usize) {}
+    /// The box round what it has the scene draw.
+    fn measure(&self, _state: &Self::State, _particles: &Particles) -> Option<[Vec3; 2]> {
+        None
+    }
     /// Fills in this frame's values and records.
     fn draw(&self, state: &Self::State, cx: &mut DrawCx<'_>, out: &mut Self::Batch);
 }
@@ -440,6 +444,7 @@ pub(crate) trait AnyRenderer: Send + Sync {
     fn remembers(&self) -> bool;
     fn remember_with(&self, state: &mut State, cx: &mut DrawCx<'_>);
     fn follow_with(&self, state: &mut State, cx: &mut DrawCx<'_>, shown: bool, most: usize);
+    fn measure_with(&self, state: &State, particles: &Particles) -> Option<[Vec3; 2]>;
     /// Adds the batch of the renderer at `index` to `out`, with the buffers of one in `spare`.
     fn draw_with(&self, state: &State, cx: &mut DrawCx<'_>, index: usize, spare: &mut DrawList, out: &mut DrawList);
 }
@@ -473,6 +478,10 @@ impl<T: Renderer> AnyRenderer for T {
         if let Some(s) = state.get_mut() {
             self.follow(s, cx, shown, most);
         }
+    }
+
+    fn measure_with(&self, state: &State, particles: &Particles) -> Option<[Vec3; 2]> {
+        self.measure(state.get()?, particles)
     }
 
     fn draw_with(&self, state: &State, cx: &mut DrawCx<'_>, index: usize, spare: &mut DrawList, out: &mut DrawList) {

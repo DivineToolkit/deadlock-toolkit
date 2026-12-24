@@ -1,13 +1,8 @@
 // Puts a control point in the middle of the particles.
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef = ClassDef {
-    name: "C_OP_SetControlPointToCenter",
-    list: List::PreEmission,
-    engine: &[0x2868E0, 0x128D10, 0x4A1E0, 0x4A850, 0x360E0],
-    notes: &[Note::Unproven("the box leaves out the models a renderer draws")],
-    build,
-};
+pub static CLASS: ClassDef =
+    ClassDef { name: "C_OP_SetControlPointToCenter", list: List::PreEmission, engine: &[0x2868E0, 0x128D10, 0x4A1E0, 0x4A850, 0x360E0], notes: &[], build };
 
 struct Center {
     point: usize,

@@ -11,7 +11,7 @@ pub use stop::Stop;
 
 use crate::attribute::{Attribute, AttributeSet};
 use crate::bounds;
-use crate::draw::{DrawCx, DrawList};
+use crate::draw::{DrawCx, DrawList, RendererSettings};
 use crate::error::{Limits, SimError};
 use crate::math::Reciprocal;
 use crate::model::Models;
@@ -293,11 +293,19 @@ impl Sim {
     /// Where this run has left the game so far, beyond what the report of its program tells.
     pub fn remarks(&self) -> Vec<Reason> {
         let follows = self.program.functions.iter().any(|f| f.list != List::Initializers && f.reads.contains(Attribute::HITBOX));
-        if self.cx.models.unnumbered && follows {
-            vec![Reason::Unnumbered]
-        } else {
-            Vec::new()
-        }
+        let unmeasured = self.program.asks_bounds && self.systems().iter().any(|s| s.draws_unmeasured());
+        [(self.cx.models.unnumbered && follows, Reason::Unnumbered), (unmeasured, Reason::ModelBox)]
+            .into_iter()
+            .filter_map(|(is, reason)| is.then_some(reason))
+            .collect()
+    }
+
+    /// Whether it draws models nobody gave a box for.
+    fn draws_unmeasured(&self) -> bool {
+        self.program.renderers().any(|(_, r)| match r {
+            RendererSettings::Model(m) => m.models.iter().flatten().any(|name| self.cx.models.size(name).is_none()),
+            _ => false,
+        })
     }
 
     pub fn particles(&self) -> &Particles {
@@ -664,6 +672,13 @@ impl Sim {
     }
 
     /// Runs `f` for the renderers that keep something, with whether each is switched on.
+    pub(crate) fn renderers(&self) -> impl Iterator<Item = (&dyn AnyRenderer, &State)> {
+        self.program.list(List::Renderers).filter_map(|(i, f)| match f.built.as_ref().map(|b| &b.role) {
+            Some(Role::Renderer(r)) => Some((&**r, self.states.get(i)?)),
+            _ => None,
+        })
+    }
+
     fn each_renderer(&mut self, mut f: impl FnMut(&dyn AnyRenderer, &mut State, &mut DrawCx<'_>, bool)) {
         let program = Arc::clone(&self.program);
         let mut random: Option<Random> = None;

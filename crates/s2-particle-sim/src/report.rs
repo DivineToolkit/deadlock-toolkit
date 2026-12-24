@@ -35,6 +35,9 @@ pub enum Reason {
     /// On a model without hitboxes, or with none at the point, the game leaves the hitbox of these particles unset, and
     /// what follows hitboxes may leave them behind. Here it is the first, and they follow.
     Unnumbered,
+    /// The middle of the system hangs on the size of the models it draws. The caller, who has them, gives it with
+    /// [`Sim::set_model_box`](crate::Sim::set_model_box).
+    ModelBox,
     /// The field cannot be read.
     Unreadable(String),
 }
@@ -63,6 +66,7 @@ impl fmt::Display for Reason {
             Reason::Random { what } => write!(f, "{what} is chosen by random numbers of the game's own"),
             Reason::DrawnModel => f.write_str("its points stand on the models the system draws, which have to be given"),
             Reason::Unnumbered => f.write_str("on a model without hitboxes the game leaves open whether the particles follow it"),
+            Reason::ModelBox => f.write_str("the size of the models it draws has to be given"),
             Reason::Unreadable(why) => f.write_str(why),
         }
     }
