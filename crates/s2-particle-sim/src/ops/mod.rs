@@ -195,6 +195,7 @@ mod preemission {
     pub mod remap_cp_to_cp;
     pub mod remap_speed_to_cp;
     pub mod repeated_trigger_child_group;
+    pub mod selectively_enable_children;
     pub mod set_control_point_field_from_vector_expression;
     pub mod set_control_point_field_to_scalar_expression;
     pub mod set_control_point_orientation;
@@ -403,6 +404,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &preemission::remap_cp_to_cp::CLASS,
     &preemission::remap_speed_to_cp::CLASS,
     &preemission::repeated_trigger_child_group::CLASS,
+    &preemission::selectively_enable_children::CLASS,
     &preemission::set_control_point_field_from_vector_expression::CLASS,
     &preemission::set_control_point_field_to_scalar_expression::CLASS,
     &preemission::set_control_point_orientation::CLASS,

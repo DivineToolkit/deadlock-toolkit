@@ -196,7 +196,7 @@ impl Sim {
     }
 
     // `4C7B0`
-    fn start_emitters(&mut self, infinite_only: bool) {
+    pub(crate) fn start_emitters(&mut self, infinite_only: bool) {
         self.cx.stopped = false;
         let program = Arc::clone(&self.program);
         for (i, f) in program.list(List::Emitters) {

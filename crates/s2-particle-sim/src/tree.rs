@@ -277,6 +277,11 @@ impl StepCx {
         self.with_child(k, Sim::restart_functions);
     }
 
+    /// Lets the emitters of child `k` and of all below it emit again, out of a stop (`4C7B0`).
+    pub fn start_child(&mut self, k: usize) {
+        self.with_child(k, |c| c.start_emitters(false));
+    }
+
     /// Stops child `k` at once.
     pub fn stop_child(&mut self, k: usize, stop: Stop) {
         self.with_child(k, |c| c.stop_now(stop));
