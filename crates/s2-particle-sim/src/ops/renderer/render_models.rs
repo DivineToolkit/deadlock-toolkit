@@ -43,12 +43,31 @@ struct Models {
     variables: Vec<(Attribute, f32)>,
 }
 
+/// What is read once for all models.
+struct Shared {
+    radius: f32,
+    alpha: f32,
+    roll: f32,
+    color: Vec3,
+}
+
+/// What is read for each model.
+struct Readers<'v> {
+    offset: VectorReader<'v>,
+    rotation: VectorReader<'v>,
+    scale: VectorReader<'v>,
+    skin: FloatReader<'v>,
+    rate: FloatReader<'v>,
+    manual: Option<FloatReader<'v>>,
+    shown: FloatReader<'v>,
+}
+
 struct Placing {
     offset: VectorValue,
     rotation: VectorValue,
     scale: VectorValue,
-    /// `None` leaves the radius out.
-    radius: Option<FloatValue>,
+    radius: FloatValue,
+    ignore_radius: bool,
     roll: FloatValue,
     scale_point: Option<usize>,
     /// Whether the scale follows the model's own axes.
@@ -69,8 +88,9 @@ struct Animated {
 }
 
 struct Coloring {
-    /// `None` keeps the model's own colour.
-    scale: Option<VectorValue>,
+    scale: VectorValue,
+    /// Keeps the model's own colour.
+    suppress: bool,
     blend: i64,
     alpha: FloatValue,
     alpha2: Attribute,
@@ -108,8 +128,6 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     unsupported(b)?;
     let place = placing(b)?;
     let animation = animated(b)?;
-    let suppress = b.bool_or("m_bSuppressTint", false)?;
-    let scale = b.vector_input("m_vecColorScale")?;
     Ok(Built::renderer(Models {
         settings,
         chances,
@@ -121,7 +139,8 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         animation,
         parts: [b.attribute("m_nBodyGroupField")?, b.attribute("m_nSubModelField")?],
         color: Coloring {
-            scale: (!suppress).then_some(scale),
+            suppress: b.bool_or("m_bSuppressTint", false)?,
+            scale: b.vector_input("m_vecColorScale")?,
             blend: b.choice("m_nColorBlendType")?,
             alpha: b.float_input("m_flAlphaScale")?,
             alpha2: b.attribute("m_nAlpha2Field")?,
@@ -131,12 +150,12 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
 }
 
 fn placing(b: &mut Build<'_>) -> Result<Placing, BuildError> {
-    let radius = b.float_input("m_flRadiusScale")?;
     Ok(Placing {
         offset: b.vector_input_or("m_vecLocalOffset", [0.0; 3])?,
         rotation: b.vector_input_or("m_vecLocalRotation", [0.0; 3])?,
         scale: b.vector_input("m_vecComponentScale")?,
-        radius: (!b.bool_or("m_bIgnoreRadius", false)?).then_some(radius),
+        radius: b.float_input("m_flRadiusScale")?,
+        ignore_radius: b.bool_or("m_bIgnoreRadius", false)?,
         roll: b.float_input("m_flRollScale")?,
         scale_point: usize::try_from(b.int("m_nModelScaleCP")?).ok(),
         local: b.bool_or("m_bLocalScale", false)?,
@@ -190,13 +209,13 @@ fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
 
 impl Placing {
     /// The matrix without the way to the model's middle (`2EB070`).
-    fn of(&self, cx: &DrawCx<'_>, i: usize, radius: f32, roll: f32, [offset, rotation, scale]: [Vec3; 3]) -> [[f32; 4]; 3] {
+    fn of(&self, cx: &DrawCx<'_>, i: usize, &Shared { radius, roll, .. }: &Shared, [offset, rotation, scale]: [Vec3; 3]) -> [[f32; 4]; 3] {
         let p = cx.particles();
         let base = if self.ignore_normal { math::IDENTITY_ROWS } else { stand(p.vector(Attribute::NORMAL, i), self.normal_up) };
         let angles = [Attribute::PITCH, Attribute::YAW, Attribute::ROTATION].map(|a| p.float(a, i));
         let own = math::rows_of_angles([angles[0] * DEGREES, angles[1] * DEGREES, angles[2] * roll * DEGREES]);
         let turned = product(&own, &math::rows_of_angles(rotation));
-        let size = if self.radius.is_some() { (radius * p.float(Attribute::RADIUS, i)).max(1e-4) } else { 1.0 };
+        let size = if self.ignore_radius { 1.0 } else { (radius * p.float(Attribute::RADIUS, i)).max(1e-4) };
         let by_point = self.scale_point.map_or([1.0; 3], |point| cx.points().get(point).position);
         let scale: Vec3 = std::array::from_fn(|k| (scale[k] * size * by_point[k]).max(f32::EPSILON));
         let scaled = |rows: [Vec3; 3]| rows.map(|r| math::mul(r, scale));
@@ -229,7 +248,40 @@ fn product(a: &[Vec3; 3], b: &[Vec3; 3]) -> [Vec3; 3] {
     a.map(|r| std::array::from_fn(|k| r[2] * b[2][k] + r[1] * b[1][k] + r[0] * b[0][k]))
 }
 
+impl Readers<'_> {
+    /// Offset, rotation and scale. The first of four neighbours to ask draws for all, in the engine's order.
+    fn vectors(&mut self, cx: &mut DrawCx<'_>, i: usize) -> [Vec3; 3] {
+        let rotation = self.rotation.at(cx, i);
+        let scale = self.scale.at(cx, i);
+        [self.offset.at(cx, i), rotation, scale]
+    }
+
+    /// The model set by hand, if there is such a one, otherwise the particle's own.
+    fn model(&self, models: &Models, cx: &DrawCx<'_>, i: usize, own: i32) -> i32 {
+        self.manual.as_ref().map(|v| truncate(v.at(cx, i))).filter(|n| models.exists(*n)).unwrap_or(own)
+    }
+}
+
 impl Models {
+    /// Every input is read in every step, used or not, for the draws they take from the system (`2E9C30`).
+    fn shared(&self, cx: &mut DrawCx<'_>) -> Shared {
+        let radius = self.place.radius.collection(cx);
+        let alpha = self.color.alpha.collection(cx);
+        let roll = self.place.roll.collection(cx);
+        Shared { radius, alpha, roll, color: self.color.scale.collection(cx) }
+    }
+
+    // `2EB070`
+    fn readers(&self, cx: &mut DrawCx<'_>) -> Readers<'_> {
+        let scale = self.place.scale.reader(cx);
+        let offset = self.place.offset.reader(cx);
+        let rotation = self.place.rotation.reader(cx);
+        let skin = self.skin.reader(cx);
+        let rate = self.animation.rate.reader(cx);
+        let manual = self.manual.as_ref().filter(|v| v.literal().is_none()).map(|v| v.reader(cx));
+        Readers { offset, rotation, scale, skin, rate, manual, shown: self.shown.reader(cx) }
+    }
+
     fn total(&self) -> f32 {
         self.chances.iter().sum()
     }
@@ -268,26 +320,22 @@ impl Models {
     }
 
     /// Measures each model whose size was given, where it stands now.
-    fn put(&self, boxes: &mut Vec<(i32, [Vec3; 2])>, cx: &mut DrawCx<'_>) {
+    fn put(&self, boxes: &mut Vec<(i32, [Vec3; 2])>, cx: &mut DrawCx<'_>, shared: &Shared) {
         let sizes: Vec<_> = self.settings.models.iter().map(|name| cx.model_box(name.as_deref()?)).collect();
-        if sizes.iter().all(Option::is_none) {
-            return;
-        }
-        let place = &self.place;
-        let radius = place.radius.as_ref().map_or(1.0, |v| v.collection(cx));
-        let roll = place.roll.collection(cx);
-        let mut vectors = [&place.offset, &place.rotation, &place.scale].map(|v| v.reader(cx));
-        let manual = self.manual.as_ref().filter(|v| v.literal().is_none()).map(|v| v.reader(cx));
+        let mut readers = self.readers(cx);
         boxes.clear();
         for i in 0..cx.particles().len() {
-            let vectors = vectors.each_mut().map(|v| v.at(cx, i));
-            let cx = &*cx;
+            let own = cx.particles().int(self.slot, i);
+            if own == NONE {
+                continue;
+            }
+            let vectors = readers.vectors(cx, i);
+            let model = readers.model(self, cx, i, own);
             let p = cx.particles();
-            let model = manual.as_ref().map(|v| truncate(v.at(cx, i))).filter(|n| self.exists(*n)).unwrap_or(p.int(self.slot, i));
             let Some([min, max]) = usize::try_from(model).ok().and_then(|n| *sizes.get(n)?) else { continue };
             let from = if self.settings.center { math::scale(math::add(min, max), 0.5) } else { [0.0; 3] };
             let own = [math::sub(min, from), math::sub(max, from)];
-            boxes.push((p.int(Attribute::ID, i), turned_box(own, &place.of(cx, i, radius, roll, vectors))));
+            boxes.push((p.int(Attribute::ID, i), turned_box(own, &self.place.of(cx, i, shared, vectors))));
         }
     }
 
@@ -359,16 +407,19 @@ impl Renderer for Models {
 
     // `2E9C30`, `2EB070`
     fn follow(&self, kept: &mut Kept, cx: &mut DrawCx<'_>, shown: bool, _most: usize) {
+        if cx.particles().is_empty() {
+            return;
+        }
+        let shared = self.shared(cx);
         // Those that are switched off stay where they were.
         if !shown {
             return;
         }
         if !kept.faded {
-            let scale = self.color.alpha.collection(cx);
             let p = cx.particles();
-            kept.faded = (0..p.len()).any(|i| p.float(self.color.alpha2, i) * p.float(Attribute::ALPHA, i) * scale < 1.0);
+            kept.faded = (0..p.len()).any(|i| p.float(self.color.alpha2, i) * p.float(Attribute::ALPHA, i) * shared.alpha < 1.0);
         }
-        self.put(&mut kept.boxes, cx);
+        self.put(&mut kept.boxes, cx, &shared);
     }
 
     // `49F60`
@@ -382,38 +433,35 @@ impl Renderer for Models {
             return;
         }
         out.blended = self.settings.interleaved || kept.faded;
-        let place = &self.place;
-        let radius = place.radius.as_ref().map_or(1.0, |v| v.collection(cx));
-        let alpha = self.color.alpha.collection(cx);
-        let roll = place.roll.collection(cx);
-        let color = self.color.scale.as_ref().map(|v| v.collection(cx));
-        let scales = place.scale.reader(cx);
-        let mut vectors = [place.offset.reader(cx), place.rotation.reader(cx), scales];
-        let [skin, rate, shown] = [&self.skin, &self.animation.rate, &self.shown].map(|v| v.reader(cx));
-        let manual = self.manual.as_ref().filter(|v| v.literal().is_none()).map(|v| v.reader(cx));
+        let shared = self.shared(cx);
+        let mut readers = self.readers(cx);
         let time = *cx.time();
         for i in 0..cx.particles().len() {
-            let vectors = vectors.each_mut().map(|v| v.at(cx, i));
-            let cx = &*cx;
-            let p = cx.particles();
-            let float = |a| p.float(a, i);
-            let model = p.int(self.slot, i);
-            if model == NONE || shown.at(cx, i) < 1.0 {
+            let own = cx.particles().int(self.slot, i);
+            if own == NONE {
                 continue;
             }
+            let vectors = readers.vectors(cx, i);
+            let cx = &*cx;
+            if readers.shown.at(cx, i) < 1.0 {
+                continue;
+            }
+            let p = cx.particles();
+            let float = |a| p.float(a, i);
             let a = &self.animation;
             let seconds = if a.from_endcap && time.in_endcap { time.endcap_age() } else { time.current - float(Attribute::CREATION_TIME) };
-            let rate = rate.at(cx, i) * a.rate_scale.map_or(1.0, float);
-            let [red, green, blue] = color.map_or([255; 3], |scale| {
-                let own = p.vector(Attribute::TINT, i).map(|v| truncate(v * 255.0) as u8);
-                tinted(own, self.color.blend, scale)
-            });
-            let opacity = alpha * (float(self.color.alpha2) * float(Attribute::ALPHA));
+            let rate = readers.rate.at(cx, i) * a.rate_scale.map_or(1.0, float);
+            let [red, green, blue] = if self.color.suppress {
+                [255; 3]
+            } else {
+                tinted(p.vector(Attribute::TINT, i).map(|v| truncate(v * 255.0) as u8), self.color.blend, shared.color)
+            };
+            let opacity = shared.alpha * (float(self.color.alpha2) * float(Attribute::ALPHA));
             out.records.push(ModelRecord {
-                model: manual.as_ref().map(|v| truncate(v.at(cx, i))).filter(|n| self.exists(*n)).unwrap_or(model),
-                transform: place.of(cx, i, radius, roll, vectors),
+                model: readers.model(self, cx, i, own),
+                transform: self.place.of(cx, i, &shared, vectors),
                 color: [red, green, blue, math::round(math::saturate(opacity) * 255.0) as u8],
-                skin: truncate(skin.at(cx, i)),
+                skin: truncate(readers.skin.at(cx, i)),
                 sequence: a.sequence.map_or(-1, |a| truncate(float(a))),
                 time: a.frame.map_or(seconds, float),
                 rate: if a.frame.is_some() { 1.0 } else { rate },

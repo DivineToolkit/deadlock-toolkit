@@ -562,7 +562,7 @@ impl Sim {
     /// What the renderers do in every step. Their inputs draw from the system's own random numbers.
     fn follow(&mut self, program: &Program) {
         let mut random = self.cx.random.clone();
-        for (i, f) in program.list(List::Renderers) {
+        for (i, f) in program.list(List::Renderers).filter(|(_, f)| !f.gate.is_disabled()) {
             let mut cx = DrawCx::new(&self.cx, &mut random);
             let shown = f.gate.strength(&mut cx).is_some();
             if let (Some(Role::Renderer(r)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) {

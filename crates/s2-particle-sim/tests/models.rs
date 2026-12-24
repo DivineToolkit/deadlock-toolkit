@@ -60,6 +60,37 @@ fn a_model_stands_on_its_normal() {
     close(plain.records[0].transform, [[2.0, 0.0, 0.0, 12.0], [0.0, 2.0, 0.0, 20.0], [0.0, 0.0, 2.0, 30.0]]);
 }
 
+// 2E9C30, 2EB070
+#[test]
+fn what_models_draw_moves_the_system_with_or_without_a_size() {
+    let places = |fields: Vec<(&str, Node)>, size: bool| {
+        let fields = [fields, vec![("m_ModelList", listed(&[("models/a.vmdl", 1.0)]))]].concat();
+        let wander = class("C_OP_SetFloat", vec![("m_nOutputField", int(Attribute::RADIUS.index() as i64)), ("m_InputValue", varying(1.0, 9.0))]);
+        let e = effect(vec![
+            ("m_Emitters", arr(vec![burst(6.0)])),
+            ("m_Operators", arr(vec![wander])),
+            ("m_Renderers", arr(vec![class("C_OP_RenderModels", fields)])),
+        ]);
+        assert_eq!(reasons(&e), []);
+        let mut sim = sim(&e, 1);
+        if size {
+            sim.set_model_box("models/a.vmdl", [[-1.0; 3], [1.0; 3]]);
+        }
+        (0..4).for_each(|_| _ = sim.step(FRAME));
+        (0..6).map(|i| sim.particles().float(Attribute::RADIUS, i)).collect::<Vec<_>>()
+    };
+    let plain = places(vec![], false);
+    for field in ["m_flRadiusScale", "m_flAlphaScale", "m_flRollScale", "m_nSkin", "m_flAnimationRate", "m_flManualModelSelection", "m_flRenderFilter"] {
+        let with = |size| places(vec![(field, varying(1.0, 2.0))], size);
+        assert_eq!(with(false), with(true), "{field}");
+        assert_ne!(with(false), plain, "{field}");
+    }
+    // One that is off still reads what all its models share.
+    let off = |field| places(vec![("m_flOpStrength", num(0.0)), (field, varying(1.0, 2.0))], false);
+    assert_eq!(off("m_flRollScale"), places(vec![("m_flRollScale", varying(1.0, 2.0))], false));
+    assert_eq!(off("m_nSkin"), plain);
+}
+
 #[test]
 fn an_override_material_is_read_or_refused() {
     let with = |material| vec![("m_ModelList", listed(&[("models/a.vmdl", 1.0)])), ("m_hOverrideMaterial", material)];
