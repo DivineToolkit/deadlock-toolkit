@@ -1,13 +1,8 @@
 // Puts a control point where a line from another one meets the world.
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef = ClassDef {
-    name: "C_OP_SetControlPointToImpactPoint",
-    list: List::PreEmission,
-    engine: &[0x289180, 0x2890E0, 0x289150, 0x367190],
-    notes: &[Note::Unproven("what the game lets its line go through is not known")],
-    build,
-};
+pub static CLASS: ClassDef =
+    ClassDef { name: "C_OP_SetControlPointToImpactPoint", list: List::PreEmission, engine: &[0x289180, 0x2890E0, 0x289150, 0x367190], notes: &[], build };
 
 struct Impact {
     from: usize,
@@ -37,6 +32,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         start_offset: b.float("m_flStartOffset")?,
         offset: b.float("m_flOffset")?,
         direction: math::unit(b.vector("m_vecTraceDir")?),
+        // The game's line goes through the object that owns the effect (+504), which nothing here is.
         ray: b.ray(if nearest { u64::MAX } else { 0xC_3001 | water }, -1)?,
         to_end: b.bool("m_bSetToEndpoint")?,
         nearest,

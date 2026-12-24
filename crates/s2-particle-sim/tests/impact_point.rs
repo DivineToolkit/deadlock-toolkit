@@ -7,7 +7,7 @@ use std::sync::Arc;
 use common::*;
 use s2_kv3::Node;
 use s2_particle_sim::world::{Empty, FlatGround, Hit, Ray};
-use s2_particle_sim::{ControlPoint, Reason, Sim, World};
+use s2_particle_sim::{ControlPoint, Sim, World};
 
 fn looking(world: Arc<dyn World>, fields: Vec<(&str, Node)>) -> Sim {
     let class = class("C_OP_SetControlPointToImpactPoint", [vec![("m_nCPIn", int(4)), ("m_nCPOut", int(3))], fields].concat());
@@ -28,13 +28,6 @@ fn down() -> (&'static str, Node) {
 
 fn close(a: [f32; 3], b: [f32; 3]) {
     assert!(a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-3), "{a:?} is not {b:?}");
-}
-
-#[test]
-fn its_line_counts_as_unproven() {
-    let class = class("C_OP_SetControlPointToImpactPoint", vec![]);
-    let why = reasons(&effect(vec![("m_PreEmissionOperators", arr(vec![class]))]));
-    assert!(matches!(why[..], [Reason::Unproven(_)]), "{why:?}");
 }
 
 #[test]
