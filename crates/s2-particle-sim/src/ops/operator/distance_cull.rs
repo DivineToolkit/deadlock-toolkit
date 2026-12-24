@@ -1,13 +1,7 @@
 // Removes particles outside, or inside, a ball round a control point.
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef = ClassDef {
-    name: "C_OP_DistanceCull",
-    list: List::Operators,
-    engine: &[0x1F1CD0, 0x1F1CB0, 0x374480],
-    notes: &[Note::Unproven("the box leaves out the models a renderer draws")],
-    build,
-};
+pub static CLASS: ClassDef = ClassDef { name: "C_OP_DistanceCull", list: List::Operators, engine: &[0x1F1CD0, 0x1F1CB0, 0x374480], notes: &[], build };
 
 struct Cull {
     point: usize,
