@@ -177,6 +177,17 @@ pub enum Column {
     Bones(Vec<[u16; 4]>),
 }
 
+impl Column {
+    fn len(&self) -> usize {
+        match self {
+            Column::Float(v) => v.len(),
+            Column::Vector(v) => v.len(),
+            Column::Int(v) => v.len(),
+            Column::Bones(v) => v.len(),
+        }
+    }
+}
+
 /// A compiled particle snapshot.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Snapshot {
@@ -224,6 +235,18 @@ impl Snapshot {
             return Err(Error::NoAttributes);
         }
         Ok(Self { count, attributes, strings, columns })
+    }
+
+    /// One that no file holds, of columns by attribute number, each with one value for every particle.
+    pub fn from_columns(columns: Vec<(u8, Column)>) -> Result<Self> {
+        let count = columns.first().ok_or(Error::NoAttributes)?.1.len();
+        if count == 0 {
+            return Err(Error::NoParticles(0));
+        }
+        if let Some((n, _)) = columns.iter().find(|(_, c)| c.len() != count) {
+            return Err(bad(&format!("attribute {n}"), "one value for every particle"));
+        }
+        Ok(Self { count, attributes: Vec::new(), strings: Vec::new(), columns })
     }
 
     /// `num_particles`.
