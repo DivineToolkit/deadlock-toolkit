@@ -7,12 +7,16 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use common::*;
+use s2_particle::snapshot::Snapshot;
 use s2_particle::{Entry, Function, List, ParticleFile};
 use s2_particle_sim::coverage::{coverage, file_name, FileCoverage, Probe, Share, VALUE_KINDS};
 use s2_particle_sim::draw::DrawList;
+use s2_particle_sim::model::Bone;
 use s2_particle_sim::noise;
 use s2_particle_sim::tables::{find_noise, find_random, RANDOM_FILE_OFFSET};
-use s2_particle_sim::{Attribute, AttributeKind, Effect, EffectLimits, Options, Program, Reciprocal, Sim, Source, State, Stop, Tables};
+use s2_particle_sim::{
+    Attribute, AttributeKind, Effect, EffectLimits, EffectSystem, ModelShape, Options, Pose, Program, Reciprocal, Sim, Source, State, Stop, Tables, Transform,
+};
 use s2_testkit::{Corpus, Filter, Report};
 
 /// `S2_PARTICLES_DLL` names another copy of the library.
@@ -459,6 +463,82 @@ fn every_effect_plays_with_its_children() {
     }
     counts.iter().for_each(|(what, n)| println!("{n:>6} {what}"));
     println!("most systems: {most:?}, deepest: {deepest:?}");
+    report.print();
+    report.assert_all_pass();
+}
+
+/// Every tenth of a second the bones go on by a step, each its own way.
+fn posed(shape: &ModelShape, k: usize) -> Arc<Pose> {
+    let bones = (0..shape.bones.len()).map(|b| Transform { position: [b as f32, k as f32, 60.0], ..Transform::IDENTITY }).collect();
+    Arc::new(Pose { place: Transform::IDENTITY, bones, bounds: None })
+}
+
+#[test]
+#[ignore = "reads the installed game"]
+fn effects_play_with_their_snapshots() {
+    let Some(corpus) = Corpus::open() else { return };
+    let tables = Arc::new(Tables::from_particles_dll(&library(&corpus)).unwrap());
+    let (mut files, mut snapshots) = (HashMap::new(), HashMap::new());
+    let filter = |extension: &str| Filter { extensions: vec![extension.into()], every_nth: 1, max_per_extension: None };
+    corpus.for_each(&filter("vpcf_c"), |item| _ = files.insert(file_name(item.path), item.bytes.to_vec()));
+    corpus
+        .for_each(&filter("vsnap_c"), |item| _ = snapshots.insert(item.path.trim_end_matches("_c").to_owned(), Arc::new(Snapshot::read(item.bytes).unwrap())));
+    let read = |name: &str| files.get(&file_name(name)).map(|bytes| ParticleFile::read(bytes).unwrap());
+    let mut names: Vec<_> = files.keys().collect();
+    names.sort_unstable();
+    let mut report = Report::default();
+    let (mut with, mut lost, mut on_bones, mut other) = (0, BTreeSet::new(), 0, 0);
+    for name in names {
+        let Ok(effect) = Effect::load(name, read, EffectLimits::default()) else { continue };
+        let mut shape = ModelShape::default();
+        let children = effect.missing().len();
+        let effect = effect.with_snapshots(|name| {
+            let snapshot = snapshots.get(name.trim_end_matches("_c")).cloned()?;
+            shape.bones.extend(snapshot.strings().iter().map(|name| Bone { name: name.clone(), bind: Transform::IDENTITY }));
+            Some(snapshot)
+        });
+        lost.extend(effect.missing().iter().skip(children).cloned());
+        if effect.systems().iter().all(|s| s.program.definition().snapshot.is_none()) {
+            continue;
+        }
+        with += 1;
+        let shape = Arc::new(shape);
+        let run = |snapshots: bool, copied: bool| {
+            let mut sim = effect.play(tables.clone(), Options::unseeded(1)).unwrap();
+            for point in 0..64 {
+                if !snapshots {
+                    sim.set_snapshot(point, None);
+                }
+                sim.set_model(point, Some(shape.clone()));
+            }
+            for k in 0..60 {
+                if copied && k == 30 {
+                    sim = sim.clone();
+                }
+                (0..64).for_each(|point| _ = sim.set_pose(point, posed(&shape, k)));
+                sim.step(FRAME);
+            }
+            let at = |s: &Sim| (0..s.count()).map(|i| s.particles().vector(Attribute::POSITION, i).map(f32::to_bits)).collect::<Vec<_>>();
+            let places: Vec<_> = sim.systems().into_iter().map(at).collect();
+            (places, sim)
+        };
+        let ((places, sim), (again, _)) = (run(true, false), run(true, true));
+        other += usize::from(places != run(false, false).0);
+        on_bones += usize::from(sim.systems().iter().any(|s| s.count() > 0 && s.particles().is_stored(Attribute::BONES)));
+        let excused = |of: &EffectSystem| read(&of.name).map(|f| may_be_no_number(&f)).unwrap_or_default();
+        let odd = |(s, of): (&Sim, _)| not_finite(s).find(|a| !excused(of).contains(&a.index()));
+        let mut odd = sim.systems().into_iter().zip(effect.systems()).filter_map(odd);
+        match odd.next() {
+            Some(a) => report.fail("finite", name, &a.to_string()),
+            None => report.pass("finite"),
+        }
+        if places == again {
+            report.pass("two runs");
+        } else {
+            report.fail("two runs", name, "they differ");
+        }
+    }
+    println!("{with} effects name a snapshot, {other} are another thing without it, {on_bones} hang on bones; not found: {lost:?}");
     report.print();
     report.assert_all_pass();
 }
