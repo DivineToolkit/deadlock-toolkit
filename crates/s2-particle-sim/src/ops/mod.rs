@@ -106,6 +106,7 @@ mod operator {
     pub mod fade_in_simple;
     pub mod fade_out;
     pub mod fade_out_simple;
+    pub mod inherit_from_parent_particles;
     pub mod inherit_from_parent_particles_v2;
     pub mod interpolate_radius;
     pub mod lerp_end_cap_scalar;
@@ -310,6 +311,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::fade_in_simple::CLASS,
     &operator::fade_out::CLASS,
     &operator::fade_out_simple::CLASS,
+    &operator::inherit_from_parent_particles::CLASS,
     &operator::inherit_from_parent_particles_v2::CLASS,
     &operator::interpolate_radius::CLASS,
     &operator::lerp_end_cap_scalar::CLASS,
