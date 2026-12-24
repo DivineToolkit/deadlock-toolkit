@@ -24,6 +24,7 @@ mod force {
     pub mod attract_to_control_point;
     pub mod curl_noise_force;
     pub mod random_force;
+    pub mod time_varying_force;
     pub mod turbulence_force;
     pub mod twist_around_axis;
 }
@@ -211,6 +212,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &force::attract_to_control_point::CLASS,
     &force::curl_noise_force::CLASS,
     &force::random_force::CLASS,
+    &force::time_varying_force::CLASS,
     &force::turbulence_force::CLASS,
     &force::twist_around_axis::CLASS,
     &initializer::age_noise::CLASS,
