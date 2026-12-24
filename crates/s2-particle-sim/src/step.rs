@@ -144,6 +144,23 @@ pub struct Sim {
     settled: bool,
 }
 
+impl StepCx {
+    fn tell(&mut self, event: Events, particles: &[usize]) {
+        if self.answers(event) && !particles.is_empty() {
+            self.each_child(|c| c.answer(event, particles));
+        }
+    }
+
+    /// Tells the children at once of what was [raised](StepCx::raise) of these events, one event after the other in this order.
+    pub fn tell_raised(&mut self, order: &[Events]) {
+        for event in order {
+            let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.raised).into_iter().partition(|(e, _)| e == event);
+            self.raised = later;
+            self.tell(*event, &now.into_iter().map(|(_, i)| i).collect::<Vec<_>>());
+        }
+    }
+}
+
 impl Sim {
     /// One system without its children.
     pub fn new(program: Arc<Program>, tables: Arc<Tables>, options: Options) -> Result<Sim, SimError> {
@@ -514,9 +531,7 @@ impl Sim {
 
     /// Makes the children that answer an event of these particles emit.
     fn tell(&mut self, event: Events, particles: &[usize]) {
-        if self.cx.answers(event) && !particles.is_empty() {
-            self.cx.each_child(|c| c.answer(event, particles));
-        }
+        self.cx.tell(event, particles);
     }
 
     // Neither the time nor the first frame is asked for.

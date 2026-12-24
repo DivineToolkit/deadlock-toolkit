@@ -351,6 +351,8 @@ impl Constraint for WorldTrace {
         if let Some((kind, planes)) = planes {
             *cx.planes(kind) = planes;
         }
+        // `FE8CE`: before another constraint moves the particles on.
+        cx.tell_raised(&[Events::COLLISION, Events::KILLED_ON_COLLISION, Events::FIRST_COLLISION, Events::COLLISION_STOPPED]);
         met
     }
 }

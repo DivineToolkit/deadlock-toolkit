@@ -143,6 +143,27 @@ fn planes_around_a_point_stand_for_the_world() {
     assert_eq!((down, world.take().len()), (slow, 1));
 }
 
+// FE8CE: they are told before the next constraint.
+#[test]
+fn a_child_sees_the_contact_itself() {
+    let event = "PARTICLE_EVENT_TYPE_MASK_COLLISION";
+    let answers = vec![("m_nParticlesToEmit", num(1.0)), ("m_flInitFromKilledParentParticles", num(1.0)), ("m_nEventType", s(event))];
+    let copy = class("C_INIT_InitFromParentKilled", vec![("m_nAttributeToCopy", int(0)), ("m_nEventType", s(event))]);
+    let child = effect(vec![("m_Emitters", arr(vec![class("C_OP_InstantaneousEmitter", answers)])), ("m_Initializers", arr(vec![copy]))]);
+    let mut root = members(1.0, vec![]);
+    // Lifts what is at the ground.
+    let higher = class("C_OP_PlanarConstraint", vec![("m_PointOnPlane", nums(&[0.0, 0.0, 30.0])), ("m_PlaneNormal", nums(&[0.0, 0.0, 1.0]))]);
+    root.pop();
+    root.push(("m_Constraints", arr(vec![class("C_OP_WorldTraceConstraint", vec![]), higher])));
+    root.push(("m_Children", arr(vec![obj(vec![("m_ChildRef", res("a"))])])));
+    let mut sim = play(&vec![("root", effect(root)), ("a", child)]);
+    sim.set_point(0, ControlPoint::at([0.0, 0.0, 20.0]));
+    sim.step(0.05);
+    let [parent, child] = [0, 1].map(|k| sim.systems()[k].particles().vector(Attribute::POSITION, 0));
+    close(child, [2.0 + 2.0 * PART, 0.0, 4.0 - 4.0 * PART]);
+    assert!(parent[2] > 9.0, "{parent:?}");
+}
+
 // 36FE0. A block of four with places left over does not tell of those.
 #[test]
 fn children_answer_what_a_contact_does() {
