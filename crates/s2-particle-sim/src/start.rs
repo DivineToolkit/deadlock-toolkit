@@ -257,14 +257,14 @@ fn point_of(point: usize, origin: Origin) -> StartPoint {
 
 /// What of a point the effect sets by itself.
 #[derive(Debug, Clone, Copy, Default)]
-struct Parts {
+pub(crate) struct Parts {
     position: [bool; 3],
     axes: bool,
     carried: bool,
 }
 
 impl Parts {
-    fn add(&mut self, u: &PointUse) {
+    pub(crate) fn add(&mut self, u: &PointUse) {
         match (u.component, u.kind) {
             (Some(c), _) => self.position.iter_mut().skip(c).take(1).for_each(|p| *p = true),
             (None, PointKind::Snapshot | PointKind::Model) => self.carried = true,
@@ -276,12 +276,22 @@ impl Parts {
         }
     }
 
-    fn cover(&self, u: &PointUse) -> bool {
+    pub(crate) fn cover(&self, u: &PointUse) -> bool {
         match (u.component, u.kind) {
             (Some(c), _) => self.position.get(c).copied().unwrap_or(false),
             (None, PointKind::Snapshot | PointKind::Model) => self.carried,
             (None, PointKind::Orientation) => self.axes,
             _ => self.position == [true; 3],
+        }
+    }
+
+    /// What of the point a use takes that is not here; [`cover`](Self::cover) is content with the position of a place.
+    pub(crate) fn missing(&self, u: &PointUse) -> Option<PointKind> {
+        match (self.cover(u), u.component, u.kind) {
+            (false, None, PointKind::Placement) if self.axes => Some(PointKind::Position),
+            (false, ..) => Some(u.kind),
+            (true, None, PointKind::Placement) if !self.axes => Some(PointKind::Orientation),
+            _ => None,
         }
     }
 }

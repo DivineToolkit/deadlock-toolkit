@@ -83,6 +83,8 @@ pub struct PointUse {
     pub field: String,
     /// The engine counts it as a value; inputs always name places to it.
     pub(crate) value: bool,
+    /// What it sets it sets in every step, not only once or when something else is so.
+    pub(crate) steady: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -142,7 +144,19 @@ impl Found<'_> {
         };
         let Does { reads, sets, of_children } = does;
         let point = point.min(POINTS - 1);
-        let new = PointUse { point, component, kind, reads, sets, of_children, group: None, at_most: None, field: field.to_owned(), value: !kind.is_place() };
+        let new = PointUse {
+            point,
+            component,
+            kind,
+            reads,
+            sets,
+            of_children,
+            group: None,
+            at_most: None,
+            field: field.to_owned(),
+            value: !kind.is_place(),
+            steady: true,
+        };
         if !self.uses.contains(&new) {
             self.uses.push(new);
         }
@@ -278,6 +292,9 @@ pub(crate) fn of_function(object: ObjectRef<'_>, behavior_version: i64) -> Vec<P
     for u in found.uses.iter_mut().filter(|u| u.of_children) {
         (u.group, u.at_most) = (group, at_most);
     }
+    let sometimes = matches!(object.class().name, "C_OP_SetControlPointToImpactPoint" | "C_OP_SetControlPointOrientationToCPVelocity");
+    let once = ["m_bSetOnce", "m_bRunOnce"].into_iter().any(|name| object.field(name).is_ok() && found.is(name));
+    found.uses.iter_mut().for_each(|u| u.steady = !sometimes && !once);
     found.uses
 }
 

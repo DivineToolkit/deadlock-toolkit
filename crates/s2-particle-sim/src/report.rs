@@ -3,6 +3,7 @@
 use std::fmt;
 
 use s2_kv3::Path;
+use s2_particle::List;
 
 use crate::attribute::Attribute;
 use crate::usage::PointUse;
@@ -93,6 +94,17 @@ pub struct FunctionReport {
     pub points: Vec<PointUse>,
 }
 
+impl FunctionReport {
+    /// Whether the engine runs it, whatever this crate does.
+    pub(crate) fn runs(&self) -> bool {
+        !self.disabled && self.state != State::Missing(Reason::Dropped)
+    }
+
+    pub(crate) fn place(&self) -> (List, usize) {
+        List::at(&self.path).unwrap_or((List::PreEmission, usize::MAX))
+    }
+}
+
 /// A system the file names as a child. Only an [`Effect`](crate::Effect) plays it with its parent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChildReport {
@@ -142,6 +154,6 @@ impl SystemReport {
     }
 
     fn active(&self) -> impl Iterator<Item = &FunctionReport> {
-        self.functions.iter().filter(|f| !f.disabled && f.state != State::Missing(Reason::Dropped))
+        self.functions.iter().filter(|f| f.runs())
     }
 }

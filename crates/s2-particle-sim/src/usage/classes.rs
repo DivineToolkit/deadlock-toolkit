@@ -424,7 +424,8 @@ fn conditional(f: &mut Found<'_>, class: &str, behavior_version: i64) {
         }
         "C_OP_SetControlPointPositions" => {
             if !f.is("m_bUseWorldLocation") {
-                f.whole("m_nHeadLocation", Position, READS);
+                // A position to the engine's list, though the numbers go along its axes.
+                f.whole("m_nHeadLocation", Placement, READS);
             }
             let kind = place(f.is("m_bOrient"));
             ["m_nCP1", "m_nCP2", "m_nCP3", "m_nCP4"].into_iter().for_each(|p| f.whole(p, kind, SETS));

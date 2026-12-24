@@ -67,6 +67,12 @@ impl Gate {
         self.endcap == Some(true)
     }
 
+    /// Whether it runs in every step from the first one on, whatever happens.
+    pub(crate) fn is_always_on(&self) -> bool {
+        let never_fades = self.fade_in[0] <= 0.0 && self.fade_out[1] <= 0.0 && self.oscillate <= 0.0 && self.offset.0 == 0 && self.scale.0 == 0;
+        !self.disabled && !self.tools_only && self.endcap.is_none() && never_fades && self.strength.literal().is_some_and(|s| s > 0.0)
+    }
+
     /// The strength to run with; `None` when the function does not run now. It switches at the stop without a fade.
     pub(crate) fn strength(&self, cx: &mut impl Scope) -> Option<f32> {
         if self.disabled || self.tools_only || self.endcap.is_some_and(|on| on != cx.now().time.in_endcap) {

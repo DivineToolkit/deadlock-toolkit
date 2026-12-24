@@ -85,6 +85,19 @@ is a value and not a place says `is_value()`.
 `Program::build_without(&file, &off)` and `Effect::load_without(name, load, limits, &off)` turn functions off, by list and
 position, in an effect also by system. The rest plays as the game plays it without them, with its other random numbers.
 
+## What an effect is made of
+
+`Traits::read(&file)` says what one system does without playing it: how many particles it can have, when and how many each
+emitter gives, how long they live, where they are born, what each renderer draws and with which resources, what is given to
+new particles and what changes later, and what ties it to its place: functions that read the particles of the parent, that
+need a model, or that set control points in the systems above. Amounts are a number, a range, or `Varies`.
+
+`effect.needs()` lists the control points an effect takes from outside: those it reads and does not surely set before, with
+each use. `is_open()` says that nothing in the effect ever sets it, `is_value()` that it stands for numbers and not a place.
+A point that is not listed can hold anything. `effect.given(system, group)` is the other side: the points a new child there
+would find set, by whom, and whether from the first frame on. Gate over the installed game's effects:
+`cargo test -p s2-particle-sim --release --test traits -- --ignored --nocapture`.
+
 ## Children
 
 `Effect::load` asks its closure for each file once, by the name the parent gives it. `systems()` lists the systems, the effect
