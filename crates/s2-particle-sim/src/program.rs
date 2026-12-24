@@ -257,7 +257,9 @@ impl Program {
         let mut bounds = (false, None);
         let mut values = 0;
         for stored in List::ALL.into_iter().flat_map(|l| system.functions(l)).filter_map(Entry::function) {
-            let (function, state, access) = compile_function(&stored, &definition, registry, &mut slots, &mut models);
+            let same = |f: &&FunctionReport| f.class == stored.class() && !f.disabled && !matches!(f.state, State::Missing(Reason::Dropped));
+            let before = report.functions.iter().filter(same).count() as u32;
+            let (function, state, access) = compile_function(&stored, &definition, registry, &mut slots, &mut models, before);
             // From version 5 on the engine removes disabled functions on load.
             let disabled = function.as_ref().map_or(is_disabled(&stored), |f| f.gate.is_disabled());
             let endcap_only = function.as_ref().is_some_and(|f| f.gate.is_endcap_only());
@@ -376,6 +378,7 @@ fn compile_function(
     registry: &[&ClassDef],
     slots: &mut usize,
     models: &mut usize,
+    before: u32,
 ) -> (Option<Function>, State, Access) {
     let version = definition.behavior_version;
     let object = match stored.typed() {
@@ -391,6 +394,7 @@ fn compile_function(
     let own = Slots::assign(object, &mut next);
     let hidden = if own.hidden { Attribute::ID.set() } else { AttributeSet::EMPTY };
     let mut b = Build::new(object, definition, Setup::new(stored.list, version, next), own, *models);
+    b.before = before;
     let gate = Gate::read(&mut b);
     let (emitter, run_once) = common(&mut b, stored.list);
     let def = registry.iter().find(|d| d.name == class.name);

@@ -159,7 +159,7 @@ impl StepCx {
         for event in order {
             let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.raised).into_iter().partition(|(e, _)| e == event);
             self.raised = later;
-            self.tell(*event, &now.into_iter().map(|(_, i)| i).collect::<Vec<_>>());
+            now.iter().for_each(|(_, particles)| self.tell(*event, particles));
         }
     }
 }
@@ -554,6 +554,16 @@ impl Sim {
         self.cx.tell(event, particles);
     }
 
+    /// Tells of an event and removes what it kills (`36FE0`).
+    fn happen(&mut self, program: &Program, event: Events, mut particles: Vec<usize>) {
+        particles.retain(|i| *i < self.cx.particles.len());
+        self.tell(event, &particles);
+        if event == Events::KILLED && !particles.is_empty() {
+            self.cx.particles.remove(&particles, program.keep_order);
+            self.cx.tell_places();
+        }
+    }
+
     // Neither the time nor the first frame is asked for.
     fn answer(&mut self, event: Events, particles: &[usize]) {
         self.cx.event = particles.to_vec();
@@ -579,23 +589,13 @@ impl Sim {
                 *slot = state;
             }
         }
-        let mut raised = std::mem::take(&mut self.cx.raised);
-        while let Some((event, _)) = raised.first().copied() {
-            let (now, later): (Vec<_>, Vec<_>) = raised.into_iter().partition(|(e, _)| *e == event);
-            self.tell(event, &now.into_iter().map(|(_, i)| i).collect::<Vec<_>>());
-            raised = later;
+        for (event, particles) in std::mem::take(&mut self.cx.raised) {
+            self.happen(program, event, particles);
         }
-        if !self.cx.killed.is_empty() {
-            let mut killed = std::mem::take(&mut self.cx.killed);
-            killed.sort_unstable();
-            killed.dedup();
-            killed.retain(|k| *k < self.cx.particles.len());
-            self.tell(Events::KILLED, &killed);
-            self.cx.particles.remove(&killed, program.keep_order);
-            if !killed.is_empty() {
-                self.cx.tell_places();
-            }
-        }
+        let mut killed = std::mem::take(&mut self.cx.killed);
+        killed.sort_unstable();
+        killed.dedup();
+        self.happen(program, Events::KILLED, killed);
         if let Some(stop) = self.cx.stop.take() {
             self.stop_now(stop);
         }

@@ -158,6 +158,7 @@ mod operator {
     pub mod set_from_cp_snapshot;
     pub mod set_per_child_control_point;
     pub mod set_to_cp;
+    pub mod set_user_event;
     pub mod set_vec;
     pub mod set_vector_attribute_to_vector_expression;
     pub mod snapshot_rigid_skin_to_bones;
@@ -350,6 +351,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::set_from_cp_snapshot::CLASS,
     &operator::set_per_child_control_point::CLASS,
     &operator::set_to_cp::CLASS,
+    &operator::set_user_event::CLASS,
     &operator::set_vec::CLASS,
     &operator::set_vector_attribute_to_vector_expression::CLASS,
     &operator::snapshot_rigid_skin_to_bones::CLASS,

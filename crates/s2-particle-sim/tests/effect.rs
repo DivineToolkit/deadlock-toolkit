@@ -522,6 +522,27 @@ fn a_class_can_raise_an_event_of_its_own() {
     assert_eq!(after(&mut sim, 2), [3, 1, 1, 4]);
 }
 
+// 20F080, 20F180
+#[test]
+fn only_the_first_of_the_functions_that_tell_of_an_edge_remembers_it() {
+    let edge = |more: Vec<(&str, Node)>| {
+        let mut m = vec![("m_flInput", num(1.0)), ("m_flRisingEdge", num(0.5)), ("m_flFallingEdge", num(-1.0))];
+        m.extend(more);
+        class("C_OP_SetUserEvent", m)
+    };
+    let second = |event| vec![("m_nRisingEventType", s(event))];
+    let told = |functions: Vec<Node>| {
+        let root = effect(vec![("m_flConstantLifespan", num(100.0)), emitters(vec![burst(3.0)]), ("m_Operators", arr(functions)), children(&["one", "two"])]);
+        let answer = |event| lasting(answering(event, 1.0, 1.0));
+        let files = vec![("root", root), ("one", answer("PARTICLE_EVENT_TYPE_MASK_USER_1")), ("two", answer("PARTICLE_EVENT_TYPE_MASK_USER_2"))];
+        after(&mut play(&files), 4)
+    };
+    assert_eq!(told(vec![edge(vec![])]), [3, 3, 0]);
+    assert_eq!(told(vec![edge(vec![]), edge(second("PARTICLE_EVENT_TYPE_MASK_USER_2"))]), [3, 3, 12]);
+    let off = edge(vec![("m_bDisableOperator", yes())]);
+    assert_eq!(told(vec![off, edge(second("PARTICLE_EVENT_TYPE_MASK_USER_2"))]), [3, 0, 3]);
+}
+
 // 281BF0
 #[test]
 fn the_points_set_for_children_name_the_child() {

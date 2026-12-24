@@ -107,7 +107,7 @@ pub struct StepCx {
     pub(crate) emitted: Emitted,
     pub(crate) pending: AttributeSet,
     pub(crate) killed: Vec<usize>,
-    pub(crate) raised: Vec<(Events, usize)>,
+    pub(crate) raised: Vec<(Events, Vec<usize>)>,
     /// The force generators and constraints with their memory, lent to the operator that moves the particles.
     pub(crate) lent: Option<Lent>,
     /// Whether the system was stopped and not started again since.
@@ -162,7 +162,15 @@ impl StepCx {
     /// Tells the children of an event of a particle once the current operator has ended, before what it kills is
     /// removed. The event raised first is told of first, with all its particles.
     pub fn raise(&mut self, event: Events, i: usize) {
-        self.raised.push((event, i));
+        match self.raised.iter_mut().find(|(e, _)| *e == event) {
+            Some((_, particles)) => particles.push(i),
+            None => self.raised.push((event, vec![i])),
+        }
+    }
+
+    /// The same for particles that are told of on their own, after those raised before. [`Events::KILLED`] removes them.
+    pub fn raise_all(&mut self, event: Events, particles: Vec<usize>) {
+        self.raised.push((event, particles));
     }
 
     /// Whether a child answers one of these events.
@@ -821,6 +829,7 @@ pub struct Build<'a> {
     read: BTreeSet<String>,
     pub(crate) setup: Setup,
     pub(crate) reasons: Vec<Reason>,
+    pub(crate) before: u32,
 }
 
 macro_rules! plain {
@@ -847,7 +856,12 @@ macro_rules! plain {
 
 impl<'a> Build<'a> {
     pub(crate) fn new(object: ObjectRef<'a>, definition: &'a Definition, setup: Setup, slots: Slots, models: usize) -> Self {
-        Build { object, definition, at: String::new(), slots: Rc::new(slots), models, read: BTreeSet::new(), setup, reasons: Vec::new() }
+        Build { object, definition, at: String::new(), slots: Rc::new(slots), models, read: BTreeSet::new(), setup, reasons: Vec::new(), before: 0 }
+    }
+
+    /// How many functions of this class that are not disabled come before it in the system.
+    pub fn ordinal(&self) -> u32 {
+        self.before
     }
 
     /// The system the function is in.
@@ -1046,6 +1060,7 @@ impl<'a> Build<'a> {
             read: BTreeSet::new(),
             setup: self.setup.clone(),
             reasons: Vec::new(),
+            before: self.before,
         };
         let out = f(&mut inner).map_err(|e| BuildError(e.0.inside(at)));
         inner.check_unread();
