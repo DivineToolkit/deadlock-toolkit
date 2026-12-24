@@ -22,7 +22,8 @@ pub enum Falloff {
     /// `(10000 * (1 - l) + 100 * l) / ((1 - l) * d * d + l * d)` with l = `linearity`: 1 at a distance of 100.
     #[default]
     Old,
-    /// `1 / (c + l * d + q * d * d)`, which is 1 at 0, 1/2 at `half * range` and 1/256 at `zero * range`.
+    /// `1 / (c + l * d + q * d * d)` by [`falloff_curve`](super::falloff_curve) of `half * range` and `zero * range`: 1/2 at the
+    /// first. Only when the second is far enough out is it also 1 at 0 and 1/256 there; otherwise the curve is bent and scaled.
     New,
 }
 
@@ -75,6 +76,7 @@ pub struct LightBatch {
     /// The renderer's position in `m_Renderers`.
     pub renderer: usize,
     pub params: LightParams,
+    /// In storage order; `C_OP_RenderStandardLight` makes that the order of birth.
     pub records: Vec<LightRecord>,
 }
 
