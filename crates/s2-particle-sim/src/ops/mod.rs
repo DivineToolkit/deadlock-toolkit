@@ -141,6 +141,7 @@ mod operator {
     pub mod set_float_attribute_to_vector_expression;
     pub mod set_float_collection;
     pub mod set_per_child_control_point;
+    pub mod set_to_cp;
     pub mod set_vec;
     pub mod set_vector_attribute_to_vector_expression;
     pub mod spin;
@@ -303,6 +304,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::set_float_attribute_to_vector_expression::CLASS,
     &operator::set_float_collection::CLASS,
     &operator::set_per_child_control_point::CLASS,
+    &operator::set_to_cp::CLASS,
     &operator::set_vec::CLASS,
     &operator::set_vector_attribute_to_vector_expression::CLASS,
     &operator::spin::CLASS,
