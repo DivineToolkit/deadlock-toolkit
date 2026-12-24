@@ -856,6 +856,27 @@ mod tests {
     }
 
     #[test]
+    fn color_tint3_counts_a_texture_handle_as_zero() {
+        use Op::*;
+        let h = attribute_hash("t");
+        let ctx = Inputs::new().attribute("t", Slot::Texture("a.vtex".into()));
+        let tint = Float4([0.2, 0.6, 0.9, 0.3]);
+        let rows = |args: [Op; 3]| {
+            let [a, b, c] = args;
+            let ops = [a, b, c, func("MatrixColorTint3"), Store(3), Store(2), Store(1), Store(0)];
+            [0, 1, 2, 3].map(|r| match evaluate(&Expr::from_ops([&ops[..], &[Load(r)]].concat()).encode(), &ctx, Want::Value).unwrap().value {
+                Slot::Value(v) => v,
+                other => panic!("{other:?}"),
+            })
+        };
+        // As the mode it is 0, as the tint black.
+        assert_eq!(rows([tint, Float(0.85), Attribute(h)]), matrix_color_tint3([0.2, 0.6, 0.9], 0.85, 0));
+        assert_eq!(rows([Attribute(h), Float(0.85), Float(0.0)]), matrix_color_tint3([0.0; 3], 0.85, 0));
+        // As the amount it is 0.
+        assert_eq!(rows([tint, Attribute(h), Float(1.0)]), matrix_color_tint3([0.2, 0.6, 0.9], 0.0, 1));
+    }
+
+    #[test]
     fn functions_follow_the_engine() {
         use Op::*;
         assert_eq!(value(&[Float(2.0), Float(10.0), func("time"), Mul, func("sin"), Mul, Float(3.0), Add, End]), [3.0; 4]);

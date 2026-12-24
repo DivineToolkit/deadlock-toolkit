@@ -415,6 +415,17 @@ mod tests {
     }
 
     #[test]
+    fn a_padded_axis_is_the_same_size_or_the_next_power_of_two_from_four() {
+        // One pixel pads to four; a side that is no power of two may be stored as it is.
+        for (w, h, fill, shown) in [(4, 4, [1, 1], (1, 1)), (6, 4, [6, 3], (6, 3))] {
+            let mut t = Tex::new(28, w, h, 1);
+            t.extra = vec![(3, vec![0, 0, fill[0], 0, fill[1], 0])];
+            let f = t.file(&ramp(4 * usize::from(w) * usize::from(h), 0));
+            assert_eq!(Texture::parse(&f).unwrap().display_size(), shown, "{w}x{h} {fill:?}");
+        }
+    }
+
+    #[test]
     fn extra_bytes_before_the_smallest_mip_are_slack() {
         let (t, px) = bgra();
         let mut more = vec![9; 3];

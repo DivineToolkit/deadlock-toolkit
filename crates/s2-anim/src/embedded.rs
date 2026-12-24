@@ -709,6 +709,66 @@ mod tests {
         assert!(!holds([0.0, 0.0, 0.1, 0.995], 0));
     }
 
+    // One bone resting a quarter turn about z, and three frames, each turned so many degrees about z or without a sample.
+    fn turning(frames: [Option<f32>; 3]) -> EmbeddedAnimations {
+        let h = std::f64::consts::FRAC_1_SQRT_2;
+        let bone = obj(vec![
+            ("m_name", s("root")),
+            ("m_parent", V::Int(-1)),
+            ("m_pos", arr(vec![d(0.0), d(0.0), d(0.0)])),
+            ("m_quat", arr(vec![d(0.0), d(0.0), d(h), d(h)])),
+            ("m_scale", d(1.0)),
+        ]);
+        let channel = obj(vec![
+            ("m_szChannelClass", s("BoneChannel")),
+            ("m_szVariableName", s("Angle")),
+            ("m_szElementNameArray", arr(vec![s("root")])),
+            ("m_nElementIndexArray", arr(vec![V::Int(0)])),
+        ]);
+        let group = obj(vec![("m_decodeKey", obj(vec![("m_boneArray", arr(vec![bone])), ("m_dataChannelArray", arr(vec![channel]))]))]);
+        let segment = |degrees: Option<f32>| {
+            let (sin, cos) = (degrees.unwrap_or(0.0).to_radians() / 2.0).sin_cos();
+            let mut blob = vec![0u8, 0, 0, 0, 1, 0, 0, 0, 0, 0];
+            blob.extend(f32s(&[0.0, 0.0, sin, cos]));
+            obj(vec![("m_nLocalChannel", V::Int(0)), ("m_container", V::Blob(blob))])
+        };
+        // One frame a block; the last frame has a block of its own after those.
+        let blocks = [(0, 0), (1, 1), (2, 2), (2, 2), (2, 2)].map(|(k, f)| {
+            let used = if frames[f].is_some() { vec![V::Int(k.min(2) as i64)] } else { vec![] };
+            obj(vec![("m_nStartFrame", V::Int(f as i64)), ("m_nEndFrame", V::Int(f as i64)), ("m_segmentIndexArray", arr(used))])
+        });
+        let anim = obj(vec![
+            ("m_name", s("a")),
+            ("m_flags", obj(vec![("m_bLooping", V::Bool(false)), ("m_bDelta", V::Bool(false)), ("m_bHidden", V::Bool(false))])),
+            ("fps", d(30.0)),
+            ("m_pData", obj(vec![("m_nFrames", V::Int(3)), ("m_nFramesPerBlock", V::Int(1)), ("m_frameblockArray", arr(blocks.into()))])),
+            ("m_movementArray", arr(vec![])),
+        ]);
+        let anims = obj(vec![
+            ("m_animArray", arr(vec![anim])),
+            ("m_decoderArray", arr(vec![obj(vec![("m_szName", s("CCompressedFullQuaternion"))])])),
+            ("m_segmentArray", arr(frames.map(segment).into())),
+        ]);
+        let mut buf = s2_resource::ResourceBuf::new(0);
+        buf.push(FourCC::ANIM, kv3(&anims)).unwrap();
+        buf.push(FourCC::AGRP, kv3(&group)).unwrap();
+        EmbeddedAnimations::parse(&buf.encode()).unwrap().unwrap()
+    }
+
+    #[test]
+    fn offsets_take_three_samples_over_the_first_middle_and_last_frame() {
+        let holds = |frames| turning(frames).holds_offsets(0);
+        assert!(holds([Some(0.0); 3]));
+        // Two samples are too few.
+        assert!(!holds([Some(0.0), Some(0.0), None]));
+        assert!(!holds([Some(0.0), None, None]));
+        // The first frame alone would say offsets; the other two sit on the rest.
+        assert!(!holds([Some(0.0), Some(90.0), Some(90.0)]));
+        // Less than half as far from identity as from the rest: 25 of 65 degrees is, 34 of 56 is not.
+        assert!(holds([Some(25.0); 3]));
+        assert!(!holds([Some(34.0); 3]));
+    }
+
     #[test]
     fn an_offset_goes_on_the_rest_pose() {
         let h = std::f32::consts::FRAC_1_SQRT_2;
