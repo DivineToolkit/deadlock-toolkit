@@ -108,6 +108,7 @@ mod operator {
     pub mod end_cap_decay;
     pub mod end_cap_timed_decay;
     pub mod fade_and_kill;
+    pub mod fade_and_kill_for_tracers;
     pub mod fade_in;
     pub mod fade_in_simple;
     pub mod fade_out;
@@ -325,6 +326,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::end_cap_decay::CLASS,
     &operator::end_cap_timed_decay::CLASS,
     &operator::fade_and_kill::CLASS,
+    &operator::fade_and_kill_for_tracers::CLASS,
     &operator::fade_in::CLASS,
     &operator::fade_in_simple::CLASS,
     &operator::fade_out::CLASS,
