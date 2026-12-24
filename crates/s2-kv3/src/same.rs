@@ -1,5 +1,7 @@
 //! Comparing trees by the values they hold, whatever way each value is stored.
 
+use std::collections::{HashMap, VecDeque};
+
 use crate::edit::{number, NodeRef, Number};
 use crate::path::{Path, Seg};
 use crate::read::MAX_DEPTH;
@@ -57,10 +59,14 @@ fn same(a: NodeRef<'_>, b: NodeRef<'_>, at: &mut Vec<Seg>) -> bool {
             if x.len() == y.len() && x.iter().zip(y).all(|((k, _), (l, _))| k == l) {
                 return x.iter().zip(y).all(|((k, n), (_, m))| below(Seg::Key(k.clone()), n.into(), m.into(), at));
             }
+            let mut places: HashMap<&str, VecDeque<usize>> = HashMap::with_capacity(y.len());
+            for (i, (l, _)) in y.iter().enumerate() {
+                places.entry(l).or_default().push_back(i);
+            }
             let mut left: Vec<_> = y.iter().map(Some).collect();
             for (k, n) in x {
-                let found = left.iter_mut().find(|m| m.is_some_and(|(l, _)| l == k)).and_then(Option::take);
-                let Some((_, m)) = found else {
+                let place = places.get_mut(k.as_str()).and_then(VecDeque::pop_front);
+                let Some((_, m)) = place.and_then(|i| left.get_mut(i)).and_then(Option::take) else {
                     at.push(Seg::Key(k.clone()));
                     return false;
                 };
@@ -151,6 +157,25 @@ mod tests {
         assert_eq!(first_difference(&obj(vec![]), &obj(vec![("new", int(1))])).map(|p| p.to_string()).as_deref(), Some("new"));
         let s = |flag| Node { ty: WireType::String, flag, value: Val::String("a.vtex".into()) };
         assert_eq!(first_difference(&s(None), &s(Some(Flag::Resource))), Some(Path::root()));
+    }
+
+    #[test]
+    fn members_in_another_order_are_found_at_once() {
+        // Compared one by one this takes minutes.
+        let many = |order: &mut dyn Iterator<Item = i64>| n(WireType::Object, Val::Object(order.map(|i| (format!("k{i}"), int(i))).collect()));
+        let (a, b) = (many(&mut (0..200_000)), many(&mut (0..200_000).rev()));
+        assert!(same_values(&a, &b));
+        // The first difference is the first in the order of `a`, then the first left over in `b`.
+        let at = |a: Vec<(&str, i64)>, b: Vec<(&str, i64)>| {
+            let of = |m: Vec<(&str, i64)>| obj(m.into_iter().map(|(k, v)| (k, int(v))).collect());
+            first_difference(&of(a), &of(b)).map(|p| p.to_string())
+        };
+        assert_eq!(at(vec![("a", 1), ("b", 2), ("c", 3)], vec![("c", 4), ("b", 5), ("a", 1)]).as_deref(), Some("b"));
+        assert_eq!(at(vec![("a", 1), ("x", 2)], vec![("b", 1), ("a", 1)]).as_deref(), Some("x"));
+        assert_eq!(at(vec![("a", 1)], vec![("c", 1), ("a", 1), ("b", 1)]).as_deref(), Some("c"));
+        assert_eq!(at(vec![("a", 1), ("b", 1), ("a", 2)], vec![("a", 1), ("a", 2), ("b", 1)]), None);
+        assert_eq!(at(vec![("a", 1), ("b", 1), ("a", 2)], vec![("a", 2), ("a", 1), ("b", 1)]).as_deref(), Some("a"));
+        assert_eq!(at(vec![("b", 1), ("a", 1)], vec![("a", 1), ("a", 2), ("b", 1)]).as_deref(), Some("a"));
     }
 
     #[test]
