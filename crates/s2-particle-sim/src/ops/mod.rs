@@ -151,6 +151,7 @@ mod operator {
     pub mod rotate_vector;
     pub mod set_attribute_to_scalar_expression;
     pub mod set_child_control_points;
+    pub mod set_control_points_to_model_particles;
     pub mod set_control_points_to_particle;
     pub mod set_cp_orientation_to_direction;
     pub mod set_cp_to_vector;
@@ -346,6 +347,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::rotate_vector::CLASS,
     &operator::set_attribute_to_scalar_expression::CLASS,
     &operator::set_child_control_points::CLASS,
+    &operator::set_control_points_to_model_particles::CLASS,
     &operator::set_control_points_to_particle::CLASS,
     &operator::set_cp_orientation_to_direction::CLASS,
     &operator::set_cp_to_vector::CLASS,
