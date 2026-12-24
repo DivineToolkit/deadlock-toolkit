@@ -100,7 +100,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         activity: b.text_or("m_ActivityName", String::new())?,
         looping: b.bool_or("m_bForceLoopingAnimation", false)?,
         meshes,
-        material: b.resource("m_hOverrideMaterial").unwrap_or_default(),
+        material: b.resource_or_none("m_hOverrideMaterial")?,
         replaces_all: b.bool("m_bOverrideTranslucentMaterials")?,
         variables: variables.iter().map(|(name, ..)| name.clone()).collect(),
         shadows: !b.bool_or("m_bDisableShadows", false)?,

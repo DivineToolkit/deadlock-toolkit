@@ -7,7 +7,7 @@ use std::sync::Arc;
 use common::*;
 use s2_kv3::Node;
 use s2_particle_sim::draw::{DrawList, Meshes, ModelBatch, ModelSettings, RendererSettings};
-use s2_particle_sim::{Attribute, ControlPoint, ModelShape, Sim, Stop};
+use s2_particle_sim::{Attribute, ControlPoint, ModelShape, Reason, Sim, Stop};
 
 fn listed(models: &[(&str, f64)]) -> Node {
     arr(models.iter().map(|(name, chance)| obj(vec![("m_model", res(name)), ("m_flRelativeProbabilityOfSpawn", num(*chance))])).collect())
@@ -58,6 +58,16 @@ fn a_model_stands_on_its_normal() {
     close(along.records[0].transform, [[0.0, 2.0, 0.0, 10.0], [0.0, 0.0, 2.0, 20.0], [2.0, 0.0, 0.0, 30.0]]);
     let plain = one(vec![("m_bIgnoreNormal", yes()), ("m_vecLocalOffset", nums(&[1.0, 0.0, 0.0]))], vec![]);
     close(plain.records[0].transform, [[2.0, 0.0, 0.0, 12.0], [0.0, 2.0, 0.0, 20.0], [0.0, 0.0, 2.0, 30.0]]);
+}
+
+#[test]
+fn an_override_material_is_read_or_refused() {
+    let with = |material| vec![("m_ModelList", listed(&[("models/a.vmdl", 1.0)])), ("m_hOverrideMaterial", material)];
+    assert_eq!(settings(&drawn_as(1.0, vec![], vec![])).material, None);
+    assert_eq!(settings(&drawn_as(1.0, with(res("materials/a.vmat")), vec![])).material.as_deref(), Some("materials/a.vmat"));
+    let e = effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderModels", with(num(5.0)))]))]);
+    let found = reasons(&e);
+    assert!(matches!(&found[..], [Reason::Unreadable(_)]), "{found:?}");
 }
 
 // 2E9C30, 2E8BC0

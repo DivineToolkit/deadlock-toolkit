@@ -1105,6 +1105,11 @@ impl<'a> Build<'a> {
         }
     }
 
+    /// As [`resource`](Self::resource), for a field that means none when it is absent.
+    pub fn resource_or_none(&mut self, field: &str) -> Result<Option<String>, BuildError> {
+        Ok(if self.value(field)?.is_some() { self.resource(field)? } else { None })
+    }
+
     /// A list of names.
     pub fn texts(&mut self, field: &str) -> Result<Vec<String>, BuildError> {
         let all = match self.value(field)? {
