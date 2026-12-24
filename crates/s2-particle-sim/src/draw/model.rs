@@ -55,8 +55,12 @@ pub struct ModelSettings {
     pub point: Option<usize>,
     /// Whether the middle of the model's box is its origin: move it there before the transform.
     pub center: bool,
-    /// Without it the model stands as it was bound.
+    /// Without it the model stands as it was bound, until [`ModelBatch::blended`].
     pub animated: bool,
+    /// Drawn among the system's other renderers from the start. The game also does it for a model with sequences and blended
+    /// materials unless `apart` is set, and leaves it out for models without sequences (`2E91F0`).
+    pub interleaved: bool,
+    pub apart: bool,
     /// The engine looks this name up in the first model of the list and plays the same number in the others.
     pub sequence: String,
     pub activity: String,
@@ -76,6 +80,9 @@ pub struct ModelSettings {
 pub struct ModelBatch {
     /// The renderer's position in `m_Renderers`.
     pub renderer: usize,
+    /// Whether the models blend with what is behind them, in their turn among the system's renderers, and all of them are
+    /// animated. Otherwise the scene draws them as it draws any other. It begins with the first alpha below 1 and stays.
+    pub blended: bool,
     pub records: Vec<ModelRecord>,
     /// For each record one value per name of [`ModelSettings::variables`].
     pub variables: Vec<[f32; 4]>,
@@ -98,6 +105,7 @@ impl Batch for ModelBatch {
 
     fn reset(&mut self, renderer: usize, _particles: usize) {
         self.renderer = renderer;
+        self.blended = false;
         self.records.clear();
         self.variables.clear();
     }
@@ -125,7 +133,7 @@ mod tests {
             rate: 14.0,
             meshes: [5, 6],
         };
-        let batch = ModelBatch { renderer: 0, records: vec![r], variables: vec![[15.0; 4]] };
+        let batch = ModelBatch { renderer: 0, records: vec![r], variables: vec![[15.0; 4]], blended: false };
         let mut b = Vec::new();
         batch.write(&mut b);
         assert_eq!(b.len(), MODEL_LEN + 16);

@@ -60,6 +60,29 @@ fn a_model_stands_on_its_normal() {
     close(plain.records[0].transform, [[2.0, 0.0, 0.0, 12.0], [0.0, 2.0, 0.0, 20.0], [0.0, 0.0, 2.0, 30.0]]);
 }
 
+// 2E9C30, 2E8BC0
+#[test]
+fn one_faded_model_blends_them_all_from_then_on() {
+    let later = |alpha: f64| {
+        let remap = class("C_OP_SetFloat", vec![("m_nOutputField", int(7)), ("m_InputValue", num(alpha)), ("m_flOpStartFadeInTime", num(0.05))]);
+        vec![remap]
+    };
+    let play = |fields: Vec<(&str, Node)>, operators: Vec<Node>| {
+        let mut fields = fields;
+        fields.push(("m_ModelList", listed(&[("models/a.vmdl", 1.0)])));
+        let renderers = arr(vec![class("C_OP_RenderModels", fields)]);
+        let e = effect(vec![("m_Emitters", arr(vec![burst(2.0)])), ("m_Operators", arr(operators)), ("m_Renderers", renderers)]);
+        let mut sim = sim(&e, 1);
+        [frame(&mut sim).blended, (0..9).map(|_| frame(&mut sim)).last().unwrap_or_default().blended]
+    };
+    assert_eq!(play(vec![], vec![]), [false; 2]);
+    assert_eq!(play(vec![], later(0.5)), [false, true]);
+    assert_eq!(play(vec![("m_flAlphaScale", num(0.9))], vec![]), [true; 2]);
+    assert_eq!(play(vec![("m_bForceDrawInterlevedWithSiblings", yes())], vec![]), [true; 2]);
+    let apart = vec![("m_bForceDrawInterlevedWithSiblings", yes()), ("m_bDoNotDrawInParticlePass", yes())];
+    assert_eq!(play(apart, vec![]), [false; 2]);
+}
+
 #[test]
 fn the_scale_goes_before_or_after_the_turn() {
     let fields = |local: bool| {

@@ -23,6 +23,8 @@ const DEGREES: f32 = f32::from_bits(0x4265_2EE0);
 struct Kept {
     /// Where each was last put, by the particle's id.
     boxes: Vec<(i32, [Vec3; 2])>,
+    /// Whether one was ever not opaque.
+    faded: bool,
 }
 
 struct Models {
@@ -86,7 +88,10 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         2 => Meshes::Mask,
         _ => Meshes::Default,
     };
+    let apart = b.bool("m_bDoNotDrawInParticlePass")?;
     let settings = ModelSettings {
+        interleaved: b.bool("m_bForceDrawInterlevedWithSiblings")? && !apart,
+        apart,
         models: list.into_iter().map(|(model, _)| model).collect(),
         point: b.model_input("m_modelInput")?,
         center: b.bool_or("m_bCenterOffset", false)?,
@@ -177,8 +182,6 @@ fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
         "m_bDisableDepthPrepass",
         "m_bAcceptsDecals",
         "m_bUseMixedResolutionRendering",
-        "m_bForceDrawInterlevedWithSiblings",
-        "m_bDoNotDrawInParticlePass",
         "m_bAllowApproximateTransforms",
         "m_bCannotBeRefracted",
     ]);
@@ -360,6 +363,11 @@ impl Renderer for Models {
         if !shown {
             return;
         }
+        if !kept.faded {
+            let scale = self.color.alpha.collection(cx);
+            let p = cx.particles();
+            kept.faded = (0..p.len()).any(|i| p.float(self.color.alpha2, i) * p.float(Attribute::ALPHA, i) * scale < 1.0);
+        }
         self.put(&mut kept.boxes, cx);
     }
 
@@ -369,10 +377,11 @@ impl Renderer for Models {
         kept.boxes.iter().filter(|(id, _)| alive.contains(id)).map(|(_, b)| *b).reduce(math::around_both)
     }
 
-    fn draw(&self, _: &Kept, cx: &mut DrawCx<'_>, out: &mut ModelBatch) {
+    fn draw(&self, kept: &Kept, cx: &mut DrawCx<'_>, out: &mut ModelBatch) {
         if !cx.has_model(self.settings.point) && self.total() <= 0.0 {
             return;
         }
+        out.blended = self.settings.interleaved || kept.faded;
         let place = &self.place;
         let radius = place.radius.as_ref().map_or(1.0, |v| v.collection(cx));
         let alpha = self.color.alpha.collection(cx);
