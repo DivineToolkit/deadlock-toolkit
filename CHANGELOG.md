@@ -76,6 +76,8 @@ The whole workspace moves to version 0.2.0 when this is released.
 #### Fixed
 
 - A transform input reads even when a field its type ignores holds something unreadable.
+- An initializer carried as a `Part` out of a system of behavior version 5 or older that has no
+  `m_nFirstMultipleOverride_BackwardCompat` stays one that the engine can skip.
 
 ### s2-particle-sim
 
