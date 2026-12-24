@@ -53,6 +53,8 @@ pub struct Definition {
     pub snapshot: Option<(String, usize)>,
     first_override: i32,
     pub(crate) hitboxes_or_bounds: bool,
+    /// The model its renderers draw first; the inner is `None` when none of them names one.
+    pub drawn_model: Option<Option<String>>,
     /// Added to the box round the particles; `None` for a system without one.
     pub(crate) margin: Option<[Vec3; 2]>,
 }
@@ -109,6 +111,7 @@ impl Definition {
             },
             first_override: int("m_nFirstMultipleOverride_BackwardCompat")?,
             hitboxes_or_bounds: !matches!(o.effective("m_bShouldHitboxesFallbackToRenderBounds")?.value(), Some(Value::Bool(false))),
+            drawn_model: None,
             margin: match o.effective("m_bInfiniteBounds")?.value() {
                 Some(Value::Bool(true)) => None,
                 _ => Some([vector("m_BoundingBoxMin")?, vector("m_BoundingBoxMax")?]),
@@ -223,6 +226,24 @@ pub(crate) fn without(file: &ParticleFile, off: impl IntoIterator<Item = (List, 
     Ok(file)
 }
 
+/// Each renderer is asked in turn until one names a model (slot 58).
+fn drawn_model(system: &System<'_>, version: i64) -> Option<Option<String>> {
+    let name = |o: ObjectRef<'_>, field: &str| match o.effective(field).ok()?.value() {
+        Some(Value::Resource(s)) if !s.is_empty() => Some(s.clone()),
+        _ => None,
+    };
+    let mut models = system.functions(List::Renderers).into_iter().filter_map(Entry::function).filter(|f| version < 5 || !is_disabled(f)).map(|f| {
+        let o = f.typed().ok()?;
+        match f.class() {
+            "C_OP_RenderModels" => name(*o.objects("m_ModelList").ok()?.first()?, "m_model"),
+            "C_OP_RenderSimpleModelCollection" => name(o, "m_hModel"),
+            _ => None,
+        }
+    });
+    let first = models.next()?;
+    Some(first.or_else(|| models.flatten().next()))
+}
+
 impl Program {
     /// Compiles a file with every class this crate has. An older file is converted first, as the engine does. What
     /// cannot run is in the report; the rest runs without it.
@@ -244,7 +265,8 @@ impl Program {
 
     fn compile(system: &System<'_>, registry: &[&ClassDef]) -> Result<Program, SimError> {
         let object = system.typed()?;
-        let definition = Definition::read(object)?;
+        let mut definition = Definition::read(object)?;
+        definition.drawn_model = drawn_model(system, definition.behavior_version);
         let child = |c: Child<'_>| ChildReport { name: c.name().unwrap_or_default().to_owned(), endcap_only: c.end_cap() };
         let mut report = SystemReport {
             functions: Vec::new(),

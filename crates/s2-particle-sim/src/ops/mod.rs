@@ -62,6 +62,7 @@ mod initializer {
     pub mod position_warp_scalar;
     pub mod quantize_float;
     pub mod random_color;
+    pub mod random_named_model_sequence;
     pub mod random_second_sequence;
     pub mod random_sequence;
     pub mod random_yaw_flip;
@@ -261,6 +262,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::position_warp_scalar::CLASS,
     &initializer::quantize_float::CLASS,
     &initializer::random_color::CLASS,
+    &initializer::random_named_model_sequence::CLASS,
     &initializer::random_second_sequence::CLASS,
     &initializer::random_sequence::CLASS,
     &initializer::random_yaw_flip::CLASS,

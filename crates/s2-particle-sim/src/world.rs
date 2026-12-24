@@ -15,6 +15,12 @@ pub use planes::{Again, Look, Plane, Planes};
 pub trait World: Debug + Send + Sync {
     /// What the line meets first; `None` when nothing.
     fn trace(&self, ray: &Ray) -> Option<Hit>;
+
+    /// The names of a model's sequences, in the order that particles number them by; `None` when there is no such model.
+    /// Asked once by each function that gives particles a sequence by its name, so set the world before the first step.
+    fn sequences(&self, _model: &str) -> Option<Vec<String>> {
+        None
+    }
 }
 
 /// A line and what it can meet.
@@ -120,6 +126,11 @@ impl StepCx {
     /// Where a line ends; one that meets nothing has a fraction of 1 and ends at its end.
     pub fn trace(&self, ray: &Ray) -> Hit {
         self.world.trace(ray).unwrap_or_else(|| Hit::miss(ray))
+    }
+
+    /// What a model's sequences are called; see [`World::sequences`].
+    pub fn sequences(&self, model: &str) -> Option<Vec<String>> {
+        self.world.sequences(model)
     }
 
     /// The planes of one kind, 0 to 2, that the topmost system keeps for all below it (+216).
