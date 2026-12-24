@@ -62,3 +62,13 @@ fn particles_die_of_age_only_when_asked() {
     assert_eq!(after(vec![("m_nParticlesToMaintain", int(9)), ("m_bLifespanDecay", no())]), 5);
     assert_eq!(after(vec![("m_nParticlesToMaintain", int(9)), ("m_bLifespanDecay", yes())]), 0);
 }
+
+// 1D8230: with a delay too the newest are the ones marked.
+#[test]
+fn a_delay_marks_the_newest_when_asked() {
+    let fields = vec![("m_nParticlesToMaintain", int(3)), ("m_flDecayDelay", num(0.125)), ("m_bKillNewest", yes())];
+    let mut s = system(9.0, fields);
+    s.step(TICK);
+    let marked: Vec<_> = (0..s.particles().len()).map(|i| s.particles().float(Attribute::LIFETIME, i) < 0.0).collect();
+    assert_eq!(marked, [false, false, false, true, true]);
+}
