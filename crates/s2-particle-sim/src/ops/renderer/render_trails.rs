@@ -140,7 +140,14 @@ impl Renderer for Trails {
         let [min_size, max_size] = self.size;
         out.params = SpriteParams { min_size, max_size, start_fade_size, end_fade_size, center_offset: [0.0; 2], ..self.look.params(cx, &mut out.textures) };
         out.lit = self.look.is_lit(&out.params);
-        let scales = self.look.scales(cx);
+        let mut scales = self.look.scales(cx);
+        // `2DCE00`
+        if scales.radius == 0.0 {
+            return;
+        }
+        if scales.radius < 0.0 {
+            scales.radius = 1.0;
+        }
         let ends = self.ends.each_ref().map(|e| (e.radius.reader(cx), e.color.collection(cx), e.alpha.reader(cx)));
         let cx = &*cx;
         let p = cx.particles();

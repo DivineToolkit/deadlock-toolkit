@@ -211,9 +211,24 @@ fn a_rope_cuts_its_colours_and_scales_alpha_twice() {
 }
 
 fn trail(more: Vec<Node>, fields: Vec<(&str, Node)>) -> StripRecord {
+    trails(more, fields).records[0]
+}
+
+fn trails(more: Vec<Node>, fields: Vec<(&str, Node)>) -> StripBatch {
     let inits = [vec![vector(Attribute::POSITION, nums(&[0.0, 0.0, 100.0])), init(Attribute::TRAIL_LENGTH, num(0.5))], more].concat();
     let e = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", arr(inits)), ("m_Renderers", arr(vec![class("C_OP_RenderTrails", fields)]))]);
-    last_strips(&e, 1).records[0]
+    last_strips(&e, 1)
+}
+
+// 2DCE00
+#[test]
+fn a_trail_takes_a_negative_scale_for_1_and_0_for_nothing() {
+    let radii = |scale: f64| {
+        let b = trails(vec![], vec![("m_nPrevPntSource", int(17)), ("m_flRadiusScale", num(scale))]);
+        b.records.iter().map(|r| r.points[1].radius).collect::<Vec<_>>()
+    };
+    assert_eq!([2.0, 1.0, -2.0].map(radii), [[10.0], [5.0], [5.0]]);
+    assert_eq!(radii(0.0), []);
 }
 
 /// Heights and radii.
