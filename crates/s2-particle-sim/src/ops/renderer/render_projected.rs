@@ -32,7 +32,9 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     b.expect_false("m_bProjectCharacter")?;
     let world = b.bool_or("m_bProjectWorld", true)?;
     b.expect("m_bProjectWorld", world);
-    b.ignore(&["m_bProjectWater", "m_bCannotBeRefracted"]);
+    // Nor was a reader of this found; the game's files only ever turn it off.
+    b.ignore(&["m_bProjectWater"]);
+    b.ignore(&["m_bCannotBeRefracted"]);
     Ok(Built::renderer(Projected {
         settings: ProjectedSettings {
             materials,
