@@ -65,7 +65,8 @@ Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game
 `snapshot::Snapshot::read` reads a particle snapshot (`vsnap_c`): the particle count, the attributes by name and type, the bone
 names, and the `SNAP` block unpacked. `column` gives an attribute as `particles.dll` holds it, by attribute number
 (`attribute_number` maps a name): names matched without case, int and float arrays converted to what the column holds, bone
-columns from `skinning`, or from `hitbox` when there is none. `float`, `vector`, `int` and `bones` look up one value, the index
+columns from `skinning`, or from `hitbox` when there is none. Where the engine writes nothing into a column, its storage
+is uncleared memory and the zeros the reader gives are a stand-in. `float`, `vector`, `int` and `bones` look up one value, the index
 wrapped at the count. `read_with` takes `Limits`: one heap budget for everything the file makes the reader hold (64 MiB by
 default). There is no writer. Gate: `cargo test -p s2-particle --release --test snapshot -- --ignored --nocapture`.
 

@@ -1,7 +1,8 @@
 //! Particle snapshots (`vsnap_c`), read only: per-particle attributes that effects start from or follow.
 //!
 //! `DATA` names the particle count, the attributes and a string list; `SNAP` holds the attribute arrays, LZ compressed
-//! or stored. [`Snapshot::attributes`] is the file as written; [`Snapshot::column`] is what `particles.dll` makes of it.
+//! or stored. [`Snapshot::attributes`] is the file as written; [`Snapshot::column`] is the columns `particles.dll` makes
+//! of it, with zeros standing in for the values it leaves unset.
 
 use std::mem::size_of;
 
@@ -244,8 +245,9 @@ impl Snapshot {
         self.columns.iter().map(|(n, c)| (*n, c))
     }
 
-    /// The column of an attribute number; `None` when the snapshot does not have it. Where the file's array does not
-    /// fit the column, the values are zero.
+    /// The column of an attribute number; `None` when the snapshot does not have it. Where the engine fills nothing
+    /// (a skipped array, or a type that does not fit the column), it has allocated the storage without clearing it
+    /// (`particles.dll` 0x180375A60): the zeros given here are a stand-in, not the engine's values.
     pub fn column(&self, attribute: u8) -> Option<&Column> {
         self.columns.iter().find(|(n, _)| *n == attribute).map(|(_, c)| c)
     }
