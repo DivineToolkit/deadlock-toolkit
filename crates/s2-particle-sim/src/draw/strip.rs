@@ -9,6 +9,7 @@ pub const STRIP_LEN: usize = 148;
 
 /// One end of the middle span of a strip's segment, or a point beyond it that only bends the curve.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub struct StripPoint {
     pub position: Vec3,
     /// Half the width.
@@ -22,6 +23,7 @@ pub struct StripPoint {
 /// to 1 across it, a corner is at `place + x * radius * unit(cross(the curve's direction, facing))`, where facing goes to the
 /// camera, or is what [`StripSettings::orientation`] says.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub struct StripRecord {
     /// As in a [sprite's record](super::SpriteRecord); always 0 for a rope.
     pub random: f32,

@@ -1,5 +1,6 @@
-/// What a simulation may use at most.
+/// What a simulation may use at most. Change the fields of the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Limits {
     /// Particles alive at once.
     pub max_particles: usize,

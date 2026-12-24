@@ -20,6 +20,7 @@ pub enum Meshes {
 
 /// One particle's model (`2EB070`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub struct ModelRecord {
     /// A position in [`ModelSettings::models`], or -1 for the model of [`ModelSettings::point`].
     pub model: i32,

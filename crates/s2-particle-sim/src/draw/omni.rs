@@ -6,6 +6,7 @@ pub const OMNI_LEN: usize = 56;
 
 /// One light that fades with the square of the distance (`2F9650`, `3826E0`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub struct OmniRecord {
     pub position: Vec3,
     pub range: f32,

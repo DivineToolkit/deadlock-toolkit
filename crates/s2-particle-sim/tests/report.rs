@@ -81,7 +81,9 @@ fn what_the_system_asks_for_is_named() {
 #[test]
 fn a_limit_is_an_error() {
     let p = Arc::new(Program::build(&effect(vec![("m_nMaxParticles", int(500))])).unwrap());
-    let options = Options { limits: Limits { max_particles: 499 }, ..Options::default() };
+    let mut limits = Limits::default();
+    limits.max_particles = 499;
+    let options = Options { limits, ..Options::default() };
     let e = Sim::new(p, Arc::new(Tables::substitute()), options).unwrap_err();
     assert!(matches!(e, SimError::TooManyParticles { wanted: 500, limit: 499 }));
 }

@@ -31,6 +31,7 @@ pub enum Falloff {
 
 /// One light (`2F6A80`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub struct LightRecord {
     pub position: Vec3,
     pub range: f32,

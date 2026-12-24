@@ -411,7 +411,9 @@ fn an_effect_without_end_is_refused() {
     let files = vec![("root", effect(vec![children(&["root"])]))];
     assert!(matches!(load_effect(&files, EffectLimits::default()), Err(SimError::TooDeep(32))));
     let files = vec![("root", effect(vec![children(&["root", "root"])]))];
-    assert!(matches!(load_effect(&files, EffectLimits { max_systems: 20, max_depth: 1000 }), Err(SimError::TooManySystems(20))));
+    let mut limits = EffectLimits::default();
+    (limits.max_systems, limits.max_depth) = (20, 1000);
+    assert!(matches!(load_effect(&files, limits), Err(SimError::TooManySystems(20))));
 }
 
 // 38B80

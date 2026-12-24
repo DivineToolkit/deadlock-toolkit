@@ -95,6 +95,8 @@ pub enum Seed {
     Explicit(NonZeroU32),
 }
 
+/// How a simulation starts and computes. Later versions add fields: write `Options { light, ..Options::default() }`, or start
+/// from [`seeded`](Options::seeded) or [`unseeded`](Options::unseeded), and never name every field.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Options {
     pub seed: Seed,

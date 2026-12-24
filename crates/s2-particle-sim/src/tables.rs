@@ -21,6 +21,7 @@ const NOISE_HASH: u64 = 0x86EF_FACD_10FF_DEBE;
 
 /// Where a table comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Source {
     /// The table the classes were checked with.
     Verified,

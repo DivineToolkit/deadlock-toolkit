@@ -21,8 +21,9 @@ use crate::tables::Tables;
 use crate::tree::{Child, Place};
 use crate::usage::PointKind;
 
-/// How far [`Effect::load`] goes. The engine has no such limits.
+/// How far [`Effect::load`] goes. The engine has no such limits. Change the fields of the default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct EffectLimits {
     pub max_systems: usize,
     /// Systems from the effect down to its deepest child.

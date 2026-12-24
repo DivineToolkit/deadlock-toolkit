@@ -39,8 +39,14 @@ impl Renderer for Ropes {
     fn draw(&self, state: &(u32, usize), cx: &mut DrawCx<'_>, out: &mut StripBatch) {
         out.v = [state.0 as f32, state.1 as f32];
         for i in 1..cx.particles().len() {
-            let points = [i - 1, i - 1, i, i].map(|i| StripPoint { position: cx.vector(Attribute::POSITION, i), radius: 1.0 });
-            out.records.push(StripRecord { points, sequence: 2.0, ..StripRecord::default() });
+            let mut r = StripRecord::default();
+            r.points = [i - 1, i - 1, i, i].map(|i| {
+                let mut p = StripPoint::default();
+                (p.position, p.radius) = (cx.vector(Attribute::POSITION, i), 1.0);
+                p
+            });
+            r.sequence = 2.0;
+            out.records.push(r);
         }
     }
 }

@@ -445,6 +445,7 @@ pub fn round(v: f32) -> i32 {
 
 /// How `1/x` and `1/sqrt(x)` are computed where the engine uses the processor's approximate instructions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum Reciprocal {
     /// The true value: off by at most 1 part in 2,700 from what the game computes, on any processor.
     #[default]

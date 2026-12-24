@@ -50,7 +50,9 @@ impl Renderer for Models {
     fn draw(&self, state: &Self::State, cx: &mut DrawCx<'_>, out: &mut ModelBatch) {
         for i in 0..cx.particles().len() {
             let model = state.get(&cx.particles().int(Attribute::ID, i)).copied().unwrap_or(-1);
-            out.records.push(ModelRecord { model, ..ModelRecord::default() });
+            let mut r = ModelRecord::default();
+            r.model = model;
+            out.records.push(r);
             out.variables.push([1.0; 4]);
         }
     }

@@ -7,6 +7,7 @@ pub const RECORD_LEN: usize = 76;
 
 /// One sprite, in the layout of the engine's instance buffer (`2D4710`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub struct SpriteRecord {
     /// A number in 0 to 1 that stays with the particle.
     pub random: f32,

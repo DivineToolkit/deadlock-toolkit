@@ -5,6 +5,7 @@ pub const PROJECTED_LEN: usize = 64;
 
 /// A material that one particle lays on the surfaces inside its box (`2F2B50`).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
 pub struct ProjectedRecord {
     /// From a cube of side 1 about the origin to the world, by rows. The box is always centred on the particle. The
     /// material looks along the cube's z; the texture's u grows with x and its v against y.
