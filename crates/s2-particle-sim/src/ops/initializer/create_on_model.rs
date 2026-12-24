@@ -24,13 +24,16 @@ struct OnModel {
     bias: VectorValue,
     local: bool,
     shell: FloatValue,
+    /// Whether it was to pick places on the mesh, which has more attributes.
+    mesh: bool,
 }
 
 /// More tries than any file asks for; each particle takes as long as it has tries.
 const MOST_TRIES: i32 = 1024;
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
-    b.expect_false("m_bUseMesh")?;
+    let mesh = b.bool_or("m_bUseMesh", false)?;
+    b.expect("m_bUseMesh", !mesh);
     b.ignore(&["m_flMeshNormalOffset"]);
     let tries = b.int("m_nForceInModel")?;
     if !(0..=MOST_TRIES).contains(&tries) {
@@ -51,6 +54,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         bias: b.vector_input("m_vecDirectionBias")?,
         local: b.bool("m_bLocalCoords")?,
         shell: b.float_input("m_flShellSize")?,
+        mesh,
         hitboxes,
     };
     Ok(Built::initializer(on_model))
@@ -88,8 +92,13 @@ impl Initializer for OnModel {
     type State = ();
 
     fn access(&self) -> Access {
+        let on_mesh = Attribute::NORMAL.set() | Attribute::BONES.set() | Attribute::BONE_WEIGHTS.set();
         let writes = Attribute::POSITION.set() | Attribute::PREVIOUS_POSITION.set() | Attribute::HITBOX.set() | Attribute::HITBOX_RELATIVE.set();
-        Access { reads: Attribute::CREATION_TIME.set(), writes: writes | Attribute::CREATION_TIME.set(), ..Access::default() }
+        Access {
+            reads: Attribute::CREATION_TIME.set(),
+            writes: writes | Attribute::CREATION_TIME.set() | if self.mesh { on_mesh } else { AttributeSet::EMPTY },
+            ..Access::default()
+        }
     }
 
     fn run(&self, _: &mut (), cx: &mut StepCx, new: Range<usize>) {
