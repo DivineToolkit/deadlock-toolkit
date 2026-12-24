@@ -484,7 +484,8 @@ impl EmbeddedAnimations {
 
     /// Whether animation `anim` stores offsets from the rest pose, to be put on it with [`BoneSample::over`]. No
     /// flag in the file says so: on bones that rest well away from identity, the samples of an offset lie less than
-    /// half as far from identity as from the rest rotation, over the first, middle and last frame.
+    /// half as far from identity as from the rest rotation, over the first, middle and last frame. It does not look at
+    /// [`EmbeddedAnimation::delta`]; test that first.
     pub fn holds_offsets(&self, anim: usize) -> bool {
         let Some(last) = self.animations.get(anim).and_then(|a| a.frame_count.checked_sub(1)) else { return false };
         let (mut samples, mut to_identity, mut to_rest) = (0, 0.0, 0.0);

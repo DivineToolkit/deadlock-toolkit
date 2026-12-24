@@ -95,7 +95,7 @@ impl<'a> Texture<'a> {
 
     /// The picture's size at mip 0: the fill size when the stored size is that padded to a power of two (at least 4)
     /// on each axis, else the stored size. A texture packed from several pictures has the size of the first there,
-    /// often one pixel, and is all picture.
+    /// often one pixel, and is all picture. The file states no such rule: it is read off how the two sizes lie.
     pub fn display_size(&self) -> (u16, u16) {
         let (w, h) = (self.header.width, self.header.height);
         let padded = |full: u16, own: u16| full == own || u32::from(full) == u32::from(own).next_power_of_two().max(4);
@@ -190,7 +190,8 @@ impl<'a> Texture<'a> {
     }
 
     /// The file with a fill-to-power-of-two entry of `width` x `height`: an existing one takes the size, else one is
-    /// added with the game's 128-byte payload. Panorama draws the image at this size.
+    /// added with the game's 128-byte payload. Panorama draws the image at this size. [`Texture::display_size`] gives it
+    /// only when the stored size is it padded to a power of two; [`Texture::fill_size`] always does.
     pub fn with_fill_size(&self, width: u16, height: u16) -> Result<Vec<u8>> {
         if width == 0 || height == 0 {
             return Err(Error::Zero { what: "fill size" });
