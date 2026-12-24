@@ -115,6 +115,7 @@ pub struct StepCx {
     /// Whether the system was stopped and not started again since.
     pub(crate) stopped: bool,
     pub(crate) stop: Option<Stop>,
+    pub(crate) restarts: bool,
     /// What [`emitters_finished`](StepCx::emitters_finished) answers in this step.
     pub(crate) emitters_done: bool,
     /// The system above, there only while this one runs.
@@ -190,6 +191,12 @@ impl StepCx {
     /// Stops the system once the current operator has ended. The rest of the step already runs in the endcap.
     pub fn stop(&mut self, stop: Stop) {
         self.stop = Some(stop);
+    }
+
+    /// Makes the functions of the system and of all below it begin anew once the current operator has run, before
+    /// [`Operator::restarted`]; time and particles stay (`3FCF0`, mode 0).
+    pub fn restart_functions(&mut self) {
+        self.restarts = true;
     }
 
     /// Whether no emitter of this system will emit again, as its pre-emission operators find it (`4C370`).
@@ -378,6 +385,8 @@ pub trait Operator: Send + Sync + 'static {
     /// Most classes go over the blocks of four (the system's +78) and so through [`Particles::lanes`], some over the
     /// particles (+74) and through `len`.
     fn run(&self, state: &mut Self::State, cx: &mut StepCx, strength: f32);
+    /// What is left to do when it had the [functions begin anew](StepCx::restart_functions).
+    fn restarted(&self, _state: &mut Self::State, _cx: &mut StepCx) {}
     /// Whether it moves the particles as the engine's movement does, with [`StepCx::add_forces`] and
     /// [`StepCx::enforce_constraints`].
     fn takes_forces(&self) -> bool {
@@ -677,6 +686,7 @@ pub(crate) trait AnyOperator: Send + Sync {
     fn new_state(&self, random: &mut Random) -> State;
     fn begin_with(&self, state: &mut State, cx: &mut StepCx);
     fn run_with(&self, state: &mut State, cx: &mut StepCx, strength: f32);
+    fn restarted_with(&self, state: &mut State, cx: &mut StepCx);
     fn restart_with(&self, state: &mut State, cx: &mut StepCx);
 }
 
@@ -704,6 +714,12 @@ impl<T: Operator> AnyOperator for T {
     fn run_with(&self, state: &mut State, cx: &mut StepCx, strength: f32) {
         if let Some(s) = state.get_mut() {
             self.run(s, cx, strength);
+        }
+    }
+
+    fn restarted_with(&self, state: &mut State, cx: &mut StepCx) {
+        if let Some(s) = state.get_mut() {
+            self.restarted(s, cx);
         }
     }
 }

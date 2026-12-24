@@ -215,6 +215,7 @@ impl Sim {
             lent: None,
             stopped: false,
             stop: None,
+            restarts: false,
             emitters_done: false,
             parent: None,
             children,
@@ -645,6 +646,12 @@ impl Sim {
         for (k, state) in self.cx.lent.take().into_iter().flat_map(|(_, lent)| lent) {
             if let Some(slot) = self.states.get_mut(k) {
                 *slot = state;
+            }
+        }
+        if std::mem::take(&mut self.cx.restarts) {
+            self.restart_functions();
+            if let (Some(Role::Operator(f)), Some(state)) = (role, self.states.get_mut(i)) {
+                f.restarted_with(state, &mut self.cx);
             }
         }
         for (event, particles) in std::mem::take(&mut self.cx.raised) {
