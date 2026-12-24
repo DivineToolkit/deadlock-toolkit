@@ -164,6 +164,7 @@ mod preemission {
     pub mod distance_between_cps_to_cp;
     pub mod hsv_shift_to_cp;
     pub mod play_end_cap_when_finished;
+    pub mod remap_cp_to_cp;
     pub mod remap_speed_to_cp;
     pub mod repeated_trigger_child_group;
     pub mod set_control_point_field_from_vector_expression;
@@ -336,6 +337,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &preemission::distance_between_cps_to_cp::CLASS,
     &preemission::hsv_shift_to_cp::CLASS,
     &preemission::play_end_cap_when_finished::CLASS,
+    &preemission::remap_cp_to_cp::CLASS,
     &preemission::remap_speed_to_cp::CLASS,
     &preemission::repeated_trigger_child_group::CLASS,
     &preemission::set_control_point_field_from_vector_expression::CLASS,
