@@ -115,6 +115,10 @@ pub enum Error {
     MissingBlock(FourCC),
     #[error("DATA {path}: {want}")]
     Field { path: String, want: &'static str },
+    #[error("{0} particles: the engine takes 1 to 2147483647")]
+    NoParticles(u64),
+    #[error("no attribute the engine knows")]
+    NoAttributes,
     #[error("SNAP: {0}")]
     Compression(&'static str),
     #[error("the snapshot needs {need} heap bytes, the limit is {limit}")]
@@ -187,6 +191,8 @@ pub struct Snapshot {
 }
 
 impl Snapshot {
+    /// Refuses what the engine refuses in `DATA` and `SNAP`, among them no particles and no attribute it knows. The
+    /// resource version is not checked: what the engine accepts there was not read.
     pub fn read(bytes: &[u8]) -> Result<Self> {
         Self::read_with(bytes, Limits::default())
     }
@@ -201,7 +207,8 @@ impl Snapshot {
         let data = unpack(block(FourCC::SNAP)?, &mut budget)?;
         let root = NodeRef { ty: doc.root.ty, flag: doc.root.flag, value: &doc.root.value };
         let count = member(root, "num_particles").and_then(|n| n.as_u64()).ok_or_else(|| bad("num_particles", "a count"))?;
-        let count = usize::try_from(count).map_err(|_| Error::TooLarge { need: count, limit: limits.max_heap_bytes })?;
+        // The engine holds the count in a signed 32-bit integer and refuses one below 1.
+        let count = i32::try_from(count).ok().filter(|&n| n > 0).and_then(|n| usize::try_from(n).ok()).ok_or(Error::NoParticles(count))?;
         let list = member(root, "attributes").filter(is_array).ok_or_else(|| bad("attributes", "an array"))?;
         let mut attributes = Vec::new();
         for (i, a) in list.items().enumerate() {
@@ -217,6 +224,9 @@ impl Snapshot {
             }
         }
         let columns = columns(count, &attributes, &mut budget)?;
+        if columns.is_empty() {
+            return Err(Error::NoAttributes);
+        }
         Ok(Self { count, attributes, strings, columns })
     }
 
@@ -573,7 +583,8 @@ mod tests {
 
     #[test]
     fn every_copy_of_an_array_counts_against_the_limit() {
-        let attributes = [("made_up", "float", 0, 4000); 200];
+        let mut attributes = vec![("made_up", "float", 0, 4000); 200];
+        attributes.push(("position", "x", 0, 0));
         assert!(over(&file(1000, &attributes, &[], &stored(&[0; 4000])), 400_000));
     }
 
@@ -593,6 +604,19 @@ mod tests {
     fn data_is_decoded_within_the_limit() {
         let bytes = file(1, &[("position", "x", 0, 0)], &[], &stored(&[0; 4]));
         assert!(Snapshot::read_with(&bytes, Limits::new(64)).is_err());
+    }
+
+    #[test]
+    fn what_the_engine_refuses_is_refused() {
+        let none = file(0, &[("position", "float3", 0, 0)], &[], &stored(&[0; 4]));
+        assert!(matches!(Snapshot::read(&none), Err(Error::NoParticles(0))));
+        let negative = file(1 << 31, &[("position", "float3", 0, 0)], &[], &stored(&[0; 4]));
+        assert!(matches!(Snapshot::read(&negative), Err(Error::NoParticles(_))));
+        let unknown = file(1, &[("made_up", "float", 0, 4)], &[], &stored(&[0; 4]));
+        assert!(matches!(Snapshot::read(&unknown), Err(Error::NoAttributes)));
+        // Bone columns are attributes too.
+        let bones = file(1, &[("skinning", "x", 0, 0)], &[], &stored(&[0; 4]));
+        assert!(Snapshot::read(&bones).is_ok());
     }
 
     #[test]
