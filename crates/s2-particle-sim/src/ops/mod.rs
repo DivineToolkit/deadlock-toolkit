@@ -59,6 +59,7 @@ mod initializer {
     pub mod position_place_on_ground;
     pub mod position_warp;
     pub mod position_warp_scalar;
+    pub mod quantize_float;
     pub mod random_color;
     pub mod random_second_sequence;
     pub mod random_sequence;
@@ -244,6 +245,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::position_place_on_ground::CLASS,
     &initializer::position_warp::CLASS,
     &initializer::position_warp_scalar::CLASS,
+    &initializer::quantize_float::CLASS,
     &initializer::random_color::CLASS,
     &initializer::random_second_sequence::CLASS,
     &initializer::random_sequence::CLASS,
