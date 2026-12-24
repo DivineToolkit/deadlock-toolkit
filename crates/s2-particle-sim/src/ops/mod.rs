@@ -146,6 +146,7 @@ mod operator {
     pub mod set_child_control_points;
     pub mod set_control_points_to_particle;
     pub mod set_cp_orientation_to_direction;
+    pub mod set_cp_to_vector;
     pub mod set_float;
     pub mod set_float_attribute_to_vector_expression;
     pub mod set_float_collection;
@@ -326,6 +327,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::set_child_control_points::CLASS,
     &operator::set_control_points_to_particle::CLASS,
     &operator::set_cp_orientation_to_direction::CLASS,
+    &operator::set_cp_to_vector::CLASS,
     &operator::set_float::CLASS,
     &operator::set_float_attribute_to_vector_expression::CLASS,
     &operator::set_float_collection::CLASS,
