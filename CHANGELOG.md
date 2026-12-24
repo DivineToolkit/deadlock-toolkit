@@ -5,6 +5,8 @@ no change to its code. **Breaking** marks a change that can stop a caller from c
 
 ## [Unreleased]
 
+The whole workspace moves to version 0.2.0 when this is released.
+
 ### s2-anim
 
 #### Added
