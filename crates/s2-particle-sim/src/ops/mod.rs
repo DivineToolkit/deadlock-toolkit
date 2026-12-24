@@ -111,6 +111,7 @@ mod operator {
     pub mod lock_to_saved_sequential_path_v2;
     pub mod maintain_sequential_path;
     pub mod max_velocity;
+    pub mod model_cull;
     pub mod move_to_hitbox;
     pub mod movement_place_on_ground;
     pub mod movement_rotate_particle_around_axis;
@@ -305,6 +306,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::lock_to_saved_sequential_path_v2::CLASS,
     &operator::maintain_sequential_path::CLASS,
     &operator::max_velocity::CLASS,
+    &operator::model_cull::CLASS,
     &operator::move_to_hitbox::CLASS,
     &operator::movement_place_on_ground::CLASS,
     &operator::movement_rotate_particle_around_axis::CLASS,
