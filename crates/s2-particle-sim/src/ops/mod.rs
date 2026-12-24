@@ -23,6 +23,7 @@ mod emitter {
 mod force {
     pub mod attract_to_control_point;
     pub mod curl_noise_force;
+    pub mod intra_particle_force;
     pub mod local_acceleration_force;
     pub mod random_force;
     pub mod time_varying_force;
@@ -251,6 +252,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &emitter::noise_emitter::CLASS,
     &force::attract_to_control_point::CLASS,
     &force::curl_noise_force::CLASS,
+    &force::intra_particle_force::CLASS,
     &force::local_acceleration_force::CLASS,
     &force::random_force::CLASS,
     &force::time_varying_force::CLASS,

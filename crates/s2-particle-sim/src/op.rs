@@ -287,6 +287,11 @@ impl StepCx {
         self.bounds
     }
 
+    /// Whether that box holds anything.
+    pub fn has_bounds(&self) -> bool {
+        self.bounds != crate::bounds::NOTHING
+    }
+
     /// Whether this step ran past the frame, which only a minimum time step does.
     pub fn ran_past_frame(&self) -> bool {
         let t = &self.time;

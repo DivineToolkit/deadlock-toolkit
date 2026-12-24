@@ -27,6 +27,7 @@ mod gate;
 pub mod math;
 pub mod model;
 mod needs;
+mod neighbours;
 #[doc(hidden)]
 pub mod noise;
 #[doc(hidden)]
