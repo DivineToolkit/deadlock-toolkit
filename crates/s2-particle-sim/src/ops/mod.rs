@@ -182,6 +182,7 @@ mod preemission {
     pub mod set_control_point_rotation;
     pub mod set_control_point_to_center;
     pub mod set_control_point_to_impact_point;
+    pub mod set_control_point_to_player;
     pub mod set_control_point_to_vector_expression;
     pub mod set_cp_orientation_to_point_at_cp;
     pub mod set_parent_control_points_to_child_cp;
@@ -364,6 +365,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &preemission::set_control_point_rotation::CLASS,
     &preemission::set_control_point_to_center::CLASS,
     &preemission::set_control_point_to_impact_point::CLASS,
+    &preemission::set_control_point_to_player::CLASS,
     &preemission::set_control_point_to_vector_expression::CLASS,
     &preemission::set_cp_orientation_to_point_at_cp::CLASS,
     &preemission::set_parent_control_points_to_child_cp::CLASS,
