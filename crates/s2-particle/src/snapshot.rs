@@ -61,7 +61,7 @@ enum Kind {
 }
 
 // The names the engine looks for, with the attribute number and what its column holds.
-const NAMES: [(&str, u8, Kind); 34] = [
+const NAMES: [(&str, u8, Kind); 31] = [
     ("position", 0, Kind::Vector),
     ("lifespan", 1, Kind::Float),
     ("velocity", 2, Kind::Vector),
@@ -93,15 +93,11 @@ const NAMES: [(&str, u8, Kind); 34] = [
     ("box_maxs", 42, Kind::Vector),
     ("box_angles", 43, Kind::Vector),
     ("rope_segment_id", 47, Kind::Int),
-    // Not looked up by name: the bone columns come from `skinning` or `hitbox`.
-    ("", BONE_INDICES, Kind::Int),
-    ("", BONE_WEIGHTS, Kind::Vector),
-    ("", u8::MAX, Kind::Float),
 ];
 
 /// The attribute number the engine gives a snapshot attribute of this name, matched without case.
 pub fn attribute_number(name: &str) -> Option<u8> {
-    NAMES.iter().find(|(n, ..)| !n.is_empty() && n.eq_ignore_ascii_case(name)).map(|&(_, a, _)| a)
+    NAMES.iter().find(|(n, ..)| n.eq_ignore_ascii_case(name)).map(|&(_, a, _)| a)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -386,7 +382,7 @@ fn skinning(c: &[u8; 24]) -> Skinning {
 
 fn columns(count: usize, attributes: &[Attribute], budget: &mut Budget) -> Result<Vec<(u8, Column)>> {
     let mut out = Vec::new();
-    for &(name, number, kind) in NAMES.iter().filter(|n| !n.0.is_empty()) {
+    for &(name, number, kind) in &NAMES {
         let Some(a) = find(attributes, name) else { continue };
         budget.charge(
             count,
@@ -558,7 +554,7 @@ mod tests {
     // Every column the engine has, each of a type it skips: all zeros, from a file of a few hundred bytes.
     #[test]
     fn columns_of_skipped_arrays_count_against_the_limit() {
-        let mut names: Vec<&str> = NAMES.iter().map(|n| n.0).filter(|n| !n.is_empty()).collect();
+        let mut names: Vec<&str> = NAMES.iter().map(|n| n.0).collect();
         names.push("skinning");
         let attributes: Vec<_> = names.iter().map(|&n| (n, "x", 0, 0)).collect();
         let bytes = file(1 << 20, &attributes, &[], &stored(&[0; 4]));
