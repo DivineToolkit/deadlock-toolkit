@@ -235,7 +235,7 @@ fn a_part_keeps_outside_a_file() {
     let mut f = ParticleFile::read(&file(definition(vec![("m_Operators", typed_objects(vec![old]))]), Version::V5, Format::Vpcf(61))).unwrap();
     f.upgrade().unwrap();
     let want = f.system().functions(List::Operators)[0].function().unwrap().part().unwrap();
-    assert_eq!(Part::from_bytes(&bytes).unwrap(), want);
+    assert_eq!(Part::from_bytes(&bytes).unwrap().node(), want.node());
     assert!(Part::from_bytes(b"no block").is_err());
     // Its class comes back with it, also where the file does not store one.
     let layer = p.system().functions(List::Renderers)[0].function().unwrap().typed().unwrap().objects("m_vecTexturesInput").unwrap()[0].part();
@@ -345,6 +345,59 @@ fn a_function_list_never_goes_as_a_whole() {
     }
     assert_eq!(p.document(), start.document());
     assert_eq!(p.definition_mut().unwrap().reset("m_nBehaviorVersion"), Ok(true));
+}
+
+#[test]
+fn a_function_that_would_mean_something_else_is_refused() {
+    let normalized = || obj(vec![("m_nType", s("PF_TYPE_PARTICLE_NUMBER_NORMALIZED"))]);
+    let yes = || Node::new(WireType::True, Val::None);
+    let twist = |cp| class("C_OP_TwistAroundAxis", vec![("m_bLocalSpace", yes()), ("m_nControlPointNumber", int(cp))]);
+    let layer = obj(vec![("m_flTextureBlend", normalized())]);
+    // The function, and the versions from which on it is read in another way.
+    let cases: Vec<(List, Node, &[i64])> = vec![
+        (List::Forces, twist(5), &[3]),
+        (List::Forces, twist(0), &[]),
+        (List::Forces, class("C_OP_TwistAroundAxis", vec![("m_nControlPointNumber", int(5))]), &[]),
+        (List::Emitters, class("C_OP_ContinuousEmitter", vec![("m_flEmissionScale", dbl(2.0))]), &[2]),
+        (List::Emitters, class("C_OP_NoiseEmitter", vec![("m_flEmissionScale", dbl(0.5))]), &[2]),
+        (List::Emitters, class("C_OP_ContinuousEmitter", vec![("m_flEmissionScale", dbl(0.0)), ("m_flEmitRate", dbl(9.0))]), &[]),
+        (List::Initializers, class("C_INIT_RemapInitialTransformDirectionToRotation", vec![]), &[4, 7]),
+        (List::Initializers, class("C_INIT_CreateFromParentParticles", vec![]), &[9]),
+        (List::Initializers, class("C_INIT_InheritFromParentParticles", vec![]), &[9]),
+        (List::Renderers, class("C_OP_RenderSprites", vec![("m_nAnimationType", s("ANIMATION_TYPE_FIT_LIFETIME"))]), &[10]),
+        (List::Renderers, class("C_OP_RenderSprites", vec![("m_nAnimationType", s("ANIMATION_TYPE_FIXED_RATE"))]), &[]),
+        (List::Renderers, class("C_OP_RenderSprites", vec![("m_vecTexturesInput", typed_objects(vec![layer.clone()]))]), &[12]),
+        (List::Operators, class("C_OP_SetFloat", vec![("m_InputValue", normalized())]), &[12]),
+        (List::Operators, class("C_OP_Decay", vec![("m_bDisableOperator", yes())]), &[5]),
+        (List::Operators, class("C_OP_Decay", vec![]), &[]),
+    ];
+    let items = |f: Vec<Node>| if f.is_empty() { arr(f) } else { typed_objects(f) };
+    let system = |v: i64, list: List, f: Vec<Node>| read(definition(vec![("m_nBehaviorVersion", int(v)), (list.key(), items(f))]), Version::V5);
+    for (list, node, limits) in cases {
+        for (from, to) in (0..=12).flat_map(|a| (0..=12).map(move |b| (a, b))) {
+            let mut p = system(to, list, vec![]);
+            let start = p.clone();
+            let r = p.copy_function(&system(from, list, vec![node.clone()]), list, 0, 0);
+            let differs = limits.iter().any(|l| (from < *l) != (to < *l));
+            match r {
+                Ok(_) => assert!(!differs, "{node:?} {from} to {to}"),
+                Err(ValueError::VersionMeaning { from: a, to: b, .. }) => {
+                    assert!(differs && (a, b) == (from, to), "{node:?} {from} to {to}");
+                    assert_eq!(p.document(), start.document());
+                }
+                Err(e) => panic!("{node:?} {from} to {to}: {e}"),
+            }
+        }
+    }
+    // The items of a list too, and a part kept outside a file; one made by hand is taken as it is.
+    let sprites = |layers| class("C_OP_RenderSprites", vec![("m_vecTexturesInput", items(layers))]);
+    let old = system(11, List::Renderers, vec![sprites(vec![layer.clone()])]);
+    let part = old.system().functions(List::Renderers)[0].function().unwrap().typed().unwrap().objects("m_vecTexturesInput").unwrap()[0].part();
+    let part = Part::from_bytes(&part.to_bytes().unwrap()).unwrap();
+    let mut p = system(12, List::Renderers, vec![sprites(vec![])]);
+    let mut r = p.function_mut(List::Renderers, 0).unwrap();
+    assert!(matches!(r.insert_item("m_vecTexturesInput", 0, &part), Err(ValueError::VersionMeaning { from: 11, to: 12, .. })));
+    r.insert_item("m_vecTexturesInput", 0, &Part::of_class("TextureGroup_t", layer).unwrap()).unwrap();
 }
 
 #[test]

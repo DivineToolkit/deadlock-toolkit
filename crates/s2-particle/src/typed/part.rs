@@ -10,8 +10,8 @@ use crate::{convert, Error, Format, Function};
 
 /// An object of a tree in the current format, exactly as stored: with keys the engine never reads and in the forms of the
 /// KV3 version it comes from, which change to those of the file it is put into. It knows its class, also when that is not
-/// stored with it (children and most list items have no `_class`), and an initializer of a system below behavior version 6
-/// knows whether it was one of those the engine skips when they set nothing new.
+/// stored with it (children and most list items have no `_class`), the behavior version of the system it was in, and for an
+/// initializer below version 6 whether it was one of those the engine skips when they set nothing new.
 #[derive(Debug, Clone)]
 pub struct Part {
     class: &'static Class,
@@ -29,6 +29,7 @@ impl PartialEq for Part {
 const CLASS: &str = "class";
 const PART: &str = "part";
 const SKIPS: &str = "skips";
+const BEHAVIOR: &str = "behavior_version";
 
 fn known(class: &str) -> Result<&'static Class, ValueError> {
     schema().class(class).ok_or_else(|| ValueError::UnknownClass(class.to_owned()))
@@ -98,6 +99,9 @@ impl Part {
         let header = Header { version: Version::V5, format, compression: Compression::None, dict_id: 0 };
         let class = Node::new(WireType::String, Val::String(self.class.name.to_owned()));
         let mut members = vec![(CLASS.to_owned(), class), (PART.to_owned(), self.node.clone())];
+        if let Some(behavior) = self.origin.behavior {
+            members.push((BEHAVIOR.to_owned(), Node::new(WireType::Int64, Val::Int(behavior))));
+        }
         if let Some(skips) = self.origin.skips {
             members.push((SKIPS.to_owned(), Node::new(if skips { WireType::True } else { WireType::False }, Val::None)));
         }
@@ -109,7 +113,8 @@ impl Part {
         let doc = s2_kv3::decode(bytes)?;
         let Val::Object(mut kept) = doc.root.value else { return Err(Error::RootNotObject(doc.root.ty)) };
         let class = member(&kept, CLASS).and_then(|n| kv::text(node_ref(n))).map(str::to_owned).ok_or(Error::NotAPart("it names no class"))?;
-        let origin = Origin { skips: member(&kept, SKIPS).and_then(|n| node_ref(n).as_bool()) };
+        let of = |k: &str| member(&kept, k).map(node_ref);
+        let origin = Origin { behavior: of(BEHAVIOR).and_then(|n| n.as_i64()), skips: of(SKIPS).and_then(|n| n.as_bool()) };
         let at = kept.iter().position(|(k, _)| k == PART).ok_or(Error::NotAPart("it holds no object"))?;
         let mut node = kept.swap_remove(at).1;
         // A conversion may give a function another class.

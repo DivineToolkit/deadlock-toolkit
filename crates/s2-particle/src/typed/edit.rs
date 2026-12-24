@@ -4,10 +4,10 @@
 use s2_kv3::{Node, Val, Value as Kv, WireType};
 
 use super::kv::{self, build, Members};
-use super::{list, ObjectMut, ObjectRef, Part, Sides, ValueError};
+use super::{list, versions, ObjectMut, ObjectRef, Part, Sides, ValueError};
 use crate::schema::{schema, Class, Type};
 use crate::validate::first_error;
-use crate::view::{member, CHILD_CLASS, DEFINITION_CLASS, FIRST_OVERRIDE};
+use crate::view::{member, Origin, CHILD_CLASS, DEFINITION_CLASS, FIRST_OVERRIDE};
 use crate::{Format, Function, List, ParticleFile, System};
 
 const CHILDREN: &str = "m_Children";
@@ -40,7 +40,7 @@ impl<'a> System<'a> {
     /// format (upgrade it first).
     pub fn typed(&self) -> Result<ObjectRef<'a>, ValueError> {
         current(self.format())?;
-        Ok(ObjectRef::new(definition_class()?, self.raw_members()))
+        Ok(ObjectRef::new(definition_class()?, self.raw_members()).with_origin(Origin { behavior: Some(self.behavior_version()), skips: None }))
     }
 }
 
@@ -73,20 +73,20 @@ impl ParticleFile {
     pub fn definition_mut(&mut self) -> Result<ObjectMut<'_>, ValueError> {
         current(self.format())?;
         let class = definition_class()?;
-        let version = self.kv3_version();
+        let (version, behavior) = (self.kv3_version(), self.system().behavior_version());
         let Val::Object(m) = &mut self.document_mut().root.value else { return Err(ValueError::NotAnObject(DEFINITION_CLASS.to_owned())) };
-        Ok(ObjectMut::new(class, m, version, 0))
+        Ok(ObjectMut::new(class, m, version, 0, behavior))
     }
 
     /// A function to edit, by its position in the list (nulls counted).
     pub fn function_mut(&mut self, list: List, index: usize) -> Result<ObjectMut<'_>, ValueError> {
         current(self.format())?;
-        let version = self.kv3_version();
+        let (version, behavior) = (self.kv3_version(), self.system().behavior_version());
         let missing = ValueError::NoFunction { list, index };
         let Val::Object(root) = &mut self.document_mut().root.value else { return Err(missing) };
         let node = root.iter_mut().find(|(k, _)| k == list.key()).map(|(_, n)| n).ok_or(missing.clone())?;
         let m = list::item(node, index).ok_or(missing)?;
-        Ok(ObjectMut::new(class_of(m)?, m, version, 2))
+        Ok(ObjectMut::new(class_of(m)?, m, version, 2, behavior))
     }
 
     /// Adds a function of a class at `index` (the end when past it) and returns it to edit. Refuses a class the
@@ -101,20 +101,23 @@ impl ParticleFile {
 
     /// Adds a function taken from this or another file at `at` (the end when past it), with every value as stored there,
     /// and returns its position. Refuses what [`ParticleFile::insert_function`] refuses, a function a GPU system
-    /// drops, and one with a value the engine would refuse or misread.
+    /// drops, one with a value the engine would refuse or misread, and one from a system of another behavior version where
+    /// the engine makes something else of it ([`ValueError::VersionMeaning`] says what).
     ///
     /// Below behavior version 6 the engine skips the initializers before `m_nFirstMultipleOverride_BackwardCompat` when they
     /// set nothing new. That position stays between the same functions through every change here, and a part put exactly at
     /// it goes on the side it was taken from (after it when it came from no such system), so a part put back where it was
-    /// removed leaves everything as before.
+    /// removed leaves everything as before. That an initializer may be skipped there and not in a newer system is no reason
+    /// to refuse it: it depends on its neighbours.
     pub fn insert_part(&mut self, list: List, at: usize, part: &Part) -> Result<usize, ValueError> {
         current(self.format())?;
-        let class = admit(part.class().name, list, self.system().behavior_version())?;
+        let behavior = self.system().behavior_version();
+        let class = admit(part.class().name, list, behavior)?;
         let gpu = self.system().get("m_bIsGPUParticleSystem").and_then(|n| n.as_bool()).unwrap_or(false);
         if gpu && !class.gpu && !matches!(list, List::PreEmission | List::Emitters) {
             return Err(ValueError::NotGpu(class.name));
         }
-        fits(part, 1)?;
+        fits(part, 1, behavior)?;
         self.insert_into(list, at, part.stored_as(list.base(), self.kv3_version()), part.origin().skips)
     }
 
@@ -198,13 +201,13 @@ impl ParticleFile {
     /// An entry of `m_Children` to edit: `m_ChildRef`, `m_flDelay`, `m_bEndCap` and the rest.
     pub fn child_mut(&mut self, index: usize) -> Result<ObjectMut<'_>, ValueError> {
         current(self.format())?;
-        let version = self.kv3_version();
+        let (version, behavior) = (self.kv3_version(), self.system().behavior_version());
         let missing = ValueError::NoItem { field: CHILDREN, index };
         let class = schema().class(CHILD_CLASS).ok_or_else(|| ValueError::UnknownClass(CHILD_CLASS.to_owned()))?;
         let Val::Object(root) = &mut self.document_mut().root.value else { return Err(missing) };
         let node = root.iter_mut().find(|(k, _)| k == CHILDREN).map(|(_, n)| n);
         let m = node.and_then(|n| list::item(n, index)).ok_or(missing)?;
-        Ok(ObjectMut::new(class, m, version, 2))
+        Ok(ObjectMut::new(class, m, version, 2, behavior))
     }
 
     /// Adds the system `name` as a child at `at` (the end when past it) and returns the entry to edit. Functions that
@@ -232,12 +235,14 @@ impl ParticleFile {
     }
 }
 
-/// Whether a part can go into a list that is `depth` containers deep.
-pub(super) fn fits(part: &Part, depth: usize) -> Result<(), ValueError> {
+/// Whether a part can go into a list that is `depth` containers deep in a system of a behavior version.
+pub(super) fn fits(part: &Part, depth: usize, behavior: i64) -> Result<(), ValueError> {
     if depth + kv::depth(part.node()) >= s2_kv3::MAX_DEPTH {
         return Err(ValueError::TooDeep);
     }
-    match first_error(ObjectRef::new(part.class(), part.members())) {
+    let o = ObjectRef::new(part.class(), part.members());
+    versions::same_meaning(o, part.origin().behavior.unwrap_or(behavior), behavior)?;
+    match first_error(o) {
         Some(p) => Err(ValueError::Refused(Box::new(p))),
         None => Ok(()),
     }

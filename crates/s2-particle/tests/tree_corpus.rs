@@ -185,7 +185,7 @@ fn parts_copy_between_random_files() {
             let f = functions[random.below(functions.len())];
             let at = match to.copy_function(&from, f.list, f.index, random.below(8)) {
                 Ok(at) => at,
-                Err(e @ (ValueError::VersionGate { .. } | ValueError::NotGpu(_))) => {
+                Err(e @ (ValueError::VersionGate { .. } | ValueError::VersionMeaning { .. } | ValueError::NotGpu(_))) => {
                     *refused.entry(why(e)).or_default() += 1;
                     check(&to)?;
                     return Ok(format!("{group}, refused by rule"));

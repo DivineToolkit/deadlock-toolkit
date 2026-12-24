@@ -24,6 +24,8 @@ pub(crate) const FIRST_OVERRIDE: &str = "m_nFirstMultipleOverride_BackwardCompat
 #[cfg(feature = "schema")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) struct Origin {
+    /// The behavior version of the system; `None` for what is not from one.
+    pub behavior: Option<i64>,
     /// Whether an initializer is before [`FIRST_OVERRIDE`]; `None` where there is no such position.
     pub skips: Option<bool>,
 }
@@ -145,7 +147,7 @@ impl<'a> System<'a> {
     pub fn functions(&self, list: List) -> Vec<Entry<'a>> {
         let Some(node) = member(self.members, list.key()) else { return Vec::new() };
         #[cfg(feature = "schema")]
-        let limit = self.first_override(list);
+        let (behavior, limit) = (self.behavior_version(), self.first_override(list));
         items(node)
             .enumerate()
             .map(|(index, (ty, v))| match (ty, v) {
@@ -155,7 +157,7 @@ impl<'a> System<'a> {
                     members: m,
                     format: self.format,
                     #[cfg(feature = "schema")]
-                    origin: Origin { skips: limit.map(|l| index < l) },
+                    origin: Origin { behavior: Some(behavior), skips: limit.map(|l| index < l) },
                 }),
                 _ => Entry::Null,
             })

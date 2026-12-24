@@ -82,6 +82,11 @@ impl<'a> ObjectRef<'a> {
         self.origin
     }
 
+    /// An object inside this one.
+    fn around<'b>(&self, inner: ObjectRef<'b>) -> ObjectRef<'b> {
+        inner.with_origin(Origin { skips: None, ..self.origin })
+    }
+
     pub(crate) fn of(declared: &'static str, members: &'a [(String, Node)]) -> Result<Self, ValueError> {
         Ok(ObjectRef::new(class_for(declared, members)?, members))
     }
@@ -151,9 +156,9 @@ impl<'a> ObjectRef<'a> {
         let f = self.field(name)?;
         let c = class_of(f.field.ty).ok_or(ValueError::WrongType { field: f.field.name, ty: f.field.ty, wanted: "class or input" })?;
         match f.node.map(|n| n.value) {
-            None if matches!(f.field.ty, Type::Class(_)) => ObjectRef::of(c, &[]),
+            None if matches!(f.field.ty, Type::Class(_)) => ObjectRef::of(c, &[]).map(|o| self.around(o)),
             None => Err(ValueError::NotAnObject(format!("{name} (absent: read its default with `effective`)"))),
-            Some(Val::Object(m)) => ObjectRef::of(c, m),
+            Some(Val::Object(m)) => ObjectRef::of(c, m).map(|o| self.around(o)),
             Some(_) => Err(ValueError::NotAnObject(name.to_owned())),
         }
     }
@@ -172,7 +177,7 @@ impl<'a> ObjectRef<'a> {
             .into_iter()
             .filter(|i| !matches!(i.ty, s2_kv3::WireType::Null))
             .map(|i| match i.value {
-                Val::Object(m) => ObjectRef::of(c, m),
+                Val::Object(m) => ObjectRef::of(c, m).map(|o| self.around(o)),
                 _ => Err(ValueError::NotAnObject(name.to_owned())),
             })
             .collect()
@@ -187,11 +192,13 @@ pub struct ObjectMut<'a> {
     version: Version,
     /// Nesting of this object's container; the root is 0.
     depth: usize,
+    /// The behavior version of the system.
+    behavior: i64,
 }
 
 impl<'a> ObjectMut<'a> {
-    pub(crate) fn new(class: &'static Class, members: &'a mut Members, version: Version, depth: usize) -> Self {
-        ObjectMut { class, members, version, depth }
+    pub(crate) fn new(class: &'static Class, members: &'a mut Members, version: Version, depth: usize, behavior: i64) -> Self {
+        ObjectMut { class, members, version, depth, behavior }
     }
 
     pub fn class(&self) -> &'static Class {
@@ -199,7 +206,7 @@ impl<'a> ObjectMut<'a> {
     }
 
     pub fn as_ref(&self) -> ObjectRef<'_> {
-        ObjectRef::new(self.class, self.members)
+        ObjectRef::new(self.class, self.members).with_origin(Origin { behavior: Some(self.behavior), skips: None })
     }
 
     /// Sets a field; nothing changes when it already reads as the value, stored or by default. The function lists of a
@@ -257,10 +264,10 @@ impl<'a> ObjectMut<'a> {
             };
             self.members.push((name.to_owned(), seed));
         }
-        let (version, depth) = (self.version, self.depth + 1);
+        let (version, depth, behavior) = (self.version, self.depth + 1, self.behavior);
         let node = self.members.iter_mut().find(|(k, _)| k == name).map(|(_, n)| n).ok_or_else(|| ValueError::NotAnObject(name.to_owned()))?;
         let Val::Object(m) = &mut node.value else { return Err(ValueError::NotAnObject(name.to_owned())) };
-        Ok(ObjectMut { class: class_for(c, m)?, members: m, version, depth })
+        Ok(ObjectMut { class: class_for(c, m)?, members: m, version, depth, behavior })
     }
 
     /// One object of a list field to edit.
@@ -271,7 +278,7 @@ impl<'a> ObjectMut<'a> {
             _ => None,
         }
         .ok_or(ValueError::WrongType { field: field.name, ty: field.ty, wanted: "list of objects" })?;
-        let (version, depth) = (self.version, self.depth + 2);
+        let (version, depth, behavior) = (self.version, self.depth + 2, self.behavior);
         let missing = || ValueError::NotAnObject(format!("{name}[{index}]"));
         let node = self.members.iter_mut().find(|(k, _)| k == name).map(|(_, n)| n).ok_or_else(missing)?;
         let m = match &mut node.value {
@@ -285,7 +292,7 @@ impl<'a> ObjectMut<'a> {
             },
             _ => return Err(missing()),
         };
-        Ok(ObjectMut { class: class_for(c, m)?, members: m, version, depth })
+        Ok(ObjectMut { class: class_for(c, m)?, members: m, version, depth, behavior })
     }
 
     /// The class a list field declares for its items; the function lists have their own calls.
@@ -314,13 +321,14 @@ impl<'a> ObjectMut<'a> {
     }
 
     /// Adds an object taken from this or another file to a list field at `at` (the end when past it) and returns its
-    /// position. Refuses one of another class and one with a value the engine would refuse or misread.
+    /// position. Refuses one of another class, one with a value the engine would refuse or misread, and one that means
+    /// something else in this system's behavior version than where it was taken from.
     pub fn insert_item(&mut self, name: &str, at: usize, part: &Part) -> Result<usize, ValueError> {
         let (_, declared) = self.item_class(name)?;
         if !schema().derives_from(part.class().name, declared) {
             return Err(ValueError::WrongClass { class: part.class().name, wanted: declared });
         }
-        edit::fits(part, self.depth + 1)?;
+        edit::fits(part, self.depth + 1, self.behavior)?;
         let node = part.stored_as(declared, self.version);
         if self.list_mut(name).is_none() {
             self.members.push((name.to_owned(), Node::new(s2_kv3::WireType::Array, Val::Array(Vec::new()))));

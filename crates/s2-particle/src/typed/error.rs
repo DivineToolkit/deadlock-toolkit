@@ -15,6 +15,8 @@ pub enum ValueError {
     WrongClass { class: &'static str, wanted: &'static str },
     #[error("behavior version {version} drops {class} on load")]
     VersionGate { class: &'static str, version: i64 },
+    #[error("{class} means something else in behavior version {to} than in {from}: {reason}")]
+    VersionMeaning { class: &'static str, from: i64, to: i64, reason: &'static str },
     #[error("{class} has no field {field}")]
     UnknownField { class: &'static str, field: String },
     #[error("{field} is a {ty:?}, not a {wanted}")]
