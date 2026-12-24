@@ -56,10 +56,7 @@ pub enum Feathering {
 /// - 3: extra1. 4: extra2. 5: the colour's alpha. 6: the record's radius. 7: roll. 8: yaw. 9: pitch.
 /// - 10: h. 11: 2 * (h - 0.5). 12: age * h + 1. 13: 2 * (h - 0.5) * age + sign(h - 0.5).
 ///
-/// h is `fract(random * k)`, where k is another number for each use. For the base texture's scale, offset u, offset v,
-/// rotation, zoom, distortion and blend it is 33.658001, 7.327656, 9.179099, 17.668791, 11.567618, 16.088423 and 27.214956,
-/// or 5657.411133, 1231.67041, 1542.870605, 2969.861816, 1944.345215, 2704.225342 and 4574.431152 where the engine uses its
-/// program for textures without sheets; 1.347 for the rotation with a sheet. Those of the layers are not known.
+/// h is `fract(random * k)`, where k is another number for each use: see [`FactorSeeds`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Factor(pub u8);
 
@@ -120,6 +117,7 @@ pub struct SpriteTexture {
     pub channels: i64,
     /// `ParticleTextureLayerBlendType_t`; 0 is multiply.
     pub blend_mode: i64,
+    /// Adds `fract(random * randomize)` of [`FactorSeeds`] to the texture's place.
     pub randomize_offsets: bool,
     pub clamp_uvs: bool,
     pub factors: TextureFactors,

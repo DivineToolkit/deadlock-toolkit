@@ -7,6 +7,7 @@ mod look;
 mod model;
 mod projected;
 mod record;
+mod seeds;
 mod sprite;
 mod strip;
 
@@ -17,6 +18,7 @@ pub use look::Look;
 pub use model::{Meshes, ModelBatch, ModelRecord, ModelSettings, MODEL_LEN};
 pub use projected::{ProjectedBatch, ProjectedRecord, ProjectedSettings, PROJECTED_LEN};
 pub use record::{scaled, tinted, Scales, SpriteRecord, RECORD_LEN};
+pub use seeds::{FactorSeeds, FACTOR_SEEDS, REFERENCE_SEEDS, SHEET_RATE_SEEDS};
 pub use sprite::{
     AlphaReference, Animation, BlendMode, Factor, Feathering, Orientation, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, TextureFactors,
     TextureParams,
