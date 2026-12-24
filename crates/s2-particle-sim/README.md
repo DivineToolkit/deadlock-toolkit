@@ -144,6 +144,9 @@ what it needs as plain data:
 - `sim.set_model(point, Some(model))` says what stands at a control point. A `ModelShape` has the bones, each with its place in
   the unmoved model, and the hitbox sets. Give it for every control point the effect takes from the hero, as each class names
   its own.
+- `effect.with_snapshots(load)` reads the snapshots its files name, with `s2_particle::snapshot`, and binds each where its file
+  says when the effect plays. `sim.set_snapshot(point, Some(snapshot))` binds one by hand. What emits by a snapshot emits
+  nothing without it.
 - `sim.set_pose(point, pose)` says where that model and its bones are, in the space of the control points. Call it before a
   `step`, as often as the model moves; `Pose::rest` is the model as it was built. A pose moves no control point: set those at
   attachments from the same pose.

@@ -18,6 +18,7 @@ use crate::op::{Role, State, StepCx};
 use crate::point::{ControlPoint, ControlPoints};
 use crate::program::{Function, Program};
 use crate::random::Random;
+use crate::snapshot::Snapshots;
 use crate::store::Particles;
 use crate::tables::Tables;
 use crate::tree::{Child, Events, Place};
@@ -198,6 +199,7 @@ impl Sim {
             planes: Default::default(),
             answered,
             models: Models::default(),
+            snapshots: Snapshots::default(),
         };
         program.functions.iter().filter_map(|f| f.built.as_ref()).for_each(|b| b.begin(&mut cx));
         Ok(Sim {

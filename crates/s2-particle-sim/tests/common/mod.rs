@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use s2_kv3::{Compression, Document, Flag, Guid, Header, Node, Val, Version, WireType};
+use s2_particle::snapshot::Snapshot;
 use s2_particle::{Format, ParticleFile, LATEST};
 use s2_particle_sim::op::ClassDef;
 use s2_particle_sim::{Attribute, Effect, EffectLimits, Options, Program, Reason, Sim, SimError, State, Tables};
@@ -210,4 +211,22 @@ pub fn impact_flash() -> ParticleFile {
             )]),
         ),
     ])
+}
+
+/// A snapshot of these columns: names, types and numbers one after the other.
+pub fn snapshot(count: u64, columns: Vec<(&str, &str, Vec<f32>)>) -> Arc<Snapshot> {
+    let (mut data, mut list) = (Vec::new(), Vec::new());
+    for (name, kind, numbers) in columns {
+        let member = |v: usize| int(i64::try_from(v).unwrap());
+        list.push(obj(vec![("name", s(name)), ("type", s(kind)), ("data_offset", member(data.len())), ("data_size", member(numbers.len() * 4))]));
+        data.extend(numbers.iter().flat_map(|n| n.to_le_bytes()));
+    }
+    let root = obj(vec![("num_particles", int(i64::try_from(count).unwrap())), ("attributes", arr(list))]);
+    let header = Header { version: Version::V5, format: Guid::GENERIC, compression: Compression::Lz4 { frame_size: 16384 }, dict_id: 0 };
+    let mut buf = ResourceBuf::new(1);
+    buf.push(FourCC::DATA, Document::new(header, root).encode().unwrap()).unwrap();
+    // The top bit says that the bytes are stored as they are.
+    let size = u32::try_from(data.len()).unwrap() | 0x8000_0000;
+    buf.push(FourCC::SNAP, [&size.to_le_bytes()[..], &data].concat()).unwrap();
+    Arc::new(Snapshot::read(&buf.encode()).unwrap())
 }

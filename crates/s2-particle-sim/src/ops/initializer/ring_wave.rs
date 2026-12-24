@@ -38,13 +38,6 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     Ok(Built::initializer(ring))
 }
 
-/// The rows of the rotation by pitch, yaw and roll in degrees (`364800`).
-fn rows([pitch, yaw, roll]: Vec3) -> [Vec3; 3] {
-    let [(sp, cp), (sy, cy), (sr, cr)] = [pitch, yaw, roll].map(|a| (a * 0.017_453_292).sin_cos());
-    let (srsp, crsp) = (sr * sp, cr * sp);
-    [[cp * cy, srsp * cy - cr * sy, crsp * cy + sr * sy], [cp * sy, srsp * sy + cr * cy, crsp * sy - sr * cy], [-sp, sr * cp, cr * cp]]
-}
-
 impl Initializer for Ring {
     /// How many particles it has placed; the next one's place on the ring follows from it.
     type State = u32;
@@ -82,7 +75,7 @@ impl Initializer for Ring {
             let step = if self.even { step } else { cx.random.query() * 6.2831855 };
             let (sin, cos) = (*placed as f32 * step).sin_cos();
             let ring = [radius * cos, radius * sin, radius * 0.0];
-            let turned = math::turn(&rows(angles), ring);
+            let turned = math::turn(&math::rows_of_angles(angles), ring);
             let local = std::array::from_fn(|k| turned[k] + jitter[k] * thickness);
             let position = at.place(local);
             cx.particles.set_vector(Attribute::POSITION, i, position);

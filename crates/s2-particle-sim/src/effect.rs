@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use s2_kv3::Path;
+use s2_particle::snapshot::Snapshot;
 use s2_particle::typed::Value;
 use s2_particle::{Child as Stored, List, ParticleFile};
 
@@ -53,6 +54,7 @@ pub struct EffectSystem {
     pub endcap_only: bool,
     /// What creation goes through, those that do not play included: they count for the seeds.
     children: Vec<Option<usize>>,
+    snapshot: Option<Arc<Snapshot>>,
 }
 
 /// An effect and everything it starts, compiled.
@@ -94,12 +96,33 @@ impl Effect {
         }
     }
 
+    /// Reads the snapshots its systems come with. `load` gives the one of a name and is asked once for each; those it does
+    /// not have are named in [`missing`](Effect::missing). Without them, what starts from a snapshot does not start.
+    #[must_use]
+    pub fn with_snapshots(mut self, mut load: impl FnMut(&str) -> Option<Arc<Snapshot>>) -> Effect {
+        let mut known: HashMap<String, Option<Arc<Snapshot>>> = HashMap::new();
+        for system in &mut self.systems {
+            let Some((name, _)) = &system.program.definition().snapshot else { continue };
+            system.snapshot = match known.get(name) {
+                Some(s) => s.clone(),
+                None => {
+                    let snapshot = load(name);
+                    if snapshot.is_none() {
+                        self.missing.push(name.clone());
+                    }
+                    known.entry(name.clone()).or_insert(snapshot).clone()
+                }
+            };
+        }
+        self
+    }
+
     /// The effect first, then its children, each followed by its own.
     pub fn systems(&self) -> &[EffectSystem] {
         &self.systems
     }
 
-    /// Children there is no file for, or none that can be read.
+    /// Children and snapshots there is no file for, or none that can be read.
     pub fn missing(&self) -> &[String] {
         &self.missing
     }
@@ -107,8 +130,11 @@ impl Effect {
     /// What system `i` asks for beyond its functions and does not get, now that its children play.
     pub fn reasons(&self, i: usize) -> impl Iterator<Item = &Reason> {
         const PLAYED: [&str; 3] = ["m_Children", "m_hFallback", "m_hReferenceReplacement"];
-        let reasons = self.systems.get(i).map(|s| &s.program.report().system);
-        reasons.into_iter().flatten().filter(|r| !matches!(r, Reason::Field { field } if PLAYED.contains(&field.as_str())))
+        let system = self.systems.get(i);
+        let has_snapshot = system.is_some_and(|s| s.snapshot.is_some());
+        let done = move |field: &str| PLAYED.contains(&field) || has_snapshot && field == "m_hSnapshot";
+        let reasons = system.map(|s| &s.program.report().system);
+        reasons.into_iter().flatten().filter(move |r| !matches!(r, Reason::Field { field } if done(field)))
     }
 
     /// Whether every system runs as in the game; see [`Sim::is_exact`] for the tables, and
@@ -179,6 +205,10 @@ impl Effect {
         } else {
             0.0 - system.delay
         };
+        // The children have theirs by now, and lose it to the parent's at the same point.
+        if let (Some(snapshot), Some((_, point))) = (&system.snapshot, &system.program.definition().snapshot) {
+            sim.set_snapshot(*point, Some(Arc::clone(snapshot)));
+        }
         Ok(sim)
     }
 }
@@ -299,6 +329,7 @@ impl<F: FnMut(&str) -> Option<ParticleFile>> Loader<'_, F> {
             delay: below.map_or(0.0, |(_, e)| e.delay),
             endcap_only: below.is_some_and(|(_, e)| e.endcap_only),
             children: Vec::new(),
+            snapshot: None,
         });
         let mut children = Vec::with_capacity(file.children.len());
         for e in &file.children {

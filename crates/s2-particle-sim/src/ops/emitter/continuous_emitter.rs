@@ -24,8 +24,8 @@ struct Stream {
     per_update: i32,
     force_first: bool,
     force_last: bool,
-    /// The rate counts for each particle of a snapshot, and no point has one here.
-    from_snapshot: bool,
+    /// The rate counts for each entry of the snapshot at this point; the point is `None` when there can be none.
+    per_entry: Option<Option<usize>>,
 }
 
 #[derive(Clone)]
@@ -64,9 +64,8 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let answers = b.bool("m_bInitFromKilledParentParticles")?;
     let events = Events::from_bits(b.choice("m_nEventType")?);
     let snapshot = b.int("m_nSnapshotControlPoint")?;
-    b.expect("m_nSnapshotControlPoint", snapshot < 0);
-    // It qualifies the one above.
-    b.ignore(&["m_strSnapshotSubset"]);
+    // No file names the parts of its snapshot, and an unknown part has no entries.
+    let named = !b.text("m_strSnapshotSubset")?.is_empty();
     let settled = rate.settles();
     Ok(Built::emitter(Stream {
         settled: settled.map(|[end, _]| end),
@@ -79,7 +78,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         per_update: b.int("m_nLimitPerUpdate")?,
         force_first: b.bool("m_bForceEmitOnFirstUpdate")?,
         force_last: b.bool("m_bForceEmitOnLastUpdate")?,
-        from_snapshot: snapshot >= 0,
+        per_entry: (snapshot >= 0).then(|| usize::try_from(snapshot).ok().filter(|_| !named)),
     }))
 }
 
@@ -124,13 +123,16 @@ impl Emitter for Stream {
             return none;
         }
         let mut rate = strength * self.rate.collection(cx);
-        if rate <= 0.0 || self.from_snapshot {
+        if rate <= 0.0 {
             return none;
         }
         if let Some(n) = self.per_parent {
             rate *= cx.parent().map_or(1.0, |p| p.particles().len() as f32) * n;
         }
         let answers = !self.events.is_empty();
+        if let (Some(point), false) = (self.per_entry, answers) {
+            rate *= point.and_then(|p| cx.snapshot(p)).map_or(0, |s| s.count()) as f32;
+        }
         if answers {
             cx.set_per_event(1.0);
             if cx.event().is_empty() {

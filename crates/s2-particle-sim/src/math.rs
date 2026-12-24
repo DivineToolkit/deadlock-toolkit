@@ -108,6 +108,15 @@ pub fn from_axes([x, y, z]: [Vec3; 3]) -> Quat {
 const TO_DEGREES: f32 = f32::from_bits(0x4265_2EE0);
 const TO_RADIANS: f32 = f32::from_bits(0x3C8E_FA35);
 
+pub const IDENTITY_ROWS: [Vec3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+
+/// The rows of the rotation by pitch, yaw and roll in degrees (`364800`).
+pub fn rows_of_angles([pitch, yaw, roll]: Vec3) -> [Vec3; 3] {
+    let [(sp, cp), (sy, cy), (sr, cr)] = [pitch, yaw, roll].map(|a| (a * TO_RADIANS).sin_cos());
+    let (srsp, crsp) = (sr * sp, cr * sp);
+    [[cp * cy, srsp * cy - cr * sy, crsp * cy + sr * sy], [cp * sy, srsp * sy + cr * cy, crsp * sy - sr * cy], [-sp, sr * cp, cr * cp]]
+}
+
 /// Pitch, yaw and roll in degrees of a matrix's rows (`366980`).
 pub fn angles_of_rows(rows: &[Vec3; 3]) -> Vec3 {
     let [[m00, m01, _], [m10, m11, _], [m20, m21, m22]] = *rows;

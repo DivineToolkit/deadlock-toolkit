@@ -20,6 +20,7 @@ use crate::program::{Definition, Program};
 use crate::random::Random;
 use crate::report::Reason;
 use crate::slots::Slots;
+use crate::snapshot::Snapshots;
 use crate::step::{Emitted, Stop, Time};
 use crate::store::Particles;
 use crate::tree::{Child, Events, Parent};
@@ -122,6 +123,7 @@ pub struct StepCx {
     /// The events a child answers.
     pub(crate) answered: Events,
     pub(crate) models: Models,
+    pub(crate) snapshots: Snapshots,
 }
 
 impl StepCx {

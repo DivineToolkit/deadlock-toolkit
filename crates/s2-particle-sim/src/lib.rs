@@ -34,6 +34,7 @@ mod program;
 mod random;
 mod report;
 mod slots;
+pub mod snapshot;
 mod start;
 mod step;
 mod store;

@@ -48,6 +48,8 @@ pub struct Definition {
     pub sort_bias: f32,
     /// By which operators of the parent pick their children.
     pub group: i32,
+    /// The snapshot that comes with the effect, by the name of its file, and the control point it goes to.
+    pub snapshot: Option<(String, usize)>,
     first_override: i32,
     pub(crate) hitboxes_or_bounds: bool,
 }
@@ -94,6 +96,10 @@ impl Definition {
             unseen_before_sleep: float("m_flNoDrawTimeToGoToSleep")?,
             sort_bias: float("m_flDepthSortBias")?,
             group: int("m_nGroupID")?,
+            snapshot: match o.effective("m_hSnapshot")?.value() {
+                Some(Value::Resource(s)) if !s.is_empty() => usize::try_from(int("m_nSnapshotControlPoint")?).ok().map(|p| (s.clone(), p)),
+                _ => None,
+            },
             first_override: int("m_nFirstMultipleOverride_BackwardCompat")?,
             hitboxes_or_bounds: !matches!(o.effective("m_bShouldHitboxesFallbackToRenderBounds")?.value(), Some(Value::Bool(false))),
         })

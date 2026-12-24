@@ -6,6 +6,10 @@ pub static CLASS: ClassDef =
 
 struct Keep {
     count: FloatValue,
+    /// As many as the snapshot here has entries, if there is one.
+    snapshot: Option<usize>,
+    /// Of a part of the snapshot, which none has.
+    named: bool,
     scale: FloatValue,
     duration: FloatValue,
     start: f32,
@@ -38,12 +42,12 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let count = b.float_input("m_nParticlesToMaintain")?;
     let scale = b.float_input("m_flScale")?;
     let duration = b.float_input("m_flEmissionDuration")?;
-    let snapshot = b.int("m_nSnapshotControlPoint")?;
-    b.expect("m_nSnapshotControlPoint", snapshot < 0);
-    // It qualifies the one above.
-    b.ignore(&["m_strSnapshotSubset"]);
+    let snapshot = usize::try_from(b.int("m_nSnapshotControlPoint")?).ok();
+    let named = !b.text("m_strSnapshotSubset")?.is_empty();
     Ok(Built::emitter(Keep {
         count,
+        snapshot,
+        named,
         scale,
         duration,
         start: b.float("m_flStartTime")?,
@@ -56,7 +60,10 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
 impl Keep {
     // `10A900`
     fn target(&self, held: &mut Held, cx: &mut StepCx) {
-        let count = truncate(self.count.collection(cx));
+        let mut count = truncate(self.count.collection(cx));
+        if let Some(s) = self.snapshot.and_then(|p| cx.snapshot(p)) {
+            count = if self.named { 0 } else { i32::try_from(s.count()).unwrap_or(i32::MAX) };
+        }
         held.duration = self.duration.collection(cx);
         held.target = truncate(count as f32 * self.scale.collection(cx)).max(0);
     }
@@ -152,7 +159,7 @@ mod tests {
 
     fn keep(rate: f32) -> Keep {
         let zero = FloatValue::from(0.0);
-        Keep { count: zero.clone(), scale: zero.clone(), duration: zero, start: 0.0, rate, at_once: false, final_emit: false }
+        Keep { count: zero.clone(), snapshot: None, named: false, scale: zero.clone(), duration: zero, start: 0.0, rate, at_once: false, final_emit: false }
     }
 
     #[test]

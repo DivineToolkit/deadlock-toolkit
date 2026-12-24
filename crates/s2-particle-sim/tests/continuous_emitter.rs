@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use s2_kv3::Node;
-use s2_particle_sim::{Attribute, Reason, Sim};
+use s2_particle_sim::{Attribute, Sim};
 
 const EMITTER: &str = "C_OP_ContinuousEmitter";
 
@@ -195,7 +195,7 @@ fn its_inputs_draw_in_the_engine_s_order() {
 #[test]
 fn what_it_does_not_do_is_reported() {
     let told = |field: &'static str, v: Node| reasons(&effect(vec![("m_Emitters", arr(vec![class(EMITTER, vec![(field, v)])]))]));
-    assert_eq!(told("m_nSnapshotControlPoint", int(2)), [Reason::Field { field: "m_nSnapshotControlPoint".into() }]);
+    assert_eq!(told("m_nSnapshotControlPoint", int(2)), []);
     // Without its snapshot nothing is emitted, by a burst neither.
     assert_eq!(counts(&mut stream(vec![("m_flEmitRate", num(64.0)), ("m_nSnapshotControlPoint", int(2))]), [0.0625, 0.0625]), [0, 0]);
     let count = class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(9.0)), ("m_nSnapshotControlPoint", int(2))]);
