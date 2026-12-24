@@ -4,7 +4,7 @@ use s2_particle_sim::op::prelude::*;
 pub static CLASS: ClassDef =
     ClassDef { name: "C_INIT_CreateWithinCone", list: List::Initializers, engine: &[0x13_71C0, 0x13_6750, 0x5_2270, 0x36_9EC0], notes: &[], build };
 
-/// Half of a degree in radians, as the engine multiplies it on.
+/// A degree in radians.
 const DEGREE: f32 = 0.017_453_292;
 
 struct Cone {
