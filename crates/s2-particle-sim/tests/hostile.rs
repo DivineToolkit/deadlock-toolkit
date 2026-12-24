@@ -105,6 +105,32 @@ fn huge_counts_stay_within_the_engine_s_limit() {
 }
 
 #[test]
+fn a_hollow_grid_with_a_huge_side_ends() {
+    for side in [1e7, 16_777_217.0, 1e30, 1e300, f64::INFINITY] {
+        for axis in ["m_nXCount", "m_nYCount", "m_nZCount"] {
+            let count = |k: &'static str| (k, num(if k == axis { side } else { 1.0 }));
+            let grid = class("C_INIT_CreateOnGrid", vec![count("m_nXCount"), count("m_nYCount"), count("m_nZCount"), ("m_bHollow", yes())]);
+            let mut sim = sim(&effect(vec![("m_Emitters", arr(vec![burst(30.0)])), ("m_Initializers", arr(vec![grid]))]), 1);
+            sim.step(FRAME);
+            assert_eq!(sim.count(), 30);
+        }
+    }
+}
+
+#[test]
+fn constraints_that_never_settle_end() {
+    let rope = || class("C_OP_RopeSpringConstraint", vec![]);
+    let movement = class("C_OP_BasicMovement", vec![("m_nMaxConstraintPasses", int(i64::from(i32::MAX)))]);
+    let mut sim =
+        sim(&effect(vec![("m_Emitters", arr(vec![burst(3.0)])), ("m_Operators", arr(vec![movement])), ("m_Constraints", arr(vec![rope(), rope()]))]), 1);
+    assert!(!sim.is_exact());
+    for _ in 0..4 {
+        sim.step(FRAME);
+    }
+    assert_eq!(sim.count(), 3);
+}
+
+#[test]
 fn a_lifetime_that_is_no_number_never_ends() {
     let p = |v: f64| {
         let mut sim = sim(&effect(vec![("m_flConstantLifespan", num(v)), ("m_Emitters", arr(vec![burst(1.0)])), ("m_Operators", arr(vec![decay()]))]), 1);

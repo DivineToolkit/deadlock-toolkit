@@ -15,14 +15,18 @@ struct Movement {
     constraint_passes: i32,
 }
 
+/// More passes than any file asks for; two ropes on the same particles use up all there are.
+const MOST_PASSES: i32 = 1024;
+
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let gravity = b.vector_input("m_Gravity")?;
     let drag = b.float_input("m_fDrag")?;
     b.expect_false("m_bUseNewCode")?;
     let constraint_passes = b.int("m_nMaxConstraintPasses")?;
+    b.expect("m_nMaxConstraintPasses", constraint_passes <= MOST_PASSES);
     // Read by the new code only.
     b.ignore(&["m_massControls"]);
-    Ok(Built::operator(Movement { gravity, drag, constraint_passes }))
+    Ok(Built::operator(Movement { gravity, drag, constraint_passes: constraint_passes.min(MOST_PASSES) }))
 }
 
 /// How much of the last step's distance the next one covers.
