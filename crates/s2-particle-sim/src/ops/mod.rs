@@ -173,6 +173,7 @@ mod operator {
     pub mod set_float_collection;
     pub mod set_from_cp_snapshot;
     pub mod set_per_child_control_point;
+    pub mod set_per_child_control_point_from_attribute;
     pub mod set_to_cp;
     pub mod set_user_event;
     pub mod set_vec;
@@ -385,6 +386,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::set_float_collection::CLASS,
     &operator::set_from_cp_snapshot::CLASS,
     &operator::set_per_child_control_point::CLASS,
+    &operator::set_per_child_control_point_from_attribute::CLASS,
     &operator::set_to_cp::CLASS,
     &operator::set_user_event::CLASS,
     &operator::set_vec::CLASS,
