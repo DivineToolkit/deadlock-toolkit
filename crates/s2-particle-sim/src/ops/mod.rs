@@ -114,6 +114,7 @@ mod operator {
     pub mod oscillate_scalar_simple;
     pub mod oscillate_vector;
     pub mod oscillate_vector_simple;
+    pub mod percentage_between_transforms;
     pub mod pin_particle_to_cp;
     pub mod plane_cull;
     pub mod position_lock;
@@ -279,6 +280,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::oscillate_scalar_simple::CLASS,
     &operator::oscillate_vector::CLASS,
     &operator::oscillate_vector_simple::CLASS,
+    &operator::percentage_between_transforms::CLASS,
     &operator::pin_particle_to_cp::CLASS,
     &operator::plane_cull::CLASS,
     &operator::position_lock::CLASS,
