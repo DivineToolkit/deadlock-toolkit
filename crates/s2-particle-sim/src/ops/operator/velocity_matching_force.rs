@@ -22,11 +22,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     if near >= 0.0 {
         return Err(BuildError(Reason::Field { field: format!("m_flNeighborDistance = {near}") }));
     }
-    Ok(Built::operator(Matching {
-        turn: b.float("m_flDirScale")?,
-        speed: b.float("m_flSpdScale")?,
-        broadcast: usize::try_from(b.int("m_nCPBroadcast")?).ok(),
-    }))
+    Ok(Built::operator(Matching { turn: b.float("m_flDirScale")?, speed: b.float("m_flSpdScale")?, broadcast: usize::try_from(b.int("m_nCPBroadcast")?).ok() }))
 }
 
 /// `v` at length 1, as the game refines its root; a zero stays zero.

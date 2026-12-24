@@ -2,13 +2,8 @@
 use s2_particle_sim::op::prelude::*;
 use s2_particle_sim::AttributeKind;
 
-pub static CLASS: ClassDef = ClassDef {
-    name: "C_OP_SetPerChildControlPointFromAttribute",
-    list: List::Operators,
-    engine: &[0x1E23E0, 0x1E2330],
-    notes: &[],
-    build,
-};
+pub static CLASS: ClassDef =
+    ClassDef { name: "C_OP_SetPerChildControlPointFromAttribute", list: List::Operators, engine: &[0x1E23E0, 0x1E2330], notes: &[], build };
 
 struct SetPerChild {
     group: i64,

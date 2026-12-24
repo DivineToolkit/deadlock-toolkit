@@ -1,8 +1,7 @@
 // Wakes a few children of one group, chosen at random, and stops the others; once.
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef =
-    ClassDef { name: "C_OP_ChooseRandomChildrenInGroup", list: List::PreEmission, engine: &[0x28E810, 0x28E700], notes: &[], build };
+pub static CLASS: ClassDef = ClassDef { name: "C_OP_ChooseRandomChildrenInGroup", list: List::PreEmission, engine: &[0x28E810, 0x28E700], notes: &[], build };
 
 struct Choose {
     group: i64,

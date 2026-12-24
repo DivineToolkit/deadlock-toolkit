@@ -12,11 +12,7 @@ struct Line {
 }
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
-    Ok(Built::operator(Line {
-        step: b.vector("m_vecOffset")?,
-        point: usize::try_from(b.int("m_nCP")?.min(63)).ok(),
-        by_radius: b.bool("m_bRadiusScale")?,
-    }))
+    Ok(Built::operator(Line { step: b.vector("m_vecOffset")?, point: usize::try_from(b.int("m_nCP")?.min(63)).ok(), by_radius: b.bool("m_bRadiusScale")? }))
 }
 
 impl Operator for Line {

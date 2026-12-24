@@ -1,7 +1,8 @@
 // Turns each particle to face along a vector, then by a second one as pitch, yaw and roll.
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef = ClassDef { name: "C_OP_RemapVectorToRotations", list: List::Operators, engine: &[0x202EF0, 0x367190, 0x368870], notes: &[], build };
+pub static CLASS: ClassDef =
+    ClassDef { name: "C_OP_RemapVectorToRotations", list: List::Operators, engine: &[0x202EF0, 0x367190, 0x368870], notes: &[], build };
 
 struct Remap {
     input: VectorValue,
