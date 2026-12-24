@@ -28,17 +28,11 @@ struct OnModel {
     mesh: bool,
 }
 
-/// More tries than any file asks for; each particle takes as long as it has tries.
-const MOST_TRIES: i32 = 1024;
-
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let mesh = b.bool_or("m_bUseMesh", false)?;
     b.expect("m_bUseMesh", !mesh);
     b.ignore(&["m_flMeshNormalOffset"]);
-    let tries = b.int("m_nForceInModel")?;
-    if !(0..=MOST_TRIES).contains(&tries) {
-        return Err(BuildError(Reason::Field { field: format!("m_nForceInModel = {tries}") }));
-    }
+    let tries = b.tries()?;
     let point = b.model_input("m_modelInput")?;
     let hitboxes = b.hitboxes(point)?;
     let on_model = OnModel {

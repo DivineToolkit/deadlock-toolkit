@@ -19,6 +19,9 @@ pub use pick::{Pick, Picked};
 #[doc(hidden)]
 pub use skin::Skin;
 
+/// The most that a file of the game asks for.
+const MOST_TRIES: i32 = 10;
+
 /// What of a model does not change while it moves.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ModelShape {
@@ -372,6 +375,15 @@ impl Build<'_> {
     pub fn hitboxes(&mut self, point: Option<usize>) -> Result<HitboxInput, BuildError> {
         let (set, bones) = (self.text("m_HitboxSetName")?, self.bool("m_bUseBones")?);
         Ok(HitboxInput { point, set, bones, or_bounds: self.definition().hitboxes_or_bounds })
+    }
+
+    /// How often a class tries to find a place inside the model. Each particle takes as long as it has tries.
+    pub fn tries(&mut self) -> Result<i32, BuildError> {
+        let tries = self.int("m_nForceInModel")?;
+        if !(0..=MOST_TRIES).contains(&tries) {
+            return Err(BuildError(Reason::Field { field: format!("m_nForceInModel = {tries}") }));
+        }
+        Ok(tries)
     }
 
     /// The control point whose model an input names. A model by name does not run.

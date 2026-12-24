@@ -69,6 +69,17 @@ fn particles_get_a_hitbox_and_stay_where_they_are() {
 }
 
 #[test]
+fn only_so_many_tries_as_the_games_files_ask_for() {
+    let refused = |name: &str, tries: i64| {
+        let found = reasons(&effect(vec![("m_Initializers", arr(vec![class(name, vec![("m_nForceInModel", int(tries))])]))]));
+        found.contains(&Reason::Field { field: format!("m_nForceInModel = {tries}") })
+    };
+    for name in ["C_INIT_CreateOnModel", "C_INIT_SetHitboxToModel"] {
+        assert_eq!([-1, 0, 10, 11].map(|n| refused(name, n)), [true, false, false, true], "{name}");
+    }
+}
+
+#[test]
 fn the_first_to_give_a_hitbox_counts() {
     assert_eq!(hitboxes(vec![belongs_to(1), belongs_to(0)]), [1, 1]);
     assert_eq!(hitboxes(vec![belongs_to(0), belongs_to(1)]), [0, 0]);

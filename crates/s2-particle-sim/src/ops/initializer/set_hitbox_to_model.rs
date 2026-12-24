@@ -22,17 +22,11 @@ struct SetHitbox {
     shell: FloatValue,
 }
 
-/// More tries than any file asks for; each particle takes as long as it has tries.
-const MOST_TRIES: i32 = 1024;
-
 /// So many particles share one hitbox to keep to.
 const CHUNK: usize = 100;
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
-    let tries = b.int("m_nForceInModel")?;
-    if !(0..=MOST_TRIES).contains(&tries) {
-        return Err(BuildError(Reason::Field { field: format!("m_nForceInModel = {tries}") }));
-    }
+    let tries = b.tries()?;
     let point = b.int("m_nControlPointNumber")?.clamp(0, 63) as usize;
     let set = SetHitbox {
         hitboxes: b.hitboxes(Some(point))?,
