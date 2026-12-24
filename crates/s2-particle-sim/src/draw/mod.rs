@@ -5,6 +5,7 @@ mod lamp;
 mod light;
 mod look;
 mod model;
+mod omni;
 mod projected;
 mod record;
 mod seeds;
@@ -19,6 +20,7 @@ pub use light::{Falloff, LightBatch, LightKind, LightParams, LightRecord, LightS
 #[doc(hidden)]
 pub use look::Look;
 pub use model::{Meshes, ModelBatch, ModelRecord, ModelSettings, MODEL_LEN};
+pub use omni::{OmniBatch, OmniRecord, OmniSettings, OMNI_LEN};
 pub use projected::{ProjectedBatch, ProjectedRecord, ProjectedSettings, PROJECTED_LEN};
 #[doc(hidden)]
 pub use record::{scaled, tinted, Scales};
@@ -50,6 +52,7 @@ pub enum RendererSettings {
     Model(ModelSettings),
     Projected(ProjectedSettings),
     Light(LightSettings),
+    Omni(OmniSettings),
 }
 
 /// One frame of one system. Reuse it: its buffers are kept.
@@ -65,6 +68,7 @@ pub struct DrawList {
     pub models: Vec<ModelBatch>,
     pub projected: Vec<ProjectedBatch>,
     pub lights: Vec<LightBatch>,
+    pub omni: Vec<OmniBatch>,
 }
 
 /// What one renderer fills in for one frame: one kind of [`DrawList`]'s batches.

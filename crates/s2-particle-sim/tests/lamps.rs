@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use s2_kv3::Node;
-use s2_particle_sim::draw::{falloff_curve, DrawList, LightKind, LightRecord, ProjectedRecord, RendererSettings};
+use s2_particle_sim::draw::{falloff_curve, DrawList, LightKind, LightRecord, OmniRecord, ProjectedRecord, RendererSettings};
 use s2_particle_sim::Attribute;
 
 fn shown(renderer: Node, inits: Vec<Node>, emitter: Node, operators: Vec<Node>, frames: usize) -> Vec<DrawList> {
@@ -90,6 +90,84 @@ fn a_new_falloff_is_bent_and_keeps_its_half() {
     assert!((falloff_curve(1.0, 300.0)[0] - 1.0).abs() < 1e-4);
 }
 
+fn omni(fields: Vec<(&str, Node)>, inits: Vec<Node>) -> Vec<OmniRecord> {
+    let mut all = shown(class("C_OP_RenderOmni2Light", fields), inits, burst(1.0), vec![], 1);
+    all.remove(0).omni.remove(0).records
+}
+
+#[test]
+fn an_omni_light_spreads_its_lumens() {
+    let [all_around] = omni(vec![], vec![at(1.0, 2.0, 3.0)]).try_into().unwrap();
+    assert_eq!((all_around.position, all_around.range, all_around.cone), ([1.0, 2.0, 3.0], 512.0, [180.0; 2]));
+    assert!((all_around.color[0] - 10000.0).abs() < 0.1 && (all_around.fade - 460.8).abs() < 1e-3, "{all_around:?}");
+    // Half of all directions: twice as bright.
+    let [half] = omni(vec![("m_flInnerConeAngle", num(120.0)), ("m_flOuterConeAngle", num(90.0))], vec![]).try_into().unwrap();
+    assert!((half.color[0] - 20000.0).abs() < 0.1 && half.cone == [90.0; 2], "{half:?}");
+    let [candelas] = omni(vec![("m_nBrightnessUnit", s("PARTICLE_LIGHT_UNIT_CANDELAS")), ("m_flBrightnessCandelas", num(1.0))], vec![]).try_into().unwrap();
+    assert!((candelas.color[0] - 125.66371).abs() < 1e-3, "{candelas:?}");
+}
+
+#[test]
+fn an_omni_light_looks_at_its_target() {
+    let target = obj(vec![("m_nType", s("PVEC_TYPE_LITERAL")), ("m_vLiteralValue", nums(&[1.0, 2.0, 13.0]))]);
+    let fields = vec![("m_nOrientationType", s("PARTICLE_OMNI2_LIGHT_ORIENTATION_TARGET")), ("m_vTarget", target)];
+    let [light] = omni(fields, vec![at(1.0, 2.0, 3.0)]).try_into().unwrap();
+    assert_eq!((light.direction, light.radius), ([0.0, 0.0, 1.0], 0.0));
+    let [ball] = omni(vec![("m_nLightType", s("PARTICLE_OMNI2_LIGHT_TYPE_SPHERE")), ("m_flLuminaireRadius", num(4.0))], vec![]).try_into().unwrap();
+    assert_eq!((ball.direction, ball.radius), ([1.0, 0.0, 0.0], 4.0));
+}
+
+/// From one value to nothing after a tenth of a second.
+fn to_nothing(from: f64) -> Node {
+    obj(vec![
+        ("m_nType", s("PF_TYPE_COLLECTION_AGE")),
+        ("m_nMapType", s("PF_MAP_TYPE_REMAP")),
+        ("m_nInputMode", s("PF_INPUT_MODE_CLAMPED")),
+        ("m_flInput0", num(0.05)),
+        ("m_flInput1", num(0.1)),
+        ("m_flOutput0", num(from)),
+        ("m_flOutput1", num(0.0)),
+    ])
+}
+
+#[test]
+fn a_light_that_can_not_be_made_leaves_the_old_one() {
+    let fast =
+        || class("C_INIT_VelocityRandom", vec![("m_LocalCoordinateSystemSpeedMin", nums(&[90.0; 3])), ("m_LocalCoordinateSystemSpeedMax", nums(&[90.0; 3]))]);
+    let moving = || vec![class("C_OP_BasicMovement", vec![])];
+    let standard = class("C_OP_RenderStandardLight", vec![("m_flRadiusMultiplier", to_nothing(8.0))]);
+    let all = shown(standard, vec![fast()], burst(3.0), moving(), 12);
+    assert_eq!(all[11].lights[0].records.len(), 3);
+    assert_eq!(all[11].lights, all[9].lights);
+    assert_ne!(all[1].lights, all[0].lights);
+    let omni = class("C_OP_RenderOmni2Light", vec![("m_flInnerConeAngle", num(0.0)), ("m_flOuterConeAngle", to_nothing(80.0))]);
+    let all = shown(omni, vec![fast()], burst(3.0), moving(), 12);
+    assert_eq!(all[11].omni[0].records.len(), 3);
+    assert_eq!(all[11].omni, all[9].omni);
+    assert_ne!(all[1].omni, all[0].omni);
+}
+
+#[test]
+fn a_deferred_light_is_no_light() {
+    let all = shown(class("C_OP_RenderDeferredLight", vec![]), vec![], burst(3.0), vec![], 2);
+    assert!(all.iter().all(|l| l.lights.iter().all(|b| b.records.is_empty())));
+}
+
+// The engine evaluates it in every step, and what it draws is missing from then on.
+#[test]
+fn a_renderer_draws_from_the_random_numbers_of_its_system() {
+    let places = |strength: Option<Node>| {
+        let fields = strength.map(|v| ("m_flOpStrength", v)).into_iter().collect();
+        let stream = class("C_OP_ContinuousEmitter", vec![("m_flEmitRate", num(60.0))]);
+        let inside = class("C_INIT_CreateWithinSphereTransform", vec![("m_fRadiusMax", num(50.0))]);
+        let all = shown(class("C_OP_RenderStandardLight", fields), vec![inside], stream, vec![], 6);
+        all[5].lights[0].records.iter().map(|r| r.position).collect::<Vec<_>>()
+    };
+    let (still, drawn) = (places(None), places(Some(varying(0.5, 1.0))));
+    assert_eq!(still.len(), drawn.len());
+    assert_ne!(still, drawn);
+}
+
 fn laid(mut fields: Vec<(&str, Node)>, inits: Vec<Node>) -> (Vec<ProjectedRecord>, Vec<[f32; 4]>) {
     let material = |m: Node| obj(vec![("m_hMaterial", m)]);
     fields.push(("m_vecProjectedMaterials", arr(vec![material(res("materials/a.vmat")), material(s("")), material(res("materials/c.vmat"))])));
@@ -129,4 +207,12 @@ fn a_page_learns_the_kind_before_it_draws() {
     let p = program(&effect(vec![("m_Renderers", arr(vec![fx]))]));
     let Some((0, RendererSettings::Light(light))) = p.renderers().next() else { panic!("no light") };
     assert_eq!((light.kind, light.diffuse, light.specular, light.shadows), (LightKind::Fx, true, false, false));
+}
+
+#[test]
+fn a_page_learns_of_a_sphere() {
+    let ball = class("C_OP_RenderOmni2Light", vec![("m_nLightType", s("PARTICLE_OMNI2_LIGHT_TYPE_SPHERE")), ("m_bCastShadows", yes())]);
+    let p = program(&effect(vec![("m_Renderers", arr(vec![ball]))]));
+    let Some((0, RendererSettings::Omni(ball))) = p.renderers().next() else { panic!("no light") };
+    assert!(ball.sphere && ball.shadows);
 }

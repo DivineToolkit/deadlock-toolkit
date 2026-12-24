@@ -222,7 +222,9 @@ mod preemission {
 
 mod renderer {
     pub mod render_cables;
+    pub mod render_deferred_light;
     pub mod render_models;
+    pub mod render_omni2_light;
     pub mod render_projected;
     pub mod render_ropes;
     pub mod render_sprites;
@@ -434,7 +436,9 @@ pub static REGISTRY: &[&ClassDef] = &[
     &preemission::set_single_control_point_position::CLASS,
     &preemission::stop_after_cp_duration::CLASS,
     &renderer::render_cables::CLASS,
+    &renderer::render_deferred_light::CLASS,
     &renderer::render_models::CLASS,
+    &renderer::render_omni2_light::CLASS,
     &renderer::render_projected::CLASS,
     &renderer::render_ropes::CLASS,
     &renderer::render_sprites::CLASS,

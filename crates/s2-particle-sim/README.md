@@ -20,7 +20,7 @@ Plays Source 2 particle systems (`vpcf_c`, read by `s2-particle`) by the rules o
   `TextureParams`) and one `SpriteRecord` per particle; `SpriteBatch::write` appends the records as 76 bytes each. What
   does not change over time (blend mode, textures, sorting, orientation) is in `program.renderers()`. Ropes and trails give
   a `StripBatch` in `list.strips`, one `StripRecord` per segment (148 bytes). The docs of `StripRecord` and `StripSettings`
-  say how the engine's shader draws them. `list.models`, `list.projected` and `list.lights` are for the
+  say how the engine's shader draws them. `list.models`, `list.projected`, `list.lights` and `list.omni` are for the
   renderers of models, of materials laid on surfaces and of lights, with records of their own. `list.cables` has round tubes
   in the records of strips; the docs of `CableBatch` and `CableSettings` say how they differ.
 - A texture's numbers can have a factor for each particle, and its alpha a cut that differs by particle. The settings of
@@ -65,6 +65,9 @@ world; the last of each row moves it.
 | sequence, whole | 60 | | | colour at the capsule's end | 40 |
 | time, rate | 64, 68 | | | | |
 | meshes, 2 whole | 72 | | | | |
+
+An omni light has 56 bytes: position 0, range 12, linear colour 16, direction 28, start of the fade 40, radius of the sphere 44, inner and
+outer half angle 48. It fades with the square of the distance; `LightRecord` lights fade as `Falloff` says.
 
 - After the records of a model or projection batch come its variables, for each record 4 floats per name in the settings.
 - `model` is a position in `ModelSettings::models`, or -1 for the model that stands at the control point `ModelSettings::point`.
