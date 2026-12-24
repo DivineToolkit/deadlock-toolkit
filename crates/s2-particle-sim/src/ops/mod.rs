@@ -196,6 +196,7 @@ mod renderer {
     pub mod render_models;
     pub mod render_ropes;
     pub mod render_sprites;
+    pub mod render_standard_light;
     pub mod render_trails;
 }
 
@@ -377,5 +378,6 @@ pub static REGISTRY: &[&ClassDef] = &[
     &renderer::render_models::CLASS,
     &renderer::render_ropes::CLASS,
     &renderer::render_sprites::CLASS,
+    &renderer::render_standard_light::CLASS,
     &renderer::render_trails::CLASS,
 ];

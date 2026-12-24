@@ -1,6 +1,7 @@
 //! What a renderer hands to the page that draws: fixed settings once, values and one record per particle each frame.
 
 mod cable;
+mod lamp;
 mod light;
 mod look;
 mod model;
@@ -10,6 +11,7 @@ mod sprite;
 mod strip;
 
 pub use cable::{CableBatch, CableParams, CableSettings};
+pub use lamp::{falloff_curve, linear, shine, LightSlots};
 pub use light::{Falloff, LightBatch, LightKind, LightParams, LightRecord, LightSettings, LIGHT_LEN};
 pub use look::Look;
 pub use model::{Meshes, ModelBatch, ModelRecord, ModelSettings, MODEL_LEN};
