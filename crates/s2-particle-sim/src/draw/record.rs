@@ -12,6 +12,7 @@ pub struct SpriteRecord {
     /// A number in 0 to 1 that stays with the particle.
     pub random: f32,
     pub extra1: f32,
+    /// Seconds since its birth, whatever [`Animation`](super::Animation) is: the caller applies the animation type.
     pub age: f32,
     pub extra2: f32,
     /// Whole numbers as the effect has them. The game puts what its sheet has at that number here:

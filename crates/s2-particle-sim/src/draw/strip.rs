@@ -28,7 +28,7 @@ pub struct StripRecord {
     /// As in a [sprite's record](super::SpriteRecord); always 0 for a rope.
     pub random: f32,
     pub extra1: f32,
-    /// A trail's particle's, a rope's system's.
+    /// Seconds: a trail's particle's, a rope's system's. The caller applies the [animation type](super::Animation).
     pub age: f32,
     pub extra2: f32,
     /// 0 for a rope.

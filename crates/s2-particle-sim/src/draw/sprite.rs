@@ -39,13 +39,16 @@ pub enum Sort {
     CreationTime,
 }
 
-/// What runs a sprite sheet (`m_nAnimationType`).
+/// What runs a sprite sheet (`m_nAnimationType`). The caller applies it: the records have the plain age, and as they are one
+/// for each particle in the order of [`Sim::particles`](crate::Sim::particles), the lifetime and the frame are there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Animation {
     #[default]
     FixedRate,
+    /// By the age over [`Attribute::LIFETIME`](crate::Attribute::LIFETIME).
     FitLifetime,
+    /// By attribute 38, `MANUAL_ANIMATION_FRAME`, at a rate of 1.
     ManualFrames,
 }
 
