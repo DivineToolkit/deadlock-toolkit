@@ -102,6 +102,8 @@ pub struct StepCx {
     pub reciprocal: Reciprocal,
     /// The light of the scene.
     pub light: [u8; 3],
+    /// The clock of the machine in milliseconds.
+    pub(crate) clock: f64,
     pub(crate) span: Span,
     pub(crate) batch_number: i32,
     pub(crate) emitted: Emitted,
@@ -134,6 +136,12 @@ pub struct StepCx {
 }
 
 impl StepCx {
+    /// The machine's clock at this frame, in whole milliseconds, as the engine reads it; see
+    /// [`Options::world_time`](crate::Options::world_time).
+    pub fn clock(&self) -> f32 {
+        self.clock as i64 as i32 as f32
+    }
+
     /// Sets the time back to `from` once the emitter is done and simulates the system again from there up to now, in steps
     /// of its longest. For [`Emitter::skipped`] and [`Emitter::start`].
     pub fn simulate_from(&mut self, from: f32) {

@@ -101,11 +101,14 @@ pub struct Options {
     pub reciprocal: Reciprocal,
     /// The light of the scene everywhere in it, for the classes that take it on; white as where the game knows none.
     pub light: [u8; 3],
+    /// The clock of the machine when the effect is made, in milliseconds; it goes on with the frames. The game moves the noise
+    /// of two classes by it (`m_flWorldTimeScale`), so there an effect never plays twice alike.
+    pub world_time: u32,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { seed: Seed::Unseeded(1), limits: Limits::default(), reciprocal: Reciprocal::default(), light: [255; 3] }
+        Options { seed: Seed::Unseeded(1), limits: Limits::default(), reciprocal: Reciprocal::default(), light: [255; 3], world_time: 0 }
     }
 }
 
@@ -199,6 +202,7 @@ impl Sim {
             random,
             reciprocal: options.reciprocal,
             light: options.light,
+            clock: options.world_time.into(),
             span: Span::default(),
             batch_number: 0,
             emitted: Emitted::default(),
@@ -326,13 +330,14 @@ impl Sim {
     /// Simulates one frame of `dt` seconds (`474F0`) and returns the number of steps it took. The result depends on the
     /// frame length, as it does in the game. A `dt` that is not a positive number only starts the effect.
     pub fn step(&mut self, dt: f32) -> u32 {
+        let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
+        self.cx.clock += f64::from(dt) * 1000.0;
         for stop in std::mem::take(&mut self.stops) {
             self.stop_now(stop);
         }
         if self.frozen {
             return 0;
         }
-        let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
         if self.cx.time.current < 0.0 {
             // The frame that crosses 0 is not simulated.
             if dt >= 1e-22 {

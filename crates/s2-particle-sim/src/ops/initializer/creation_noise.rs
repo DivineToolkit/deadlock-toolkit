@@ -15,6 +15,7 @@ struct CreationNoise {
     scale: f32,
     scale_at: f32,
     offset_at: Vec3,
+    world_time: f32,
 }
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
@@ -34,17 +35,15 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         scale: b.float("m_flNoiseScale")?,
         scale_at: b.float("m_flNoiseScaleLoc")?,
         offset_at: b.vector("m_vecOffsetLoc")?,
+        world_time: b.float("m_flWorldTimeScale")?,
     };
-    // One by one the engine also moves through the noise with the clock of the machine.
-    let world = b.float("m_flWorldTimeScale")?;
-    b.expect("m_flWorldTimeScale", world == 0.0);
     Ok(Built::initializer(noise))
 }
 
 impl CreationNoise {
     /// Where a particle looks in the noise, `born` being the creation time the engine loaded.
-    fn place(&self, position: Vec3, born: f32) -> Vec3 {
-        let time = (born + self.offset) * self.scale;
+    fn place(&self, position: Vec3, born: f32, clock: f32) -> Vec3 {
+        let time = (born + self.offset) * self.scale + clock;
         std::array::from_fn(|k| (position[k] + self.offset_at[k]) * self.scale_at + time)
     }
 
@@ -64,8 +63,8 @@ impl CreationNoise {
         }
     }
 
-    fn set(&self, cx: &mut StepCx, i: usize, born: f32) {
-        let p = self.place(cx.particles.vector(Attribute::POSITION, i), born);
+    fn set(&self, cx: &mut StepCx, i: usize, born: f32, clock: f32) {
+        let p = self.place(cx.particles.vector(Attribute::POSITION, i), born, clock);
         cx.particles.set_float(self.field, i, self.value(noise::value(p)));
     }
 }
@@ -89,17 +88,18 @@ impl Initializer for CreationNoise {
             return;
         }
         let born = cx.particles.float(Attribute::CREATION_TIME, new.start);
+        let clock = cx.clock() * self.world_time;
         for i in new {
-            self.set(cx, i, born);
+            self.set(cx, i, born, clock);
         }
     }
 
-    // `148300`: the creation times of the first group serve every group, lane by lane.
+    // `148300`: the creation times of the first group serve every group, lane by lane. The clock is left out.
     fn run_groups(&self, _: &mut (), cx: &mut StepCx, groups: Range<usize>) {
         let born: [f32; 4] = std::array::from_fn(|k| cx.particles.float(Attribute::CREATION_TIME, groups.start * 4 + k));
         for group in groups {
             for (k, born) in born.into_iter().enumerate() {
-                self.set(cx, group * 4 + k, born);
+                self.set(cx, group * 4 + k, born, 0.0);
             }
         }
     }
@@ -110,14 +110,15 @@ mod tests {
     use super::*;
 
     fn op(field: Attribute, abs: bool, invert: bool, [min, max]: [f32; 2]) -> CreationNoise {
-        CreationNoise { field, abs, invert, offset: 2.0, min, max, scale: 0.5, scale_at: 0.25, offset_at: [4.0, 0.0, -4.0] }
+        CreationNoise { field, abs, invert, offset: 2.0, min, max, scale: 0.5, scale_at: 0.25, offset_at: [4.0, 0.0, -4.0], world_time: 0.0 }
     }
 
     // 1485F0 to 1486D0
     #[test]
     fn the_time_moves_all_three_axes() {
         let o = op(Attribute::RADIUS, false, false, [0.0, 1.0]);
-        assert_eq!(o.place([0.0, 8.0, 12.0], 4.0), [4.0, 5.0, 5.0]);
+        assert_eq!(o.place([0.0, 8.0, 12.0], 4.0, 0.0), [4.0, 5.0, 5.0]);
+        assert_eq!(o.place([0.0, 8.0, 12.0], 4.0, 2.5), [6.5, 7.5, 7.5]);
     }
 
     // 1486F0 to 148780: both halves of the range for noise with its sign, else the whole of it.

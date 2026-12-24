@@ -216,6 +216,7 @@ what the instructions give on one maker's processors, bit for bit, on every mach
 ## Limits
 
 `Options::light` is the light of the scene, one colour everywhere, which `C_INIT_RandomColor` can mix in.
+`Options::world_time` is the machine's clock when the effect is made, which 26 effects move their noise by.
 `Options::limits` caps the particles of a system; more is an error from `Sim::new`. Non-finite numbers in a file read as 0.
 
 ## Adding a class
