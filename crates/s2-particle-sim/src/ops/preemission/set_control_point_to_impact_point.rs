@@ -1,8 +1,13 @@
 // Puts a control point where a line from another one meets the world.
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef =
-    ClassDef { name: "C_OP_SetControlPointToImpactPoint", list: List::PreEmission, engine: &[0x289180, 0x2890E0, 0x289150, 0x367190], notes: &[], build };
+pub static CLASS: ClassDef = ClassDef {
+    name: "C_OP_SetControlPointToImpactPoint",
+    list: List::PreEmission,
+    engine: &[0x289180, 0x2890E0, 0x289150, 0x367190],
+    notes: &[Note::Unproven("what the game lets its line go through is not known")],
+    build,
+};
 
 struct Impact {
     from: usize,
