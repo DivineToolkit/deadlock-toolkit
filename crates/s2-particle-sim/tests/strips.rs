@@ -295,6 +295,14 @@ fn the_shared_fields_reach_a_strip() {
     assert!(!shown(Some("PARTICLE_SEQUENCE_CROP_OVERRIDE_FORCE_OFF"), table).0);
 }
 
+// 2E3740
+#[test]
+fn a_rope_with_normals_of_its_own_is_the_same_rope() {
+    let drawn = |fields| rope(3.0, 2, vec![long_life()], fields);
+    let plain = drawn(vec![]);
+    assert_eq!((drawn(vec![("m_bGenerateNormals", yes())]), plain.records.len()), (plain, 2));
+}
+
 // 3339A0
 #[test]
 fn a_trail_can_be_flipped_and_cropped() {

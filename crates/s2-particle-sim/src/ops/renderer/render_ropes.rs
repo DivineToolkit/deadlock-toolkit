@@ -2,8 +2,13 @@
 use s2_particle_sim::draw::{scaled, DrawCx, Look, Orientation, Scales, Sort, SpriteParams, StripBatch, StripPoint, StripRecord, StripSettings, StripTexture};
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef =
-    ClassDef { name: "C_OP_RenderRopes", list: List::Renderers, engine: &[0x2E1FA0, 0x33BB20, 0x33A700, 0x336850, 0x2E11C0, 0x2DFF20], notes: &[], build };
+pub static CLASS: ClassDef = ClassDef {
+    name: "C_OP_RenderRopes",
+    list: List::Renderers,
+    engine: &[0x2E1FA0, 0x33BB20, 0x33A700, 0x336850, 0x2E11C0, 0x2E3740, 0x2DFF20],
+    notes: &[],
+    build,
+};
 
 /// Segments the engine draws at once.
 const BATCH: usize = 441;
@@ -34,9 +39,11 @@ struct Along {
 // The defaults are those of the constructor, `2DFF20`.
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let look = Look::new(b)?;
-    for off in ["m_bSortBySegmentID", "m_bDrawAsOpaque", "m_bGenerateNormals"] {
+    for off in ["m_bSortBySegmentID", "m_bDrawAsOpaque"] {
         b.expect_false(off)?;
     }
+    // The normals change no record, only a flag that no program of the shader looks at (`2E3740`).
+    b.ignore(&["m_bGenerateNormals"]);
     b.ignore(&["m_flRadiusTaper", "m_flSubPixelAAScale", "m_nSortMethod"]);
     let normal = b.attribute_or("m_nVectorFieldForOrientation", Attribute::NORMAL)?;
     let split = b.int_or("m_nSplitField", 47)?;
