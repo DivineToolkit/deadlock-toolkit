@@ -414,6 +414,9 @@ fn around(boxes: impl Iterator<Item = Placed>, from: Vec3) -> [Vec3; 2] {
 impl Sim {
     /// Puts a model at a control point, or takes it away, for this system and all below it; false past the last point.
     /// Without a pose it stands as it was built where the control point is, which is not something the game does.
+    ///
+    /// At a point that an operator puts on a model the system draws, the systems below know only that one: this model is
+    /// for the system itself, and all they get of it are its hitboxes, while [`step_with`](Sim::step_with) has no answer.
     pub fn set_model(&mut self, point: usize, model: Option<Arc<ModelShape>>) -> bool {
         self.cx.each_child(|c| _ = c.set_model(point, model.clone()));
         let Some(at) = self.cx.models.at(point) else { return false };
