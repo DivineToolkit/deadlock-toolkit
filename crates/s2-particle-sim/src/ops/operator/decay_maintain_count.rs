@@ -53,17 +53,16 @@ impl Operator for Trim {
         let count = cx.particles.len();
         let alive = i32::try_from(count).unwrap_or(i32::MAX);
         let mut excess = if alive > target { alive.wrapping_sub(target).wrapping_sub(*waiting) } else { 0 };
-        let mut dead = Vec::new();
         for n in 0..count {
             let i = if self.newest { count - 1 - n } else { n };
             let life = cx.particles.float(Attribute::LIFETIME, i);
             let mortal = self.lifespan || self.delay != 0.0 && life < 0.0;
             if mortal && cx.age(i) > life.abs() {
-                dead.push(i);
+                cx.kill(i);
                 *waiting = (*waiting - 1).max(0);
             } else if excess > 0 && life >= 0.0 {
                 if self.delay == 0.0 {
-                    dead.push(i);
+                    cx.kill(i);
                 } else {
                     let born = cx.particles.float(Attribute::CREATION_TIME, i);
                     cx.particles.set_float(Attribute::LIFETIME, i, -((self.delay + cx.time.current) - born));
@@ -73,12 +72,6 @@ impl Operator for Trim {
                 continue;
             }
             excess = excess.wrapping_sub(1);
-        }
-        if self.newest {
-            dead.reverse();
-        }
-        for i in dead {
-            cx.kill(i);
         }
     }
 }
