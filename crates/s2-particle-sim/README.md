@@ -179,7 +179,7 @@ number, `sim.remarks()` has `Reason::Unnumbered` and `sim.is_exact()` is false.
 
 `C_OP_SetControlPointsToModelParticles` puts control points on the models the system draws itself, one for each particle, for
 its children to go on with. Only who draws those models knows where their bones and attachments are, so step such an effect
-with `sim.step_with(dt, |held| ...)`. It asks after every step, before the children take theirs, for the model at each of the
+with `sim.step_with(dt, &mut |held| ...)`. It asks after every step, before the children take theirs, for the model at each of the
 points, and `held` has the record the renderer would draw: answer with a `HeldModel`, its shape and pose and, when
 `held.attachment` names one, where that attachment is. A point that got no answer stays at its particle, without a model, and
 `sim.remarks()` has `Reason::DrawnModel`; so it is with a plain `step`.

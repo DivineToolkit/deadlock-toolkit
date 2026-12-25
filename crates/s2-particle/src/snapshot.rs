@@ -1,4 +1,4 @@
-//! Particle snapshots (`vsnap_c`), read only: per-particle attributes that effects start from or follow.
+//! Particle snapshots (`vsnap_c`): per-particle attributes that effects start from or follow. Files are read, not written.
 //!
 //! `DATA` names the particle count, the attributes and a string list; `SNAP` holds the attribute arrays, LZ compressed
 //! or stored. [`Snapshot::attributes`] is the file as written; [`Snapshot::column`] is the columns `particles.dll` makes
@@ -237,7 +237,8 @@ impl Snapshot {
         Ok(Self { count, attributes, strings, columns })
     }
 
-    /// One that no file holds, of columns by attribute number, each with one value for every particle.
+    /// One that no file holds, of columns by attribute number, each with one value for every particle. Of two columns with
+    /// one number the first counts. [`attributes`](Self::attributes) and `strings` stay empty: they are what a file wrote.
     pub fn from_columns(columns: Vec<(u8, Column)>) -> Result<Self> {
         let count = columns.first().ok_or(Error::NoAttributes)?.1.len();
         if count == 0 {
