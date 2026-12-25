@@ -139,12 +139,17 @@ pub struct SpriteTexture {
     pub factors: TextureFactors,
 }
 
-/// A texture of normals, for the scene's light alone (`2C88D0`, `2D38B0` and the shader).
+/// A texture of normals (`2C88D0`, `2D38B0` and the shader).
+///
+/// A sprite that has one is drawn by other programs, lit or not and in every [`BlendMode`]. After the textures, the tint,
+/// `overbright`, the hue and the desaturation its colour is `rgb * (light * diffuse + self_illum)`, where a `diffuse` of 0
+/// leaves `rgb * self_illum`. Nothing is times 1 + `add_self`, and [`BlendMode::Mod2x`] has this colour, held to 0 to 1, in place of
+/// its mix with grey by the alpha.
 ///
 /// Where [`SpriteBatch::lit`], each pixel is lit by the normal `unit(right * n.x * s + up * n.y * s + cross(right, up) * n.z)`,
 /// where n is `2 * rgb - 1` of the linear texel, s the strength, and right and up the quad's own axes after its angles, towards
 /// growing u and falling v. It lies as the base texture does; with a sheet of its own it shows that one's frame for the
-/// same sequence number and time. The colour is then `rgb * (light * diffuse + self_illum)`, without `add_self`.
+/// same sequence number and time.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct NormalMap {
@@ -188,6 +193,7 @@ pub struct SpriteParams {
     /// 0 is unlit.
     pub diffuse: f32,
     pub overbright: f32,
+    /// The colour is times 1 + this, but not with [`BlendMode::Mod2x`] or a [`NormalMap`].
     pub add_self: f32,
     pub desaturation: f32,
     /// Radius over camera distance, as are the next three.
@@ -233,7 +239,8 @@ pub struct SpriteBatch {
     /// The renderer's position in `m_Renderers`; its settings come from [`crate::Program::renderers`].
     pub renderer: usize,
     pub params: SpriteParams,
-    /// Whether the light of the scene falls on it: times `diffuse`, before `self_illum` is added.
+    /// Whether the light of the scene falls on it: times `diffuse`, before `self_illum` is added. [`BlendMode::Mod2x`] has
+    /// none, unless with a [`NormalMap`].
     pub lit: bool,
     /// One per entry of [`SpriteSettings::textures`].
     pub textures: Vec<TextureParams>,

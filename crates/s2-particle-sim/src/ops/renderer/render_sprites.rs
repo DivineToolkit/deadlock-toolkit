@@ -52,7 +52,8 @@ impl Renderer for Sprites {
         let sequence = truncate(self.sequence.collection(cx));
         let [min_size, max_size, start_fade_size, end_fade_size] = self.size.each_ref().map(|v| v.collection(cx));
         out.params = SpriteParams { min_size, max_size, start_fade_size, end_fade_size, ..self.look.params(cx, &mut out.textures) };
-        out.lit = self.look.is_lit(&out.params);
+        // With a map of normals the light counts in every blend mode (`2D38B0` and the shader).
+        out.lit = self.look.is_lit(&out.params) || self.look.settings().normal_map.is_some() && out.params.diffuse != 0.0;
         let scales = Scales { sequence: Some(sequence).filter(|n| *n != -1), normal: self.shows_normal(), ..self.look.scales(cx) };
         out.records.extend((0..cx.particles().len()).map(|i| cx.record(i, &scales)));
     }

@@ -477,7 +477,7 @@ fn records_carry_the_pitch_and_the_normal_where_it_is_used() {
     assert_eq!(record("PARTICLE_ORIENTATION_FULL_3AXIS_ROTATION").normal, [1.0; 3]);
 }
 
-// 2CB730: a sprite takes light unless its diffuse part is 0; the shader of MOD2X has none.
+// 2CB730: a sprite takes light unless its diffuse part is 0; the shader of MOD2X has none, but for the one with normals.
 #[test]
 fn a_sprite_is_lit_unless_it_says_otherwise() {
     let lit = |members| {
@@ -489,5 +489,10 @@ fn a_sprite_is_lit_unless_it_says_otherwise() {
     };
     assert!(lit(vec![]));
     assert!(!lit(vec![("m_flDiffuseAmount", num(0.0))]));
-    assert!(!lit(vec![("m_nOutputBlendMode", s("PARTICLE_OUTPUT_BLEND_MODE_MOD2X"))]));
+    let mod2x = || ("m_nOutputBlendMode", s("PARTICLE_OUTPUT_BLEND_MODE_MOD2X"));
+    assert!(!lit(vec![mod2x()]));
+    let normals = obj(vec![("m_hTexture", res("n.vtex")), ("m_nTextureType", s("SPRITECARD_TEXTURE_NORMALMAP"))]);
+    let normals = || ("m_vecTexturesInput", arr(vec![normals.clone()]));
+    assert!(lit(vec![mod2x(), normals()]));
+    assert!(!lit(vec![mod2x(), normals(), ("m_flDiffuseAmount", num(0.0))]));
 }
