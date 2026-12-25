@@ -212,3 +212,22 @@ fn new_contents_start_the_emitter_anew() {
     // Another one from a file is no change.
     assert_eq!(play(0.0, plain().0, plain().1, false), of(5, &[]));
 }
+
+#[test]
+fn a_snapshot_from_a_file_after_a_change_is_a_change() {
+    let radii = |n: u64| snapshot(n, vec![("radius", "float", vec![0.0; n as usize])]);
+    let mut sim = sim(&from_point("C_OP_InstantaneousEmitter", vec![("m_bResetSnapshotIndexOnChanges", yes())]), 1);
+    sim.set_snapshot(2, Some(radii(5)));
+    sim.step(0.0625);
+    let mut counts = vec![sim.count()];
+    for (change, n) in [(true, 3), (false, 4), (false, 2)] {
+        if change {
+            assert!(sim.change_snapshot(2, radii(n)));
+        } else {
+            assert!(sim.set_snapshot(2, Some(radii(n))));
+        }
+        sim.step(0.0625);
+        counts.push(sim.count());
+    }
+    assert_eq!(counts, [5, 8, 12, 12]);
+}

@@ -27,7 +27,7 @@ impl Sim {
     ///
     /// [`Effect::with_snapshots`](crate::Effect::with_snapshots) does it for those the effect's files name. Another one put
     /// there while the effect runs is not a change that `m_bResetSnapshotIndexOnChanges` heeds, because all snapshots from
-    /// files count as one version; [`change_snapshot`](Sim::change_snapshot) is.
+    /// files count as one version; [`change_snapshot`](Sim::change_snapshot) is, and so is one put there after that.
     pub fn set_snapshot(&mut self, point: usize, snapshot: Option<Arc<Snapshot>>) -> bool {
         self.cx.put_snapshot(point, snapshot.map(|s| (s, FROM_FILE)))
     }
