@@ -100,14 +100,12 @@ fn a_dead_particles_model_leaves_the_box() {
     let place = class("C_INIT_InitVec", vec![("m_nOutputField", int(0)), ("m_InputValue", x)]);
     let models = arr(vec![obj(vec![("m_model", res("models/a.vmdl")), ("m_flRelativeProbabilityOfSpawn", num(1.0))])]);
     let on = obj(vec![("m_nType", s("PF_TYPE_CONTROL_POINT_COMPONENT")), ("m_nControlPoint", int(1)), ("m_nVectorComponent", int(0))]);
-    // It reads the ids, without which no particle is told from another.
-    let lamp = class("C_OP_RenderStandardLight", vec![]);
     let file = effect(vec![
         ("m_Emitters", arr(vec![burst(2.0)])),
         ("m_Initializers", arr(vec![place, init(Attribute::LIFETIME, number(0.05, 1.0))])),
         ("m_PreEmissionOperators", arr(vec![class("C_OP_SetControlPointToCenter", vec![("m_nCP1", int(3))])])),
         ("m_Operators", arr(vec![decay()])),
-        ("m_Renderers", arr(vec![class("C_OP_RenderModels", vec![("m_ModelList", models), ("m_flOpStrength", on)]), lamp])),
+        ("m_Renderers", arr(vec![class("C_OP_RenderModels", vec![("m_ModelList", models), ("m_flOpStrength", on)])])),
     ]);
     let mut sim = sim(&file, 1);
     sim.set_model_box("models/a.vmdl", [[-1.0; 3], [1.0; 3]]);

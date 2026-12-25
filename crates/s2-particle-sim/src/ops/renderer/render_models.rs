@@ -21,8 +21,8 @@ const DEGREES: f32 = f32::from_bits(0x4265_2EE0);
 /// What a renderer keeps of its models.
 #[derive(Debug, Clone, Default)]
 struct Kept {
-    /// Where each was last put, by the particle's id.
-    boxes: Vec<(i32, [Vec3; 2])>,
+    /// Where each was last put, by the particle's birth number: the engine's object moves with its particle (`49F60`).
+    boxes: Vec<(u64, [Vec3; 2])>,
     /// Whether one was ever not opaque.
     faded: bool,
 }
@@ -320,7 +320,7 @@ impl Models {
     }
 
     /// Measures each model whose size was given, where it stands now.
-    fn put(&self, boxes: &mut Vec<(i32, [Vec3; 2])>, cx: &mut DrawCx<'_>, shared: &Shared) {
+    fn put(&self, boxes: &mut Vec<(u64, [Vec3; 2])>, cx: &mut DrawCx<'_>, shared: &Shared) {
         let sizes: Vec<_> = self.settings.models.iter().map(|name| cx.model_box(name.as_deref()?)).collect();
         let mut readers = self.readers(cx);
         boxes.clear();
@@ -335,7 +335,7 @@ impl Models {
             let Some([min, max]) = usize::try_from(model).ok().and_then(|n| *sizes.get(n)?) else { continue };
             let from = if self.settings.center { math::scale(math::add(min, max), 0.5) } else { [0.0; 3] };
             let own = [math::sub(min, from), math::sub(max, from)];
-            boxes.push((p.int(Attribute::ID, i), turned_box(own, &self.place.of(cx, i, shared, vectors))));
+            boxes.push((p.birth(i), turned_box(own, &self.place.of(cx, i, shared, vectors))));
         }
     }
 
@@ -424,8 +424,8 @@ impl Renderer for Models {
 
     // `49F60`
     fn measure(&self, kept: &Kept, particles: &Particles) -> Option<[Vec3; 2]> {
-        let alive: BTreeSet<i32> = (0..particles.len()).map(|i| particles.int(Attribute::ID, i)).collect();
-        kept.boxes.iter().filter(|(id, _)| alive.contains(id)).map(|(_, b)| *b).reduce(math::around_both)
+        let alive: BTreeSet<u64> = (0..particles.len()).map(|i| particles.birth(i)).collect();
+        kept.boxes.iter().filter(|(born, _)| alive.contains(born)).map(|(_, b)| *b).reduce(math::around_both)
     }
 
     fn draw(&self, kept: &Kept, cx: &mut DrawCx<'_>, out: &mut ModelBatch) {

@@ -158,6 +158,9 @@ pub struct Particles {
     current: Vec<Option<Data>>,
     initial: Vec<Option<Data>>,
     ahead: Option<Vec<Option<Data>>>,
+    /// A number for the particle in each place that moves with it; unlike an id, no function sees it or keeps it alive.
+    born: Vec<u64>,
+    births: u64,
 }
 
 impl Particles {
@@ -172,6 +175,8 @@ impl Particles {
             current: Attribute::all().map(|a| column(masks.live | masks.written, a)).collect(),
             initial: Attribute::all().map(|a| column(masks.live & masks.written & masks.initial, a)).collect(),
             ahead: None,
+            born: Vec::new(),
+            births: 0,
         }
     }
 
@@ -289,6 +294,11 @@ impl Particles {
     pub(crate) fn create(&mut self, n: usize) -> Range<usize> {
         let first = self.count;
         self.count += n.min(self.capacity.saturating_sub(first));
+        self.born.resize(self.born.len().max(self.count), 0);
+        for born in &mut self.born[first..self.count] {
+            self.births += 1;
+            *born = self.births;
+        }
         let len = self.count.next_multiple_of(4);
         for d in self.current.iter_mut().chain(&mut self.initial).chain(self.ahead.iter_mut().flatten()).flatten() {
             d.grow(len);
@@ -354,8 +364,13 @@ impl Particles {
         }
     }
 
+    pub(crate) fn birth(&self, i: usize) -> u64 {
+        self.born.get(i).copied().unwrap_or(0)
+    }
+
     fn copy(&mut self, from: usize, to: usize) {
         if from != to {
+            self.born[to] = self.born[from];
             for d in self.current.iter_mut().chain(&mut self.initial).chain(self.ahead.iter_mut().flatten()).flatten() {
                 d.copy(from, to);
             }
