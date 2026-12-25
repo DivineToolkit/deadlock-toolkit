@@ -158,7 +158,7 @@ impl Sim {
         }
         self.cx.points.restart();
         self.cx.emitted = Emitted::default();
-        (self.cx.untimed, self.cx.held.unanswered) = (false, false);
+        (self.cx.untimed, self.cx.held.unanswered, self.cx.models.unnumbered) = (false, false, false);
         (self.first_frame, self.frozen, self.ahead, self.settled) = (true, false, false, false);
         self.reset_functions();
         self.cx.each_child(Sim::reset);

@@ -541,6 +541,18 @@ fn particles_on_the_bounds_are_remarked_when_something_follows_them() {
 }
 
 #[test]
+fn a_restart_forgets_unnumbered_hitboxes() {
+    let mut sim = play(burst(1.0), vec![alive(), class("C_INIT_CreateOnModel", vec![])], vec![class("C_OP_LockToBone", vec![])]);
+    sim.set_model(0, None);
+    sim.step(0.1);
+    assert_eq!(sim.remarks(), [Reason::Unnumbered]);
+    sim.set_model(0, Some(model()));
+    sim.restart();
+    sim.step(FRAME);
+    assert_eq!((sim.particles().len(), sim.remarks()), (1, vec![]));
+}
+
+#[test]
 fn unnumbered_hitboxes_are_told_beforehand() {
     let named = |name, set: &str| class(name, vec![("m_HitboxSetName", s(set))]);
     let mut shape = ModelShape::clone(&model());
