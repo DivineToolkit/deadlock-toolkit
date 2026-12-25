@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{HitboxInput, ModelShape, Pose};
+use super::{Given, HitboxInput, ModelShape, Pose};
 use crate::attribute::Attribute;
 use crate::draw::{DrawCx, ModelRecord, ModelSettings, RendererSettings};
 use crate::op::{Role, StepCx};
@@ -61,10 +61,20 @@ pub struct Hold {
     pub bones: bool,
 }
 
+/// A point on the model of the particle with this id.
+#[derive(Debug, Clone)]
+struct HeldAt {
+    point: usize,
+    id: i32,
+    hold: Arc<Hold>,
+    /// Whether anybody ever gave a model for it.
+    answered: bool,
+}
+
 /// The points on particles of one system.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Held {
-    points: Vec<(usize, i32, Arc<Hold>)>,
+    points: Vec<HeldAt>,
     /// Whether a model was asked for in vain.
     pub(crate) unanswered: bool,
 }
@@ -76,19 +86,19 @@ impl StepCx {
             return;
         }
         let points = &mut self.held.points;
-        let at = points.partition_point(|(p, ..)| *p < point);
-        let new = (point, self.particles.int(Attribute::ID, particle), Arc::clone(hold));
-        match points.get_mut(at).filter(|(p, ..)| *p == point) {
-            Some(old) => *old = new,
+        let at = points.partition_point(|p| p.point < point);
+        let new = HeldAt { point, id: self.particles.int(Attribute::ID, particle), hold: Arc::clone(hold), answered: false };
+        match points.get_mut(at).filter(|p| p.point == point) {
+            Some(old) => *old = HeldAt { answered: old.answered, ..new },
             None => points.insert(at, new),
         }
     }
 
-    fn give(&mut self, point: usize, boxes: Option<&Arc<[super::Placed]>>) {
+    fn give(&mut self, point: usize, given: &Given) {
         self.each_child(|c| {
-            c.cx.give(point, boxes);
+            c.cx.give(point, given);
             if let Some(at) = c.cx.models.at(point) {
-                at.given = boxes.cloned();
+                at.given = Some(given.clone());
             }
         });
     }
@@ -100,9 +110,15 @@ impl Sim {
         if self.cx.held.points.is_empty() {
             return;
         }
-        let points = std::mem::take(&mut self.cx.held.points);
-        for (point, ..) in &points {
-            self.cx.give(*point, None);
+        let mut points = std::mem::take(&mut self.cx.held.points);
+        for at in &points {
+            let Some(own) = self.cx.models.at(at.point) else { continue };
+            let (model, pose) = (own.model.clone(), own.pose.clone());
+            self.cx.give(at.point, &Given::Unasked { model, pose, or_bounds: program.definition.hitboxes_or_bounds });
+            if !at.answered {
+                // The systems below know no model here but the drawn one (`4F400`).
+                self.cx.each_child(|c| _ = c.set_model(at.point, None));
+            }
         }
         for (k, f) in program.list(s2_particle::List::Renderers) {
             let Some(Role::Renderer(r)) = f.built.as_ref().map(|b| &b.role) else { continue };
@@ -116,11 +132,14 @@ impl Sim {
             let Some(state) = self.states.get(k) else { continue };
             let records = r.models_with(state, &mut cx);
             for (i, record) in records {
-                for (point, _, hold) in points.iter().filter(|(_, id, _)| ids.get(i) == Some(id)) {
-                    let attachment = hold.attachment.as_deref();
-                    let asked = HeldPoint { point: *point, system: self.system(), renderer: f.index, settings: &settings, record, attachment };
+                for at in points.iter_mut().filter(|at| ids.get(i) == Some(&at.id)) {
+                    let attachment = at.hold.attachment.as_deref();
+                    let asked = HeldPoint { point: at.point, system: self.system(), renderer: f.index, settings: &settings, record, attachment };
                     match models(&asked) {
-                        Some(model) => self.put_on(program, *point, hold, model),
+                        Some(model) => {
+                            at.answered = true;
+                            self.put_on(program, at.point, &at.hold, model);
+                        }
                         None => self.cx.held.unanswered = true,
                     }
                 }
@@ -134,8 +153,9 @@ impl Sim {
         self.set_pose(point, model.pose);
         let input = HitboxInput { point: Some(point), set: hold.hitbox_set.clone(), bones: hold.bones, or_bounds: program.definition.hitboxes_or_bounds };
         // The children take these, whatever they ask for (`4EB80`).
-        let boxes = self.cx.hitboxes(&input, false).map(|h| h.now);
-        self.cx.give(point, boxes.as_ref());
+        if let Some(h) = self.cx.hitboxes(&input, false) {
+            self.cx.give(point, &Given::Boxes(h.now));
+        }
         if let Some(at) = model.attachment {
             self.cx.set_point(point, at);
         }

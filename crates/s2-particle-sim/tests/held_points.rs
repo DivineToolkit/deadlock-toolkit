@@ -22,22 +22,32 @@ fn shape() -> Arc<ModelShape> {
 }
 
 /// Two particles with models, at (10, 0, 0) and falling up, and a child that makes a particle at point 6 or on the model there.
-fn play_held(mut fields: Vec<(&str, Node)>, birth: Node) -> Sim {
+fn play_held(fields: Vec<(&str, Node)>, birth: Node) -> Sim {
+    play_drawn(fields, vec![], [true; 2], birth)
+}
+
+/// The same with more fields of the renderer, and whether the system and its child take the box round a model that has no
+/// hitboxes.
+fn play_drawn(mut fields: Vec<(&str, Node)>, drawn: Vec<(&str, Node)>, bounds: [bool; 2], birth: Node) -> Sim {
     fields.extend([("m_nFirstControlPoint", int(5)), ("m_nNumControlPoints", int(3))]);
     let place = class("C_INIT_InitVec", vec![("m_nOutputField", int(0)), ("m_InputValue", nums(&[10.0, 0.0, 0.0]))]);
     let keep = class("C_INIT_InitVec", vec![("m_nOutputField", int(2)), ("m_InputValue", nums(&[10.0, 0.0, 0.0]))]);
     let models = arr(vec![obj(vec![("m_model", res("models/a.vmdl")), ("m_flRelativeProbabilityOfSpawn", num(1.0))])]);
+    let renderer = class("C_OP_RenderModels", [vec![("m_ModelList", models), ("m_bIgnoreNormal", yes())], drawn].concat());
+    let [own, below] =
+        bounds.map(|b| ("m_bShouldHitboxesFallbackToRenderBounds", if b { yes() } else { Node::new(s2_kv3::WireType::False, s2_kv3::Val::None) }));
     let root = effect(vec![
+        own,
         ("m_Emitters", arr(vec![burst(2.0)])),
         ("m_Initializers", arr(vec![init(Attribute::LIFETIME, num(9.0)), place, keep])),
         (
             "m_Operators",
             arr(vec![class("C_OP_SetControlPointsToModelParticles", fields), class("C_OP_BasicMovement", vec![("m_Gravity", nums(&[0.0, 0.0, 256.0]))])]),
         ),
-        ("m_Renderers", arr(vec![class("C_OP_RenderModels", vec![("m_ModelList", models), ("m_bIgnoreNormal", yes())])])),
+        ("m_Renderers", arr(vec![renderer])),
         ("m_Children", arr(vec![obj(vec![("m_ChildRef", res("a"))])])),
     ]);
-    let child = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", arr(vec![init(Attribute::LIFETIME, num(9.0)), birth]))]);
+    let child = effect(vec![below, ("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", arr(vec![init(Attribute::LIFETIME, num(9.0)), birth]))]);
     play(&vec![("root", root), ("a", child)])
 }
 
@@ -111,4 +121,34 @@ fn a_point_stays_on_its_model_while_the_operator_is_off() {
         });
     }
     assert_eq!(count, 10);
+}
+
+// 4EB80: the child takes what the system above finds, by that system's settings.
+#[test]
+fn the_system_above_says_what_a_point_without_a_model_has() {
+    let drawn = |bounds| {
+        let mut sim = play_drawn(vec![], vec![], bounds, on_model("default"));
+        (0..2).for_each(|_| _ = sim.step(FRAME));
+        sim.systems()[1].random().queries()
+    };
+    let [none, one] = [[false; 2], [true; 2]].map(drawn);
+    assert!(none != one);
+    assert_eq!([[false, true], [true, false]].map(drawn), [none, one]);
+}
+
+// 4F400: such a point has no model but the drawn one for the systems below, and 4EB80: the hitboxes are those the system above has.
+#[test]
+fn a_model_put_there_before_is_the_drawing_systems_alone() {
+    let play = |birth| {
+        let mut sim = play_held(vec![], birth);
+        let skinning = [f32::from_bits(0xFFFF_0000), f32::from_bits(u32::MAX), 1.0, 0.0, 0.0, 0.0].to_vec();
+        sim.set_snapshot(1, Some(snapshot(1, vec![("position", "float3", vec![1.0, 2.0, 3.0]), ("skinning", "skinning", skinning)])));
+        assert!(sim.set_model(6, Some(shape())));
+        (0..2).for_each(|_| _ = sim.step(FRAME));
+        assert_eq!(sim.remarks(), [Reason::DrawnModel]);
+        born(&sim)
+    };
+    let skinned = class("C_INIT_InitSkinnedPositionFromCPSnapshot", vec![("m_nSnapshotControlPointNumber", int(1)), ("m_nControlPointNumber", int(6))]);
+    assert_eq!(play(skinned), [1.0, 2.0, 3.0]);
+    assert_eq!(play(on_model("default"))[0], 10.0);
 }

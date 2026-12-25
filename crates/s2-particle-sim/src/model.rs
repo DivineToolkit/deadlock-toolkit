@@ -256,8 +256,17 @@ struct Standing {
     model: Option<Arc<ModelShape>>,
     pose: Option<Arc<Pose>>,
     hitboxes: Hitboxes,
-    /// The hitboxes the system above has here, when the point is on a model it draws.
-    given: Option<Arc<[Placed]>>,
+    /// Set when a system above draws the model the point is on.
+    given: Option<Given>,
+}
+
+/// What a system above has at a point that goes with a model it draws.
+#[derive(Debug, Clone)]
+enum Given {
+    /// The hitboxes it asked for.
+    Boxes(Arc<[Placed]>),
+    /// It did not ask yet, and finds by its own model and `or_bounds` what this system asks for.
+    Unasked { model: Option<Arc<ModelShape>>, pose: Option<Arc<Pose>>, or_bounds: bool },
 }
 
 impl Models {
@@ -295,10 +304,17 @@ impl Standing {
             return;
         }
         if let Some(given) = &self.given {
+            let found = match given {
+                Given::Boxes(all) => Arc::clone(all),
+                Given::Unasked { model, pose, or_bounds } => {
+                    let above = Standing { model: model.clone(), pose: pose.clone(), ..Standing::default() };
+                    above.fill(&HitboxInput { or_bounds: *or_bounds, ..input.clone() }, false, at).into()
+                }
+            };
             // The engine leaves the volume at 0.
             let h = &mut self.hitboxes;
             (h.is_bounds, h.volume) = (false, 0.0);
-            h.before = std::mem::replace(&mut h.now, Arc::clone(given));
+            h.before = std::mem::replace(&mut h.now, found);
             (h.time_before, h.time) = (h.time, now);
             return;
         }
