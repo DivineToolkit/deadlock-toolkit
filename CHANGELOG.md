@@ -87,6 +87,9 @@ without drawing them: random draws, time steps, emitters and particle functions,
 hitboxes, snapshots and ground traces. It returns records of what to draw and names every class and value kind it
 cannot run. It reads the random table from the caller's own `particles.dll` and ships none.
 
+A sprite's map of normals is no layer of its colour: it comes apart from `SpriteSettings::textures`, as
+`SpriteSettings::normal_map`.
+
 What only the caller knows is asked for or can be given, and `Sim::remarks` names what is still missing:
 
 - `Sim::step_with` asks where the models a system draws have their bones and attachments (`HeldPoint`, `HeldModel`).
