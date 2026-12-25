@@ -107,6 +107,8 @@ impl Attribute {
     pub const BONE_WEIGHTS: Attribute = Attribute(32);
     pub const PARENT_INDEX: Attribute = Attribute(33);
     pub const FORCE_SCALE: Attribute = Attribute(34);
+    /// The frame of a sheet to show when a renderer's frames are set by hand.
+    pub const MANUAL_ANIMATION_FRAME: Attribute = Attribute(38);
     pub const EXTRA_DATA1: Attribute = Attribute(39);
     pub const EXTRA_DATA2: Attribute = Attribute(40);
     pub const EVENT_STATES: Attribute = Attribute(45);

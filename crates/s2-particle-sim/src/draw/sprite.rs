@@ -48,7 +48,7 @@ pub enum Animation {
     FixedRate,
     /// By the age over [`Attribute::LIFETIME`](crate::Attribute::LIFETIME).
     FitLifetime,
-    /// By attribute 38, `MANUAL_ANIMATION_FRAME`, at a rate of 1.
+    /// By [`Attribute::MANUAL_ANIMATION_FRAME`](crate::Attribute::MANUAL_ANIMATION_FRAME), at a rate of 1.
     ManualFrames,
 }
 
