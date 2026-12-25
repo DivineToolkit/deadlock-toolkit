@@ -488,6 +488,29 @@ fn a_function_can_let_a_child_sleep_wake_and_begin_anew() {
     assert_eq!((sim.systems()[1].count(), sim.is_finished()), (0, true));
 }
 
+// 107890: from 64 a second to none over a quarter of one, and again when it begins anew in the middle of the effect.
+#[test]
+fn a_rate_counts_the_age_from_where_its_emitter_began_anew() {
+    let rate = obj(vec![
+        ("m_nType", s("PF_TYPE_COLLECTION_AGE")),
+        ("m_nMapType", s("PF_MAP_TYPE_REMAP")),
+        ("m_flInput0", num(0.0)),
+        ("m_flInput1", num(0.25)),
+        ("m_flOutput0", num(64.0)),
+        ("m_flOutput1", num(0.0)),
+    ]);
+    let root = effect(vec![("m_PreEmissionOperators", arr(vec![class(HANDLES.name, vec![])])), children(&["a"])]);
+    let stream = class("C_OP_ContinuousEmitter", vec![("m_flEmitRate", rate)]);
+    let mut sim = play_class(&vec![("root", root), ("a", lasting(stream))], &HANDLES, Options::seeded(1));
+    let born = [0; 6].map(|_| {
+        let before = sim.systems()[1].count();
+        sim.step(STEP);
+        sim.systems()[1].count() - before
+    });
+    assert_eq!([born[0], born[5]], [3, 3]);
+    assert_eq!(sim.systems()[1].time().restarted, 0.125);
+}
+
 /// Culls the parent's second particle in its second step.
 struct Culls;
 
