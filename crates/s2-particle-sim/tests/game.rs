@@ -15,7 +15,8 @@ use s2_particle_sim::model::Bone;
 use s2_particle_sim::noise;
 use s2_particle_sim::tables::{find_noise, find_random, RANDOM_FILE_OFFSET};
 use s2_particle_sim::{
-    Attribute, AttributeKind, Effect, EffectLimits, EffectSystem, ModelShape, Options, Pose, Program, Reciprocal, Sim, Source, State, Stop, Tables, Transform,
+    Attribute, AttributeKind, Effect, EffectLimits, EffectSystem, ModelShape, Options, Pose, Program, Reason, Reciprocal, Sim, Source, State, Stop, Tables,
+    Transform,
 };
 use s2_testkit::{Corpus, Filter, Report};
 
@@ -210,6 +211,7 @@ fn every_effect_builds_and_runs() {
         runs += usize::from(program.report().missing().count() == 0);
         let run = |options: Options, copied: bool| {
             let mut sim = Sim::new(program.clone(), tables.clone(), options).unwrap();
+            let told = foretold(&sim);
             let (mut list, mut bytes, mut segments) = (DrawList::default(), Vec::new(), 0);
             for k in 0..120 {
                 if copied && k == 60 {
@@ -224,6 +226,7 @@ fn every_effect_builds_and_runs() {
                 }
             }
             sim.draw(&mut list);
+            assert!(came_as_told(&told, &sim), "{path}");
             (bytes, list, segments)
         };
         for (what, options) in [("run as the game does", Options::unseeded(1)), ("run with a seed", Options::seeded(1))] {
@@ -376,6 +379,16 @@ fn every_effect_can_be_stopped() {
     report.assert_all_pass();
 }
 
+/// Of each system, whether it is told before it plays that the game may leave hitboxes unnumbered.
+fn foretold(sim: &Sim) -> Vec<bool> {
+    sim.systems().iter().map(|s| !s.unnumbered_points().is_empty()).collect()
+}
+
+/// Whether no system came to that untold.
+fn came_as_told(told: &[bool], sim: &Sim) -> bool {
+    sim.systems().iter().zip(told).all(|(s, told)| *told || !s.remarks().contains(&Reason::Unnumbered))
+}
+
 #[test]
 #[ignore = "reads the installed game"]
 fn every_effect_plays_with_its_children() {
@@ -420,6 +433,7 @@ fn every_effect_plays_with_its_children() {
         let run = |copied: bool| {
             let mut sim = effect.play(tables.clone(), Options::unseeded(1)).unwrap();
             assert!(sim.systems().iter().enumerate().all(|(i, s)| s.system() == i));
+            let told = foretold(&sim);
             let (mut list, mut bytes) = (DrawList::default(), Vec::new());
             for k in 0..60 {
                 if copied && k == 30 {
@@ -431,9 +445,9 @@ fn every_effect_plays_with_its_children() {
                 s.draw(&mut list);
                 list.sprites.iter().for_each(|b| b.write(&mut bytes));
             }
-            (bytes, sim)
+            (bytes, sim, told)
         };
-        let ((bytes, mut sim), (again, _)) = (run(false), run(true));
+        let ((bytes, mut sim, told), (again, ..)) = (run(false), run(true));
         if bytes == again {
             report.pass("two runs");
         } else {
@@ -445,6 +459,17 @@ fn every_effect_plays_with_its_children() {
                 break;
             }
             sim.step(FRAME);
+        }
+        if came_as_told(&told, &sim) {
+            report.pass("unnumbered as told");
+        } else {
+            report.fail("unnumbered as told", name, "nobody told");
+        }
+        if told.contains(&true) {
+            count("told that hitboxes may stay unnumbered");
+        }
+        if sim.systems().iter().any(|s| s.remarks().contains(&Reason::Unnumbered)) {
+            count("with unnumbered hitboxes");
         }
         if sim.is_finished() {
             count("finished after the stop");
