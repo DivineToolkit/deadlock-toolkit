@@ -50,7 +50,8 @@ The whole workspace moves to version 0.2.0 when this is released.
 
 #### Added
 
-- Snapshot files: the `snapshot` module, with its own memory limits.
+- Snapshot files: the `snapshot` module, with its own memory limits. `Snapshot::from_columns` makes one that no file
+  holds.
 - Checking an effect together with its children: `validate::validate_effect`.
 - `Report::new_since` and `Problem::function`.
 - Editing: `ParticleFile::new` and `rename_references`; inserting, copying, duplicating and moving functions; adding,
@@ -85,6 +86,14 @@ New crate. It plays Source 2 particle systems (`vpcf_c`) on the CPU by the rules
 without drawing them: random draws, time steps, emitters and particle functions, children, control points, models and
 hitboxes, snapshots and ground traces. It returns records of what to draw and names every class and value kind it
 cannot run. It reads the random table from the caller's own `particles.dll` and ships none.
+
+What only the caller knows is asked for or can be given, and `Sim::remarks` names what is still missing:
+
+- `Sim::step_with` asks where the models a system draws have their bones and attachments (`HeldPoint`, `HeldModel`).
+- `Sim::set_model_sequences` gives the boxes of an animated model's sequences.
+- `World::sequence_times` gives how long the sequences of a texture's sheet take; an empty list says it has none.
+- `Sim::nested` gives control points and models to one system of an effect apart from the others.
+- `Sim::change_snapshot` replaces the contents of a snapshot while the effect runs.
 
 ### s2-texture
 
