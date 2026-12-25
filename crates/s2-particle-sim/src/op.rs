@@ -15,7 +15,7 @@ use crate::attribute::{Attribute, AttributeKind, AttributeSet};
 use crate::bounds::Reach;
 use crate::draw::{Batch, DrawCx, DrawList, ModelRecord, RendererSettings};
 use crate::math::{finite, Reciprocal, Vec3};
-use crate::model::{Held, Models};
+use crate::model::{Asks, Held, Models};
 use crate::point::ControlPoints;
 use crate::program::{Definition, Program};
 use crate::random::Random;
@@ -890,6 +890,7 @@ pub struct Build<'a> {
     pub(crate) setup: Setup,
     pub(crate) reasons: Vec<Reason>,
     pub(crate) before: u32,
+    pub(crate) asks: Asks,
 }
 
 macro_rules! plain {
@@ -916,7 +917,18 @@ macro_rules! plain {
 
 impl<'a> Build<'a> {
     pub(crate) fn new(object: ObjectRef<'a>, definition: &'a Definition, setup: Setup, slots: Slots, models: usize) -> Self {
-        Build { object, definition, at: String::new(), slots: Rc::new(slots), models, read: BTreeSet::new(), setup, reasons: Vec::new(), before: 0 }
+        Build {
+            object,
+            definition,
+            at: String::new(),
+            slots: Rc::new(slots),
+            models,
+            read: BTreeSet::new(),
+            setup,
+            reasons: Vec::new(),
+            before: 0,
+            asks: Asks::default(),
+        }
     }
 
     /// How many functions of this class that are not disabled come before it in the system.
@@ -1121,10 +1133,11 @@ impl<'a> Build<'a> {
             setup: self.setup.clone(),
             reasons: Vec::new(),
             before: self.before,
+            asks: std::mem::take(&mut self.asks),
         };
         let out = f(&mut inner).map_err(|e| BuildError(e.0.inside(at)));
         inner.check_unread();
-        (self.setup, self.models) = (inner.setup, inner.models);
+        (self.setup, self.models, self.asks) = (inner.setup, inner.models, inner.asks);
         self.reasons.extend(inner.reasons.into_iter().map(|r| r.inside(at)));
         out
     }

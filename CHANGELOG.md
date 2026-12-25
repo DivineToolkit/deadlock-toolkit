@@ -92,6 +92,8 @@ What only the caller knows is asked for or can be given, and `Sim::remarks` name
 - `Sim::step_with` asks where the models a system draws have their bones and attachments (`HeldPoint`, `HeldModel`).
 - `Sim::set_model_sequences` gives the boxes of an animated model's sequences.
 - `World::sequence_times` gives how long the sequences of a texture's sheet take; an empty list says it has none.
+- `Sim::unnumbered_points` tells without playing where the game may leave particles off the model they are on
+  (`Reason::Unnumbered`).
 - `Sim::nested` gives control points and models to one system of an effect apart from the others.
 - `Sim::change_snapshot` replaces the contents of a snapshot while the effect runs.
 

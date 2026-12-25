@@ -520,11 +520,16 @@ fn the_model_can_come_from_the_renderers() {
 fn particles_on_the_bounds_are_remarked_when_something_follows_them() {
     let run = |shape: Option<Arc<ModelShape>>, operators: Vec<Node>| {
         let inits = arr(vec![alive(), class("C_INIT_CreateOnModel", vec![])]);
-        let file = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", inits), ("m_Operators", arr(operators))]);
+        let late = class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(1.0)), ("m_flStartTime", num(0.1))]);
+        let file = effect(vec![("m_Emitters", arr(vec![late])), ("m_Initializers", inits), ("m_Operators", arr(operators))]);
         let mut sim = sim(&file, 1);
         sim.set_model(0, shape);
-        assert!(sim.remarks().is_empty());
+        let expected = sim.unnumbered_points();
         sim.step(FRAME);
+        assert_eq!((sim.remarks(), sim.particles().len()), (vec![], 0));
+        (0..9).for_each(|_| _ = sim.step(FRAME));
+        assert_eq!((sim.particles().len(), sim.unnumbered_points()), (1, expected.clone()));
+        assert_eq!(expected, vec![0; sim.remarks().len()]);
         sim.remarks()
     };
     let lock = || vec![class("C_OP_LockToBone", vec![])];

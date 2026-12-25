@@ -175,7 +175,8 @@ pose stands unmoved at its control point, and a model without hitboxes or `Pose:
 
 On such a box, and on that of a point without a model, the game leaves the number of the hitbox unset: whether particles then
 follow the model hangs on what its memory held before. Here they do, and once one was made that way and something reads the
-number, `sim.remarks()` has `Reason::Unnumbered` and `sim.is_exact()` is false.
+number, `sim.remarks()` has `Reason::Unnumbered` and `sim.is_exact()` is false. `sim.unnumbered_points()` tells without playing at
+which control points that can happen with the models as they are: ask each of `sim.systems()` once the models are set.
 
 `C_OP_SetControlPointsToModelParticles` puts control points on the models the system draws itself, one for each particle, for
 its children to go on with. Only who draws those models knows where their bones and attachments are, so step such an effect

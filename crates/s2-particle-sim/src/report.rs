@@ -35,6 +35,7 @@ pub enum Reason {
     DrawnModel,
     /// On a model without hitboxes, or with none at the point, the game leaves the hitbox of these particles unset, and
     /// what follows hitboxes may leave them behind. Here it is the first, and they follow.
+    /// [`Sim::unnumbered_points`](crate::Sim::unnumbered_points) tells beforehand where that can be.
     Unnumbered,
     /// The middle of the system hangs on the size of the models it draws. The caller, who has them, gives it with
     /// [`Sim::set_model_box`](crate::Sim::set_model_box).

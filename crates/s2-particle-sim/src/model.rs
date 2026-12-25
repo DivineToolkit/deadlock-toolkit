@@ -241,6 +241,21 @@ impl HitboxInput {
     }
 }
 
+impl HitboxInput {
+    /// Whether the answer would be the box round the model, for want of hitboxes.
+    fn gets_bounds(&self, model: Option<&ModelShape>) -> bool {
+        self.or_bounds && !self.bones && model.is_none_or(|m| m.hitboxes(&self.set).is_empty())
+    }
+}
+
+/// What a function wants of the models.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Asks {
+    hitboxes: Vec<HitboxInput>,
+    /// Whether it gives particles one of them by [`StepCx::pick`].
+    picks: bool,
+}
+
 /// What one system knows of the models.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Models {
@@ -351,7 +366,7 @@ impl Standing {
     /// Asks anew when the time is another than at the last question (`4EB80`).
     fn refresh(&mut self, input: &HitboxInput, volume: bool, now: f32, at: Transform) {
         let new: Arc<[Placed]> = self.fill(input, volume, at).into();
-        let is_bounds = input.or_bounds && !input.bones && self.model.as_deref().is_none_or(|m| m.hitboxes(&input.set).is_empty());
+        let is_bounds = input.gets_bounds(self.model.as_deref());
         let h = &mut self.hitboxes;
         h.is_bounds = is_bounds;
         h.volume = new.iter().fold(0.0, |all, b| b.volume + all);
@@ -425,6 +440,25 @@ impl Sim {
         true
     }
 
+    /// The control points at which this system can come to [`Reason::Unnumbered`] with the models it has now, told without
+    /// playing: where it puts particles on a model that has no hitboxes for it, or on none, and something follows them.
+    /// When it is empty that remark never comes; ask again after a model changed. Ask each of [`Sim::systems`]. A
+    /// point can be among them although its particles are never made.
+    pub fn unnumbered_points(&self) -> Vec<usize> {
+        if !self.program().follows_hitboxes() {
+            return Vec::new();
+        }
+        let running = || self.program().functions.iter().filter(|f| f.built.is_some() && !f.gate.is_disabled()).map(|f| &f.asks);
+        let picked = |point| running().any(|a| a.picks && a.hitboxes.iter().any(|h| h.point == Some(point)));
+        // Whoever asks first decides for the others, so each of them counts.
+        let unset = |point: usize| {
+            let standing = self.cx.models.points.0.get(point);
+            let model = standing.and_then(|s| s.model.as_deref());
+            standing.is_none_or(|s| s.given.is_none()) && running().flat_map(|a| &a.hitboxes).any(|h| h.point == Some(point) && h.gets_bounds(model))
+        };
+        (0..POINTS).filter(|p| picked(*p) && unset(*p)).collect()
+    }
+
     /// Says how large a model is that the system or one below it draws, by its name in
     /// [`ModelSettings::models`](crate::draw::ModelSettings::models): the least and greatest corner of all its meshes, in its
     /// own space. Only what asks for the middle of the system reads it.
@@ -484,11 +518,15 @@ impl Build<'_> {
     /// The hitboxes of the model at a control point, by the class's `m_HitboxSetName` and `m_bUseBones`.
     pub fn hitboxes(&mut self, point: Option<usize>) -> Result<HitboxInput, BuildError> {
         let (set, bones) = (self.text("m_HitboxSetName")?, self.bool("m_bUseBones")?);
-        Ok(HitboxInput { point, set, bones, or_bounds: self.definition().hitboxes_or_bounds })
+        let input = HitboxInput { point, set, bones, or_bounds: self.definition().hitboxes_or_bounds };
+        self.asks.hitboxes.push(input.clone());
+        Ok(input)
     }
 
-    /// How often a class tries to find a place inside the model. Each particle takes as long as it has tries.
+    /// How often a class tries to find a place inside the model. Each particle takes as long as it has tries. Every class
+    /// that calls [`StepCx::pick`] reads it: [`Sim::unnumbered_points`] knows them by that.
     pub fn tries(&mut self) -> Result<i32, BuildError> {
+        self.asks.picks = true;
         let tries = self.int("m_nForceInModel")?;
         if !(0..=MOST_TRIES).contains(&tries) {
             return Err(BuildError(Reason::Field { field: format!("m_nForceInModel = {tries}") }));

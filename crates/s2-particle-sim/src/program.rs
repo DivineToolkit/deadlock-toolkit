@@ -11,6 +11,7 @@ use crate::draw::RendererSettings;
 use crate::error::SimError;
 use crate::gate::Gate;
 use crate::math::{finite, Vec3};
+use crate::model::Asks;
 use crate::op::{Access, Build, BuildError, Built, ClassDef, Note, Role};
 use crate::ops::REGISTRY;
 use crate::report::{ChildReport, FunctionReport, Reason, State, SystemReport};
@@ -164,6 +165,7 @@ pub(crate) struct Function {
     pub(crate) run_once: bool,
     /// The attributes its inputs point at when it is an initializer.
     plain: AttributeSet,
+    pub(crate) asks: Asks,
     /// How many random integers this function and those before it keep.
     pub(crate) slots: usize,
 }
@@ -376,6 +378,11 @@ impl Program {
         })
     }
 
+    /// Whether something reads the hitboxes that particles were given.
+    pub(crate) fn follows_hitboxes(&self) -> bool {
+        self.functions.iter().any(|f| f.list != List::Initializers && f.reads.contains(Attribute::HITBOX))
+    }
+
     pub(crate) fn list(&self, list: List) -> impl Iterator<Item = (usize, &Function)> {
         self.functions.iter().enumerate().filter(move |(_, f)| f.list == list)
     }
@@ -483,6 +490,7 @@ fn compile_function(
         emitter,
         run_once,
         plain: b.setup.plain,
+        asks: b.asks,
         slots: *slots,
     };
     (Some(function), state, access)

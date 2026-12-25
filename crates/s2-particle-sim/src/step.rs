@@ -338,10 +338,9 @@ impl Sim {
     /// Where this system has left the game since it was made or [restarted](Sim::restart), beyond what the report of its
     /// program tells. Those below tell their own.
     pub fn remarks(&self) -> Vec<Reason> {
-        let follows = self.program.functions.iter().any(|f| f.list != List::Initializers && f.reads.contains(Attribute::HITBOX));
         let unmeasured = self.program.asks_bounds && self.systems().iter().any(|s| s.draws_unmeasured());
         [
-            (self.cx.models.unnumbered && follows, Reason::Unnumbered),
+            (self.cx.models.unnumbered && self.program.follows_hitboxes(), Reason::Unnumbered),
             (unmeasured, Reason::ModelBox),
             (self.cx.held.unanswered, Reason::DrawnModel),
             (self.cx.untimed, Reason::SheetTimes),
