@@ -1,7 +1,14 @@
-// Particles near each other pull together or push apart.
+// Particles near each other pull together or push apart. It looks at every two that come in question, one after the other:
+// with `m_bUseAABB` off, or a pull that reaches across the system, 1,000 particles are half a million pairs a step.
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef = ClassDef { name: "C_OP_IntraParticleForce", list: List::Forces, engine: &[0x1178C0, 0x117A70, 0x117420], notes: &[], build };
+pub static CLASS: ClassDef = ClassDef {
+    name: "C_OP_IntraParticleForce",
+    list: List::Forces,
+    engine: &[0x1178C0, 0x117A70, 0x117420],
+    notes: &[Note::Rounding("above 1,024 particles the game adds the pairs up on several threads, in an order that changes")],
+    build,
+};
 
 struct Between {
     attraction: Pull,
