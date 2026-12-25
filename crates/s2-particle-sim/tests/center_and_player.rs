@@ -173,6 +173,40 @@ fn an_animated_model_is_as_large_as_its_sequence() {
     assert_eq!(height(animated("m_SequenceName", "none"), 2.0), 61.0);
 }
 
+// 49F60: a renderer that is off keeps its boxes, but only for the particles they were made for.
+#[test]
+fn a_new_particle_does_not_take_over_a_box() {
+    let on = obj(vec![("m_nType", s("PF_TYPE_CONTROL_POINT_COMPONENT")), ("m_nControlPoint", int(1)), ("m_nVectorComponent", int(0))]);
+    let list = arr(vec![obj(vec![("m_model", res("models/a.vmdl")), ("m_flRelativeProbabilityOfSpawn", num(1.0))])]);
+    let model = class("C_OP_RenderModels", vec![("m_ModelList", list), ("m_bIgnoreNormal", yes()), ("m_flOpStrength", on)]);
+    let later = class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(1.0)), ("m_flStartTime", num(8.0 * f64::from(FRAME)))]);
+    let file = before_emission(
+        class("C_OP_SetControlPointToCenter", vec![("m_nCP1", int(3))]),
+        vec![
+            ("m_Emitters", arr(vec![burst(1.0), later])),
+            ("m_Initializers", arr(vec![init(Attribute::RADIUS, num(2.0)), init(Attribute::LIFETIME, num(4.5 * f64::from(FRAME)))])),
+            ("m_Operators", arr(vec![decay()])),
+            ("m_Renderers", arr(vec![model])),
+        ],
+    );
+    let switched_off = || {
+        let mut sim = sim(&file, 1);
+        sim.set_model_box("models/a.vmdl", [[-6.6, 0.0, 0.0], [0.0, 7.0, 10.1]]);
+        sim.set_point(1, ControlPoint::at([1.0, 0.0, 0.0]));
+        sim.step(FRAME);
+        sim.set_point(1, ControlPoint::default());
+        assert_eq!(after(&mut sim, 2), [-1.0, 1.0, 4.5]);
+        sim
+    };
+    let mut reused = switched_off();
+    after(&mut reused, 4);
+    assert_eq!(reused.count(), 0);
+    assert_eq!((after(&mut reused, 4), reused.count()), ([0.0; 3], 1));
+    let mut again = switched_off();
+    again.restart();
+    assert_eq!((after(&mut again, 3), again.count()), ([0.0; 3], 1));
+}
+
 #[test]
 fn a_pin_breaks_by_the_way_to_the_middle() {
     let held = |limit: f64| {
