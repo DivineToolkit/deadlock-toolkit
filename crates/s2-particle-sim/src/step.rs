@@ -227,6 +227,7 @@ impl Sim {
             asks_gate: false,
             unseen_before_sleep: program.definition.unseen_before_sleep,
             world: Arc::new(FlatGround::default()),
+            untimed: false,
             planes: Default::default(),
             answered,
             models: Models::default(),
@@ -306,10 +307,15 @@ impl Sim {
     pub fn remarks(&self) -> Vec<Reason> {
         let follows = self.program.functions.iter().any(|f| f.list != List::Initializers && f.reads.contains(Attribute::HITBOX));
         let unmeasured = self.program.asks_bounds && self.systems().iter().any(|s| s.draws_unmeasured());
-        [(self.cx.models.unnumbered && follows, Reason::Unnumbered), (unmeasured, Reason::ModelBox), (self.cx.held.unanswered, Reason::DrawnModel)]
-            .into_iter()
-            .filter_map(|(is, reason)| is.then_some(reason))
-            .collect()
+        [
+            (self.cx.models.unnumbered && follows, Reason::Unnumbered),
+            (unmeasured, Reason::ModelBox),
+            (self.cx.held.unanswered, Reason::DrawnModel),
+            (self.cx.untimed, Reason::SheetTimes),
+        ]
+        .into_iter()
+        .filter_map(|(is, reason)| is.then_some(reason))
+        .collect()
     }
 
     /// Whether it draws models nobody gave a box for. That of a control point has no name to give one by.

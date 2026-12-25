@@ -24,7 +24,9 @@ pub trait World: Debug + Send + Sync {
     }
 
     /// The total time the sheet of a texture gives each of its sequences, by the sequence's number and 0 for a number it does
-    /// not have; `None` when the texture has no sheet. Asked once by each function that sets lifetimes by it.
+    /// not have; an empty list when the texture has no sheet. `None` says that nobody knows, and then
+    /// [`Sim::remarks`] has [`Reason::SheetTimes`](crate::Reason::SheetTimes). Functions that set lifetimes by it ask until
+    /// they get an answer, so set the world before the first step.
     fn sequence_times(&self, _texture: &str) -> Option<Vec<f32>> {
         None
     }
@@ -150,8 +152,10 @@ impl StepCx {
     }
 
     /// How long the sequences of a texture's sheet take; see [`World::sequence_times`].
-    pub fn sequence_times(&self, texture: &str) -> Option<Vec<f32>> {
-        self.world.sequence_times(texture)
+    pub fn sequence_times(&mut self, texture: &str) -> Option<Vec<f32>> {
+        let times = self.world.sequence_times(texture);
+        self.untimed |= times.is_none();
+        times
     }
 
     /// The planes of one kind, 0 to 2, that the topmost system keeps for all below it (+216).

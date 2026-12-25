@@ -129,6 +129,8 @@ pub struct StepCx {
     pub(crate) asks_gate: bool,
     pub(crate) unseen_before_sleep: f32,
     pub(crate) world: Arc<dyn World>,
+    /// A sheet was asked for and the world gave no answer.
+    pub(crate) untimed: bool,
     /// The topmost system's, with whichever system runs.
     pub(crate) planes: [Planes; 3],
     /// The events a child answers.

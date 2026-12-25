@@ -188,7 +188,8 @@ points, and `held` has the record the renderer would draw: answer with a `HeldMo
 counts as one the model does not have, which is -1.
 
 `C_INIT_SequenceLifeTime` asks `World::sequence_times` how long the sequences of a texture's sheet take, for the textures in
-`Definition::sheet_textures` until one has a sheet; without an answer it leaves the lifetimes as they are.
+`Definition::sheet_textures` until one has a sheet; answer with an empty list for one that has none. Without an answer it
+leaves the lifetimes as they are, and `sim.remarks()` has `Reason::SheetTimes`.
 
 ## Inputs
 

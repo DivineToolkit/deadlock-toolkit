@@ -38,6 +38,9 @@ pub enum Reason {
     /// The middle of the system hangs on the size of the models it draws. The caller, who has them, gives it with
     /// [`Sim::set_model_box`](crate::Sim::set_model_box).
     ModelBox,
+    /// Particles live as long as the sheet of the texture they are drawn with, and
+    /// [`World::sequence_times`](crate::world::World::sequence_times) gave no answer for it, so their lifetimes stay as they were.
+    SheetTimes,
     /// The field cannot be read.
     Unreadable(String),
 }
@@ -67,6 +70,7 @@ impl fmt::Display for Reason {
             Reason::DrawnModel => f.write_str("control points go with the models it draws, which have to be given"),
             Reason::Unnumbered => f.write_str("on a model without hitboxes the game leaves open whether the particles follow it"),
             Reason::ModelBox => f.write_str("the size of the models it draws has to be given"),
+            Reason::SheetTimes => f.write_str("the times of the sheets it draws with have to be given"),
             Reason::Unreadable(why) => f.write_str(why),
         }
     }
