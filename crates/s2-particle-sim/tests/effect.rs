@@ -611,9 +611,17 @@ fn a_point_can_be_given_to_one_child_alone() {
     let mut sim =
         play(&vec![("root", effect(vec![children(&["a", "b"])])), ("a", effect(vec![children(&["below"])])), ("b", effect(vec![])), ("below", effect(vec![]))]);
     sim.step(STEP);
-    let at = [1.0, 2.0, 3.0];
-    assert!(sim.children_mut().next().unwrap().set_point(1, ControlPoint::at(at)));
-    sim.step(STEP);
-    let places: Vec<_> = sim.systems().iter().map(|s| s.points().get(1).position).collect();
-    assert_eq!(places, [[0.0; 3], at, at, [0.0; 3]]);
+    let places = |sim: &mut Sim| -> Vec<_> {
+        sim.step(STEP);
+        sim.systems().iter().map(|s| s.points().get(1).position).collect()
+    };
+    let (at, below, all) = ([1.0, 2.0, 3.0], [4.0; 3], [5.0; 3]);
+    assert!(sim.nested(1).unwrap().set_point(1, ControlPoint::at(at)));
+    assert_eq!(places(&mut sim), [[0.0; 3], at, at, [0.0; 3]]);
+    assert!(sim.nested(2).unwrap().place_point(1, below));
+    assert_eq!(places(&mut sim), [[0.0; 3], at, below, [0.0; 3]]);
+    // The system above gives it to all again.
+    assert!(sim.nested(0).unwrap().set_point(1, ControlPoint::at(all)));
+    assert_eq!(places(&mut sim), [all; 4]);
+    assert!(sim.nested(4).is_none());
 }

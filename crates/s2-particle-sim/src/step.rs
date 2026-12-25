@@ -15,7 +15,7 @@ use crate::draw::{DrawCx, DrawList, RendererSettings};
 use crate::error::{Limits, SimError};
 use crate::gate::Gate;
 use crate::math::Reciprocal;
-use crate::model::{DrawnModels, Held, Models};
+use crate::model::{DrawnModels, Held, ModelShape, Models, Pose};
 use crate::op::{AnyRenderer, Role, State, StepCx};
 use crate::point::{ControlPoint, ControlPoints};
 use crate::program::{Function, Program};
@@ -125,6 +125,34 @@ impl Options {
     /// The defaults with this explicit seed; 0 counts as 1.
     pub fn seeded(seed: u32) -> Options {
         Options { seed: Seed::Explicit(NonZeroU32::new(seed).unwrap_or(NonZeroU32::MIN)), ..Options::default() }
+    }
+}
+
+/// One system of a running effect, to give it points and models apart from those of the system above; see
+/// [`Sim::nested`]. What it is given goes to all below it too, and stays until the same point is given again, here or to
+/// a system above: that reaches this one as well.
+#[derive(Debug)]
+pub struct Nested<'a>(&'a mut Sim);
+
+impl Nested<'_> {
+    /// See [`Sim::set_point`].
+    pub fn set_point(&mut self, index: usize, point: ControlPoint) -> bool {
+        self.0.set_point(index, point)
+    }
+
+    /// See [`Sim::place_point`].
+    pub fn place_point(&mut self, index: usize, position: [f32; 3]) -> bool {
+        self.0.place_point(index, position)
+    }
+
+    /// See [`Sim::set_model`].
+    pub fn set_model(&mut self, point: usize, model: Option<Arc<ModelShape>>) -> bool {
+        self.0.set_model(point, model)
+    }
+
+    /// See [`Sim::set_pose`].
+    pub fn set_pose(&mut self, point: usize, pose: Arc<Pose>) -> bool {
+        self.0.set_pose(point, pose)
     }
 }
 
@@ -275,9 +303,13 @@ impl Sim {
         self.cx.children()
     }
 
-    /// The same, to give the points and models of one alone. They step with this system, not on their own.
-    pub fn children_mut(&mut self) -> impl Iterator<Item = &mut Sim> {
-        self.cx.children_mut()
+    /// A system of this effect by its [number](Sim::system), this one or one below it, to give it points and models of its
+    /// own; `None` when there is none.
+    pub fn nested(&mut self, system: usize) -> Option<Nested<'_>> {
+        if self.place.system == system {
+            return Some(Nested(self));
+        }
+        self.cx.children_mut().find_map(|c| c.nested(system))
     }
 
     /// Which of [`Effect::systems`](crate::Effect::systems) it is.

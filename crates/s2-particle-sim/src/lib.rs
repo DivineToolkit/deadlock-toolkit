@@ -62,7 +62,7 @@ pub use program::{Definition, Program};
 pub use random::Random;
 pub use report::{ChildReport, FunctionReport, Reason, State, SystemReport};
 pub use start::{Anchor, Configuration, Driver, Origin, Start, StartPoint};
-pub use step::{Options, Seed, Sim, Stop, Time};
+pub use step::{Nested, Options, Seed, Sim, Stop, Time};
 pub use store::{Cell, Particles, MAX_PARTICLES};
 pub use tables::{Source, Tables};
 pub use traits::Traits;
