@@ -42,8 +42,21 @@ fn only_the_children_of_the_group() {
     let mut sim = play_on(vec![("m_bOnlyChildren", yes()), ("m_nChildGroupID", int(1))]);
     let last = counts(&mut sim, 7).pop();
     let Some([own, a, b]) = last.as_deref() else { panic!("three systems") };
-    assert_eq!((*own, *b), (1, 1));
-    assert!(*a > 1, "{a}");
+    // Each time counts from the last.
+    assert_eq!((*own, *a, *b), (1, 4, 1));
+}
+
+#[test]
+fn it_leaves_the_endcap() {
+    let mut sim = play_on(vec![]);
+    sim.start_endcap(false, true);
+    let inside: Vec<_> = (0..4)
+        .map(|_| {
+            sim.step(STEP);
+            sim.time().in_endcap
+        })
+        .collect();
+    assert_eq!(inside, [true, false, false, false]);
 }
 
 #[test]

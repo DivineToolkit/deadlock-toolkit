@@ -155,3 +155,30 @@ fn a_model_put_there_before_is_the_drawing_systems_alone() {
     assert_eq!(play(skinned), [1.0, 2.0, 3.0]);
     assert_eq!(play(on_model("default"))[0], 10.0);
 }
+
+#[test]
+fn a_renderer_that_is_off_is_not_asked() {
+    let fade = vec![("m_flOpEndFadeOutTime", num(0.02)), ("m_flOpStartFadeOutTime", num(0.02))];
+    let mut sim = play_drawn(vec![], fade, [true; 2], at_point());
+    let counts: Vec<_> = (0..4)
+        .map(|_| {
+            let mut count = 0;
+            sim.step_with(FRAME, &mut |held| {
+                count += 1;
+                answer(held)
+            });
+            count
+        })
+        .collect();
+    assert_eq!((counts, sim.remarks()), (vec![2, 0, 0, 0], vec![]));
+}
+
+#[test]
+fn old_hitboxes_go_when_nobody_answers() {
+    let mut sim = play_held(vec![("m_HitboxSetName", s("top"))], on_model("default"));
+    sim.step_with(FRAME, &mut answer);
+    let height = sim.particles().vector(Attribute::POSITION, 1)[2];
+    sim.step(FRAME);
+    // The last model is still there, with the boxes the child asks for.
+    assert_eq!(born(&sim), [10.0, 0.0, height]);
+}

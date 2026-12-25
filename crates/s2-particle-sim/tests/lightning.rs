@@ -17,7 +17,7 @@ fn bolt(more: Vec<(&str, Node)>) -> Sim {
     fields.extend(more);
     let take =
         |a: i64| class("C_INIT_InitFromCPSnapshot", vec![("m_nControlPointNumber", int(2)), ("m_nAttributeToWrite", int(a)), ("m_nLocalSpaceCP", int(-1))]);
-    let late = class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(12.0)), ("m_flStartTime", num(0.05))]);
+    let late = class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(16.0)), ("m_flStartTime", num(0.05))]);
     let mut sim = sim(
         &effect(vec![
             ("m_nMaxParticles", int(200)),
@@ -42,7 +42,7 @@ fn along(sim: &Sim) -> Vec<f32> {
 fn a_bolt_is_halved_again_and_again() {
     let sim = bolt(vec![]);
     // Seven points, taken in turn: five of the bolt and two that end it.
-    assert_eq!(along(&sim), [0.0, 2.0, 4.0, 6.0, 8.0, 8.0, 8.0, 0.0, 2.0, 4.0, 6.0, 8.0]);
+    assert_eq!(along(&sim)[..12], [0.0, 2.0, 4.0, 6.0, 8.0, 8.0, 8.0, 0.0, 2.0, 4.0, 6.0, 8.0]);
     assert_eq!(sim.floats(Attribute::RADIUS)[..7], [1.0, 1.5, 2.0, 2.5, 3.0, 0.0, 0.0]);
     assert_eq!(sim.floats(Attribute::ALPHA2)[..7], [1.0, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0]);
 }
@@ -70,4 +70,44 @@ fn an_offset_moves_all_but_the_ends() {
     let x = along(&sim);
     assert_eq!((x[0], x[4], x[5]), (0.0, 8.0, 8.0));
     assert!((1..4).all(|k| x[k] != 2.0 * k as f32 && (x[k] - 2.0 * k as f32).abs() < 3.0), "{x:?}");
+}
+
+#[test]
+fn the_offset_decays_with_every_pass() {
+    let x = along(&bolt(vec![("m_flOffset", num(1.0)), ("m_flOffsetDecay", num(0.0))]));
+    assert!(x[2] != 4.0, "{x:?}");
+    // What the second pass adds is in the middle.
+    assert_eq!((x[1], x[3]), (x[2] / 2.0, (x[2] + 8.0) / 2.0));
+}
+
+#[test]
+fn a_fork_is_as_long_as_the_first_segment_and_the_way_left() {
+    let x = along(&bolt(vec![("m_flSplitRate", num(0.25)), ("m_flRecursionSplitScale", num(10.0))]));
+    // At 4, with a first segment of 4 and a quarter of 4 left: 3/8 of 5 on, halved by the pass that made it and the next.
+    assert_eq!(x[9..14], [4.0, 4.46875, 4.9375, 5.40625, 5.875]);
+}
+
+#[test]
+fn a_bolt_is_drawn_anew_at_its_rate() {
+    // Three corners a time, with five numbers each; 8 frames.
+    let times = |rate: f64| bolt(vec![("m_flRecalcRate", num(rate))]).random().queries() / 15;
+    assert_eq!([0.0, 0.04, 9.0, -1.0].map(times), [8, 3, 1, 1]);
+}
+
+#[test]
+fn depth_scales_a_fork_and_what_lies_on_it() {
+    let forked = |more: Vec<(&str, Node)>| {
+        let fork = vec![("m_flSplitRate", num(0.25)), ("m_flRecursionSplitScale", num(10.0)), ("m_flBranchTwist", num(1.0))];
+        along(&bolt([fork, more].concat()))
+    };
+    // How far the middle of the fork is off.
+    let off = |x: &[f32]| x[11] - (x[9] + x[13]) / 2.0;
+    let plain = forked(vec![("m_flOffset", num(1.0))]);
+    let halved = forked(vec![("m_flOffset", num(2.0)), ("m_bScaleBranchDistance", yes()), ("m_flBranchDistanceScale", num(2.0))]);
+    assert_eq!(plain[..10], halved[..10]);
+    assert!(off(&plain) != 0.0 && (off(&plain) - 2.0 * off(&halved)).abs() < 1e-5, "{plain:?} {halved:?}");
+    // How far its tip goes aside: twice at the depth of 2, and twice that.
+    let tip = |scale: f64| forked(vec![("m_flOffset", num(1.0)), ("m_bScaleBranchOffset", yes()), ("m_flBranchOffsetScale", num(scale))])[13];
+    let [once, twice] = [1.0, 2.0].map(tip).map(|x| x - tip(0.0));
+    assert!(once != 0.0 && (once - 2.0 * (plain[13] - tip(0.0))).abs() < 1e-5 && (twice - 2.0 * once).abs() < 1e-5, "{once} {twice}");
 }

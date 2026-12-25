@@ -126,6 +126,7 @@ impl StepCx {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::{Cell, Masks};
 
     fn at(x: i8) -> Bytes {
         Bytes { min: [x; 3], max: [x + 1; 3] }
@@ -154,6 +155,16 @@ mod tests {
         assert_eq!(grid.scale, [1.0; 3]);
         assert_eq!(grid.of([127.5; 3], 0.0), Bytes { min: [0; 3], max: [1; 3] });
         assert_eq!(grid.of([127.5; 3], 2.0), Bytes { min: [-2; 3], max: [3; 3] });
+    }
+
+    #[test]
+    fn the_tree_goes_by_place_and_then_by_particle() {
+        let live = Attribute::POSITION.set() | Attribute::RADIUS.set();
+        let mut particles = Particles::new(8, Masks { live, written: live, ..Masks::default() }, |_| Cell::Float(0.0));
+        for i in particles.create(5) {
+            particles.set_vector(Attribute::POSITION, i, [[90.0; 3], [50.0; 3], [10.0; 3], [50.0; 3], [0.0; 3]][i]);
+        }
+        assert_eq!(Tree::new(&particles, [[0.0; 3], [100.0; 3]], 1.0).order, [4, 2, 1, 3, 0]);
     }
 
     #[test]
