@@ -43,7 +43,8 @@ impl Initializer for WarpScalar {
     type State = ();
 
     fn access(&self) -> Access {
-        let writes = Attribute::POSITION.set() | Attribute::PREVIOUS_POSITION.set();
+        // The radius too (`EA550`), which it leaves as it is.
+        let writes = Attribute::POSITION.set() | Attribute::PREVIOUS_POSITION.set() | Attribute::RADIUS.set();
         Access { reads: writes | Attribute::CREATION_TIME.set(), writes, ..Access::default() }
     }
 

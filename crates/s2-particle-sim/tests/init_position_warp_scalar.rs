@@ -32,6 +32,12 @@ fn the_value_picks_the_size() {
     assert_eq!(places(&run(vec![("m_InputValue", num(0.0))])), [[12.0, 1.0, 1.0]; 2]);
 }
 
+// EA550
+#[test]
+fn it_has_a_radius_stored() {
+    assert!(run(vec![]).particles().is_stored(Attribute::RADIUS));
+}
+
 // 1480DB: the place before has its own scale on top.
 #[test]
 fn the_place_before_is_scaled_on_its_own() {
