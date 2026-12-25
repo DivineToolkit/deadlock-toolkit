@@ -335,7 +335,8 @@ impl Sim {
         self.program.report().is_exact() && self.cx.random.tables().are_the_games() && self.remarks().is_empty()
     }
 
-    /// Where this run has left the game so far, beyond what the report of its program tells.
+    /// Where this system has left the game since it was made or [restarted](Sim::restart), beyond what the report of its
+    /// program tells. Those below tell their own.
     pub fn remarks(&self) -> Vec<Reason> {
         let follows = self.program.functions.iter().any(|f| f.list != List::Initializers && f.reads.contains(Attribute::HITBOX));
         let unmeasured = self.program.asks_bounds && self.systems().iter().any(|s| s.draws_unmeasured());

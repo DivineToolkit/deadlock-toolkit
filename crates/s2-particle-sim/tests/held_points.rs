@@ -94,6 +94,9 @@ fn children_see_an_attachment_in_the_same_frame() {
     let mut alone = play_held(fields(), at_point());
     (0..2).for_each(|_| _ = alone.step(FRAME));
     assert_eq!((born(&alone), alone.remarks()), ([0.0; 3], vec![Reason::DrawnModel]));
+    alone.restart();
+    alone.step_with(FRAME, &mut answer);
+    assert_eq!(alone.remarks(), []);
 }
 
 #[test]

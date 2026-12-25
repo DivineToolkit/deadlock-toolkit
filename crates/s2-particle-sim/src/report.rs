@@ -30,7 +30,8 @@ pub enum Reason {
     /// Chosen by numbers the game draws from a stream that everything shares.
     Random { what: &'static str },
     /// Control points go with the models that the system draws. The caller, who has them, says where they are in
-    /// [`Sim::step_with`](crate::Sim::step_with).
+    /// [`Sim::step_with`](crate::Sim::step_with). Some emitters simulate a system anew when it is started or stopped; nobody
+    /// is asked in those frames, so they leave this too.
     DrawnModel,
     /// On a model without hitboxes, or with none at the point, the game leaves the hitbox of these particles unset, and
     /// what follows hitboxes may leave them behind. Here it is the first, and they follow.
