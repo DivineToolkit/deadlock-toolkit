@@ -539,3 +539,31 @@ fn particles_on_the_bounds_are_remarked_when_something_follows_them() {
     assert_eq!(run(None, vec![]), []);
     assert_eq!(run(Some(model()), lock()), []);
 }
+
+#[test]
+fn unnumbered_hitboxes_are_told_beforehand() {
+    let named = |name, set: &str| class(name, vec![("m_HitboxSetName", s(set))]);
+    let mut shape = ModelShape::clone(&model());
+    shape.hitbox_sets.push(HitboxSet { name: "none".into(), boxes: vec![] });
+    let shape = Arc::new(shape);
+    let told = |version, init: Node, set: &str| {
+        let fields = vec![
+            ("m_nBehaviorVersion", int(version)),
+            ("m_Emitters", arr(vec![burst(1.0)])),
+            ("m_Initializers", arr(vec![init])),
+            ("m_Operators", arr(vec![named("C_OP_LockToBone", set)])),
+        ];
+        let mut sim = sim(&file(class("CParticleSystemDefinition", fields)), 1);
+        let (without, _) = (sim.unnumbered_points(), sim.set_model(0, Some(Arc::clone(&shape))));
+        [without, sim.unnumbered_points()]
+    };
+    let create = |set| named("C_INIT_CreateOnModel", set);
+    assert_eq!(told(12, create("default"), "default"), [vec![0], vec![]]);
+    assert_eq!(told(12, create("none"), "default"), [[0]; 2]);
+    // The operator may be the first to ask, and decides for the others.
+    assert_eq!(told(12, create("default"), "none"), [[0]; 2]);
+    // This one never names the box round the model.
+    assert_eq!(told(12, named("C_INIT_SetHitboxToClosest", "none"), "none"), [[]; 2]);
+    let off = class("C_INIT_CreateOnModel", vec![("m_bDisableOperator", yes())]);
+    assert_eq!(told(4, off, "none"), [[]; 2]);
+}
