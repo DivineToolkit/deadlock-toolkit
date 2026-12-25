@@ -445,6 +445,9 @@ impl Sim {
     /// When it is empty that remark never comes; ask again after a model changed. Ask each of [`Sim::systems`]. A
     /// point can be among them although its particles are never made, and one that got a better model stays among them
     /// until a function asks for its hitboxes again.
+    ///
+    /// What [`step_with`](Sim::step_with) is answered changes models too. In a frame of several steps one without hitboxes
+    /// can come to a point the system itself holds, and the next step make particles on it: that is told only afterwards.
     pub fn unnumbered_points(&self) -> Vec<usize> {
         if !self.program().follows_hitboxes() {
             return Vec::new();
