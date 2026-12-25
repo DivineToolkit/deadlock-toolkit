@@ -542,14 +542,33 @@ fn particles_on_the_bounds_are_remarked_when_something_follows_them() {
 
 #[test]
 fn a_restart_forgets_unnumbered_hitboxes() {
-    let mut sim = play(burst(1.0), vec![alive(), class("C_INIT_CreateOnModel", vec![])], vec![class("C_OP_LockToBone", vec![])]);
-    sim.set_model(0, None);
-    sim.step(0.1);
-    assert_eq!(sim.remarks(), [Reason::Unnumbered]);
+    let mut sim = without_model();
     sim.set_model(0, Some(model()));
     sim.restart();
     sim.step(FRAME);
     assert_eq!((sim.particles().len(), sim.remarks()), (1, vec![]));
+}
+
+/// With a particle on the box that stands for a model, after a step of 0.1.
+fn without_model() -> Sim {
+    let mut sim = play(burst(1.0), vec![alive(), class("C_INIT_CreateOnModel", vec![])], vec![class("C_OP_LockToBone", vec![])]);
+    sim.set_model(0, None);
+    sim.step(0.1);
+    assert_eq!(sim.remarks(), [Reason::Unnumbered]);
+    sim
+}
+
+// 4EB80 answers the first question at the same time as the last with what it had.
+#[test]
+fn a_box_that_outlives_a_restart_is_told() {
+    let mut sim = without_model();
+    sim.set_model(0, Some(model()));
+    sim.restart();
+    assert_eq!((sim.remarks(), sim.unnumbered_points()), (vec![], vec![0]));
+    sim.step(0.1);
+    assert_eq!(sim.remarks(), [Reason::Unnumbered]);
+    sim.step(0.1);
+    assert_eq!(sim.unnumbered_points(), []);
 }
 
 #[test]

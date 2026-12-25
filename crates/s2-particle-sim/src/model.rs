@@ -443,7 +443,8 @@ impl Sim {
     /// The control points at which this system can come to [`Reason::Unnumbered`] with the models it has now, told without
     /// playing: where it puts particles on a model that has no hitboxes for it, or on none, and something follows them.
     /// When it is empty that remark never comes; ask again after a model changed. Ask each of [`Sim::systems`]. A
-    /// point can be among them although its particles are never made.
+    /// point can be among them although its particles are never made, and one that got a better model stays among them
+    /// until a function asks for its hitboxes again.
     pub fn unnumbered_points(&self) -> Vec<usize> {
         if !self.program().follows_hitboxes() {
             return Vec::new();
@@ -454,7 +455,9 @@ impl Sim {
         let unset = |point: usize| {
             let standing = self.cx.models.points.0.get(point);
             let model = standing.and_then(|s| s.model.as_deref());
-            standing.is_none_or(|s| s.given.is_none()) && running().flat_map(|a| &a.hitboxes).any(|h| h.point == Some(point) && h.gets_bounds(model))
+            let asks = || running().flat_map(|a| &a.hitboxes).any(|h| h.point == Some(point) && h.gets_bounds(model));
+            // The last answer stays through a restart until the time is another.
+            standing.is_some_and(|s| s.hitboxes.is_bounds) || standing.is_none_or(|s| s.given.is_none()) && asks()
         };
         (0..POINTS).filter(|p| picked(*p) && unset(*p)).collect()
     }
