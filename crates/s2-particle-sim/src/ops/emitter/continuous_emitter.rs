@@ -122,7 +122,8 @@ impl Emitter for Stream {
         if start > cx.time.current {
             return none;
         }
-        let mut rate = strength * self.rate.collection(cx);
+        // `107890`: the rate counts the system's age from the start.
+        let mut rate = strength * self.rate.collection_since(cx, start);
         if rate <= 0.0 {
             return none;
         }

@@ -170,6 +170,11 @@ impl FloatValue {
 
     /// The value for the system as a whole; what only a particle has is 0 (`59880`).
     pub fn collection(&self, cx: &mut impl Scope) -> f32 {
+        self.collection_since(cx, 0.0)
+    }
+
+    /// The same with the system's age counted from `since` (`5D2E0`).
+    pub fn collection_since(&self, cx: &mut impl Scope, since: f32) -> f32 {
         match &self.kind {
             Kind::Literal(v) => *v,
             Kind::Random(d) => d.collection(cx.random()),
@@ -179,6 +184,7 @@ impl FloatValue {
                 match source {
                     Source::Noise(n) => map.apply(n.collection(&now)),
                     Source::Particle(_) => 0.0,
+                    Source::Age => map.apply(now.time.current - since),
                     s => map.apply(s.at(&now, 0, &now.span)),
                 }
             }

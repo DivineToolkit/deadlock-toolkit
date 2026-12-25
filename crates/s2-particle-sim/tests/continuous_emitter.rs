@@ -51,6 +51,21 @@ fn the_fraction_is_carried_to_the_next_step() {
     assert_eq!(counts(&mut sim, [0.0625; 4]), [1, 3, 4, 6]);
 }
 
+// From 100 to 0 over the second after the start: 93.75 a second for 0.0625 s.
+#[test]
+fn the_rate_counts_the_age_from_the_start() {
+    let rate = obj(vec![
+        ("m_nType", s("PF_TYPE_COLLECTION_AGE")),
+        ("m_nMapType", s("PF_MAP_TYPE_REMAP")),
+        ("m_flInput0", num(0.0)),
+        ("m_flInput1", num(1.0)),
+        ("m_flOutput0", num(100.0)),
+        ("m_flOutput1", num(0.0)),
+    ]);
+    let mut sim = stream(vec![("m_flEmitRate", rate), ("m_flStartTime", num(1.0))]);
+    assert_eq!(counts(&mut sim, [0.0625; 17])[14..], [0, 0, 5]);
+}
+
 // Spread evenly: the last of a step at its end, none at its start.
 #[test]
 fn births_are_spread_over_the_step() {
