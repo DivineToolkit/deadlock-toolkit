@@ -119,24 +119,28 @@ fn either_way(most: f32, random: &mut Random) -> f32 {
 
 impl Shape {
     // `291C80`
-    fn draw(&self, corners: &mut Vec<Corner>, mut offset: f32, decay: f32, random: &mut Random) {
+    fn draw(&self, mut corners: Vec<Corner>, mut offset: f32, decay: f32, random: &mut Random) -> Vec<Corner> {
         let mut pass = 0;
         while self.passes > pass as f32 {
+            let mut done = Vec::with_capacity(corners.len() * 2);
             let mut i = 0;
-            while let Some(&[a, b]) = corners.get(i..i + 2).and_then(|two| <&[Corner; 2]>::try_from(two).ok()) {
-                if a.alpha != 0.0 && b.alpha != 0.0 && corners.len() < MOST {
-                    self.bend(corners, i, [a, b], offset, random);
-                    i += 1;
-                }
+            while let Some(&a) = corners.get(i) {
+                done.push(a);
                 i += 1;
+                let next = corners.get(i).copied().filter(|b| a.alpha != 0.0 && b.alpha != 0.0);
+                if let Some(b) = next.filter(|_| done.len() + (corners.len() - i) < MOST) {
+                    self.bend(&mut done, &mut corners, [a, b], offset, random);
+                }
             }
+            corners = done;
             offset *= decay;
             pass += 1;
         }
+        corners
     }
 
-    /// Puts a corner between two, and perhaps a fork at it.
-    fn bend(&self, corners: &mut Vec<Corner>, i: usize, [a, b]: [Corner; 2], offset: f32, random: &mut Random) {
+    /// Puts a corner between two, after those `done`, and perhaps a fork at it, behind all that are left.
+    fn bend(&self, done: &mut Vec<Corner>, left: &mut Vec<Corner>, [a, b]: [Corner; 2], offset: f32, random: &mut Random) {
         let offset = self.distance_scale.map_or(offset, |s| offset / (s * a.depth));
         let along = math::sub(b.at, a.at);
         let along = if length(along) == 0.0 { [0.0, 0.0, 1.0] } else { math::unit(along) };
@@ -148,24 +152,25 @@ impl Shape {
             ((ball[k] * offset - s) * 0.5 + s) + (b.at[k] + a.at[k]) * 0.5
         });
         let new = Corner { at, radius: (b.radius + a.radius) * 0.5, alpha: 1.0, uv: (b.uv + a.uv) * 0.5, depth: a.depth };
-        corners.insert(i + 1, new);
+        done.push(new);
         let part = if self.recursion_scale == 1.0 { 1.0 } else { (1.0 - a.depth / self.passes) * self.recursion_scale };
         if self.split_rate * part / a.depth > random.query() {
-            self.fork(corners, a.at, new, offset, random);
+            // The first segment of all as it is now.
+            let first = match done[..] {
+                [a, b, ..] => length(math::sub(a.at, b.at)),
+                _ => 0.0,
+            };
+            left.extend(self.fork(first, a.at, new, offset, random));
         }
     }
 
     // `291350`
-    fn fork(&self, corners: &mut Vec<Corner>, before: Vec3, new: Corner, offset: f32, random: &mut Random) {
+    fn fork(&self, first: f32, before: Vec3, new: Corner, offset: f32, random: &mut Random) -> [Corner; 6] {
         let depth = new.depth + 1.0;
         let scale = self.offset_scale.map_or(1.0, |s| depth * s);
         let (ball, _) = math::ball([random.query(), random.query(), random.query()]);
-        // The way left to the end, and the first segment of all.
+        // The way left to the end.
         let left = length(std::array::from_fn(|k| new.at[k] - ((new.at[k] - self.end[k]) * 0.75 + self.end[k])));
-        let first = match corners[..] {
-            [a, b, ..] => length(math::sub(a.at, b.at)),
-            _ => 0.0,
-        };
         let far = (left * 0.75 + first * 0.75) * 0.5;
         let along = math::unit(math::sub(new.at, before));
         let to_end = math::unit(math::sub(self.end, new.at));
@@ -181,7 +186,7 @@ impl Shape {
         let gap = Corner { radius: 0.0, alpha: 0.0, depth: -1.0, ..new };
         let end = Corner { at: tip, radius: 0.0, alpha: 1.0, uv: (self.uv_end - new.uv) * 0.5 + new.uv, depth };
         let over = Corner { alpha: 0.0, depth: -1.0, ..end };
-        corners.extend([gap, gap, Corner { alpha: 1.0, depth, ..new }, end, over, over]);
+        [gap, gap, Corner { alpha: 1.0, depth, ..new }, end, over, over]
     }
 }
 
@@ -214,8 +219,7 @@ impl Lightning {
         let first = Corner { at: start, radius: radii[0], alpha: 1.0, uv, depth: 1.0 };
         let last = Corner { at: end, radius: radii[1], uv: shape.uv_end, ..first };
         let over = Corner { radius: 0.0, alpha: 0.0, depth: -1.0, ..last };
-        let mut corners = vec![first, last, over, over];
-        shape.draw(&mut corners, offset, decay, &mut cx.random);
+        let mut corners = shape.draw(vec![first, last, over, over], offset, decay, &mut cx.random);
         let count = *bolt.count.get_or_insert(usize::try_from(pool).ok().filter(|p| *p > 0).unwrap_or(corners.len()));
         // More than the system has particles is cut off anyway.
         let (most, unused) = (cx.particles.capacity(), Corner { uv: 0.0, ..over });
