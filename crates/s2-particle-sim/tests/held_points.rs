@@ -21,6 +21,10 @@ fn shape() -> Arc<ModelShape> {
     Arc::new(ModelShape { bones, hitbox_sets: vec![set("default", 0.0), set("top", 50.0)] })
 }
 
+fn children(names: &[&str]) -> Node {
+    arr(names.iter().map(|name| obj(vec![("m_ChildRef", res(name))])).collect())
+}
+
 /// Two particles with models, at (10, 0, 0) and falling up, and a child that makes a particle at point 6 or on the model there.
 fn play_held(fields: Vec<(&str, Node)>, birth: Node) -> Sim {
     play_drawn(fields, vec![], [true; 2], birth)
@@ -28,7 +32,12 @@ fn play_held(fields: Vec<(&str, Node)>, birth: Node) -> Sim {
 
 /// The same with more fields of the renderer, and whether the system and its child take the box round a model that has no
 /// hitboxes.
-fn play_drawn(mut fields: Vec<(&str, Node)>, drawn: Vec<(&str, Node)>, bounds: [bool; 2], birth: Node) -> Sim {
+fn play_drawn(fields: Vec<(&str, Node)>, drawn: Vec<(&str, Node)>, bounds: [bool; 2], birth: Node) -> Sim {
+    play_over(fields, drawn, bounds, &["a"], vec![("a", birth, &[])])
+}
+
+/// The same with the systems below by name, each with its birth and its children.
+fn play_over(mut fields: Vec<(&str, Node)>, drawn: Vec<(&str, Node)>, bounds: [bool; 2], names: &[&str], births: Vec<(&'static str, Node, &[&str])>) -> Sim {
     fields.extend([("m_nFirstControlPoint", int(5)), ("m_nNumControlPoints", int(3))]);
     let place = class("C_INIT_InitVec", vec![("m_nOutputField", int(0)), ("m_InputValue", nums(&[10.0, 0.0, 0.0]))]);
     let keep = class("C_INIT_InitVec", vec![("m_nOutputField", int(2)), ("m_InputValue", nums(&[10.0, 0.0, 0.0]))]);
@@ -45,10 +54,13 @@ fn play_drawn(mut fields: Vec<(&str, Node)>, drawn: Vec<(&str, Node)>, bounds: [
             arr(vec![class("C_OP_SetControlPointsToModelParticles", fields), class("C_OP_BasicMovement", vec![("m_Gravity", nums(&[0.0, 0.0, 256.0]))])]),
         ),
         ("m_Renderers", arr(vec![renderer])),
-        ("m_Children", arr(vec![obj(vec![("m_ChildRef", res("a"))])])),
+        ("m_Children", children(names)),
     ]);
-    let child = effect(vec![below, ("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", arr(vec![init(Attribute::LIFETIME, num(9.0)), birth]))]);
-    play(&vec![("root", root), ("a", child)])
+    let child = |(name, birth, names): (&'static str, _, &[&str])| {
+        let births = arr(vec![init(Attribute::LIFETIME, num(9.0)), birth]);
+        (name, effect(vec![below.clone(), ("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", births), ("m_Children", children(names))]))
+    };
+    play(&std::iter::once(("root", root)).chain(births.into_iter().map(child)).collect())
 }
 
 /// As the point is at that moment, whatever it was before.
@@ -154,6 +166,22 @@ fn a_model_put_there_before_is_the_drawing_systems_alone() {
     let skinned = class("C_INIT_InitSkinnedPositionFromCPSnapshot", vec![("m_nSnapshotControlPointNumber", int(1)), ("m_nControlPointNumber", int(6))]);
     assert_eq!(play(skinned), [1.0, 2.0, 3.0]);
     assert_eq!(play(on_model("default"))[0], 10.0);
+}
+
+// 4EB80: they all ask the system that draws, and it answers once at a time.
+#[test]
+fn the_first_system_to_ask_decides_for_all_below() {
+    let heights = |sets: [&str; 3]| {
+        let [a, under, b] = sets.map(on_model);
+        let mut sim = play_over(vec![], vec![], [true; 2], &["a", "b"], vec![("a", a, &["under"]), ("under", under, &[]), ("b", b, &[])]);
+        sim.set_model(6, Some(shape()));
+        // Nobody answers, so the point has the model it had before.
+        (0..2).for_each(|_| _ = sim.step(FRAME));
+        let place = sim.points().get(6).position[2];
+        sim.systems()[1..].iter().map(|s| (s.particles().vector(Attribute::POSITION, 0)[2] - place).round()).collect::<Vec<_>>()
+    };
+    assert_eq!(heights(["default", "top", "top"]), [0.0; 3]);
+    assert_eq!(heights(["top", "default", "default"]), [50.0; 3]);
 }
 
 #[test]

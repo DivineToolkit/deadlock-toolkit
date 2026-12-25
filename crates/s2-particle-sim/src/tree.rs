@@ -3,6 +3,7 @@
 use std::ops::BitOr;
 
 use crate::math::{Quat, Vec3};
+use crate::model::Standings;
 use crate::op::StepCx;
 use crate::point::{ControlPoint, ControlPoints};
 use crate::step::{Sim, Stop, Time};
@@ -61,9 +62,10 @@ pub(crate) struct Place {
 #[derive(Debug, Clone)]
 pub struct Parent {
     particles: Particles,
-    points: ControlPoints,
-    time: Time,
-    parent: Option<Box<Parent>>,
+    pub(crate) points: ControlPoints,
+    pub(crate) time: Time,
+    pub(crate) standings: Standings,
+    pub(crate) parent: Option<Box<Parent>>,
     children: Vec<Child>,
 }
 
@@ -156,13 +158,16 @@ impl StepCx {
             particles: std::mem::take(&mut self.particles),
             points: std::mem::replace(&mut self.points, ControlPoints::none()),
             time: self.time,
+            standings: std::mem::take(&mut self.models.points),
             parent: self.parent.take(),
             children: std::mem::take(&mut self.children),
         }));
         let out = f(&mut child);
         self.planes = std::mem::take(&mut child.cx.planes);
         if let Some(parent) = child.cx.parent.take() {
-            Parent { particles: self.particles, points: self.points, time: _, parent: self.parent, children: self.children } = *parent;
+            let Parent { particles, points, standings, parent, children, time: _ } = *parent;
+            (self.particles, self.points, self.parent, self.children) = (particles, points, parent, children);
+            self.models.points = standings;
         }
         if let Some(slot) = self.children.get_mut(k) {
             slot.0 = Some(child);

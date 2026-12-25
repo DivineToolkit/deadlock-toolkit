@@ -94,11 +94,12 @@ impl StepCx {
         }
     }
 
-    fn give(&mut self, point: usize, given: &Given) {
+    /// Has all below ask the system `given` tells of.
+    fn give(&mut self, point: usize, given: Given) {
         self.each_child(|c| {
-            c.cx.give(point, given);
+            c.cx.give(point, Given { levels: given.levels + 1, ..given });
             if let Some(at) = c.cx.models.at(point) {
-                at.given = Some(given.clone());
+                at.given = Some(given);
             }
         });
     }
@@ -112,9 +113,7 @@ impl Sim {
         }
         let mut points = std::mem::take(&mut self.cx.held.points);
         for at in &points {
-            let Some(own) = self.cx.models.at(at.point) else { continue };
-            let (model, pose) = (own.model.clone(), own.pose.clone());
-            self.cx.give(at.point, &Given::Unasked { model, pose, or_bounds: program.definition.hitboxes_or_bounds });
+            self.cx.give(at.point, Given { levels: 1, or_bounds: program.definition.hitboxes_or_bounds });
             if !at.answered {
                 // The systems below know no model here but the drawn one (`4F400`).
                 self.cx.each_child(|c| _ = c.set_model(at.point, None));
@@ -152,10 +151,8 @@ impl Sim {
         self.set_model(point, Some(model.shape));
         self.set_pose(point, model.pose);
         let input = HitboxInput { point: Some(point), set: hold.hitbox_set.clone(), bones: hold.bones, or_bounds: program.definition.hitboxes_or_bounds };
-        // The children take these, whatever they ask for (`4EB80`).
-        if let Some(h) = self.cx.hitboxes(&input, false) {
-            self.cx.give(point, &Given::Boxes(h.now));
-        }
+        // The children get these, whatever they ask for (`4EB80`).
+        self.cx.hitboxes(&input, false);
         if let Some(at) = model.attachment {
             self.cx.set_point(point, at);
         }

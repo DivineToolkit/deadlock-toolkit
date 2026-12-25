@@ -12,9 +12,10 @@ use s2_particle::typed::Value;
 
 use crate::math::{self, Vec3};
 use crate::op::{Build, BuildError, StepCx};
-use crate::point::{Transform, POINTS};
+use crate::point::{ControlPoints, Transform, POINTS};
 use crate::report::Reason;
 use crate::step::Sim;
+use crate::tree::Parent;
 pub(crate) use held::Held;
 #[doc(hidden)]
 pub use held::Hold;
@@ -243,13 +244,17 @@ impl HitboxInput {
 /// What one system knows of the models.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Models {
-    points: Vec<Standing>,
+    pub(crate) points: Standings,
     /// Of the models that renderers draw, by name.
     boxes: Arc<BTreeMap<String, [Vec3; 2]>>,
     sequences: Arc<BTreeMap<String, Vec<ModelSequence>>>,
     /// Whether particles got a hitbox whose number the game leaves unset.
     pub(crate) unnumbered: bool,
 }
+
+/// By control point.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Standings(Vec<Standing>);
 
 #[derive(Debug, Clone, Default)]
 struct Standing {
@@ -261,23 +266,60 @@ struct Standing {
 }
 
 /// What a system above has at a point that goes with a model it draws.
-#[derive(Debug, Clone)]
-enum Given {
-    /// The hitboxes it asked for.
-    Boxes(Arc<[Placed]>),
-    /// It did not ask yet, and finds by its own model and `or_bounds` what this system asks for.
-    Unasked { model: Option<Arc<ModelShape>>, pose: Option<Arc<Pose>>, or_bounds: bool },
+#[derive(Debug, Clone, Copy)]
+struct Given {
+    /// How many systems up it is.
+    levels: usize,
+    or_bounds: bool,
 }
 
-impl Models {
+/// The time and place of a question, and who else can be asked.
+struct Asker<'a> {
+    now: f32,
+    points: &'a ControlPoints,
+    parent: Option<&'a mut Parent>,
+}
+
+impl Standings {
     fn at(&mut self, point: usize) -> Option<&mut Standing> {
         if point >= POINTS {
             return None;
         }
-        if self.points.len() <= point {
-            self.points.resize_with(point + 1, Standing::default);
+        if self.0.len() <= point {
+            self.0.resize_with(point + 1, Standing::default);
         }
-        self.points.get_mut(point)
+        self.0.get_mut(point)
+    }
+
+    /// What is there at this time. The first to ask at a time decides for all, be it from a system below (`4EB80`).
+    fn ask(&mut self, point: usize, input: &HitboxInput, volume: bool, asker: Asker<'_>) -> Option<&Hitboxes> {
+        let standing = self.at(point)?;
+        if standing.hitboxes.time != asker.now {
+            let above = standing.given.zip(asker.parent).and_then(|(given, parent)| {
+                let input = HitboxInput { or_bounds: given.or_bounds, ..input.clone() };
+                Some(Arc::clone(&parent.ask(given.levels, point, &input)?.now))
+            });
+            match above {
+                Some(found) => standing.take(found, asker.now),
+                None => standing.refresh(input, volume, asker.now, Transform { scale: 1.0, ..asker.points.get(point).transform() }),
+            }
+        }
+        Some(&standing.hitboxes)
+    }
+}
+
+impl Parent {
+    fn ask(&mut self, levels: usize, point: usize, input: &HitboxInput) -> Option<&Hitboxes> {
+        if levels > 1 {
+            return self.parent.as_deref_mut()?.ask(levels - 1, point, input);
+        }
+        self.standings.ask(point, input, false, Asker { now: self.time.current, points: &self.points, parent: self.parent.as_deref_mut() })
+    }
+}
+
+impl Models {
+    fn at(&mut self, point: usize) -> Option<&mut Standing> {
+        self.points.at(point)
     }
 
     /// The box of a model a renderer draws.
@@ -290,7 +332,7 @@ impl Models {
     }
 
     pub(crate) fn has(&self, point: Option<usize>) -> bool {
-        point.and_then(|p| self.points.get(p)).is_some_and(|s| s.model.is_some())
+        point.and_then(|p| self.points.0.get(p)).is_some_and(|s| s.model.is_some())
     }
 }
 
@@ -298,26 +340,16 @@ impl Models {
 const BONE: f32 = 8.0;
 
 impl Standing {
+    /// Has what the system above found. The engine leaves the volume at 0.
+    fn take(&mut self, found: Arc<[Placed]>, now: f32) {
+        let h = &mut self.hitboxes;
+        (h.is_bounds, h.volume) = (false, 0.0);
+        h.before = std::mem::replace(&mut h.now, found);
+        (h.time_before, h.time) = (h.time, now);
+    }
+
     /// Asks anew when the time is another than at the last question (`4EB80`).
     fn refresh(&mut self, input: &HitboxInput, volume: bool, now: f32, at: Transform) {
-        if self.hitboxes.time == now {
-            return;
-        }
-        if let Some(given) = &self.given {
-            let found = match given {
-                Given::Boxes(all) => Arc::clone(all),
-                Given::Unasked { model, pose, or_bounds } => {
-                    let above = Standing { model: model.clone(), pose: pose.clone(), ..Standing::default() };
-                    above.fill(&HitboxInput { or_bounds: *or_bounds, ..input.clone() }, false, at).into()
-                }
-            };
-            // The engine leaves the volume at 0.
-            let h = &mut self.hitboxes;
-            (h.is_bounds, h.volume) = (false, 0.0);
-            h.before = std::mem::replace(&mut h.now, found);
-            (h.time_before, h.time) = (h.time, now);
-            return;
-        }
         let new: Arc<[Placed]> = self.fill(input, volume, at).into();
         let is_bounds = input.or_bounds && !input.bones && self.model.as_deref().is_none_or(|m| m.hitboxes(&input.set).is_empty());
         let h = &mut self.hitboxes;
@@ -419,10 +451,8 @@ impl StepCx {
     /// decides for all of the system which set, hitboxes or bones, and `volume`: whether they are weighed by it (`4EB80`).
     pub fn hitboxes(&mut self, input: &HitboxInput, volume: bool) -> Option<Hitboxes> {
         let point = input.point?;
-        let (now, at) = (self.time.current, self.points.get(point).transform());
-        let standing = self.models.at(point)?;
-        standing.refresh(input, volume, now, Transform { scale: 1.0, ..at });
-        Some(standing.hitboxes.clone())
+        let asker = Asker { now: self.time.current, points: &self.points, parent: self.parent.as_deref_mut() };
+        self.models.points.ask(point, input, volume, asker).cloned()
     }
 
     /// A place for a new particle; see [`Pick::pick`]. The game never sets the number of the box round a model, so
@@ -480,6 +510,7 @@ impl Build<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::point::ControlPoint;
 
     const QUARTER: f32 = std::f32::consts::FRAC_1_SQRT_2;
 
@@ -558,13 +589,17 @@ mod tests {
 
     #[test]
     fn the_first_to_ask_at_a_time_decides() {
-        let mut standing = Standing { model: Some(model()), ..Standing::default() };
-        standing.refresh(&ask("default", false, true), true, 0.0, at([1.0, 0.0, 0.0]));
-        assert!((standing.hitboxes.volume, standing.hitboxes.time_before) == (72.0, -1.0) && !standing.hitboxes.have_moved());
-        standing.refresh(&ask("hand", false, true), false, 0.0, at([2.0, 0.0, 0.0]));
-        assert_eq!((standing.hitboxes.now.len(), standing.hitboxes.volume), (2, 72.0));
-        standing.refresh(&ask("default", false, true), false, 0.5, at([3.0, 0.0, 0.0]));
-        let h = &standing.hitboxes;
+        let mut standings = Standings(vec![Standing { model: Some(model()), ..Standing::default() }]);
+        let mut ask_at = |set: &str, volume, now, x| {
+            let mut points = ControlPoints::default();
+            points.set(0, ControlPoint::at([x, 0.0, 0.0]), now);
+            standings.ask(0, &ask(set, false, true), volume, Asker { now, points: &points, parent: None }).cloned().unwrap_or_default()
+        };
+        let h = ask_at("default", true, 0.0, 1.0);
+        assert!((h.volume, h.time_before) == (72.0, -1.0) && !h.have_moved());
+        let h = ask_at("hand", false, 0.0, 2.0);
+        assert_eq!((h.now.len(), h.volume), (2, 72.0));
+        let h = ask_at("default", false, 0.5, 3.0);
         assert!(h.have_moved());
         assert_eq!((h.before[0].transform.position[0], h.now[0].transform.position[0], h.volume), (1.0, 3.0, 2.0));
     }
