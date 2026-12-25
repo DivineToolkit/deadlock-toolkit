@@ -311,6 +311,17 @@ fn normals_are_no_layer() {
     assert_eq!(list.sprites[0].textures.iter().map(|t| t.blend).collect::<Vec<_>>(), [1.0, 0.5]);
 }
 
+// 2C88D0, 2C6520
+#[test]
+fn only_kind_5_is_a_map_of_normals() {
+    let entry = |name: &str, kind: &str| obj(vec![("m_hTexture", res(name)), ("m_nTextureType", s(kind))]);
+    let layers = arr(vec![entry("v.vtex", "SPRITECARD_TEXTURE_ANIMMOTIONVEC"), entry("n.vtex", "SPRITECARD_TEXTURE_NORMALMAP")]);
+    let sim = run(vec![("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_vecTexturesInput", layers)])]))], 1);
+    let RendererSettings::Sprite(settings) = sim.program().renderers().next().unwrap().1 else { panic!("no sprites") };
+    let map = settings.normal_map.unwrap();
+    assert_eq!((map.texture.as_str(), map.strength, settings.textures.len()), ("n.vtex", 1.0, 0));
+}
+
 // 2C88D0, 2CB730
 #[test]
 fn a_sprite_says_what_each_particle_multiplies() {

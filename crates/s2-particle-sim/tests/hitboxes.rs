@@ -595,6 +595,9 @@ fn unnumbered_hitboxes_are_told_beforehand() {
     assert_eq!(told(12, create("default"), "none"), [[0]; 2]);
     // This one never names the box round the model.
     assert_eq!(told(12, named("C_INIT_SetHitboxToClosest", "none"), "none"), [[]; 2]);
+    // Bones always have a number.
+    let bones = class("C_INIT_CreateOnModel", vec![("m_bUseBones", yes()), ("m_HitboxSetName", s("none"))]);
+    assert_eq!(told(12, bones, "default"), [vec![0], vec![]]);
     let off = class("C_INIT_CreateOnModel", vec![("m_bDisableOperator", yes())]);
     assert_eq!(told(4, off, "none"), [[]; 2]);
 }
