@@ -668,7 +668,7 @@ impl<T: Initializer> AnyInitializer for T {
         let number = cx.span.number;
         let enter = |cx: &mut StepCx, first: usize, end: usize| {
             let past = (first - new.start) as i32;
-            cx.span = Span { first, end, number: number.wrapping_add(past) };
+            cx.span = Span { first, end, number: number.wrapping_add(past), ..Span::default() };
             cx.batch_number = cx.emitted.before.wrapping_add(if single { 0 } else { past });
         };
         let some = |s: &mut T::State, cx: &mut StepCx, some: Range<usize>| {

@@ -29,20 +29,22 @@ pub struct Span {
     pub first: usize,
     /// Where float inputs end; past the last particle for all there are. Vector inputs always reach the last one.
     pub end: usize,
+    /// Where the values that take time and no random numbers may end, because nobody asks for those behind.
+    pub asked: usize,
     /// For an initializer, the number of the first among all the system emitted (`79792`).
     pub number: i32,
 }
 
 impl Default for Span {
     fn default() -> Self {
-        Span { first: 0, end: usize::MAX, number: 0 }
+        Span { first: 0, end: usize::MAX, asked: usize::MAX, number: 0 }
     }
 }
 
 impl Span {
     /// The same number of particles from particle 0 on.
     pub(super) fn at_zero(self) -> Span {
-        Span { first: 0, end: self.end - self.first.min(self.end), number: self.number }
+        Span { first: 0, end: self.end - self.first.min(self.end), ..self }
     }
 }
 

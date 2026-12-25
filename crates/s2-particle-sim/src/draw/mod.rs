@@ -102,6 +102,8 @@ pub struct DrawCx<'a> {
     pub(crate) gate: Option<&'a Gate>,
     /// Where inputs start to read.
     pub first: usize,
+    /// Where they are asked for no more, though they draw random numbers for all behind too.
+    pub last: usize,
 }
 
 impl<'a> DrawCx<'a> {
@@ -109,7 +111,7 @@ impl<'a> DrawCx<'a> {
         let (particles, time) = (&cx.particles, cx.time);
         let ran_past = particles.before(Attribute::POSITION, 0).is_some() && time.current > time.target && time.target >= time.previous;
         let between = ran_past.then(|| (time.target - time.previous) / (time.current - time.previous));
-        DrawCx { particles, points: &cx.points, models: &cx.models, time, random, reciprocal: cx.reciprocal, between, gate: None, first: 0 }
+        DrawCx { particles, points: &cx.points, models: &cx.models, time, random, reciprocal: cx.reciprocal, between, gate: None, first: 0, last: usize::MAX }
     }
 
     /// Evaluates the strength of the function once more, as some do in the step, and says whether it is above 0.
@@ -184,7 +186,13 @@ impl<'a> DrawCx<'a> {
 
 impl Scope for DrawCx<'_> {
     fn now(&self) -> Now<'_> {
-        Now { particles: self.particles, points: self.points, time: &self.time, random: self.random, span: Span { first: self.first, ..Span::default() } }
+        Now {
+            particles: self.particles,
+            points: self.points,
+            time: &self.time,
+            random: self.random,
+            span: Span { first: self.first, asked: self.last, ..Span::default() },
+        }
     }
 
     fn random(&mut self) -> &mut Random {

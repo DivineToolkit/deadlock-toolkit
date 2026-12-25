@@ -456,7 +456,7 @@ mod tests {
     #[test]
     fn four_neighbours_are_evaluated_at_once_from_the_start_of_their_group() {
         let mut s = Still::new(8);
-        s.span = Span { first: 6, end: 7, number: 100 };
+        s.span = Span { first: 6, end: 7, number: 100, ..Span::default() };
         let number = FloatInput { source: FloatSource::ParticleNumber { reverse: false }, map: FloatMap::Direct };
         let parts = VecInput::Components(Box::new([number.clone(), number.clone(), number]));
         let v = VectorValue::new(&parts, &mut Setup::new(List::Initializers, 14, 0)).unwrap();

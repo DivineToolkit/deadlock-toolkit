@@ -226,7 +226,8 @@ impl FloatValue {
             Kind::Mapped(m) => match m.as_ref() {
                 (Source::Particle(OfParticle::Float(Some(a))), Map::Direct) if a.kind() == AttributeKind::Float && !a.is_angle() => Reading::Live(*a),
                 (source @ (Source::Noise(_) | Source::Particle(_)), map) => {
-                    Reading::Taken { first: span.first, values: (span.first..end.next_multiple_of(4)).map(|i| map.apply(source.at(&now, i, &span))).collect() }
+                    let end = end.min(span.asked).next_multiple_of(4);
+                    Reading::Taken { first: span.first, values: (span.first..end).map(|i| map.apply(source.at(&now, i, &span))).collect() }
                 }
                 (source, map) => Reading::Same(map.apply(source.at(&now, 0, &span))),
             },
@@ -623,7 +624,7 @@ mod tests {
     fn a_reader_from_zero_reads_the_oldest_particles() {
         let mut s = Still::new(10);
         (0..10).for_each(|i| s.particles.set_float(Attribute::RADIUS, i, i as f32));
-        s.span = Span { first: 6, end: 8, number: 100 };
+        s.span = Span { first: 6, end: 8, number: 100, ..Span::default() };
         let read_at = |s: &mut Still, v: &FloatValue| {
             let reader = v.reader_from_zero(s);
             [6, 7].map(|i| reader.at(s, i))

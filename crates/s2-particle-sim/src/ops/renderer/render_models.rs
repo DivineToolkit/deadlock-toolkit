@@ -307,15 +307,17 @@ impl Models {
         let batches = (count / TOGETHER).max(1);
         for batch in 0..batches {
             cx.first = batch * TOGETHER;
+            cx.last = if batch + 1 == batches { count } else { cx.first + TOGETHER };
             let place = &self.place;
             let [mut scale, mut offset, mut rotation] = [&place.scale, &place.offset, &place.rotation].map(|v| v.reader(cx));
             let [skin, rate] = [&self.skin, &self.animation.rate].map(|v| v.reader(cx));
             let manual = self.manual.as_ref().map(|v| v.reader(cx));
             let shown = self.shown.reader(cx);
-            let end = if batch + 1 == batches { count } else { cx.first + TOGETHER };
-            let own = cx.first..end;
-            cx.first = 0;
+            let own = cx.first..cx.last;
+            // This one only draws.
+            (cx.first, cx.last) = (0, 0);
             self.style_time.reader(cx);
+            cx.last = usize::MAX;
             for i in own {
                 let (rotation, scale, offset) = (rotation.at(cx, i), scale.at(cx, i), offset.at(cx, i));
                 let own = Own {
