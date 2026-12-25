@@ -278,11 +278,37 @@ fn what_a_class_cannot_do_is_named() {
         one("m_Renderers", class("C_OP_RenderSprites", vec![("m_bOutline", yes()), ("m_bSoftEdges", Node::new(s2_kv3::WireType::False, s2_kv3::Val::None))])),
         [field("m_bOutline")]
     );
-    let layer = obj(vec![("m_nTextureType", s("SPRITECARD_TEXTURE_NORMALMAP"))]);
+    let layer = obj(vec![("m_nTextureType", s("SPRITECARD_TEXTURE_ANIMMOTIONVEC"))]);
     assert_eq!(
         one("m_Renderers", class("C_OP_RenderSprites", vec![("m_vecTexturesInput", arr(vec![layer]))])),
         [field("m_vecTexturesInput[0].m_nTextureType")]
     );
+}
+
+// 2CD270, 2C88D0
+#[test]
+fn normals_are_no_layer() {
+    let entry = |name: &str, kind: &str, more: Vec<(&str, Node)>| obj([vec![("m_hTexture", res(name)), ("m_nTextureType", s(kind))], more].concat());
+    let normals = |name, more| entry(name, "SPRITECARD_TEXTURE_NORMALMAP", more);
+    let off = || vec![("m_bEnabled", Node::new(s2_kv3::WireType::False, s2_kv3::Val::None))];
+    let table = |scale| entry("table.vtex", "SPRITECARD_TEXTURE_1D_COLOR_LOOKUP", vec![("m_flTextureBlend", num(scale))]);
+    let layers = vec![
+        normals("off.vtex", off()),
+        entry("base.vtex", "SPRITECARD_TEXTURE_DIFFUSE", vec![]),
+        normals("n.vtex", vec![]),
+        normals("m.vtex", vec![]),
+        table(0.5),
+    ];
+    let fields = vec![("m_vecTexturesInput", arr(layers)), ("m_flBumpStrength", num(3.0))];
+    let sim = run(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(vec![class("C_OP_RenderSprites", fields)]))], 1);
+    assert!(sim.program().report().is_exact(), "{:?}", sim.program().report());
+    let RendererSettings::Sprite(settings) = sim.program().renderers().next().unwrap().1 else { panic!("no sprites") };
+    let names: Vec<_> = settings.textures.iter().filter_map(|t| t.name.as_deref()).collect();
+    assert_eq!((names, settings.crops), (vec!["base.vtex", "table.vtex"], true));
+    assert_eq!(settings.normal_map.as_ref().map(|n| (n.texture.as_str(), n.strength)), Some(("n.vtex", 3.0)));
+    let mut list = DrawList::default();
+    sim.draw(&mut list);
+    assert_eq!(list.sprites[0].textures.iter().map(|t| t.blend).collect::<Vec<_>>(), [1.0, 0.5]);
 }
 
 // 2C88D0, 2CB730

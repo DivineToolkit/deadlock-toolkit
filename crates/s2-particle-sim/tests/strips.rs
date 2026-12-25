@@ -269,11 +269,12 @@ fn a_trail_ends_at_its_particle() {
 #[test]
 fn the_shared_fields_reach_a_strip() {
     let entry = |kind: &str| obj(vec![("m_nTextureType", s(kind))]);
+    let normals = || entry("SPRITECARD_TEXTURE_NORMALMAP");
     let shown = |force: Option<&str>, kind: &str| {
         let mut fields = vec![
             ("m_flCenterYOffset", num(1.0)),
             ("m_nHSVShiftControlPoint", int(62)),
-            ("m_vecTexturesInput", arr(vec![entry("SPRITECARD_TEXTURE_DIFFUSE"), entry(kind)])),
+            ("m_vecTexturesInput", arr(vec![entry("SPRITECARD_TEXTURE_DIFFUSE"), normals(), entry(kind)])),
         ];
         fields.extend(force.map(|v| ("m_nCropTextureOverride", s(v))));
         let e = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(vec![class("C_OP_RenderTrails", fields)]))]);
@@ -284,6 +285,7 @@ fn the_shared_fields_reach_a_strip() {
         let mut list = DrawList::default();
         sim.draw(&mut list);
         let Some((_, RendererSettings::Strip(settings))) = sim.program().renderers().next() else { panic!() };
+        assert_eq!((settings.textures.len(), list.strips[0].textures.len()), (2, 2));
         (settings.crops, list.strips[0].params.hsv_shift, list.strips[0].params.center_offset)
     };
     let [table, bends] = ["SPRITECARD_TEXTURE_1D_COLOR_LOOKUP", "SPRITECARD_TEXTURE_UVDISTORTION"];

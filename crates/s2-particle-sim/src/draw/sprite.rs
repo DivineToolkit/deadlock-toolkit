@@ -110,7 +110,7 @@ pub struct AlphaReference {
     pub opaque_particle: bool,
 }
 
-/// One enabled entry of `m_vecTexturesInput`. The first is the base, the others are layers over it.
+/// One enabled entry of `m_vecTexturesInput` that has a colour. The first is the base, the others are layers over it.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct SpriteTexture {
@@ -139,6 +139,20 @@ pub struct SpriteTexture {
     pub factors: TextureFactors,
 }
 
+/// A texture of normals, for the scene's light alone (`2C88D0`, `2D38B0` and the shader).
+///
+/// Where [`SpriteBatch::lit`], each pixel is lit by the normal `unit(right * n.x * s + up * n.y * s + cross(right, up) * n.z)`,
+/// where n is `2 * rgb - 1` of the linear texel, s the strength, and right and up the quad's own axes after its angles, towards
+/// growing u and falling v. It lies as the base texture does; with a sheet of its own it shows that one's frame for the
+/// same sequence number and time. The colour is then `rgb * (light * diffuse + self_illum)`, without `add_self`.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct NormalMap {
+    pub texture: String,
+    /// `m_flBumpStrength`.
+    pub strength: f32,
+}
+
 /// A sprite renderer's fixed settings.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
@@ -147,6 +161,8 @@ pub struct SpriteSettings {
     pub orientation: Orientation,
     pub sort: Sort,
     pub textures: Vec<SpriteTexture>,
+    /// The first enabled entry of `m_vecTexturesInput` of that kind; it is not one of `textures`.
+    pub normal_map: Option<NormalMap>,
     /// Whether the quad shrinks to the part of the picture the base texture's sheet says is not empty (`m_nCropTextureOverride`).
     /// The base looks the same either way, but a layer without a sheet has all of its texture on the smaller quad. A strip only
     /// gets narrower, not shorter. Without a sheet it does nothing.

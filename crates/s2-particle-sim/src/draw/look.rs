@@ -1,6 +1,6 @@
 use super::{
-    AlphaReference, Animation, BlendMode, DrawCx, Factor, Feathering, Orientation, Scales, Sort, SpriteParams, SpriteSettings, SpriteTexture, TextureFactors,
-    TextureParams,
+    AlphaReference, Animation, BlendMode, DrawCx, Factor, Feathering, NormalMap, Orientation, Scales, Sort, SpriteParams, SpriteSettings, SpriteTexture,
+    TextureFactors, TextureParams,
 };
 use crate::attribute::{Attribute, AttributeSet};
 use crate::op::{Build, BuildError};
@@ -29,6 +29,9 @@ pub struct Look {
     textures: Vec<TextureInputs>,
 }
 
+/// The kind of a texture entry that is no layer but bends the light.
+const NORMAL_MAP: i64 = 5;
+
 struct TextureInputs {
     blend: FloatValue,
     scale: [FloatValue; 2],
@@ -44,8 +47,13 @@ impl Look {
         b.expect("m_nColorBlendType", color_blend == 0);
         let overbright = b.float_input_or("m_flOverbrightFactor", 1.0)?;
         let settings = settings(b, &overbright)?;
+        let strength = b.float_or("m_flBumpStrength", 1.0)?;
+        // The engine's list of colour textures has nothing else (`2CD270`).
         let entries = b.objects("m_vecTexturesInput", texture)?;
-        let (textures, texture_inputs): (Vec<SpriteTexture>, _) = entries.into_iter().flatten().unzip();
+        let (colors, others): (Vec<_>, Vec<_>) = entries.into_iter().flatten().partition(|(t, _)| t.kind < NORMAL_MAP);
+        let (textures, texture_inputs): (Vec<SpriteTexture>, _) = colors.into_iter().unzip();
+        // 2C88D0
+        let normal_map = others.into_iter().filter(|(t, _)| t.kind == NORMAL_MAP).find_map(|(t, _)| t.name).map(|texture| NormalMap { texture, strength });
         // 2CFA80
         let crops = match b.choice_or("m_nCropTextureOverride", -1)? {
             -1 => textures.iter().skip(1).all(|t| t.kind == 2),
@@ -53,7 +61,7 @@ impl Look {
         };
         unsupported(b)?;
         Ok(Look {
-            settings: SpriteSettings { textures, crops, ..settings },
+            settings: SpriteSettings { textures, normal_map, crops, ..settings },
             radius_scale: b.float_input_or("m_flRadiusScale", 1.0)?,
             alpha_scale: b.float_input_or("m_flAlphaScale", 1.0)?,
             roll_scale: b.float_input_or("m_flRollScale", 1.0)?,
@@ -190,6 +198,7 @@ fn settings(b: &mut Build<'_>, overbright: &FloatValue) -> Result<SpriteSettings
         orientation: orientation(b)?,
         sort: if b.choice_or("m_nSortMethod", 0)? == 1 { Sort::CreationTime } else { Sort::Nearest },
         textures: Vec::new(),
+        normal_map: None,
         crops: true,
         gamma_correct_colors: b.bool_or("m_bGammaCorrectVertexColors", true)?,
         animation,
@@ -230,8 +239,9 @@ fn texture(b: &mut Build<'_>) -> Result<Option<(SpriteTexture, TextureInputs)>, 
     let gradient = b.gradient_texels("m_Gradient")?;
     let gradient = b.bool("m_bReplaceTextureWithGradient")?.then(|| Box::new(gradient));
     let kind = b.choice("m_nTextureType")?;
-    // Normal maps, motion vectors and light that was worked out before.
-    b.expect("m_nTextureType", kind < 5);
+    // Motion vectors and light that was worked out before.
+    b.expect("m_nTextureType", kind <= NORMAL_MAP);
+    b.expect("m_bReplaceTextureWithGradient", kind != NORMAL_MAP || gradient.is_none());
     let mut entry = SpriteTexture {
         name: b.resource("m_hTexture")?.filter(|_| gradient.is_none()),
         gradient,

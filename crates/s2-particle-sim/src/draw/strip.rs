@@ -94,6 +94,7 @@ pub struct StripSettings {
     pub orientation: Orientation,
     /// [`Sort::CreationTime`] for ropes, [`Sort::Nearest`] for trails, whatever the file says.
     pub sort: Sort,
+    /// The engine has no use for a normal map here: the shader has none with strips.
     pub textures: Vec<SpriteTexture>,
     /// See [`SpriteSettings::crops`].
     pub crops: bool,

@@ -27,8 +27,8 @@ pub use record::{scaled, tinted, Scales};
 pub use record::{SpriteRecord, RECORD_LEN};
 pub use seeds::{FactorSeeds, FACTOR_SEEDS, REFERENCE_SEEDS, SHEET_RATE_SEEDS};
 pub use sprite::{
-    AlphaReference, Animation, BlendMode, Factor, Feathering, Orientation, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture, TextureFactors,
-    TextureParams,
+    AlphaReference, Animation, BlendMode, Factor, Feathering, NormalMap, Orientation, Sort, SpriteBatch, SpriteParams, SpriteSettings, SpriteTexture,
+    TextureFactors, TextureParams,
 };
 pub use strip::{StripBatch, StripPoint, StripRecord, StripSettings, StripTexture, STRIP_LEN};
 
