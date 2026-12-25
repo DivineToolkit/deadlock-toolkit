@@ -13,6 +13,7 @@ use crate::attribute::{Attribute, AttributeSet};
 use crate::bounds;
 use crate::draw::{DrawCx, DrawList, RendererSettings};
 use crate::error::{Limits, SimError};
+use crate::gate::Gate;
 use crate::math::Reciprocal;
 use crate::model::{DrawnModels, Held, Models};
 use crate::op::{AnyRenderer, Role, State, StepCx};
@@ -223,6 +224,7 @@ impl Sim {
             per_event: 1.0,
             endcap_only: place.endcap_only,
             from: None,
+            asks_gate: false,
             unseen_before_sleep: program.definition.unseen_before_sleep,
             world: Arc::new(FlatGround::default()),
             planes: Default::default(),
@@ -429,7 +431,7 @@ impl Sim {
             if let (Some(Role::Emitter(e)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) {
                 e.skipped_with(state, &mut self.cx, to);
             }
-            steps += self.simulate_again(models);
+            steps += self.simulate_again(&f.gate, models);
         }
         let in_endcap = self.cx.time.in_endcap;
         self.cx.each_child(|c| {
@@ -441,7 +443,10 @@ impl Sim {
     }
 
     /// From the time an emitter asked for up to now, in whole frames. Each sets its salt to 0 by itself.
-    fn simulate_again(&mut self, models: &mut DrawnModels<'_>) -> u32 {
+    fn simulate_again(&mut self, gate: &Gate, models: &mut DrawnModels<'_>) -> u32 {
+        if std::mem::take(&mut self.cx.asks_gate) {
+            gate.strength(&mut self.cx);
+        }
         let Some(mut at) = self.cx.from.take() else { return 0 };
         let (to, frame) = (self.cx.time.current, self.program.definition.max_step);
         self.cx.time.target = at;

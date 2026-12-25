@@ -206,7 +206,7 @@ impl Sim {
             if let (Some(Role::Emitter(e)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) {
                 e.start_with(state, &mut self.cx, infinite_only);
             }
-            self.simulate_again(&mut |_| None);
+            self.simulate_again(&f.gate, &mut |_| None);
         }
         self.cx.each_child(|c| {
             if !c.place.endcap_only {

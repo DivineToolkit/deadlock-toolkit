@@ -124,6 +124,21 @@ fn a_rope_loses_no_length_before_it_is_seen() {
     }
 }
 
+// 106540: to make up for what it missed the engine first evaluates the rate, then the strength.
+#[test]
+fn a_rate_and_a_strength_draw_before_the_time_is_made_up_for() {
+    let extra = |rate: Node, strength: Node, start: f64| {
+        let fields = vec![("m_flEmitRate", rate), ("m_flOpStrength", strength), ("m_flStartTime", num(start))];
+        let e = effect(vec![("m_flPreSimulationTime", num(1.0)), ("m_Emitters", arr(vec![class("C_OP_ContinuousEmitter", fields)]))]);
+        let mut sim = sim(&e, 1);
+        let steps = sim.step(FRAME) as i32;
+        sim.random().queries() - steps
+    };
+    let random = || varying(1.0, 1.0);
+    assert_eq!([extra(random(), num(1.0), 0.0), extra(num(1.0), random(), 0.0)], [1, 1]);
+    assert_eq!(extra(random(), random(), 9.0), 0);
+}
+
 // 1059E0
 #[test]
 fn emission_that_starts_again_makes_up_for_it_too() {

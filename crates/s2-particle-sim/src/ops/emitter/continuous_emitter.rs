@@ -94,6 +94,9 @@ impl Stream {
         if start >= to || !self.events.is_empty() {
             return;
         }
+        // `106AC4`, `3F560`: evaluated for nothing but their draws.
+        self.rate.collection_since(cx, start);
+        cx.ask_gate();
         let since = if ends { start.max(now - to) } else { now - to };
         let mut from = now - (now - since).min(4.0);
         if started_again {

@@ -125,6 +125,8 @@ pub struct StepCx {
     pub(crate) per_event: f32,
     pub(crate) endcap_only: bool,
     pub(crate) from: Option<f32>,
+    /// Whether the emitter's gate is to be evaluated before that.
+    pub(crate) asks_gate: bool,
     pub(crate) unseen_before_sleep: f32,
     pub(crate) world: Arc<dyn World>,
     /// The topmost system's, with whichever system runs.
@@ -148,6 +150,11 @@ impl StepCx {
     /// of its longest. For [`Emitter::skipped`] and [`Emitter::start`].
     pub fn simulate_from(&mut self, from: f32) {
         self.from = Some(from);
+    }
+
+    /// Has the function's gate evaluated before the system is simulated again, as some emitters do for the draws alone.
+    pub fn ask_gate(&mut self) {
+        self.asks_gate = true;
     }
 
     /// How long the game leaves the effect unseen before it falls asleep.
