@@ -144,6 +144,10 @@ impl StepCx {
         self.children.iter().filter_map(Child::sim)
     }
 
+    pub(crate) fn children_mut(&mut self) -> impl Iterator<Item = &mut Sim> {
+        self.children.iter_mut().filter_map(Child::sim_mut)
+    }
+
     /// Runs `f` on child `k`, which sees this system as its parent meanwhile.
     pub(crate) fn with_child<T>(&mut self, k: usize, f: impl FnOnce(&mut Sim) -> T) -> Option<T> {
         let mut child = self.children.get_mut(k)?.0.take()?;

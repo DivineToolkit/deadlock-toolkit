@@ -272,6 +272,11 @@ impl Sim {
         self.cx.children()
     }
 
+    /// The same, to give the points and models of one alone. They step with this system, not on their own.
+    pub fn children_mut(&mut self) -> impl Iterator<Item = &mut Sim> {
+        self.cx.children_mut()
+    }
+
     /// Which of [`Effect::systems`](crate::Effect::systems) it is.
     pub fn system(&self) -> usize {
         self.place.system

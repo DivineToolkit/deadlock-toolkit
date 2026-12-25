@@ -582,3 +582,15 @@ fn the_points_set_for_children_name_the_child() {
     let any = class("C_OP_ConnectParentParticleToNearest", vec![]);
     assert_eq!(points("m_Operators", any).iter().filter(|p| p.2 == 0).map(|p| p.1).collect::<Vec<_>>(), [1, 2, 3]);
 }
+
+#[test]
+fn a_point_can_be_given_to_one_child_alone() {
+    let mut sim =
+        play(&vec![("root", effect(vec![children(&["a", "b"])])), ("a", effect(vec![children(&["below"])])), ("b", effect(vec![])), ("below", effect(vec![]))]);
+    sim.step(STEP);
+    let at = [1.0, 2.0, 3.0];
+    assert!(sim.children_mut().next().unwrap().set_point(1, ControlPoint::at(at)));
+    sim.step(STEP);
+    let places: Vec<_> = sim.systems().iter().map(|s| s.points().get(1).position).collect();
+    assert_eq!(places, [[0.0; 3], at, at, [0.0; 3]]);
+}
