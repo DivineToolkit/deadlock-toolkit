@@ -40,6 +40,10 @@ The whole workspace moves to version 0.2.0 when this is released.
 
 - **Breaking:** the public API names types of `s2-texture`, so it follows that crate's breaking release.
 
+#### Fixed
+
+- `checks::check` heeds the value a shader's rule asks of a feature, as in a rule that needs another feature to be off.
+
 ### s2-model
 
 #### Added

@@ -171,15 +171,16 @@ pub fn check(m: &Material<'_>, shader: &ShaderInfo, textures: &dyn Fn(&str) -> O
     }
     // Rules over feature values (absent features are 0).
     let values = feature_values(m);
-    let set = |f: &str| values.get(&f.to_ascii_uppercase()).is_some_and(|v| *v != 0);
+    let set = |(f, asked): &(&String, &Option<u64>)| {
+        let value = values.get(&f.to_ascii_uppercase()).map_or(0, |v| i64::from(*v));
+        asked.map_or(value != 0, |v| i64::try_from(v) == Ok(value))
+    };
     for r in &shader.rules {
         let n = r.extra.first().copied().unwrap_or(1);
+        let mut named = r.features.iter().zip(&r.values);
         let broken = match r.rule.as_str() {
-            "VFX_RULE_ALLOW_NUM" => r.features.iter().filter(|f| set(f)).count() as i64 > n,
-            "VFX_RULE_REQUIRES" => match r.features.split_first() {
-                Some((first, others)) => set(first) && (others.iter().filter(|f| set(f)).count() as i64) < n,
-                None => false,
-            },
+            "VFX_RULE_ALLOW_NUM" => named.filter(set).count() as i64 > n,
+            "VFX_RULE_REQUIRES" => named.next().is_some_and(|first| set(&first)) && (named.filter(set).count() as i64) < n,
             _ => false,
         };
         if broken {
@@ -368,6 +369,13 @@ mod tests {
         let bytes = Mat { ints: vec![("F_SELF_ILLUM", 1)], ..Mat::sample() }.build();
         let f = check(&Material::parse(&bytes).unwrap(), &pbr(), &facts);
         assert!(f.iter().any(|x| matches!(x, Finding::Rule { message, .. } if message == "needs")));
+        let mut without = pbr();
+        without.rules[1].values[1] = Some(0);
+        let broken = |bytes: &[u8]| {
+            check(&Material::parse(bytes).unwrap(), &without, &facts).iter().any(|x| matches!(x, Finding::Rule { message, .. } if message == "needs"))
+        };
+        assert!(!broken(&bytes), "it asks for the other to be off");
+        assert!(broken(&Mat { ints: vec![("F_SELF_ILLUM", 1), ("F_TRANSLUCENT", 1)], ..Mat::sample() }.build()));
         // Opaque: alpha is metalness, packed Box; Box3 holds no opacity, so only the filter differs.
         assert!(f.iter().any(|x| matches!(x, Finding::AlphaMips { meaning: AlphaMeaning::Metalness, mips, .. } if mips == &["Box3"])));
         let bytes = Mat { ints: vec![("F_SELF_ILLUM", 3)], ..Mat::sample() }.build();
