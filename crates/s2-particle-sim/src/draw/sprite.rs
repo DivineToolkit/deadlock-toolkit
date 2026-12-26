@@ -150,6 +150,9 @@ pub struct SpriteTexture {
 /// where n is `2 * rgb - 1` of the linear texel, s the strength, and right and up the quad's own axes after its angles, towards
 /// growing u and falling v. It lies as the base texture does; with a sheet of its own it shows that one's frame for the
 /// same sequence number and time.
+///
+/// A sprite with one does not refract: a rule of the shader turns `F_REFRACT` off, also for the materials that renderers make
+/// (`A5E80` of `materialsystem2.dll`). With `m_bRefract` its textures are read as they are stored all the same, not as sRGB.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct NormalMap {
@@ -177,11 +180,12 @@ pub struct NormalMap {
 /// Half of the refracting programs never read the picture: they draw black with an alpha of 1 minus the brightness of the
 /// colour, and drop every pixel that has the bit or where the mask holds less than the pixel's depth, 0 with it. The
 /// client picks them (`D_DISCARD_IN_FRONT_OF_REFRACTIVE`) for its translucent layers (`63FA80`), and the others for the
-/// layer that refracts. Whether a refracting particle is in the translucent layers too is not known.
+/// layer that refracts. A refracting effect is in both, but sprites, ropes and trails leave nothing in the first, which
+/// drops all their own pixels.
 ///
 /// No light falls on it, and `diffuse` and `self_illum` do nothing: no refracting program reads them. The textures are read
-/// as they are stored, not as sRGB. `m_bRefract2Passes` does nothing, as the shader has no such feature. The shader has no
-/// program for refraction with a [`NormalMap`]; what the game draws then is not known, and the report names `m_bRefract`.
+/// as they are stored, not as sRGB. `m_bRefract2Passes` does nothing, as the shader has no such feature. A sprite with
+/// a [`NormalMap`] has no refraction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct Refraction {
@@ -207,7 +211,7 @@ pub struct SpriteSettings {
     pub textures: Vec<SpriteTexture>,
     /// The first enabled entry of `m_vecTexturesInput` of that kind; it is not one of `textures`.
     pub normal_map: Option<NormalMap>,
-    /// `None` unless `m_bRefract` is set.
+    /// `None` without `m_bRefract`, and always with a `normal_map`.
     pub refraction: Option<Refraction>,
     /// Whether the quad shrinks to the part of the picture the base texture's sheet says is not empty (`m_nCropTextureOverride`).
     /// The base looks the same either way, but a layer without a sheet has all of its texture on the smaller quad. A strip only
@@ -283,8 +287,7 @@ pub struct SpriteBatch {
     pub renderer: usize,
     pub params: SpriteParams,
     /// Whether the light of the scene falls on it: times `diffuse`, before `self_illum` is added. [`BlendMode::Mod2x`] has
-    /// none, unless with a [`NormalMap`], and a [`Refraction`] has none. A sprite with
-    /// both stays lit here; what the game draws then is not known.
+    /// none, unless with a [`NormalMap`], and a [`Refraction`] has none.
     pub lit: bool,
     /// One per entry of [`SpriteSettings::textures`].
     pub textures: Vec<TextureParams>,

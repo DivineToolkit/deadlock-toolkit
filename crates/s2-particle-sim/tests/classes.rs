@@ -381,10 +381,9 @@ fn a_picture_is_bent_only_when_asked() {
         let params = list.sprites.first().map(|b| b.params).or(list.strips.first().map(|b| b.params));
         (bends, params.map(|p| p.refract_amount), reasons(&e))
     };
-    let field = || vec![Reason::Field { field: "m_bRefract".to_owned() }];
     assert_eq!(of("C_OP_RenderSprites", vec![("m_bRefractSolid", yes()), normals()]), (false, Some(1.0), vec![]));
     assert_eq!(of("C_OP_RenderSprites", vec![("m_bRefract", yes())]), (true, Some(1.0), vec![]));
-    assert_eq!(of("C_OP_RenderSprites", vec![("m_bRefract", yes()), normals()]), (true, Some(1.0), field()));
+    assert_eq!(of("C_OP_RenderSprites", vec![("m_bRefract", yes()), normals()]), (false, Some(1.0), vec![]));
     assert_eq!(of("C_OP_RenderTrails", vec![("m_bRefract", yes()), normals()]), (true, Some(1.0), vec![]));
 }
 

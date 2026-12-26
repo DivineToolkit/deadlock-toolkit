@@ -100,8 +100,8 @@ A sprite's map of normals is no layer of its colour: it comes apart from `Sprite
 `SpriteSettings::normal_map`.
 
 What bends the picture behind it is passed on: `SpriteSettings::refraction` and `StripSettings::refraction` (`Refraction`)
-have the fixed settings, `SpriteParams::refract_amount` the amount in each frame. Such a renderer is not `lit`,
-unless it also has a map of normals, for which `m_bRefract` stays in the report.
+have the fixed settings, `SpriteParams::refract_amount` the amount in each frame. Such a renderer is not `lit`.
+A sprite with a map of normals has no `refraction`: the shader turns it off.
 
 What only the caller knows is asked for or can be given, and `Sim::remarks` names what is still missing:
 

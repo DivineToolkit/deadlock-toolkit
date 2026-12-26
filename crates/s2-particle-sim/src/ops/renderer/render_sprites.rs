@@ -13,8 +13,6 @@ struct Sprites {
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let look = Look::new(b)?;
-    // The shader has no program with both.
-    b.expect("m_bRefract", look.settings().refraction.is_none() || look.settings().normal_map.is_none());
     b.ignore(&["m_flSubPixelAAScale"]);
     Ok(Built::renderer(Sprites {
         look,
@@ -47,7 +45,12 @@ impl Renderer for Sprites {
     }
 
     fn settings(&self) -> SpriteSettings {
-        self.look.settings().clone()
+        let mut settings = self.look.settings().clone();
+        // `F_NORMAL_MAP` turns `F_REFRACT` off.
+        if settings.normal_map.is_some() {
+            settings.refraction = None;
+        }
+        settings
     }
 
     fn draw(&self, (): &(), cx: &mut DrawCx<'_>, out: &mut SpriteBatch) {
