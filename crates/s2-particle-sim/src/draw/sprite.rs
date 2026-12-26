@@ -175,6 +175,7 @@ pub struct NormalMap {
 pub struct Refraction {
     /// The shift is also times the particle's alpha, and the picture is times
     /// `mix(1, tint, saturate(3 * a * the particle's alpha))` in place of the tint.
+    /// Its alpha, as it is without refraction, becomes `saturate(128 * alpha)`, and it has no fog.
     pub solid: bool,
     /// `m_nRefractBlurRadius` as it is in the file. The engine holds it to 0 to 4 and makes the weights of
     /// `(2 * radius + 1)^2` texels (`2CF580`), but no program of the game's sprite shader reads them: it blurs nothing.
