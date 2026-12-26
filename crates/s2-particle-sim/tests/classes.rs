@@ -572,4 +572,7 @@ fn a_sprite_is_lit_unless_it_says_otherwise() {
     let normals = || ("m_vecTexturesInput", arr(vec![normals.clone()]));
     assert!(lit(vec![mod2x(), normals()]));
     assert!(!lit(vec![mod2x(), normals(), ("m_flDiffuseAmount", num(0.0))]));
+    let refract = || ("m_bRefract", Node::new(s2_kv3::WireType::True, s2_kv3::Val::None));
+    assert!(!lit(vec![refract()]));
+    assert!(lit(vec![refract(), normals()]));
 }
