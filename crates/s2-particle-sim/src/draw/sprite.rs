@@ -164,8 +164,20 @@ pub struct NormalMap {
 /// a pixel shows the picture at its own place minus `2 * (p.rg - 0.5) * a * refract_amount`, in widths and heights of the
 /// view, to the right and down. That colour is times the particle's, and takes the place of the textures' colour: hue,
 /// desaturation, `overbright`, `add_self`, the alpha and the blend mode follow as without refraction. Where
-/// `g_tRefractFrontDepth` is 0 at that place, as something stands in front, up to eight steps go back, each by an eighth of
-/// what is left, and then the pixel's own place is taken.
+/// `g_tRefractFrontDepth` is 0 at that place, as no refracting thing is seen there, up to eight steps go back, each by an
+/// eighth of what is left, and then the pixel's own place is taken. So the lookup stays inside what the refracting things
+/// cover.
+///
+/// For the lookup that texture is a mask, not a depth to compare with: the client clears it to 0 and draws only refracting
+/// things into it, where nothing opaque hides them (`644BB0` of `client.dll`). A particle writes its depth there with the lowest bit set,
+/// but only in the pixels where its alpha, times the size of the blend mode's factor, is not below a blue noise. The
+/// picture is shown only in pixels with that bit, so a half clear particle shows it in a part of its pixels and blends it
+/// by its alpha too.
+///
+/// Half of the refracting programs never read the picture: they draw black with an alpha of 1 minus the brightness of the
+/// colour, and drop every pixel that has the bit or where the mask holds less than the pixel's depth, 0 with it. The
+/// client picks them (`D_DISCARD_IN_FRONT_OF_REFRACTIVE`) for its translucent layers (`63FA80`), and the others for the
+/// layer that refracts. Whether a refracting particle is in the translucent layers too is not known.
 ///
 /// No light falls on it, and `diffuse` and `self_illum` do nothing: no refracting program reads them. The textures are read
 /// as they are stored, not as sRGB. `m_bRefract2Passes` does nothing, as the shader has no such feature. The shader has no
@@ -177,8 +189,9 @@ pub struct Refraction {
     /// `mix(1, tint, saturate(3 * a * the particle's alpha))` in place of the tint.
     /// Its alpha, as it is without refraction, becomes `saturate(128 * alpha)`, and it has no fog.
     pub solid: bool,
-    /// `m_nRefractBlurRadius` as it is in the file. The engine holds it to 0 to 4 and makes the weights of
-    /// `(2 * radius + 1)^2` texels (`2CF580`), but no program of the game's sprite shader reads them: it blurs nothing.
+    /// `m_nRefractBlurRadius` as it is in the file. The engine holds it to 0 to 4, makes the weights of
+    /// `(2 * radius + 1)^2` texels (`2CF580`) and above 0 asks for `F_REFRACT_BLUR` (`2D1AE0`). The game's sprite shader has
+    /// no such feature and no program that reads the weights: it blurs nothing.
     pub blur_radius: i32,
     /// Equal weights in place of a bell curve (`m_nRefractBlurType`).
     pub blur_box: bool,
@@ -270,7 +283,8 @@ pub struct SpriteBatch {
     pub renderer: usize,
     pub params: SpriteParams,
     /// Whether the light of the scene falls on it: times `diffuse`, before `self_illum` is added. [`BlendMode::Mod2x`] has
-    /// none, unless with a [`NormalMap`], and a [`Refraction`] has none.
+    /// none, unless with a [`NormalMap`], and a [`Refraction`] has none. A sprite with
+    /// both stays lit here; what the game draws then is not known.
     pub lit: bool,
     /// One per entry of [`SpriteSettings::textures`].
     pub textures: Vec<TextureParams>,
