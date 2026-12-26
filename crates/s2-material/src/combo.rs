@@ -25,7 +25,9 @@ impl ComboIds {
     /// their effects: 48 bits of the material's number (`14AB0` and `B790` of `materialsystem2.dll`, `2D12D0` and `54EA0` of
     /// `particles.dll`).
     ///
-    /// `shaders_before` is how many shaders the game had loaded before this one. No file says it.
+    /// `shaders_before` is how many shaders the game had loaded before this one. No file says it, so it is the
+    /// caller's to give. The game's build 6916 showed 6 for `spritecard.vfx`: measured on pictures of it, the same in four
+    /// starts. An update of the game may change that.
     pub fn sort_key(self, shaders_before: u64) -> u64 {
         let all = [self.features, self.vs, self.ps].into_iter().fold(mixed(shaders_before.wrapping_add(1)), |h, id| {
             let more = mixed(id).wrapping_add(h << 6).wrapping_add(h >> 2).wrapping_add(0x9E37_79B9_7F4A_7C15);
