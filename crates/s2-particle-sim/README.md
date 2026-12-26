@@ -126,7 +126,8 @@ each can be hidden or shown alone.
 The engine draws a system before its children, and those in the file's order, each with its own children right after it:
 the order of `systems()`. Inside a system it goes by renderer. One thing can differ in the game: sprites and trails of a
 system that has one such renderer, or only ones that add, may be set aside and drawn after all else of the effect, those of
-the topmost systems first; whether the main view does that is not known. Whole effects are drawn far to near.
+the topmost systems first; whether the main view does that is not known. Whole effects are drawn far to near:
+the one with the greatest `sim.sort_distance(eye)` first, by `sort_place()`, the middle of what it shows or a control point.
 
 `effect.child_points()` lists the control points a system sets for one child and not for itself. A point a system sets for
 itself reaches everything below it.

@@ -107,6 +107,9 @@ What only the caller knows is asked for or can be given, and `Sim::remarks` name
 - `Sim::nested` gives control points and models to one system of an effect apart from the others.
 - `Sim::change_snapshot` replaces the contents of a snapshot while the effect runs.
 
+`Sim::sort_place` and `Sim::sort_distance` say where a whole effect stands among others when they are drawn far to near,
+by `Definition::sort_bias` and `Definition::sort_point`.
+
 ### s2-texture
 
 #### Changed

@@ -47,8 +47,10 @@ pub struct Definition {
     pub min_sim_time: f32,
     pub min_frames: i32,
     pub(crate) unseen_before_sleep: f32,
-    /// Added to the distance the effect is sorted by among others.
+    /// Added to the distance the effect is sorted by among others; see [`Sim::sort_distance`](crate::Sim::sort_distance).
     pub sort_bias: f32,
+    /// The control point it is sorted by, in place of the middle of what it shows.
+    pub sort_point: Option<usize>,
     /// By which operators of the parent pick their children.
     pub group: i32,
     /// The snapshot that comes with the effect, by the name of its file, and the control point it goes to.
@@ -108,6 +110,10 @@ impl Definition {
             min_frames: int("m_nMinimumFrames")?,
             unseen_before_sleep: float("m_flNoDrawTimeToGoToSleep")?,
             sort_bias: float("m_flDepthSortBias")?,
+            sort_point: match o.effective("m_nSortOverridePositionCP")?.value() {
+                Some(Value::Int(point)) => usize::try_from(*point).ok(),
+                _ => None,
+            },
             group: int("m_nGroupID")?,
             snapshot: match o.effective("m_hSnapshot")?.value() {
                 Some(Value::Resource(s)) if !s.is_empty() => usize::try_from(int("m_nSnapshotControlPoint")?).ok().map(|p| (s.clone(), p)),

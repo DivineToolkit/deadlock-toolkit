@@ -17,6 +17,7 @@ mod attribute;
 mod bounds;
 #[doc(hidden)]
 pub mod coverage;
+mod depth;
 pub mod draw;
 mod effect;
 mod error;
