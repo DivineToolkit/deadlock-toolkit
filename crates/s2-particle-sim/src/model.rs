@@ -490,9 +490,10 @@ impl Sim {
 
     /// Says whether the game counts such a model as translucent. Its loader does when a mesh the model shows by default, of
     /// whatever level of detail, has a draw call whose material, the model's own, is translucent (`FLAG_TRANSLUCENT`,
-    /// meshsystem `1BB40`, `27210`). That is an attribute the material's shader declares: `pbr.vfx` with `F_TRANSLUCENT`,
-    /// `F_CLOAK` or `F_GLASS`, `generic.vfx` with `F_TRANSLUCENT`, `cosmic_veil.vfx` always; adding light or testing alpha
-    /// alone is not enough. Only [`ModelBatch::in_turn`](crate::draw::ModelBatch::in_turn) and what follows from it read this.
+    /// meshsystem `1BB40`, `27210`). It is when the shader sets the attribute `translucent`, always or by a feature, and not
+    /// `overlay`, which takes it back. Not a full list: `pbr.vfx` sets it with `F_TRANSLUCENT`, `F_CLOAK` or `F_GLASS`,
+    /// `generic.vfx` with `F_TRANSLUCENT`, `cosmic_veil.vfx` always. Adding light or testing alpha alone is not enough.
+    /// Only [`ModelBatch::in_turn`](crate::draw::ModelBatch::in_turn) and what follows from it read this.
     pub fn set_model_translucent(&mut self, name: &str, translucent: bool) {
         self.cx.each_child(|c| c.set_model_translucent(name, translucent));
         let all = Arc::make_mut(&mut self.cx.models.translucent);
