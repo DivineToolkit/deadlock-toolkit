@@ -25,6 +25,38 @@ pub struct Feature {
     pub labels: Vec<String>,
     /// The editor group (`m_szAliasName`, e.g. `Translucency`).
     pub group: String,
+    /// What each step above `min` adds to the number of a choice of features (`m_nComboIndexValue`).
+    pub place: u64,
+}
+
+/// Where the engine gets the value of a [`Combo`] (`13F50` of `materialsystem2.dll`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ComboSource {
+    /// From [`Mode::settings`], 0 where the mode does not name it.
+    Mode,
+    /// The value of this feature.
+    Feature(String),
+    /// 1 when the feature has this value.
+    Equals(String, u64),
+    /// 1 when it has another.
+    Differs(String, u64),
+    /// Something of the machine or of the game's settings (`m_shaderComboSourceType`).
+    Engine(u32),
+}
+
+/// A static combo (`S_*`) of one program: a switch by which its variants were compiled.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Combo {
+    pub name: String,
+    /// `vs`, `ps`, …
+    pub program: String,
+    pub min: u64,
+    pub max: u64,
+    /// What each step above `min` adds to the number of the program (`m_nComboIndexValue`).
+    pub place: u64,
+    pub source: ComboSource,
 }
 
 /// A rule between features, such as `F_ALPHA_TEST` and `F_TRANSLUCENT` not allowed together.
@@ -35,9 +67,11 @@ pub struct Rule {
     pub rule: String,
     /// The features it names, in order (for `REQUIRES`, the first needs the others).
     pub features: Vec<String>,
+    /// For each of them the value that counts as set (`m_argValueArray`), which can be 0; `None` for any but 0.
+    pub values: Vec<Option<u64>>,
     /// `m_nExtraRuleData` up to its first -1: `[n, count]` in every game shader, `count` being the number of
-    /// features named. `ALLOW_NUM` allows at most `n` of them set; `REQUIRES` needs, when the first is set, `n` of the
-    /// others set (the rule messages say so; the evaluating code was not read).
+    /// features named. `ALLOW_NUM` leaves the first `n` that are set and turns the others off; `REQUIRES` turns
+    /// the first off unless `n` of the others are set (`A5E80` of `materialsystem2.dll`, see [`ShaderInfo::settled`]).
     pub extra: Vec<i64>,
     pub message: String,
 }
@@ -48,6 +82,8 @@ pub struct Rule {
 pub struct Mode {
     pub name: String,
     pub fallback: String,
+    /// The static combos the mode sets by itself.
+    pub settings: Vec<(String, u64)>,
 }
 
 /// Four lanes as the description stores them.
@@ -143,6 +179,12 @@ pub struct ShaderInfo {
     pub variables: Vec<Variable>,
     /// Static combos of the programs (`S_*`), each name once.
     pub static_combos: Vec<String>,
+    /// The same with all that is known of them, for each program in its order.
+    pub combos: Vec<Combo>,
+    /// The rules between a program's own combos, with the program.
+    pub program_rules: Vec<(String, Rule)>,
+    /// The programs that were read: `vs`, `ps`, …
+    pub programs: Vec<String>,
 }
 
 fn bad(name: &str, reason: impl Into<String>) -> Error {
@@ -226,6 +268,43 @@ fn variables(program: &str, data: &Kv, out: &mut Vec<Variable>) {
     }
 }
 
+/// A rule between features, or between features and the static combos of a program.
+fn rule(r: &Kv, features: &[Feature], combos: &[Combo]) -> Rule {
+    let named = arr(r, "m_argTypeArray").iter().zip(arr(r, "m_argIndexArray")).enumerate().filter_map(|(at, (kind, index))| {
+        let index = usize::try_from(index.as_i64()?).ok()?;
+        let name = match kind.as_str()? {
+            "VFX_RULE_TYPE_FEATURE" => &features.get(index)?.name,
+            "VFX_RULE_TYPE_STATIC" => &combos.get(index)?.name,
+            _ => return None,
+        };
+        let value = arr(r, "m_argValueArray").get(at).and_then(Kv::as_i64).and_then(|v| u64::try_from(v).ok());
+        Some((name.clone(), value))
+    });
+    let (named, values) = named.unzip();
+    let extra = arr(r, "m_nExtraRuleData").iter().map_while(Kv::as_i64).take_while(|x| *x >= 0).collect();
+    Rule { rule: s(r, "m_rule"), features: named, values, extra, message: s(r, "m_szErrorString") }
+}
+
+fn combo(c: &Kv, program: &str, features: &[Feature]) -> Combo {
+    let feature = i(c, "m_iFeatureIndex").and_then(|ix| usize::try_from(ix).ok()).and_then(|ix| features.get(ix)).map(|f| f.name.clone());
+    let value = u(c, "m_nCompareValue").unwrap_or(0);
+    let source = match (u(c, "m_shaderComboSourceType").unwrap_or(0), feature) {
+        (0, None) => ComboSource::Mode,
+        (0, Some(f)) => ComboSource::Feature(f),
+        (8, Some(f)) => ComboSource::Equals(f, value),
+        (9, Some(f)) => ComboSource::Differs(f, value),
+        (other, _) => ComboSource::Engine(u32::try_from(other).unwrap_or(u32::MAX)),
+    };
+    Combo {
+        name: s(c, "m_szName"),
+        program: program.to_owned(),
+        min: u(c, "m_nMin").unwrap_or(0),
+        max: u(c, "m_nMax").unwrap_or(0),
+        place: u(c, "m_nComboIndexValue").unwrap_or(0),
+        source,
+    }
+}
+
 fn data_of(name: &str, file: &str, bytes: &[u8]) -> Result<Kv> {
     let r = Resource::parse(bytes)?;
     let (_, data) = r.find(FourCC::DATA).ok_or_else(|| bad(name, format!("{file} has no DATA block")))?;
@@ -292,38 +371,34 @@ impl ShaderInfo {
                 max: u(c, "m_nMax").unwrap_or(0),
                 labels: arr(c, "m_stringArray").iter().filter_map(Kv::as_str).map(str::to_owned).collect(),
                 group: s(c, "m_szAliasName"),
+                place: u(c, "m_nComboIndexValue").unwrap_or(0),
             })
             .collect();
-        let rules = arr(pd, "m_staticComboRuleArray")
+        let rules = arr(pd, "m_staticComboRuleArray").iter().map(|r| rule(r, &features, &[])).collect();
+        let modes = arr(&f, "m_modeArray")
             .iter()
-            .map(|r| {
-                let kinds = arr(r, "m_argTypeArray");
-                let idx = arr(r, "m_argIndexArray");
-                let named: Vec<String> = kinds
-                    .iter()
-                    .zip(idx)
-                    .filter(|(k, _)| k.as_str() == Some("VFX_RULE_TYPE_FEATURE"))
-                    .filter_map(|(_, ix)| ix.as_i64().and_then(|ix| usize::try_from(ix).ok()))
-                    .filter_map(|ix| features.get(ix).map(|f| f.name.clone()))
-                    .collect();
-                let extra = arr(r, "m_nExtraRuleData").iter().map_while(Kv::as_i64).take_while(|x| *x >= 0).collect();
-                Rule { rule: s(r, "m_rule"), features: named, extra, message: s(r, "m_szErrorString") }
+            .map(|m| Mode {
+                name: s(m, "m_szName"),
+                fallback: s(m, "m_szShaderFallback"),
+                settings: arr(m, "m_staticComboSettings").iter().map(|c| (s(c, "m_szStaticCombo"), u(c, "m_nValue").unwrap_or(0))).collect(),
             })
             .collect();
-        let modes = arr(&f, "m_modeArray").iter().map(|m| Mode { name: s(m, "m_szName"), fallback: s(m, "m_szShaderFallback") }).collect();
         let mut vars = Vec::new();
         variables("features", pd, &mut vars);
         let mut static_combos: Vec<String> = Vec::new();
+        let (mut combos, mut program_rules) = (Vec::new(), Vec::new());
         let mut paths = vec![(*path).to_owned()];
         for (program, path, bytes) in rest {
             let d = data_of(shader, path, bytes)?;
             variables(program, &d, &mut vars);
-            for c in arr(&d, "m_staticComboArray") {
-                let n = s(c, "m_szName");
-                if !static_combos.contains(&n) {
-                    static_combos.push(n);
+            let own: Vec<Combo> = arr(&d, "m_staticComboArray").iter().map(|c| combo(c, program, &features)).collect();
+            for c in &own {
+                if !static_combos.contains(&c.name) {
+                    static_combos.push(c.name.clone());
                 }
             }
+            program_rules.extend(arr(&d, "m_staticComboRuleArray").iter().map(|r| ((*program).to_owned(), rule(r, &features, &own))));
+            combos.extend(own);
             paths.push((*path).to_owned());
         }
         Ok(ShaderInfo {
@@ -337,6 +412,9 @@ impl ShaderInfo {
             modes,
             variables: vars,
             static_combos,
+            combos,
+            program_rules,
+            programs: rest.iter().map(|(program, ..)| (*program).to_owned()).collect(),
         })
     }
 
@@ -398,6 +476,7 @@ mod tests {
                 ("m_nMax", Kv::UInt(max)),
                 ("m_stringArray", Kv::Array(vec![])),
                 ("m_szAliasName", st("Translucency")),
+                ("m_nComboIndexValue", Kv::UInt(if n == "F_ALPHA_TEST" { 1 } else { 2 })),
             ])
         };
         let rule = obj(vec![
@@ -430,6 +509,7 @@ mod tests {
             ("m_flMin", four_f([0.01, 0.0, 0.0, 0.0])),
             ("m_flMax", four_f([0.99, 1.0, 1.0, 1.0])),
         ]);
+        let setting = obj(vec![("m_szStaticCombo", st("S_MODE_DEPTH")), ("m_nValue", Kv::UInt(1))]);
         let processor = obj(vec![
             ("m_nChannelDesc", Kv::Blob(vec![0x00, 0x11, 0x22, 0xFF])),
             ("m_nInputTextures", ints(&[0, -1, -1, -1])),
@@ -440,7 +520,14 @@ mod tests {
             ("m_nVersion", Kv::Int(15)),
             ("m_description", st("Test.")),
             ("m_bDevShader", Kv::Bool(false)),
-            ("m_modeArray", Kv::Array(vec![obj(vec![("m_szName", st("Depth")), ("m_szShaderFallback", st("depth_only.vfx"))])])),
+            (
+                "m_modeArray",
+                Kv::Array(vec![obj(vec![
+                    ("m_szName", st("Depth")),
+                    ("m_szShaderFallback", st("depth_only.vfx")),
+                    ("m_staticComboSettings", Kv::Array(vec![setting])),
+                ])]),
+            ),
             (
                 "m_programData",
                 obj(vec![
@@ -455,8 +542,30 @@ mod tests {
 
     fn ps_file() -> Vec<u8> {
         let var = obj(vec![("m_szName", st("g_vColorTint1")), ("m_sourceType", Kv::UInt(0)), ("m_type", Kv::UInt(4)), ("m_flDefault", four_f([1.0; 4]))]);
-        let combo = obj(vec![("m_szName", st("S_ALPHA_TEST"))]);
-        vcs(obj(vec![("m_variableDescriptionArray", Kv::Array(vec![var])), ("m_staticComboArray", Kv::Array(vec![combo]))]))
+        let combo = |name: &str, max: u64, place: u64, source: u64, feature: i64| {
+            obj(vec![
+                ("m_szName", st(name)),
+                ("m_nMin", Kv::UInt(0)),
+                ("m_nMax", Kv::UInt(max)),
+                ("m_nComboIndexValue", Kv::UInt(place)),
+                ("m_shaderComboSourceType", Kv::UInt(source)),
+                ("m_iFeatureIndex", Kv::Int(feature)),
+                ("m_nCompareValue", Kv::UInt(1)),
+            ])
+        };
+        let rule = obj(vec![
+            ("m_rule", st("VFX_RULE_REQUIRES")),
+            ("m_argTypeArray", Kv::Array(vec![st("VFX_RULE_TYPE_STATIC"), st("VFX_RULE_TYPE_FEATURE"), st("VFX_RULE_TYPE_UNKNOWN")])),
+            ("m_argIndexArray", ints(&[3, 1, -1])),
+            ("m_argValueArray", ints(&[-1, 0, -1])),
+            ("m_nExtraRuleData", ints(&[1, 2, -1])),
+        ]);
+        let combos = vec![combo("S_MODE_DEPTH", 1, 1, 0, -1), combo("S_ALPHA_TEST", 1, 2, 0, 0), combo("S_CLEAR", 1, 4, 8, 1), combo("S_SOLID", 1, 8, 9, 0)];
+        vcs(obj(vec![
+            ("m_variableDescriptionArray", Kv::Array(vec![var])),
+            ("m_staticComboArray", Kv::Array(combos)),
+            ("m_staticComboRuleArray", Kv::Array(vec![rule])),
+        ]))
     }
 
     #[test]
@@ -464,7 +573,7 @@ mod tests {
         let (f, ps) = (features_file(), ps_file());
         let s = ShaderInfo::from_files("test.vfx", &[("features", "f.vcs", &f), ("ps", "ps.vcs", &ps)]).unwrap();
         assert_eq!((s.version, s.description.as_str(), s.files.len()), (15, "Test.", 2));
-        assert_eq!(s.modes, [Mode { name: "Depth".into(), fallback: "depth_only.vfx".into() }]);
+        assert_eq!(s.modes, [Mode { name: "Depth".into(), fallback: "depth_only.vfx".into(), settings: vec![("S_MODE_DEPTH".into(), 1)] }]);
         assert_eq!(s.feature("f_alpha_test").map(|f| f.max), Some(1));
         assert_eq!(s.rules[0].features, ["F_TRANSLUCENT", "F_ALPHA_TEST"]);
         assert_eq!(s.rules[0].message, "not together");
@@ -477,8 +586,35 @@ mod tests {
         assert_eq!(slot.channels[0].inputs, ["TextureColor1"]);
         assert_eq!(slot.channels[0].desc, [0x00, 0x11, 0x22, 0xFF]);
         assert_eq!(s.variable("g_vColorTint1").unwrap().program, "ps");
-        assert_eq!(s.static_combos, ["S_ALPHA_TEST"]);
+        assert_eq!(s.static_combos, ["S_MODE_DEPTH", "S_ALPHA_TEST", "S_CLEAR", "S_SOLID"]);
         assert!(s.declares("F_TRANSLUCENT") && s.declares("G_VCOLORTINT1") && !s.declares("g_flVertexAOAmount1"));
+    }
+
+    #[test]
+    fn a_choice_of_features_picks_the_programs() {
+        let (f, ps) = (features_file(), ps_file());
+        let mut s = ShaderInfo::from_files("test.vfx", &[("features", "f.vcs", &f), ("vs", "vs.vcs", &ps), ("ps", "ps.vcs", &ps)]).unwrap();
+        assert_eq!(s.features.iter().map(|f| f.place).collect::<Vec<_>>(), [1, 2]);
+        let [_, test, clear, solid] = <[Combo; 4]>::try_from(s.combos[4..].to_vec()).unwrap();
+        assert_eq!((test.program.as_str(), test.place, test.source), ("ps", 2, ComboSource::Feature("F_ALPHA_TEST".into())));
+        assert_eq!((clear.source, solid.source), (ComboSource::Equals("F_TRANSLUCENT".into(), 1), ComboSource::Differs("F_ALPHA_TEST".into(), 1)));
+        assert_eq!(s.program_rules[1].1.features, ["S_SOLID", "F_TRANSLUCENT"]);
+        assert_eq!(s.program_rules[1].1.values, [None, Some(0)]);
+        let ids = |s: &ShaderInfo, set: &[(&str, u64)]| s.combo_ids("Depth", set).map(|i| [i.features, i.vs, i.ps]);
+        assert_eq!(ids(&s, &[]), Some([0, 9, 9]));
+        assert_eq!(ids(&s, &[("f_alpha_test", 7)]), Some([1, 3, 3]), "held to its range");
+        // The mode's 1 and that of the feature; what needs it to be off goes.
+        assert_eq!(ids(&s, &[("F_TRANSLUCENT", 1)]), Some([2, 5, 5]));
+        // The rule names the see-through one first.
+        assert_eq!(ids(&s, &[("F_ALPHA_TEST", 1), ("F_TRANSLUCENT", 1)]), Some([2, 5, 5]));
+        assert_eq!(s.settled(&[("F_ALPHA_TEST", 1), ("F_TRANSLUCENT", 1), ("F_OTHER", 1)]), [("F_ALPHA_TEST", 0), ("F_TRANSLUCENT", 1)]);
+        assert_eq!(s.combo_ids("Forward", &[]), None);
+        s.combos[0].source = ComboSource::Engine(3);
+        assert_eq!(ids(&s, &[]), None);
+        let half = ShaderInfo::from_files("test.vfx", &[("features", "f.vcs", &f), ("ps", "ps.vcs", &ps)]).unwrap();
+        assert_eq!(ids(&half, &[]), None);
+        let more = ShaderInfo::from_files("test.vfx", &[("features", "f", &f), ("gs", "gs", &ps), ("ps", "ps", &ps), ("vs", "vs", &ps)]).unwrap();
+        assert_eq!(ids(&more, &[]), None);
     }
 
     #[test]

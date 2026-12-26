@@ -11,6 +11,8 @@
 pub mod alpha;
 #[cfg(feature = "shader")]
 pub mod checks;
+#[cfg(feature = "shader")]
+mod combo;
 mod edit;
 mod error;
 pub mod expr;
@@ -22,6 +24,8 @@ pub mod shader;
 #[cfg(test)]
 mod testutil;
 
+#[cfg(feature = "shader")]
+pub use combo::ComboIds;
 pub use edit::{texture_ref, TextureOrigin, MAX_EXPRESSION, MAX_ITEMS};
 pub use error::{Error, Result};
 pub use kind::{name_order, shader_stem, Kind, Param, Value, ValueType};

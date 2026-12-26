@@ -30,6 +30,11 @@ The whole workspace moves to version 0.2.0 when this is released.
 
 - `expr::matrix_color_tint3`. Expressions that call `MatrixColorTint3` now evaluate instead of being reported as
   unsupported.
+- `ShaderInfo::combo_ids` works out which vertex and pixel program the engine picks for a material's features (`ComboIds`), and
+  `ComboIds::sort_key` the number by which the particle system sorts what is equally deep.
+- `ShaderInfo::settled` gives the features as they are after the shader's own rules.
+- `ShaderInfo::combos` (`Combo`, `ComboSource`), `program_rules` and `programs`, `Feature::place`, `Rule::values` and
+  `Mode::settings`.
 
 #### Changed
 

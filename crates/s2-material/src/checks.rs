@@ -288,7 +288,7 @@ mod tests {
     }
 
     fn pbr() -> ShaderInfo {
-        let feature = |n: &str| Feature { name: n.into(), min: 0, max: 1, labels: vec![], group: String::new() };
+        let feature = |n: &str| Feature { name: n.into(), min: 0, max: 1, labels: vec![], group: String::new(), place: 0 };
         ShaderInfo {
             name: "pbr.vfx".into(),
             files: vec![],
@@ -300,12 +300,14 @@ mod tests {
                 Rule {
                     rule: "VFX_RULE_ALLOW_NUM".into(),
                     features: vec!["F_TRANSLUCENT".into(), "F_ALPHA_TEST".into()],
+                    values: vec![None, None],
                     extra: vec![1, 2],
                     message: "not both".into(),
                 },
                 Rule {
                     rule: "VFX_RULE_REQUIRES".into(),
                     features: vec!["F_SELF_ILLUM".into(), "F_TRANSLUCENT".into()],
+                    values: vec![None, None],
                     extra: vec![1, 2],
                     message: "needs".into(),
                 },
@@ -321,6 +323,9 @@ mod tests {
                 slot("g_tNormal", 27, &["HemiOctIsoRoughness_RG_B"]),
             ],
             static_combos: vec![],
+            combos: vec![],
+            program_rules: vec![],
+            programs: vec![],
         }
     }
 

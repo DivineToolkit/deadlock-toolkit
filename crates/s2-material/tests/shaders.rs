@@ -72,6 +72,22 @@ fn every_shader_loads_and_every_param_is_accounted_for() {
     }
     println!("variables a program declares and the features file does not: {only_in_programs}");
 
+    // The kinds of rules there are, and which ask for a value of their own.
+    let mut kinds: BTreeMap<&str, usize> = BTreeMap::new();
+    for r in loaded.values().flat_map(|s| s.rules.iter().chain(s.program_rules.iter().map(|(_, r)| r))) {
+        *kinds.entry(&r.rule).or_default() += 1;
+        assert_eq!(r.features.len(), r.values.len());
+    }
+    println!("\nrules: {kinds:?}");
+    assert!(kinds.keys().all(|k| ["VFX_RULE_ALLOW_NUM", "VFX_RULE_REQUIRES", "VFX_RULE_CHILD_OF"].contains(k)));
+    for s in loaded.values() {
+        for r in s.rules.iter().filter(|r| r.values.iter().any(Option::is_some)) {
+            println!("  {} {} {:?} {:?} {:?}", s.name, r.rule, r.features, r.values, r.extra);
+        }
+    }
+    let counted = loaded.values().filter(|s| s.modes.iter().any(|m| s.combo_ids(&m.name, &[]).is_some())).count();
+    println!("{counted} shaders whose programs go by the features alone");
+
     // Every param of every material: declared, or counted.
     let mut check = Report::default();
     let mut undeclared: BTreeMap<(String, String), usize> = BTreeMap::new();
@@ -175,4 +191,32 @@ fn every_shader_loads_and_every_param_is_accounted_for() {
     assert!(m.set_shader_checked(&vpks, "pbr.vfx").is_ok_and(|s| s.name == "pbr.vfx"));
     assert!(m.set_shader_checked(&vpks, "nosuch.vfx").is_err());
     assert_eq!(m.shader(), "pbr.vfx");
+}
+
+/// What renderers of the game's effects turn on, with the numbers read off the compiled programs by hand.
+#[test]
+#[ignore = "reads the installed game"]
+fn the_sprites_shader_counts_its_programs_as_the_engine_does() {
+    let Some(corpus) = Corpus::open() else { return };
+    let install = corpus.install();
+    let packs = [install.citadel_dir(), install.core_dir()].map(|d| VpkArchive::open(d.join("shaders_pc_dir.vpk")).unwrap());
+    let s = ShaderInfo::load(&packs.each_ref(), "spritecard.vfx").unwrap();
+    let ids = |set: &[(&str, u64)]| s.combo_ids("Forward", set).map(|i| [i.features, i.vs, i.ps]).unwrap();
+    let [trail, normal, layers, motion] = ["F_DRAW_AS_TRAIL", "F_NORMAL_MAP", "F_TEXTURE_LAYERS", "F_MOTION_VECTORS"];
+    let [harmonics, refract] = ["F_SPHERICAL_HARMONIC_LIGHTING", "F_REFRACT"];
+    assert_eq!(ids(&[]), [0, 0, 0]);
+    assert_eq!(ids(&[(layers, 1)]), [8, 128, 256]);
+    assert_eq!(ids(&[(trail, 1), (layers, 2)]), [17, 260, 516]);
+    assert_eq!(ids(&[(normal, 1), (layers, 1)]), [10, 136, 264]);
+    assert_eq!(ids(&[("F_DISABLE_DEPTHTEST", 1)]), [160, 0, 0]);
+    assert_eq!(ids(&[("F_MOD2X", 1)]), [320, 0, 0]);
+    assert_eq!(ids(&[(motion, 1)]), [4, 16, 32]);
+    assert_eq!(ids(&[(refract, 1), ("F_HSV_SHIFT", 1)]), [1280 + 2560, 64, 16 + 64]);
+    assert_eq!(ids(&[(refract, 1), (normal, 1)]), ids(&[(normal, 1)]), "a map of normals turns the refraction off");
+    // The lighting with harmonics asks for no further textures.
+    assert_eq!(ids(&[(harmonics, 1), (refract, 1), (trail, 1)]), [40, 32, 128]);
+    assert_eq!(ids(&[(harmonics, 1), (layers, 1)]), ids(&[(layers, 1)]));
+    // The programs have rules of their own: the depth in front is written without the refraction.
+    let front = s.combo_ids("FrontDepth", &[(refract, 1), (layers, 1)]).map(|i| [i.features, i.vs, i.ps]);
+    assert_eq!(front, Some([1288, 130, 258]));
 }
