@@ -9,6 +9,9 @@ use crate::math::{truncate, Vec3};
 /// pixel's depth, which is greater when nearer. The others go to the scene and are bent with it, as the picture that is
 /// bent is a copy of the scene alone. [`Mod2x`](BlendMode::Mod2x) goes to the scene everywhere, and
 /// [`Lighten`](BlendMode::Lighten) is a maximum within the picture it goes to.
+///
+/// Only one part of that was seen in pictures of the running game (build 6916): `Mod2x` lies under all the others, also with
+/// nothing in view that refracts. The rest was read from the shader and the client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum BlendMode {
