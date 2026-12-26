@@ -2,6 +2,13 @@ use super::{Batch, DrawList, RendererSettings, SpriteRecord};
 use crate::math::{truncate, Vec3};
 
 /// How a pixel joins what is behind it (`m_nOutputBlendMode`).
+///
+/// The game draws sprites, ropes and trails into two pictures, which counts where something refracts: the scene, and a layer
+/// that is laid over it after the refracting things, by `layer + scene * (1 - the layer's alpha)`. A pixel goes to the layer
+/// where nothing refracts in front of it: where the mask of [`Refraction`], with its lowest bit cleared, is less than the
+/// pixel's depth, which is greater when nearer. The others go to the scene and are bent with it, as the picture that is
+/// bent is a copy of the scene alone. [`Mod2x`](BlendMode::Mod2x) goes to the scene everywhere, and
+/// [`Lighten`](BlendMode::Lighten) is a maximum within the picture it goes to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum BlendMode {
@@ -150,6 +157,10 @@ pub struct SpriteTexture {
 /// where n is `2 * rgb - 1` of the linear texel, s the strength, and right and up the quad's own axes after its angles, towards
 /// growing u and falling v. It lies as the base texture does; with a sheet of its own it shows that one's frame for the
 /// same sequence number and time.
+///
+/// Without a sheet it is not shown whole. The game takes the place of the last texture before it that has a sheet, in that
+/// one's first sequence and at the sprite's own time (`2CDDF0`, and `2EA70` of `rendersystemdx11.dll`). If none has, it takes
+/// the first sequence of whichever sheet was loaded first since the game started, which no file says.
 ///
 /// A sprite with one does not refract: a rule of the shader turns `F_REFRACT` off, also for the materials that renderers make
 /// (`A5E80` of `materialsystem2.dll`). With `m_bRefract` its textures are read as they are stored all the same, not as sRGB.
