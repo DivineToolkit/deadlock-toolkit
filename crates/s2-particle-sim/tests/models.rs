@@ -186,6 +186,23 @@ fn a_model_stops_being_translucent_when_told() {
 }
 
 #[test]
+fn children_hear_which_models_are_translucent() {
+    let models = class("C_OP_RenderModels", vec![("m_ModelList", listed(&[("models/a.vmdl", 1.0)]))]);
+    let below = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(vec![models]))]);
+    let above = |name| effect(vec![("m_Children", arr(vec![obj(vec![("m_ChildRef", res(name))])]))]);
+    let mut sim = play(&vec![("root", above("a")), ("a", above("b")), ("b", below)]);
+    sim.set_model_sequences("models/a.vmdl", vec![ModelSequence::new("idle", [[0.0; 3]; 2])]);
+    let seen = [true, false].map(|is| {
+        sim.set_model_translucent("models/a.vmdl", is);
+        sim.step(FRAME);
+        let mut list = DrawList::default();
+        sim.systems()[2].draw(&mut list);
+        list.models[0].in_turn
+    });
+    assert_eq!(seen, [true, false]);
+}
+
+#[test]
 fn the_scale_goes_before_or_after_the_turn() {
     let fields = |local: bool| {
         let mut all = vec![("m_bIgnoreNormal", yes()), ("m_bIgnoreRadius", yes()), ("m_vecComponentScale", nums(&[3.0, 1.0, 1.0]))];
