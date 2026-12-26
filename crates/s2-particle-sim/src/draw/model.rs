@@ -61,7 +61,7 @@ pub struct ModelSettings {
     pub center: bool,
     /// Whether it asks to play sequences; [`ModelBatch::animated`] tells whether it does.
     pub animated: bool,
-    /// Whether it asks for a turn (`m_bForceDrawInterlevedWithSiblings`); [`ModelBatch::blended`] tells whether it has one.
+    /// Whether it asks for a turn (`m_bForceDrawInterlevedWithSiblings`); [`ModelBatch::in_turn`] tells whether it has one.
     pub interleaved: bool,
     /// Has a turn whatever its models are: it is drawn only in the glow or only in the water, or its visibility inputs
     /// name a control point or a field of view (`2E8BC0`).
@@ -97,7 +97,7 @@ pub struct ModelBatch {
     /// else one of the list has to be translucent, or the renderer to ask for it, and one of the list needs sequences or
     /// [`ModelSettings::point`] be set (`2E91F0`). [`Sim::set_model_translucent`](crate::Sim::set_model_translucent) and
     /// [`Sim::set_model_sequences`](crate::Sim::set_model_sequences) tell of the models; what was not told is not so.
-    pub blended: bool,
+    pub in_turn: bool,
     /// Whether they play sequences, otherwise they stand as they were bound. All that have a turn do.
     pub animated: bool,
     pub records: Vec<ModelRecord>,
@@ -122,7 +122,7 @@ impl Batch for ModelBatch {
 
     fn reset(&mut self, renderer: usize, _particles: usize) {
         self.renderer = renderer;
-        (self.blended, self.animated) = (false, false);
+        (self.in_turn, self.animated) = (false, false);
         self.records.clear();
         self.variables.clear();
     }

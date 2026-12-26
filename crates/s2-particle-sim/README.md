@@ -165,7 +165,7 @@ what it needs as plain data:
   that ask for the middle of all they show; `sim.remarks()` then has `Reason::ModelBox` until it is given. An animated model
   is as large as the sequence it plays: `sim.set_model_sequences(name, sequences)` gives theirs.
 - `sim.set_model_translucent(name, true)` says that the game counts such a model as translucent. With the sequences it decides
-  whether the model is drawn in its renderer's turn among the others, `ModelBatch::blended`, or by the scene.
+  whether the model is drawn in its renderer's turn among the others, `ModelBatch::in_turn`, or by the scene.
 
 The model and its pose reach the children, and a `clone` of the simulation keeps them. All steps one frame is split into see the same pose. Hitboxes
 are remembered from one time to the next, and what is carried along moves by the difference, so a model that jumps between two

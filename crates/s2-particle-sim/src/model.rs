@@ -482,7 +482,7 @@ impl Sim {
     /// and not that of the meshes. Of several with the activity a renderer names the first counts, where the game's
     /// client picks one. Give none for a model that has neither skinned meshes nor flexes its animations drive
     /// (`FLAG_HAS_SKINNED_MESHES`, `FLAG_ANIMATION_DRIVEN_FLEXES`): the game counts it as one without. A model with
-    /// sequences can have a turn among the renderers; see [`ModelBatch::blended`](crate::draw::ModelBatch::blended).
+    /// sequences can have a turn among the renderers; see [`ModelBatch::in_turn`](crate::draw::ModelBatch::in_turn).
     pub fn set_model_sequences(&mut self, name: &str, sequences: Vec<ModelSequence>) {
         self.cx.each_child(|c| c.set_model_sequences(name, sequences.clone()));
         Arc::make_mut(&mut self.cx.models.sequences).insert(name.to_owned(), sequences);
@@ -492,7 +492,7 @@ impl Sim {
     /// whatever level of detail, has a draw call whose material, the model's own, is translucent (`FLAG_TRANSLUCENT`,
     /// meshsystem `1BB40`, `27210`). That is an attribute the material's shader declares: `pbr.vfx` with `F_TRANSLUCENT`,
     /// `F_CLOAK` or `F_GLASS`, `generic.vfx` with `F_TRANSLUCENT`, `cosmic_veil.vfx` always; adding light or testing alpha
-    /// alone is not enough. Only [`ModelBatch::blended`](crate::draw::ModelBatch::blended) and what follows from it read this.
+    /// alone is not enough. Only [`ModelBatch::in_turn`](crate::draw::ModelBatch::in_turn) and what follows from it read this.
     pub fn set_model_translucent(&mut self, name: &str, translucent: bool) {
         self.cx.each_child(|c| c.set_model_translucent(name, translucent));
         let all = Arc::make_mut(&mut self.cx.models.translucent);

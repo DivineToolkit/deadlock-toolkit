@@ -530,7 +530,7 @@ impl Renderer for Models {
         if kept.hidden || !self.has_any(cx) {
             return;
         }
-        [out.blended, out.animated] = self.turn(cx);
+        [out.in_turn, out.animated] = self.turn(cx);
         self.each(kept, cx, |cx, i, record, shown| {
             if shown {
                 out.records.push(record);

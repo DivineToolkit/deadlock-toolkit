@@ -117,7 +117,7 @@ fn fading_gives_no_turn() {
         let mut sim = sim(&e, 1);
         sim.set_model_sequences("models/a.vmdl", vec![ModelSequence::new("idle", [[0.0; 3]; 2])]);
         let last = (0..9).map(|_| frame(&mut sim)).last().unwrap_or_default();
-        (last.blended, last.animated, last.records[0].color[3])
+        (last.in_turn, last.animated, last.records[0].color[3])
     };
     assert_eq!(play(vec![], vec![]), (false, false, 255));
     assert_eq!(play(vec![], later(0.5)), (false, false, 128));
@@ -139,7 +139,7 @@ fn a_turn_hangs_on_the_models_and_the_settings() {
         }
         sim.set_model_translucent(B, translucent);
         let batch = frame(&mut sim);
-        [batch.blended, batch.animated]
+        [batch.in_turn, batch.animated]
     };
     let all = |fields: fn() -> Vec<(&'static str, Node)>| {
         [(false, false), (false, true), (true, false), (true, true)].map(|(moves, translucent)| turn(fields(), moves, translucent))
@@ -180,7 +180,7 @@ fn a_model_stops_being_translucent_when_told() {
     sim.set_model_sequences("models/a.vmdl", vec![ModelSequence::new("idle", [[0.0; 3]; 2])]);
     let seen = [true, false].map(|is| {
         sim.set_model_translucent("models/a.vmdl", is);
-        frame(&mut sim).blended
+        frame(&mut sim).in_turn
     });
     assert_eq!(seen, [true, false]);
 }
