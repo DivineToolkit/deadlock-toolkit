@@ -153,7 +153,24 @@ mod tests {
         assert_eq!(of([8, 128, 256], 0), 0x5d21_c6bc_19e5);
         assert_eq!(of([10, 136, 264], 0), 0xb8a5_6e91_c312);
         assert_eq!(of([16, 256, 512], 0), 0xf4f3_ad4d_1b30);
-        assert!(of([10, 136, 264], 6) < of([8, 128, 256], 6));
+    }
+
+    // The order in which the running game drew nine kinds of sprites, equally deep (build 6916).
+    #[test]
+    fn the_order_is_the_one_the_game_showed() {
+        let mut kinds = [
+            ("S0", ComboIds::new(0, 0, 0)),
+            ("S1", ComboIds::new(8, 128, 256)),
+            ("S2", ComboIds::new(16, 256, 512)),
+            ("T0", ComboIds::new(1, 4, 4)),
+            ("T1", ComboIds::new(9, 132, 260)),
+            ("T2", ComboIds::new(17, 260, 516)),
+            ("S0n", ComboIds::new(2, 8, 8)),
+            ("S1n", ComboIds::new(10, 136, 264)),
+            ("noz", ComboIds::new(160, 0, 0)),
+        ];
+        kinds.sort_by_key(|(_, ids)| ids.sort_key(6));
+        assert_eq!(kinds.map(|(name, _)| name), ["S1n", "T0", "S2", "S1", "T2", "S0", "T1", "noz", "S0n"]);
     }
 
     fn rule(kind: &str, least: i64, named: &[(&str, Option<u64>)]) -> Rule {
