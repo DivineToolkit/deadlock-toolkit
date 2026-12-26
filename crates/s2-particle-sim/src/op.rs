@@ -1182,6 +1182,15 @@ impl<'a> Build<'a> {
         }
     }
 
+    /// Whether what a renderer draws hangs on how much of a control point is seen or on the field of view (`2E8BC0`). The
+    /// inputs themselves are not run and stay reported.
+    #[doc(hidden)]
+    pub fn is_watched(&self) -> Result<bool, BuildError> {
+        let inputs = self.object.object("VisibilityInputs")?;
+        let point = inputs.effective("m_nCPin")?.value().is_some_and(|v| matches!(v, Value::Int(p) if *p >= 0));
+        Ok(point || inputs.effective("m_flRadiusScaleFOVBase")?.value().is_some_and(|v| matches!(v, Value::Float(f) if *f > 0.0)))
+    }
+
     /// Fields that never change what this crate computes.
     pub fn ignore(&mut self, fields: &[&str]) {
         self.read.extend(fields.iter().map(|f| (*f).to_owned()));

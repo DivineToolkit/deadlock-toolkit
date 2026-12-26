@@ -5,7 +5,7 @@ mod pick;
 mod skin;
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use s2_particle::typed::Value;
@@ -263,6 +263,7 @@ pub(crate) struct Models {
     /// Of the models that renderers draw, by name.
     boxes: Arc<BTreeMap<String, [Vec3; 2]>>,
     sequences: Arc<BTreeMap<String, Vec<ModelSequence>>>,
+    translucent: Arc<BTreeSet<String>>,
     /// Whether particles got a hitbox whose number the game leaves unset.
     pub(crate) unnumbered: bool,
 }
@@ -344,6 +345,10 @@ impl Models {
 
     pub(crate) fn sequences(&self, name: &str) -> &[ModelSequence] {
         self.sequences.get(name).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn is_translucent(&self, name: &str) -> bool {
+        self.translucent.contains(name)
     }
 
     pub(crate) fn has(&self, point: Option<usize>) -> bool {
@@ -475,10 +480,23 @@ impl Sim {
 
     /// Gives the sequences of such a model, all and in its order. While it is animated the box of the one that plays counts
     /// and not that of the meshes. Of several with the activity a renderer names the first counts, where the game's
-    /// client picks one.
+    /// client picks one. Give none for a model that has neither skinned meshes nor flexes its animations drive
+    /// (`FLAG_HAS_SKINNED_MESHES`, `FLAG_ANIMATION_DRIVEN_FLEXES`): the game counts it as one without. A model with
+    /// sequences can have a turn among the renderers; see [`ModelBatch::blended`](crate::draw::ModelBatch::blended).
     pub fn set_model_sequences(&mut self, name: &str, sequences: Vec<ModelSequence>) {
         self.cx.each_child(|c| c.set_model_sequences(name, sequences.clone()));
         Arc::make_mut(&mut self.cx.models.sequences).insert(name.to_owned(), sequences);
+    }
+
+    /// Says whether the game counts such a model as translucent. Its loader does when a mesh the model shows by default, of
+    /// whatever level of detail, has a draw call whose material, the model's own, is translucent (`FLAG_TRANSLUCENT`,
+    /// meshsystem `1BB40`, `27210`). That is an attribute the material's shader declares: `pbr.vfx` with `F_TRANSLUCENT`,
+    /// `F_CLOAK` or `F_GLASS`, `generic.vfx` with `F_TRANSLUCENT`, `cosmic_veil.vfx` always; adding light or testing alpha
+    /// alone is not enough. Only [`ModelBatch::blended`](crate::draw::ModelBatch::blended) and what follows from it read this.
+    pub fn set_model_translucent(&mut self, name: &str, translucent: bool) {
+        self.cx.each_child(|c| c.set_model_translucent(name, translucent));
+        let all = Arc::make_mut(&mut self.cx.models.translucent);
+        _ = if translucent { all.insert(name.to_owned()) } else { all.remove(name) };
     }
 
     /// Moves the model at a control point from the next frame on, below this system too; false past the last point. The

@@ -7,6 +7,7 @@ use std::sync::Arc;
 use common::*;
 use s2_kv3::Node;
 use s2_particle_sim::draw::{DrawList, Meshes, ModelBatch, ModelSettings, RendererSettings};
+use s2_particle_sim::model::ModelSequence;
 use s2_particle_sim::{Attribute, ControlPoint, ModelShape, Reason, Sim, Stop};
 
 fn listed(models: &[(&str, f64)]) -> Node {
@@ -101,9 +102,9 @@ fn an_override_material_is_read_or_refused() {
     assert!(matches!(&found[..], [Reason::Unreadable(_)]), "{found:?}");
 }
 
-// 2E9C30, 2E8BC0
+// 2E9C30, B1170
 #[test]
-fn one_faded_model_blends_them_all_from_then_on() {
+fn fading_gives_no_turn() {
     let later = |alpha: f64| {
         let remap = class("C_OP_SetFloat", vec![("m_nOutputField", int(7)), ("m_InputValue", num(alpha)), ("m_flOpStartFadeInTime", num(0.05))]);
         vec![remap]
@@ -114,14 +115,74 @@ fn one_faded_model_blends_them_all_from_then_on() {
         let renderers = arr(vec![class("C_OP_RenderModels", fields)]);
         let e = effect(vec![("m_Emitters", arr(vec![burst(2.0)])), ("m_Operators", arr(operators)), ("m_Renderers", renderers)]);
         let mut sim = sim(&e, 1);
-        [frame(&mut sim).blended, (0..9).map(|_| frame(&mut sim)).last().unwrap_or_default().blended]
+        sim.set_model_sequences("models/a.vmdl", vec![ModelSequence::new("idle", [[0.0; 3]; 2])]);
+        let last = (0..9).map(|_| frame(&mut sim)).last().unwrap_or_default();
+        (last.blended, last.animated, last.records[0].color[3])
     };
-    assert_eq!(play(vec![], vec![]), [false; 2]);
-    assert_eq!(play(vec![], later(0.5)), [false, true]);
-    assert_eq!(play(vec![("m_flAlphaScale", num(0.9))], vec![]), [true; 2]);
-    assert_eq!(play(vec![("m_bForceDrawInterlevedWithSiblings", yes())], vec![]), [true; 2]);
-    let apart = vec![("m_bForceDrawInterlevedWithSiblings", yes()), ("m_bDoNotDrawInParticlePass", yes())];
-    assert_eq!(play(apart, vec![]), [false; 2]);
+    assert_eq!(play(vec![], vec![]), (false, false, 255));
+    assert_eq!(play(vec![], later(0.5)), (false, false, 128));
+    assert_eq!(play(vec![("m_flAlphaScale", num(0.5))], vec![]), (false, false, 128));
+}
+
+// 2E91F0, 2E8BC0
+#[test]
+fn a_turn_hangs_on_the_models_and_the_settings() {
+    const B: &str = "models/b.vmdl";
+    // [has a turn, plays sequences] of a renderer of two models, of which the second is as said.
+    let turn = |fields: Vec<(&'static str, Node)>, moves: bool, translucent: bool| {
+        let list = ("m_ModelList", listed(&[("models/a.vmdl", 1.0), (B, 1.0)]));
+        let fields = [vec![list], fields].concat();
+        let e = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(vec![class("C_OP_RenderModels", fields)]))]);
+        let mut sim = sim(&e, 1);
+        if moves {
+            sim.set_model_sequences(B, vec![ModelSequence::new("idle", [[0.0; 3]; 2])]);
+        }
+        sim.set_model_translucent(B, translucent);
+        let batch = frame(&mut sim);
+        [batch.blended, batch.animated]
+    };
+    let all = |fields: fn() -> Vec<(&'static str, Node)>| {
+        [(false, false), (false, true), (true, false), (true, true)].map(|(moves, translucent)| turn(fields(), moves, translucent))
+    };
+    let (none, both, plays) = ([false; 2], [true; 2], [false, true]);
+    assert_eq!(all(Vec::new), [none, none, none, both]);
+    assert_eq!(all(|| vec![("m_bAnimated", yes())]), [none, none, plays, both]);
+    assert_eq!(all(|| vec![("m_bForceDrawInterlevedWithSiblings", yes())]), [none, none, both, both]);
+    // A control point that is to give the model counts as one with sequences, whatever is there.
+    let point = || ("m_modelInput", obj(vec![("m_nType", s("PM_TYPE_CONTROL_POINT")), ("m_nControlPoint", int(2))]));
+    assert_eq!(turn(vec![point()], false, false), none);
+    assert_eq!(turn(vec![point()], false, true), both);
+    assert_eq!(turn(vec![point(), ("m_bAnimated", yes())], false, false), plays);
+    // Kept apart, it never has one.
+    let apart = || ("m_bDoNotDrawInParticlePass", yes());
+    assert_eq!(turn(vec![apart(), ("m_bForceDrawInterlevedWithSiblings", yes())], true, true), none);
+    // These have one without asking what the models are.
+    for field in ["m_bOnlyRenderInEffectsBloomPass", "m_bOnlyRenderInEffectsWaterPass"] {
+        assert_eq!(turn(vec![(field, yes())], false, false), both, "{field}");
+        assert_eq!(turn(vec![(field, yes()), apart()], true, true), none, "{field}");
+    }
+    let watched = |field, value| turn(vec![("VisibilityInputs", obj(vec![(field, value)]))], false, false);
+    assert_eq!([watched("m_nCPin", int(0)), watched("m_nCPin", int(-1))], [both, none]);
+    assert_eq!([watched("m_flRadiusScaleFOVBase", num(60.0)), watched("m_flRadiusScaleFOVBase", num(0.0))], [both, none]);
+    assert_eq!(watched("m_flCameraBias", num(5.0)), none);
+}
+
+#[test]
+fn visibility_inputs_stay_reported() {
+    let fields = vec![("VisibilityInputs", obj(vec![("m_nCPin", int(0))]))];
+    let found = reasons(&effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderModels", fields)]))]));
+    assert!(matches!(&found[..], [Reason::Field { field }] if field == "VisibilityInputs"), "{found:?}");
+}
+
+#[test]
+fn a_model_stops_being_translucent_when_told() {
+    let mut sim = drawn_as(1.0, vec![], vec![]);
+    sim.set_model_sequences("models/a.vmdl", vec![ModelSequence::new("idle", [[0.0; 3]; 2])]);
+    let seen = [true, false].map(|is| {
+        sim.set_model_translucent("models/a.vmdl", is);
+        frame(&mut sim).blended
+    });
+    assert_eq!(seen, [true, false]);
 }
 
 #[test]

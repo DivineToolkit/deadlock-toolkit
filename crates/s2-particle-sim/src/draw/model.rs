@@ -59,12 +59,14 @@ pub struct ModelSettings {
     pub point: Option<usize>,
     /// Whether the middle of the model's box is its origin: move it there before the transform.
     pub center: bool,
-    /// Without it the model stands as it was bound, until [`ModelBatch::blended`].
+    /// Whether it asks to play sequences; [`ModelBatch::animated`] tells whether it does.
     pub animated: bool,
-    /// Drawn among the system's other renderers from the start. The game also does it for a model with sequences and blended
-    /// materials unless `apart` is set, and leaves it out for models without sequences (`2E91F0`).
+    /// Whether it asks for a turn (`m_bForceDrawInterlevedWithSiblings`); [`ModelBatch::blended`] tells whether it has one.
     pub interleaved: bool,
-    /// Never drawn among the system's other renderers (`m_bDoNotDrawInParticlePass`).
+    /// Has a turn whatever its models are: it is drawn only in the glow or only in the water, or its visibility inputs
+    /// name a control point or a field of view (`2E8BC0`).
+    pub always_in_turn: bool,
+    /// Never has a turn (`m_bDoNotDrawInParticlePass`).
     pub apart: bool,
     /// The engine looks this name up in the first model of the list and plays the same number in the others.
     pub sequence: String,
@@ -74,7 +76,7 @@ pub struct ModelSettings {
     pub looping: bool,
     /// What [`ModelRecord::meshes`] means.
     pub meshes: Meshes,
-    /// Replaces the model's own materials.
+    /// Replaces the model's own materials. Whether there is a turn still hangs on the model's own.
     pub material: Option<String>,
     /// Whether `material` also replaces translucent ones and those that refuse it.
     pub replaces_all: bool,
@@ -90,9 +92,14 @@ pub struct ModelSettings {
 pub struct ModelBatch {
     /// The renderer's position in `m_Renderers`.
     pub renderer: usize,
-    /// Whether the models blend with what is behind them, in their turn among the system's renderers, and all of them are
-    /// animated. Otherwise the scene draws them as it draws any other. It begins with the first alpha below 1 and stays.
+    /// Whether the models are drawn in the renderer's turn among the system's others. Otherwise the scene draws them, as it
+    /// draws any other model, also when they fade. Some have a turn whatever they are ([`ModelSettings::always_in_turn`]);
+    /// else one of the list has to be translucent, or the renderer to ask for it, and one of the list needs sequences or
+    /// [`ModelSettings::point`] be set (`2E91F0`). [`Sim::set_model_translucent`](crate::Sim::set_model_translucent) and
+    /// [`Sim::set_model_sequences`](crate::Sim::set_model_sequences) tell of the models; what was not told is not so.
     pub blended: bool,
+    /// Whether they play sequences, otherwise they stand as they were bound. All that have a turn do.
+    pub animated: bool,
     pub records: Vec<ModelRecord>,
     /// For each record one value per name of [`ModelSettings::variables`].
     pub variables: Vec<[f32; 4]>,
@@ -115,7 +122,7 @@ impl Batch for ModelBatch {
 
     fn reset(&mut self, renderer: usize, _particles: usize) {
         self.renderer = renderer;
-        self.blended = false;
+        (self.blended, self.animated) = (false, false);
         self.records.clear();
         self.variables.clear();
     }
@@ -143,7 +150,7 @@ mod tests {
             rate: 14.0,
             meshes: [5, 6],
         };
-        let batch = ModelBatch { renderer: 0, records: vec![r], variables: vec![[15.0; 4]], blended: false };
+        let batch = ModelBatch { renderer: 0, records: vec![r], variables: vec![[15.0; 4]], ..ModelBatch::default() };
         let mut b = Vec::new();
         batch.write(&mut b);
         assert_eq!(b.len(), MODEL_LEN + 16);

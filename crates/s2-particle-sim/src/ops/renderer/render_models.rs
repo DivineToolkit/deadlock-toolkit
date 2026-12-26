@@ -7,7 +7,7 @@ use s2_particle_sim::op::prelude::*;
 pub static CLASS: ClassDef = ClassDef {
     name: "C_OP_RenderModels",
     list: List::Renderers,
-    engine: &[0x49F60, 0x2E7400, 0x2E7860, 0x2E8BC0, 0x2E9C30, 0x2EE000, 0x2EB070, 0x2E93F0],
+    engine: &[0x49F60, 0x2E7400, 0x2E7860, 0x2E8BC0, 0x2E91F0, 0x2E9C30, 0x2EE000, 0x2EB070, 0x2E93F0],
     notes: &[],
     build,
 };
@@ -26,8 +26,6 @@ const DEGREES: f32 = f32::from_bits(0x4265_2EE0);
 struct Kept {
     /// Where each was last put, by the particle's birth number: the engine's object moves with its particle (`49F60`).
     boxes: Vec<(u64, [Vec3; 2])>,
-    /// Whether one was ever not opaque.
-    faded: bool,
     /// Where the inputs of the last step began to draw.
     query: i32,
     /// Whether the last step hid them all.
@@ -119,8 +117,10 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         _ => Meshes::Default,
     };
     let apart = b.bool("m_bDoNotDrawInParticlePass")?;
+    let [only_in_glow, only_in_water] = [b.bool_or("m_bOnlyRenderInEffectsBloomPass", false)?, b.bool_or("m_bOnlyRenderInEffectsWaterPass", false)?];
     let settings = ModelSettings {
-        interleaved: b.bool("m_bForceDrawInterlevedWithSiblings")? && !apart,
+        interleaved: b.bool("m_bForceDrawInterlevedWithSiblings")?,
+        always_in_turn: (only_in_glow || only_in_water || b.is_watched()?) && !apart,
         apart,
         models: list.into_iter().map(|(model, _)| model).collect(),
         point: b.model_input("m_modelInput")?,
@@ -351,6 +351,17 @@ impl Models {
         [truncate(p.float(group, i)), truncate(part)]
     }
 
+    /// Whether the renderer has a turn among the others, and whether its models play sequences (`2E91F0`, `2E8BC0`). Fading
+    /// changes neither: the game's `gameinfo.gi` sets `PET_SupportFadingOpaqueModels` (`B1170`).
+    fn turn(&self, cx: &DrawCx<'_>) -> [bool; 2] {
+        let s = &self.settings;
+        let listed = || s.models.iter().flatten();
+        let moves = s.point.is_some() || listed().any(|name| !cx.model_sequences(name).is_empty());
+        let own = moves && !s.apart && (s.interleaved || listed().any(|name| cx.is_translucent(name)));
+        let turn = own || s.always_in_turn;
+        [turn, turn || s.animated && moves]
+    }
+
     /// The number of the sequence the settings name, found in the first model of the list (`2EE262`).
     fn named(&self, cx: &DrawCx<'_>) -> Option<usize> {
         let sequences = cx.model_sequences(self.settings.models.first()?.as_deref()?);
@@ -364,7 +375,7 @@ impl Models {
     /// Measures each model whose size was given, where it stands now.
     fn put(&self, kept: &mut Kept, cx: &mut DrawCx<'_>, whole: &Whole) {
         // Scene system `180040`: an animated one has the box of its sequence, by default the first.
-        let animated = self.settings.animated || self.settings.interleaved || kept.faded;
+        let [_, animated] = self.turn(cx);
         let named = self.named(cx);
         let boxes = &mut kept.boxes;
         let sizes: Vec<_> = self.settings.models.iter().map(|name| cx.model_box(name.as_deref()?)).collect();
@@ -500,10 +511,6 @@ impl Renderer for Models {
         if kept.hidden {
             return;
         }
-        if !kept.faded {
-            let p = cx.particles();
-            kept.faded = (0..p.len()).any(|i| p.float(self.color.alpha2, i) * p.float(Attribute::ALPHA, i) * whole.alpha < 1.0);
-        }
         self.put(kept, cx, &whole);
     }
 
@@ -523,7 +530,7 @@ impl Renderer for Models {
         if kept.hidden || !self.has_any(cx) {
             return;
         }
-        out.blended = self.settings.interleaved || kept.faded;
+        [out.blended, out.animated] = self.turn(cx);
         self.each(kept, cx, |cx, i, record, shown| {
             if shown {
                 out.records.push(record);

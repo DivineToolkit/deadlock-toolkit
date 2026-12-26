@@ -139,6 +139,11 @@ impl<'a> DrawCx<'a> {
         self.models.sequences(name)
     }
 
+    /// Whether [`Sim::set_model_translucent`](crate::Sim::set_model_translucent) said so.
+    pub fn is_translucent(&self, name: &str) -> bool {
+        self.models.is_translucent(name)
+    }
+
     /// The control points as they are now.
     pub fn points(&self) -> &ControlPoints {
         self.points
