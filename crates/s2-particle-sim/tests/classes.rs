@@ -322,6 +322,72 @@ fn only_kind_5_is_a_map_of_normals() {
     assert_eq!((map.texture.as_str(), map.strength, settings.textures.len()), ("n.vtex", 1.0, 0));
 }
 
+// 2CB730, 2C88D0, 2D1AE0
+#[test]
+fn what_bends_the_picture_behind_changes_with_time() {
+    let amount = obj(vec![
+        ("m_nType", s("PF_TYPE_COLLECTION_AGE")),
+        ("m_nMapType", s("PF_MAP_TYPE_REMAP")),
+        ("m_nInputMode", s("PF_INPUT_MODE_CLAMPED")),
+        ("m_flInput0", num(0.0)),
+        ("m_flInput1", num(1.0)),
+        ("m_flOutput0", num(0.0)),
+        ("m_flOutput1", num(2.0)),
+    ]);
+    let yes = || Node::new(s2_kv3::WireType::True, s2_kv3::Val::None);
+    let blur = [("m_nRefractBlurRadius", int(10)), ("m_nRefractBlurType", s("BLURFILTER_BOX"))];
+    let fields = [vec![("m_bRefract", yes()), ("m_bRefractSolid", yes()), ("m_flRefractAmount", amount)], blur.to_vec()].concat();
+    for name in ["C_OP_RenderSprites", "C_OP_RenderTrails"] {
+        let e = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(vec![class(name, fields.clone())]))]);
+        let mut sim = sim(&e, 1);
+        assert!(sim.program().report().is_exact(), "{:?}", sim.program().report());
+        let refraction = match sim.program().renderers().next().unwrap().1 {
+            RendererSettings::Sprite(settings) => settings.refraction,
+            RendererSettings::Strip(settings) => settings.refraction,
+            _ => None,
+        };
+        assert_eq!(refraction.map(|r| (r.solid, r.blur_radius, r.blur_box)), Some((true, 10, true)));
+        let mut drawn = || {
+            sim.step(0.1);
+            let mut list = DrawList::default();
+            sim.draw(&mut list);
+            let sprite = list.sprites.first().map(|b| (b.params.refract_amount, b.lit));
+            (sim.time().current, sprite.or(list.strips.first().map(|b| (b.params.refract_amount, b.lit))).unwrap())
+        };
+        for _ in 0..3 {
+            let (time, (amount, lit)) = drawn();
+            assert!((amount - 2.0 * time).abs() < 1e-5 && !lit, "{name} {time} {amount} {lit}");
+        }
+    }
+}
+
+// 2C6520
+#[test]
+fn a_picture_is_bent_only_when_asked() {
+    let entry = obj(vec![("m_hTexture", res("n.vtex")), ("m_nTextureType", s("SPRITECARD_TEXTURE_NORMALMAP"))]);
+    let normals = || ("m_vecTexturesInput", arr(vec![entry.clone()]));
+    let yes = || Node::new(s2_kv3::WireType::True, s2_kv3::Val::None);
+    let of = |name, fields| {
+        let e = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(vec![class(name, fields)]))]);
+        let mut sim = sim(&e, 1);
+        sim.step(FRAME);
+        let mut list = DrawList::default();
+        sim.draw(&mut list);
+        let bends = match sim.program().renderers().next().unwrap().1 {
+            RendererSettings::Sprite(settings) => settings.refraction.is_some(),
+            RendererSettings::Strip(settings) => settings.refraction.is_some(),
+            _ => false,
+        };
+        let params = list.sprites.first().map(|b| b.params).or(list.strips.first().map(|b| b.params));
+        (bends, params.map(|p| p.refract_amount), reasons(&e))
+    };
+    let field = || vec![Reason::Field { field: "m_bRefract".to_owned() }];
+    assert_eq!(of("C_OP_RenderSprites", vec![("m_bRefractSolid", yes()), normals()]), (false, Some(1.0), vec![]));
+    assert_eq!(of("C_OP_RenderSprites", vec![("m_bRefract", yes())]), (true, Some(1.0), vec![]));
+    assert_eq!(of("C_OP_RenderSprites", vec![("m_bRefract", yes()), normals()]), (true, Some(1.0), field()));
+    assert_eq!(of("C_OP_RenderTrails", vec![("m_bRefract", yes()), normals()]), (true, Some(1.0), vec![]));
+}
+
 // 2C88D0, 2CB730
 #[test]
 fn a_sprite_says_what_each_particle_multiplies() {

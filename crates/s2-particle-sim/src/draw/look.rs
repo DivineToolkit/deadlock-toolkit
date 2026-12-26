@@ -1,6 +1,6 @@
 use super::{
-    AlphaReference, Animation, BlendMode, DrawCx, Factor, Feathering, NormalMap, Orientation, Scales, Sort, SpriteParams, SpriteSettings, SpriteTexture,
-    TextureFactors, TextureParams,
+    AlphaReference, Animation, BlendMode, DrawCx, Factor, Feathering, NormalMap, Orientation, Refraction, Scales, Sort, SpriteParams, SpriteSettings,
+    SpriteTexture, TextureFactors, TextureParams,
 };
 use crate::attribute::{Attribute, AttributeSet};
 use crate::op::{Build, BuildError};
@@ -22,6 +22,7 @@ pub struct Look {
     add_self: FloatValue,
     desaturation: FloatValue,
     overbright: FloatValue,
+    refract_amount: FloatValue,
     alpha_to: [FloatValue; 2],
     alpha_softness: FloatValue,
     feather: [FloatValue; 3],
@@ -73,6 +74,7 @@ impl Look {
             add_self: b.float_input_or("m_flAddSelfAmount", 0.0)?,
             desaturation: b.float_input_or("m_flDesaturation", 0.0)?,
             overbright,
+            refract_amount: b.float_input_or("m_flRefractAmount", 1.0)?,
             alpha_to: [b.float_input_or("m_flSourceAlphaValueToMapToZero", 0.0)?, b.float_input_or("m_flSourceAlphaValueToMapToOne", 1.0)?],
             alpha_softness: b.float_input_or("m_flAlphaReferenceSoftness", 0.0)?,
             feather: [
@@ -119,6 +121,7 @@ impl Look {
             diffuse: get(&self.diffuse),
             overbright: get(&self.overbright),
             add_self: get(&self.add_self),
+            refract_amount: get(&self.refract_amount),
             desaturation: get(&self.desaturation),
             center_offset: self.center.each_ref().map(&mut get),
             depth_bias: get(&self.depth_bias),
@@ -144,7 +147,7 @@ impl Look {
 
     /// Whether the light of the scene falls on it.
     pub fn is_lit(&self, params: &SpriteParams) -> bool {
-        params.diffuse != 0.0 && self.settings.blend != BlendMode::Mod2x
+        params.diffuse != 0.0 && self.settings.blend != BlendMode::Mod2x && self.settings.refraction.is_none()
     }
 
     /// What it multiplies into its records, with the sequences as they are and without normals.
@@ -199,6 +202,7 @@ fn settings(b: &mut Build<'_>, overbright: &FloatValue) -> Result<SpriteSettings
         sort: if b.choice_or("m_nSortMethod", 0)? == 1 { Sort::CreationTime } else { Sort::Nearest },
         textures: Vec::new(),
         normal_map: None,
+        refraction: refraction(b)?,
         crops: true,
         gamma_correct_colors: b.bool_or("m_bGammaCorrectVertexColors", true)?,
         animation,
@@ -215,6 +219,15 @@ fn settings(b: &mut Build<'_>, overbright: &FloatValue) -> Result<SpriteSettings
         disable_depth_test: b.bool_or("m_bDisableZBuffering", false)?,
         alpha_reference: alpha_reference(b)?,
     })
+}
+
+fn refraction(b: &mut Build<'_>) -> Result<Option<Refraction>, BuildError> {
+    let settings = Refraction {
+        solid: b.bool_or("m_bRefractSolid", false)?,
+        blur_radius: b.int_or("m_nRefractBlurRadius", 0)?,
+        blur_box: b.choice_or("m_nRefractBlurType", 0)? != 0,
+    };
+    Ok(b.bool_or("m_bRefract", false)?.then_some(settings))
 }
 
 // 2CB730, near its end
@@ -279,9 +292,6 @@ fn texture(b: &mut Build<'_>) -> Result<Option<(SpriteTexture, TextureInputs)>, 
 /// Fields that change the picture and are not passed on, each with the value for which it does nothing.
 fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
     for off in [
-        "m_bRefract",
-        "m_bRefractSolid",
-        "m_bRefract2Passes",
         "m_bOnlyRenderInEffectsBloomPass",
         "m_bOnlyRenderInEffectsWaterPass",
         "m_bOnlyRenderInEffecsGameOverlay",
@@ -302,14 +312,6 @@ fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
     let lighting = b.int_or("m_nLightingControlPoint", -1)?;
     b.expect("m_nLightingControlPoint", lighting == -1);
     // Fields of effects that are off, that no shader reads, or that only change the speed.
-    b.ignore(&[
-        "m_flRefractAmount",
-        "m_nRefractBlurRadius",
-        "m_nRefractBlurType",
-        "m_flDiffuseClamp",
-        "m_bSaturateColorPreAlphaBlend",
-        "m_bUseMixedResolutionRendering",
-        "m_bCannotBeRefracted",
-    ]);
+    b.ignore(&["m_bRefract2Passes", "m_flDiffuseClamp", "m_bSaturateColorPreAlphaBlend", "m_bUseMixedResolutionRendering", "m_bCannotBeRefracted"]);
     Ok(())
 }

@@ -13,6 +13,8 @@ struct Sprites {
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let look = Look::new(b)?;
+    // The shader has no program with both.
+    b.expect("m_bRefract", look.settings().refraction.is_none() || look.settings().normal_map.is_none());
     b.ignore(&["m_flSubPixelAAScale"]);
     Ok(Built::renderer(Sprites {
         look,

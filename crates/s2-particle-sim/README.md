@@ -26,6 +26,8 @@ Plays Source 2 particle systems (`vpcf_c`, read by `s2-particle`) by the rules o
 - A texture's numbers can have a factor for each particle, and its alpha a cut that differs by particle. The settings of
   sprites and strips carry both (`SpriteTexture::factors`, `alpha_reference`); the shader works them out from the record, and
   the docs of `Factor` and `AlphaReference` say how.
+- A renderer with `m_bRefract` shows the picture behind it, bent: `refraction` in the settings of sprites and strips, and
+  `SpriteParams::refract_amount` in each frame; the docs of `Refraction` say how.
 - An effect with `m_flPreSimulationTime` is at that time after its first `step`, whatever its length; that step takes longer.
 - `set_point(index, control_point)` places one of the 64 control points.
 - `stop(Stop { .. })` ends the emission, as the game does when an effect is over. With `play_endcap` the system plays its

@@ -158,6 +158,31 @@ pub struct NormalMap {
     pub strength: f32,
 }
 
+/// Shows the picture behind the particle, bent by its textures (`2C88D0`, `2D1AE0` and the shader).
+///
+/// With p the textures as mixed, before the tint, and a their alpha before [`SpriteParams::alpha_to_zero`] and `alpha_to_one`,
+/// a pixel shows the picture at its own place minus `2 * (p.rg - 0.5) * a * refract_amount`, in widths and heights of the
+/// view, to the right and down. That colour is times the particle's, and takes the place of the textures' colour: hue,
+/// desaturation, `overbright`, `add_self`, the alpha and the blend mode follow as without refraction. Where
+/// `g_tRefractFrontDepth` is 0 at that place, as something stands in front, up to eight steps go back, each by an eighth of
+/// what is left, and then the pixel's own place is taken.
+///
+/// No light falls on it, and `diffuse` and `self_illum` do nothing: no refracting program reads them. The textures are read
+/// as they are stored, not as sRGB. `m_bRefract2Passes` does nothing, as the shader has no such feature. The shader has no
+/// program for refraction with a [`NormalMap`]; what the game draws then is not known, and the report names `m_bRefract`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct Refraction {
+    /// The shift is also times the particle's alpha, and the picture is times
+    /// `mix(1, tint, saturate(3 * a * the particle's alpha))` in place of the tint.
+    pub solid: bool,
+    /// `m_nRefractBlurRadius` as it is in the file. The engine holds it to 0 to 4 and makes the weights of
+    /// `(2 * radius + 1)^2` texels (`2CF580`), but no program of the game's sprite shader reads them: it blurs nothing.
+    pub blur_radius: i32,
+    /// Equal weights in place of a bell curve (`m_nRefractBlurType`).
+    pub blur_box: bool,
+}
+
 /// A sprite renderer's fixed settings.
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
@@ -168,6 +193,8 @@ pub struct SpriteSettings {
     pub textures: Vec<SpriteTexture>,
     /// The first enabled entry of `m_vecTexturesInput` of that kind; it is not one of `textures`.
     pub normal_map: Option<NormalMap>,
+    /// `None` unless `m_bRefract` is set.
+    pub refraction: Option<Refraction>,
     /// Whether the quad shrinks to the part of the picture the base texture's sheet says is not empty (`m_nCropTextureOverride`).
     /// The base looks the same either way, but a layer without a sheet has all of its texture on the smaller quad. A strip only
     /// gets narrower, not shorter. Without a sheet it does nothing.
@@ -195,6 +222,8 @@ pub struct SpriteParams {
     pub overbright: f32,
     /// The colour is times 1 + this, but not with [`BlendMode::Mod2x`] or a [`NormalMap`].
     pub add_self: f32,
+    /// How far a [`Refraction`] bends (`2CB730`): one value for all particles of the renderer.
+    pub refract_amount: f32,
     pub desaturation: f32,
     /// Radius over camera distance, as are the next three.
     pub min_size: f32,
@@ -240,7 +269,7 @@ pub struct SpriteBatch {
     pub renderer: usize,
     pub params: SpriteParams,
     /// Whether the light of the scene falls on it: times `diffuse`, before `self_illum` is added. [`BlendMode::Mod2x`] has
-    /// none, unless with a [`NormalMap`].
+    /// none, unless with a [`NormalMap`], and a [`Refraction`] has none.
     pub lit: bool,
     /// One per entry of [`SpriteSettings::textures`].
     pub textures: Vec<TextureParams>,

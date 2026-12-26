@@ -1,5 +1,5 @@
 use super::{
-    put, AlphaReference, Batch, BlendMode, DrawList, Feathering, Orientation, RendererSettings, Sort, SpriteParams, SpriteSettings, SpriteTexture,
+    put, AlphaReference, Batch, BlendMode, DrawList, Feathering, Orientation, Refraction, RendererSettings, Sort, SpriteParams, SpriteSettings, SpriteTexture,
     TextureParams,
 };
 use crate::math::Vec3;
@@ -97,6 +97,7 @@ pub struct StripSettings {
     /// Without a map of normals the file may have: the game draws the strip as if that entry were not there. Neither
     /// renderer asks for the shader's feature (`2DF990`, `2E3740`), and no program of the shader has it with strips.
     pub textures: Vec<SpriteTexture>,
+    pub refraction: Option<Refraction>,
     /// See [`SpriteSettings::crops`].
     pub crops: bool,
     pub gamma_correct_colors: bool,
@@ -133,6 +134,7 @@ impl StripSettings {
             orientation: look.orientation,
             sort,
             textures: look.textures.clone(),
+            refraction: look.refraction,
             crops: look.crops,
             gamma_correct_colors: look.gamma_correct_colors,
             animation: look.animation,
