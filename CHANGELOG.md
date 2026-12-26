@@ -103,6 +103,9 @@ What bends the picture behind it is passed on: `SpriteSettings::refraction` and 
 have the fixed settings, `SpriteParams::refract_amount` the amount in each frame. Such a renderer is not `lit`.
 A sprite with a map of normals has no `refraction`: the shader turns it off.
 
+`SpriteSettings::outline` (`Outline`) and `SpriteSettings::soft_edges` (`SoftEdges`) pass on `m_bOutline` and `m_bDistanceAlpha`
+with the fields that go with them.
+
 What only the caller knows is asked for or can be given, and `Sim::remarks` names what is still missing:
 
 - `Sim::step_with` asks where the models a system draws have their bones and attachments (`HeldPoint`, `HeldModel`).

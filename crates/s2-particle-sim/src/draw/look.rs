@@ -218,6 +218,8 @@ fn settings(b: &mut Build<'_>, overbright: &FloatValue) -> Result<SpriteSettings
         },
         disable_depth_test: b.bool_or("m_bDisableZBuffering", false)?,
         alpha_reference: alpha_reference(b)?,
+        outline: None,
+        soft_edges: None,
     })
 }
 

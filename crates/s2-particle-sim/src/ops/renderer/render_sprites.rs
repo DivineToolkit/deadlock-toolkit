@@ -1,12 +1,14 @@
 // Draws each particle as a flat square.
-use s2_particle_sim::draw::{DrawCx, Look, Orientation, Scales, Sort, SpriteBatch, SpriteParams, SpriteSettings};
+use s2_particle_sim::draw::{linear, DrawCx, Look, Orientation, Outline, Scales, SoftEdges, Sort, SpriteBatch, SpriteParams, SpriteSettings};
 use s2_particle_sim::op::prelude::*;
 
 pub static CLASS: ClassDef =
-    ClassDef { name: "C_OP_RenderSprites", list: List::Renderers, engine: &[0x2D4710, 0x2D70A0, 0x2CB730, 0x2C6520], notes: &[], build };
+    ClassDef { name: "C_OP_RenderSprites", list: List::Renderers, engine: &[0x2D4710, 0x2D70A0, 0x2CB730, 0x2C6520, 0x2D22F0], notes: &[], build };
 
 struct Sprites {
     look: Look,
+    outline: Option<Outline>,
+    soft_edges: Option<SoftEdges>,
     sequence: FloatValue,
     size: [FloatValue; 4],
 }
@@ -14,8 +16,11 @@ struct Sprites {
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let look = Look::new(b)?;
     b.ignore(&["m_flSubPixelAAScale"]);
+    let whole = look.settings().alpha_reference.is_none();
     Ok(Built::renderer(Sprites {
         look,
+        outline: outline(b)?.filter(|_| whole),
+        soft_edges: soft_edges(b)?.filter(|_| whole),
         sequence: b.float_input_or("m_nSequenceOverride", -1.0)?,
         size: [
             b.float_input_or("m_flMinSize", 0.0)?,
@@ -24,6 +29,26 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
             b.float_input_or("m_flEndFadeSize", 2e8)?,
         ],
     }))
+}
+
+// 2D22F0
+fn outline(b: &mut Build<'_>) -> Result<Option<Outline>, BuildError> {
+    let outline = Outline {
+        color: b.color("m_OutlineColor")?.rgb.map(linear),
+        alpha: b.int("m_nOutlineAlpha")? as f32 / 255.0,
+        start0: b.float("m_flOutlineStart0")?,
+        start1: b.float("m_flOutlineStart1")?,
+        end0: b.float("m_flOutlineEnd0")?,
+        end1: b.float("m_flOutlineEnd1")?,
+    };
+    Ok(b.bool("m_bOutline")?.then_some(outline))
+}
+
+fn soft_edges(b: &mut Build<'_>) -> Result<Option<SoftEdges>, BuildError> {
+    let edges = SoftEdges { start: b.float("m_flEdgeSoftnessStart")?, end: b.float("m_flEdgeSoftnessEnd")? };
+    // The first without the second changes nothing in the shader.
+    let [distance, soft] = [b.bool("m_bDistanceAlpha")?, b.bool("m_bSoftEdges")?];
+    Ok((distance && soft).then_some(edges))
 }
 
 impl Sprites {
@@ -45,7 +70,7 @@ impl Renderer for Sprites {
     }
 
     fn settings(&self) -> SpriteSettings {
-        let mut settings = self.look.settings().clone();
+        let mut settings = SpriteSettings { outline: self.outline, soft_edges: self.soft_edges, ..self.look.settings().clone() };
         // `F_NORMAL_MAP` turns `F_REFRACT` off.
         if settings.normal_map.is_some() {
             settings.refraction = None;

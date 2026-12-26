@@ -275,14 +275,48 @@ fn what_a_class_cannot_do_is_named() {
     assert_eq!(one("m_Initializers", init(Attribute::POSITION, num(1.0))), [field("m_nOutputField = XYZ")]);
     assert_eq!(one("m_Operators", class("C_OP_BasicMovement", vec![("m_bUseNewCode", yes())])), [field("m_bUseNewCode")]);
     assert_eq!(
-        one("m_Renderers", class("C_OP_RenderSprites", vec![("m_bOutline", yes()), ("m_bSoftEdges", Node::new(s2_kv3::WireType::False, s2_kv3::Val::None))])),
-        [field("m_bOutline")]
+        one(
+            "m_Renderers",
+            class("C_OP_RenderSprites", vec![("m_bTintByFOW", yes()), ("m_bReverseZBuffering", Node::new(s2_kv3::WireType::False, s2_kv3::Val::None))])
+        ),
+        [field("m_bTintByFOW")]
     );
     let layer = obj(vec![("m_nTextureType", s("SPRITECARD_TEXTURE_ANIMMOTIONVEC"))]);
     assert_eq!(
         one("m_Renderers", class("C_OP_RenderSprites", vec![("m_vecTexturesInput", arr(vec![layer]))])),
         [field("m_vecTexturesInput[0].m_nTextureType")]
     );
+}
+
+// 2D22F0
+#[test]
+fn an_outline_and_soft_edges_are_passed_on() {
+    let of = |fields: Vec<(&'static str, Node)>| {
+        let p = program(&effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderSprites", fields)]))]));
+        assert!(p.report().is_exact(), "{:?}", p.report());
+        let RendererSettings::Sprite(settings) = p.renderers().next().unwrap().1 else { panic!("no sprites") };
+        (settings.outline.map(|o| (o.color, o.alpha, [o.start0, o.start1, o.end0, o.end1])), settings.soft_edges.map(|e| [e.start, e.end]))
+    };
+    let (outline, distance, soft) = (("m_bOutline", yes()), ("m_bDistanceAlpha", yes()), ("m_bSoftEdges", yes()));
+    assert_eq!(of(vec![]), (None, None));
+    assert_eq!(of(vec![outline.clone()]), (Some(([1.0; 3], 1.0, [0.5, 0.6, 0.7, 0.8])), None));
+    let own = vec![
+        outline.clone(),
+        ("m_OutlineColor", ints(&[125, 0, 255])),
+        ("m_nOutlineAlpha", int(51)),
+        ("m_flOutlineStart0", num(0.125)),
+        ("m_flOutlineStart1", num(0.25)),
+        ("m_flOutlineEnd0", num(0.5)),
+        ("m_flOutlineEnd1", num(0.75)),
+    ];
+    let (color, alpha, band) = of(own).0.unwrap();
+    assert!((color[0] - 0.205).abs() < 1e-3 && color[1..] == [0.0, 1.0], "{color:?}");
+    assert_eq!((alpha, band), (0.2, [0.125, 0.25, 0.5, 0.75]));
+    assert_eq!(of(vec![distance.clone()]), (None, None));
+    assert_eq!(of(vec![soft.clone()]), (None, None));
+    assert_eq!(of(vec![distance.clone(), soft.clone()]), (None, Some([0.6, 0.5])));
+    let cut = ("m_nPerParticleAlphaReference", s("SPRITECARD_TEXTURE_PP_SCALE_PARTICLE_AGE"));
+    assert_eq!(of(vec![outline, distance, soft, cut]), (None, None));
 }
 
 // 2CD270, 2C88D0

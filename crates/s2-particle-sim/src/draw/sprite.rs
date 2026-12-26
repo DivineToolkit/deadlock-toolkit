@@ -117,6 +117,44 @@ pub struct AlphaReference {
     pub opaque_particle: bool,
 }
 
+/// Paints one colour over a band of the textures' alpha (`m_bOutline`, `2D22F0` and the shader).
+///
+/// With a the alpha of the textures as mixed, before [`SpriteParams::alpha_to_zero`] and `alpha_to_one` and before the
+/// particle's, c their colour times the particle's and `smooth(x) = x * x * (3 - 2 * x)`, where `start0 <= a <= end1`:
+///
+/// - f = `smooth(saturate((a - start0) / (start1 - start0)))` up to `start1`, and past it
+///   `smooth(saturate((a - end1) / (end0 - end1)))`. A division by 0 gives 0.
+/// - c becomes `mix(c, color, f)`, and the alpha `mix(A, alpha, f)`, where A is a or what [`SoftEdges`] make of it.
+///
+/// What follows is as without it: desaturation, `overbright`, `alpha_to_zero` and `alpha_to_one`, the particle's alpha, light,
+/// `add_self` and the blend mode. So the particle's colour does not tint it, except with [`BlendMode::Mod2x`], which multiplies
+/// by that colour late.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct Outline {
+    /// `m_OutlineColor`, made linear.
+    pub color: Vec3,
+    /// `m_nOutlineAlpha`, from 0 to 1.
+    pub alpha: f32,
+    pub start0: f32,
+    pub start1: f32,
+    pub end0: f32,
+    pub end1: f32,
+}
+
+/// Makes the edge of a texture steeper (`m_bDistanceAlpha` with `m_bSoftEdges`, `2D22F0` and the shader).
+///
+/// Where `end < start`, the textures' alpha a becomes `smoothstep(end, start, a)`, before [`SpriteParams::alpha_to_zero`] and
+/// `alpha_to_one`; otherwise it stays. The band of an [`Outline`] goes by the alpha before this.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct SoftEdges {
+    /// `m_flEdgeSoftnessStart`.
+    pub start: f32,
+    /// `m_flEdgeSoftnessEnd`.
+    pub end: f32,
+}
+
 /// One enabled entry of `m_vecTexturesInput` that has a colour. The first is the base, the others are layers over it.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -239,6 +277,10 @@ pub struct SpriteSettings {
     pub feathering: Feathering,
     pub disable_depth_test: bool,
     pub alpha_reference: Option<AlphaReference>,
+    /// `None` also with an `alpha_reference`, which turns it off.
+    pub outline: Option<Outline>,
+    /// As `outline`.
+    pub soft_edges: Option<SoftEdges>,
 }
 
 /// A sprite renderer's values for one frame.
