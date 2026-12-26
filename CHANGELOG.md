@@ -95,7 +95,8 @@ What only the caller knows is asked for or can be given, and `Sim::remarks` name
 - `Sim::step_with` asks where the models a system draws have their bones and attachments (`HeldPoint`, `HeldModel`).
 - `Sim::set_model_sequences` gives the boxes of an animated model's sequences.
 - `Sim::set_model_translucent` tells which of the models a system draws are translucent; those with sequences are drawn
-  in their renderer's turn (`ModelBatch::in_turn`).
+  in their renderer's turn (`ModelBatch::in_turn`). `ModelSettings::interleaved` is only what the file asks for, also when
+  `ModelSettings::apart` is set, and a model that fades gets no turn by it.
 - `World::sequence_times` gives how long the sequences of a texture's sheet take; an empty list says it has none.
 - `Sim::unnumbered_points` tells without playing where the game may leave particles off the model they are on
   (`Reason::Unnumbered`).
