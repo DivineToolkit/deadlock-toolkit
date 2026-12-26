@@ -2,11 +2,17 @@ use super::Hitboxes;
 use crate::math::{self, truncate, Vec3};
 use crate::random::Random;
 
+/// How often a class tries to find a place. Only [`Build::tries`](crate::op::Build::tries) makes one, and it notes that
+/// the class picks.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[doc(hidden)]
+pub struct Tries(pub(super) i32);
+
 /// How a class picks places in hitboxes (`4F560`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Pick {
     /// How many more places are tried for each particle; the best one counts.
-    pub tries: i32,
+    pub tries: Tries,
     /// The only hitbox, or the last one when there are fewer; any below 0.
     pub hitbox: i32,
     /// The part of each hitbox round its middle.
@@ -39,7 +45,7 @@ impl Pick {
         let (first, last) = usize::try_from(self.hitbox).map_or((0, last), |wanted| (wanted.min(last), wanted.min(last)));
         let high = self.scale.map(|s| s * 0.5 + 0.5);
         let low = high.map(|h| 1.0 - h);
-        let tries = if self.bias.iter().any(|b| b.abs() >= 0.000_1) { self.tries.max(5) } else { self.tries };
+        let tries = if self.bias.iter().any(|b| b.abs() >= 0.000_1) { self.tries.0.max(5) } else { self.tries.0 };
         let mut score = -1.0e20;
         for _ in 0..=tries.max(0) {
             let mut k = first + truncate((last - first + 1) as f32 * random.query()).max(0) as usize;
@@ -103,7 +109,7 @@ mod tests {
         Hitboxes { volume: now.iter().map(|b| b.volume).sum(), now, ..Hitboxes::default() }
     }
 
-    const PLAIN: Pick = Pick { tries: 0, hitbox: -1, scale: [1.0; 3], shell: 1.0, bias: [0.0; 3], even: false, by_volume: false, from: [7.0, 8.0, 9.0] };
+    const PLAIN: Pick = Pick { tries: Tries(0), hitbox: -1, scale: [1.0; 3], shell: 1.0, bias: [0.0; 3], even: false, by_volume: false, from: [7.0, 8.0, 9.0] };
 
     fn run(pick: Pick, hitboxes: &Hitboxes) -> (Picked, i32) {
         let mut random = Random::new(Arc::new(Tables::substitute()), 1);
@@ -167,8 +173,8 @@ mod tests {
     fn a_bias_asks_for_more_tries() {
         let one = cubes(&[10.0]);
         assert_eq!(run(PLAIN, &one).1, 4);
-        assert_eq!(run(Pick { tries: 1, ..PLAIN }, &one).1, 8);
-        assert_eq!(run(Pick { tries: 2, ..PLAIN }, &one).1, 15);
+        assert_eq!(run(Pick { tries: Tries(1), ..PLAIN }, &one).1, 8);
+        assert_eq!(run(Pick { tries: Tries(2), ..PLAIN }, &one).1, 15);
         let (picked, queries) = run(Pick { bias: [0.0, 0.0, 1.0e6], from: [0.0; 3], ..PLAIN }, &one);
         assert_eq!(queries, 30);
         // No other try can have been higher.

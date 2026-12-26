@@ -21,7 +21,7 @@ pub(crate) use held::Held;
 pub use held::Hold;
 pub use held::{DrawnModels, HeldModel, HeldPoint};
 #[doc(hidden)]
-pub use pick::{Pick, Picked};
+pub use pick::{Pick, Picked, Tries};
 #[doc(hidden)]
 pub use skin::Skin;
 
@@ -547,15 +547,15 @@ impl Build<'_> {
         Ok(input)
     }
 
-    /// How often a class tries to find a place inside the model. Each particle takes as long as it has tries. Every class
-    /// that calls [`StepCx::pick`] reads it: [`Sim::unnumbered_points`] knows them by that.
-    pub fn tries(&mut self) -> Result<i32, BuildError> {
+    /// How often a class tries to find a place inside the model. Each particle takes as long as it has tries. No class can
+    /// call [`StepCx::pick`] without it: [`Sim::unnumbered_points`] knows them by that.
+    pub fn tries(&mut self) -> Result<Tries, BuildError> {
         self.asks.picks = true;
         let tries = self.int("m_nForceInModel")?;
         if !(0..=MOST_TRIES).contains(&tries) {
             return Err(BuildError(Reason::Field { field: format!("m_nForceInModel = {tries}") }));
         }
-        Ok(tries)
+        Ok(Tries(tries))
     }
 
     /// The control point whose model an input names. A model by name does not run.

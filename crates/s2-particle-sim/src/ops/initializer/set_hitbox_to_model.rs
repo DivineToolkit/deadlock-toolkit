@@ -12,7 +12,7 @@ pub static CLASS: ClassDef = ClassDef {
 struct SetHitbox {
     hitboxes: HitboxInput,
     point: usize,
-    tries: i32,
+    tries: Tries,
     even: bool,
     wanted: i32,
     /// Keeps to the hitbox that the first particle of each hundred already has.

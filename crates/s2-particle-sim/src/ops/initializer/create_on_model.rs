@@ -12,7 +12,7 @@ pub static CLASS: ClassDef = ClassDef {
 struct OnModel {
     hitboxes: HitboxInput,
     transform: TransformValue,
-    tries: i32,
+    tries: Tries,
     by_volume: bool,
     even: bool,
     wanted: FloatValue,

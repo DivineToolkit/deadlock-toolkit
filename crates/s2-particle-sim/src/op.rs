@@ -34,7 +34,7 @@ pub mod prelude {
     pub use crate::attribute::{Attribute, AttributeKind, AttributeSet};
     pub use crate::bounds::Reach;
     pub use crate::math::{self, round, truncate, Reciprocal, Vec3};
-    pub use crate::model::{HitboxInput, Hitboxes, Pick, Placed, Skin};
+    pub use crate::model::{HitboxInput, Hitboxes, Pick, Placed, Skin, Tries};
     pub use crate::point::{ControlPoint, Transform};
     pub use crate::random::Random;
     pub use crate::report::Reason;
