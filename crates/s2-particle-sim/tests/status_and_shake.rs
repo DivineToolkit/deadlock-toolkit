@@ -36,6 +36,20 @@ fn a_status_effect_sets_the_materials_from_the_first_particle() {
     }
 }
 
+// 304DA0, 57B990: the parts of a vector are numbers of their own, and none is cut to a whole one.
+#[test]
+fn a_status_effect_leaves_out_only_what_is_minus_1() {
+    let scroll = class("C_INIT_InitVec", vec![("m_nOutputField", int(0)), ("m_InputValue", nums(&[0.0, -1.0, 2.5]))]);
+    let blend = init(Attribute::new(9).unwrap(), num(1.5));
+    let mut sim = drawn_by(1.0, vec![scroll, blend], class("C_OP_RenderStatusEffectCitadel", vec![]));
+    sim.step(FRAME);
+    let values = list(&sim).statuses.remove(0).values;
+    let value = |name: &str| values.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    let scroll = ["X", "Y", "Z"].map(|part| value(&format!("$SFXDetailTextureScroll{part}")));
+    assert_eq!(scroll, [Some(0.0), None, Some(2.5)]);
+    assert_eq!(value("$SFXDetailBlendMode"), Some(1.5));
+}
+
 fn shakes(fields: Vec<(&str, Node)>, inits: Vec<Node>) -> Vec<Vec<u64>> {
     let mut sim = drawn_by(2.0, inits, class("C_OP_RenderScreenShake", fields));
     (0..4)
