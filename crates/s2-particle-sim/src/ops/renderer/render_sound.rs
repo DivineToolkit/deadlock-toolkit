@@ -32,7 +32,7 @@ impl Renderer for Sound {
     type State = ();
 
     fn access(&self) -> Access {
-        Access::default()
+        Access { keep_order: true, ..Access::default() }
     }
 
     fn settings(&self) -> Nothing {

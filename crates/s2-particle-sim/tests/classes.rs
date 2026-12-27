@@ -135,7 +135,7 @@ fn decay_fills_holes_with_the_last_or_keeps_the_order() {
     let lives = |extra| lives_with(extra, vec![]);
     assert_eq!(lives(vec![]), [5.0, 7.0, 6.0]);
     assert_eq!(lives(vec![("m_bForcePreserveParticleOrder", yes())]), [5.0, 6.0, 7.0]);
-    // Some classes ask for the order by themselves, here also when they do not run.
+    // Some classes ask for the order by themselves.
     let sound = |off: Vec<(&str, Node)>| lives_with(vec![], vec![class("C_OP_RenderSound", off)]);
     assert_eq!([sound(vec![]), sound(vec![("m_bDisableOperator", yes())])], [[5.0, 6.0, 7.0], [5.0, 7.0, 6.0]]);
     // A dead rope point stays while one of its next two lives.
