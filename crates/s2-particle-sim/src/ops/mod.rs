@@ -25,6 +25,7 @@ mod force {
     pub mod curl_noise_force;
     pub mod intra_particle_force;
     pub mod local_acceleration_force;
+    pub mod per_particle_force;
     pub mod random_force;
     pub mod time_varying_force;
     pub mod turbulence_force;
@@ -48,9 +49,11 @@ mod initializer {
     pub mod create_within_sphere_transform;
     pub mod creation_noise;
     pub mod distance_to_cp_init;
+    pub mod distance_to_neighbor_cull;
     pub mod inherit_from_parent_particles;
     pub mod inherit_velocity;
     pub mod init_float;
+    pub mod init_float_collection;
     pub mod init_from_cp_snapshot;
     pub mod init_from_parent_killed;
     pub mod init_skinned_position_from_cp_snapshot;
@@ -80,6 +83,7 @@ mod initializer {
     pub mod remap_transform_orientation_to_rotations;
     pub mod remap_transform_to_vector;
     pub mod ring_wave;
+    pub mod sequence_from_cp;
     pub mod sequence_life_time;
     pub mod set_attribute_to_scalar_expression;
     pub mod set_float_attribute_to_vector_expression;
@@ -110,6 +114,7 @@ mod operator {
     pub mod distance_to_transform;
     pub mod end_cap_decay;
     pub mod end_cap_timed_decay;
+    pub mod end_cap_timed_freeze;
     pub mod fade_and_kill;
     pub mod fade_and_kill_for_tracers;
     pub mod fade_in;
@@ -123,7 +128,9 @@ mod operator {
     pub mod lerp_end_cap_scalar;
     pub mod lerp_end_cap_vector;
     pub mod lerp_scalar;
+    pub mod lerp_to_initial_position;
     pub mod lerp_vector;
+    pub mod lock_points;
     pub mod lock_to_bone;
     pub mod lock_to_saved_sequential_path_v2;
     pub mod maintain_sequential_path;
@@ -146,6 +153,7 @@ mod operator {
     pub mod percentage_between_transforms;
     pub mod pin_particle_to_cp;
     pub mod plane_cull;
+    pub mod point_vector_at_next_particle;
     pub mod position_lock;
     pub mod radius_decay;
     pub mod ramp_scalar_linear;
@@ -157,14 +165,17 @@ mod operator {
     pub mod remap_control_point_orientation_to_rotation;
     pub mod remap_cp_to_scalar;
     pub mod remap_cp_to_vector;
+    pub mod remap_cp_velocity_to_vector;
     pub mod remap_cross_product_of_two_vectors_to_vector;
     pub mod remap_direction_to_cp_to_vector;
+    pub mod remap_distance_to_line_segment_to_scalar;
     pub mod remap_particle_count_on_scalar_end_cap;
     pub mod remap_scalar;
     pub mod remap_speed;
     pub mod remap_transform_orientation_to_rotations;
     pub mod remap_transform_orientation_to_yaw;
     pub mod remap_transform_to_velocity;
+    pub mod remap_vector_component_to_scalar;
     pub mod remap_vector_to_rotations;
     pub mod remap_vectorto_cp;
     pub mod remap_velocity_to_vector;
@@ -216,6 +227,7 @@ mod preemission {
     pub mod set_control_point_positions;
     pub mod set_control_point_rotation;
     pub mod set_control_point_to_center;
+    pub mod set_control_point_to_hmd;
     pub mod set_control_point_to_impact_point;
     pub mod set_control_point_to_player;
     pub mod set_control_point_to_vector_expression;
@@ -257,6 +269,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &force::curl_noise_force::CLASS,
     &force::intra_particle_force::CLASS,
     &force::local_acceleration_force::CLASS,
+    &force::per_particle_force::CLASS,
     &force::random_force::CLASS,
     &force::time_varying_force::CLASS,
     &force::turbulence_force::CLASS,
@@ -277,9 +290,11 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::create_within_sphere_transform::CLASS,
     &initializer::creation_noise::CLASS,
     &initializer::distance_to_cp_init::CLASS,
+    &initializer::distance_to_neighbor_cull::CLASS,
     &initializer::inherit_from_parent_particles::CLASS,
     &initializer::inherit_velocity::CLASS,
     &initializer::init_float::CLASS,
+    &initializer::init_float_collection::CLASS,
     &initializer::init_from_cp_snapshot::CLASS,
     &initializer::init_from_parent_killed::CLASS,
     &initializer::init_skinned_position_from_cp_snapshot::CLASS,
@@ -309,6 +324,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::remap_transform_orientation_to_rotations::CLASS,
     &initializer::remap_transform_to_vector::CLASS,
     &initializer::ring_wave::CLASS,
+    &initializer::sequence_from_cp::CLASS,
     &initializer::sequence_life_time::CLASS,
     &initializer::set_attribute_to_scalar_expression::CLASS,
     &initializer::set_float_attribute_to_vector_expression::CLASS,
@@ -336,6 +352,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::distance_to_transform::CLASS,
     &operator::end_cap_decay::CLASS,
     &operator::end_cap_timed_decay::CLASS,
+    &operator::end_cap_timed_freeze::CLASS,
     &operator::fade_and_kill::CLASS,
     &operator::fade_and_kill_for_tracers::CLASS,
     &operator::fade_in::CLASS,
@@ -349,7 +366,9 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::lerp_end_cap_scalar::CLASS,
     &operator::lerp_end_cap_vector::CLASS,
     &operator::lerp_scalar::CLASS,
+    &operator::lerp_to_initial_position::CLASS,
     &operator::lerp_vector::CLASS,
+    &operator::lock_points::CLASS,
     &operator::lock_to_bone::CLASS,
     &operator::lock_to_saved_sequential_path_v2::CLASS,
     &operator::maintain_sequential_path::CLASS,
@@ -372,6 +391,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::percentage_between_transforms::CLASS,
     &operator::pin_particle_to_cp::CLASS,
     &operator::plane_cull::CLASS,
+    &operator::point_vector_at_next_particle::CLASS,
     &operator::position_lock::CLASS,
     &operator::radius_decay::CLASS,
     &operator::ramp_scalar_linear::CLASS,
@@ -383,14 +403,17 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::remap_control_point_orientation_to_rotation::CLASS,
     &operator::remap_cp_to_scalar::CLASS,
     &operator::remap_cp_to_vector::CLASS,
+    &operator::remap_cp_velocity_to_vector::CLASS,
     &operator::remap_cross_product_of_two_vectors_to_vector::CLASS,
     &operator::remap_direction_to_cp_to_vector::CLASS,
+    &operator::remap_distance_to_line_segment_to_scalar::CLASS,
     &operator::remap_particle_count_on_scalar_end_cap::CLASS,
     &operator::remap_scalar::CLASS,
     &operator::remap_speed::CLASS,
     &operator::remap_transform_orientation_to_rotations::CLASS,
     &operator::remap_transform_orientation_to_yaw::CLASS,
     &operator::remap_transform_to_velocity::CLASS,
+    &operator::remap_vector_component_to_scalar::CLASS,
     &operator::remap_vector_to_rotations::CLASS,
     &operator::remap_vectorto_cp::CLASS,
     &operator::remap_velocity_to_vector::CLASS,
@@ -439,6 +462,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &preemission::set_control_point_positions::CLASS,
     &preemission::set_control_point_rotation::CLASS,
     &preemission::set_control_point_to_center::CLASS,
+    &preemission::set_control_point_to_hmd::CLASS,
     &preemission::set_control_point_to_impact_point::CLASS,
     &preemission::set_control_point_to_player::CLASS,
     &preemission::set_control_point_to_vector_expression::CLASS,

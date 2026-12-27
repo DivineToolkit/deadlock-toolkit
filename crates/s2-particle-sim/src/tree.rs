@@ -291,6 +291,12 @@ impl StepCx {
         self.with_child(k, |c| c.start_emitters(false));
     }
 
+    /// Freezes the system after this step and all below it now, until they are stopped or start anew (`47010`).
+    pub fn freeze(&mut self) {
+        self.freezes = true;
+        self.each_child(Sim::freeze);
+    }
+
     /// Stops child `k` at once.
     pub fn stop_child(&mut self, k: usize, stop: Stop) {
         self.with_child(k, |c| c.stop_now(stop));

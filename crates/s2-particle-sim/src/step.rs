@@ -245,6 +245,7 @@ impl Sim {
             stopped: false,
             stop: None,
             restarts: false,
+            freezes: false,
             emitters_done: false,
             parent: None,
             children,
@@ -418,6 +419,11 @@ impl Sim {
         self.cx.each_child(Sim::remember);
     }
 
+    pub(crate) fn freeze(&mut self) {
+        self.frozen = true;
+        self.cx.each_child(Sim::freeze);
+    }
+
     fn advance(&mut self, dt: f32, models: &mut DrawnModels<'_>) -> u32 {
         for stop in std::mem::take(&mut self.stops) {
             self.stop_now(stop);
@@ -449,6 +455,7 @@ impl Sim {
             self.cx.bounds = self.measure().unwrap_or(bounds::NOTHING);
         }
         self.frozen = self.cx.time.current > self.program.definition.stop_after;
+        self.frozen |= std::mem::take(&mut self.cx.freezes);
         steps
     }
 

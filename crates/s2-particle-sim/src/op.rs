@@ -116,6 +116,8 @@ pub struct StepCx {
     pub(crate) stopped: bool,
     pub(crate) stop: Option<Stop>,
     pub(crate) restarts: bool,
+    /// Whether a function froze the system in this step.
+    pub(crate) freezes: bool,
     /// What [`emitters_finished`](StepCx::emitters_finished) answers in this step.
     pub(crate) emitters_done: bool,
     /// The system above, there only while this one runs.
