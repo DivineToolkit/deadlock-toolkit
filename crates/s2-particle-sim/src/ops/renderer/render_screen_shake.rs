@@ -32,7 +32,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
 
 #[derive(Debug, Clone, Default)]
 struct Shaken {
-    /// Whether a frame was drawn since the last step: only then a step shakes.
+    /// Whether a frame was drawn since the last step: only then a step shakes. A system without particles is not (`42630`).
     drawn: bool,
     /// The particles that have just shaken.
     marked: Vec<usize>,
@@ -53,8 +53,8 @@ impl Renderer for Shake {
         ShakeSettings { only_at: self.only_at }
     }
 
-    fn remember(&self, state: &mut Shaken, _: &mut DrawCx<'_>) {
-        state.drawn = true;
+    fn remember(&self, state: &mut Shaken, cx: &mut DrawCx<'_>) {
+        state.drawn |= !cx.particles().is_empty();
     }
 
     fn follow(&self, state: &mut Shaken, cx: &mut DrawCx<'_>, shown: bool, _: usize) {

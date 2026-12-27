@@ -83,6 +83,23 @@ fn every_particle_shakes_the_screen_once() {
     assert!(drawn_by(2.0, vec![], class("C_OP_RenderScreenShake", vec![])).particles().is_stored(Attribute::SCRATCH_FLOAT));
 }
 
+// 42630
+#[test]
+fn a_late_particle_shakes_a_step_after_its_birth() {
+    let late = class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(1.0)), ("m_flStartTime", num(2.5 * f64::from(FRAME)))]);
+    let shake = class("C_OP_RenderScreenShake", vec![]);
+    let mut sim = sim(&effect(vec![("m_Emitters", arr(vec![late])), ("m_Renderers", arr(vec![shake]))]), 1);
+    let seen: Vec<_> = (0..8)
+        .map(|_| {
+            sim.step(FRAME);
+            (sim.particles().len(), list(&sim).shakes[0].records.len())
+        })
+        .collect();
+    let born = seen.iter().position(|s| s.0 == 1).unwrap();
+    assert!(born > 0, "{seen:?}");
+    assert_eq!((seen[born], seen[born + 1]), ((1, 0), (1, 1)), "{seen:?}");
+}
+
 // 2FF2C0: the mark is the attribute that many files take the amplitude from.
 #[test]
 fn a_particle_shakes_again_when_its_mark_is_overwritten() {
