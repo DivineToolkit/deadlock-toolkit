@@ -72,6 +72,9 @@ struct Shape {
 }
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
+    // Build 27678042 has them, the first in place of the points of both ends. Not traced.
+    b.expect_unset("m_PathParams");
+    b.expect_unset("m_bSaveOffset");
     let mut point = |field: &str| {
         let number = b.int(field)?;
         usize::try_from(number).map_err(|_| BuildError(Reason::Field { field: format!("{field} = {number}") }))

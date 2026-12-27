@@ -4,7 +4,7 @@ mod common;
 
 use common::*;
 use s2_kv3::Node;
-use s2_particle_sim::{Attribute, ControlPoint, Sim};
+use s2_particle_sim::{Attribute, ControlPoint, Reason, Sim};
 
 /// Particles that take the points of a bolt from (0, 0, 0) to (8, 0, 0), or as many of them as there are.
 fn bolt(more: Vec<(&str, Node)>) -> Sim {
@@ -35,6 +35,15 @@ fn bolt(more: Vec<(&str, Node)>) -> Sim {
 
 fn along(sim: &Sim) -> Vec<f32> {
     (0..sim.count()).map(|i| sim.particles().vector(Attribute::POSITION, i)[0]).collect()
+}
+
+#[test]
+fn the_fields_of_a_newer_game_are_named() {
+    let of = |field, value| reasons(&effect(vec![("m_PreEmissionOperators", arr(vec![class("C_OP_LightningSnapshotGenerator", vec![(field, value)])]))]));
+    let named = |field: &str| vec![Reason::Field { field: field.to_owned() }];
+    assert_eq!(of("m_PathParams", obj(vec![("m_nStartControlPointNumber", int(3))])), named("m_PathParams"));
+    assert_eq!(of("m_bSaveOffset", yes()), named("m_bSaveOffset"));
+    assert_eq!(of("m_bSaveOffset", Node::new(s2_kv3::WireType::False, s2_kv3::Val::None)), []);
 }
 
 // 291C80
