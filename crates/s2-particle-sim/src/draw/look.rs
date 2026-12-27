@@ -231,6 +231,7 @@ fn settings(b: &mut Build<'_>, overbright: &FloatValue) -> Result<SpriteSettings
         alpha_reference: alpha_reference(b)?,
         outline: None,
         soft_edges: None,
+        camera_bias: 0.0,
     })
 }
 

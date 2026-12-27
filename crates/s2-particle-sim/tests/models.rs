@@ -174,6 +174,21 @@ fn visibility_inputs_stay_reported() {
     assert!(matches!(&found[..], [Reason::Field { field }] if field == "VisibilityInputs"), "{found:?}");
 }
 
+// 2D9A40, 2E0130, 2E8BC0
+#[test]
+fn only_sprites_move_to_the_camera() {
+    let of = |name| {
+        let inputs = obj(vec![("m_flCameraBias", num(24.0)), ("m_flProxyRadius", num(8.0)), ("m_flAlphaScaleMin", num(0.5))]);
+        let e = effect(vec![("m_Renderers", arr(vec![class(name, vec![("VisibilityInputs", inputs)])]))]);
+        assert_eq!(reasons(&e), [], "{name}");
+        program(&e).renderers().next().map(|(_, s)| s)
+    };
+    assert!(matches!(of("C_OP_RenderSprites"), Some(RendererSettings::Sprite(s)) if s.camera_bias == 24.0));
+    for name in ["C_OP_RenderTrails", "C_OP_RenderRopes", "C_OP_RenderModels", "C_OP_RenderProjected"] {
+        assert!(of(name).is_some(), "{name}");
+    }
+}
+
 #[test]
 fn a_model_stops_being_translucent_when_told() {
     let mut sim = drawn_as(1.0, vec![], vec![]);

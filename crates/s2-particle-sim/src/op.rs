@@ -1202,6 +1202,16 @@ impl<'a> Build<'a> {
         Ok(point || inputs.effective("m_flRadiusScaleFOVBase")?.value().is_some_and(|v| matches!(v, Value::Float(f) if *f > 0.0)))
     }
 
+    /// Without a point to watch or a field of view the visibility inputs hold only the camera's bias, which nothing but a
+    /// sprite reads (`2D9A40`, `2E0130`; `2E8BC0` keeps it, and no code of that class reads it).
+    #[doc(hidden)]
+    pub fn ignore_unwatched(&mut self) -> Result<(), BuildError> {
+        if !self.is_watched()? {
+            self.ignore(&["VisibilityInputs"]);
+        }
+        Ok(())
+    }
+
     /// Fields that never change what this crate computes.
     pub fn ignore(&mut self, fields: &[&str]) {
         self.read.extend(fields.iter().map(|f| (*f).to_owned()));

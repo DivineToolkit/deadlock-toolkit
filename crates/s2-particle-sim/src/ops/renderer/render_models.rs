@@ -136,6 +136,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         variables: variables.iter().map(|(name, ..)| name.clone()).collect(),
         shadows: !b.bool_or("m_bDisableShadows", false)?,
     };
+    b.ignore_unwatched()?;
     unsupported(b)?;
     let place = placing(b)?;
     let animation = animated(b)?;

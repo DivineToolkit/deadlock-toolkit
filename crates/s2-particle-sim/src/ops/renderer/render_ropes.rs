@@ -44,6 +44,7 @@ struct Along {
 // The defaults are those of the constructor, `2DFF20`.
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let look = Look::new(b)?;
+    b.ignore_unwatched()?;
     // Which particle's lifetime or frame a segment goes by is not read.
     b.expect("m_nAnimationType", look.settings().animation == Animation::FixedRate);
     b.expect_false("m_bDrawAsOpaque")?;

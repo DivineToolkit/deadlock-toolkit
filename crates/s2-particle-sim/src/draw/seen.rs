@@ -24,15 +24,11 @@ fn dot(a: Vec3, b: Vec3) -> f32 {
 }
 
 impl Seen {
-    /// `None` when the renderer watches no point.
-    pub fn new(b: &mut Build<'_>) -> Result<Option<Seen>, BuildError> {
-        if !b.is_watched()? {
-            return Ok(None);
-        }
+    /// `None` when the renderer watches no point; with it how far it moves its particles to the camera.
+    pub fn new(b: &mut Build<'_>) -> Result<(Option<Seen>, f32), BuildError> {
         b.object("VisibilityInputs", |b| {
             let point = usize::try_from(b.int_or("m_nCPin", -1)?).ok();
             let bias = b.float_or("m_flCameraBias", 0.0)?;
-            b.expect("m_flCameraBias", bias == 0.0);
             // What it does beyond this was not looked for; no effect of the game sets it.
             let view = b.float_or("m_flRadiusScaleFOVBase", 0.0)?;
             b.expect("m_flRadiusScaleFOVBase", view <= 0.0);
@@ -46,7 +42,7 @@ impl Seen {
             let radius = range("m_flRadiusScaleMin", "m_flRadiusScaleMax", [1.0; 2])?;
             let proxy = b.float_or("m_flProxyRadius", 1.0)?;
             let axes = [b.bool_or("m_bDotCPAngles", true)?, b.bool_or("m_bDotCameraAngles", false)?];
-            Ok(point.map(|p| Seen { point: p.min(63), proxy, input, distance, dot, axes, alpha, radius }))
+            Ok((point.map(|p| Seen { point: p.min(63), proxy, input, distance, dot, axes, alpha, radius }), bias))
         })
     }
 

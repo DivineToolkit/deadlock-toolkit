@@ -2,12 +2,18 @@
 use s2_particle_sim::draw::{linear, DrawCx, Look, Orientation, Outline, Scales, Seen, SoftEdges, Sort, SpriteBatch, SpriteParams, SpriteSettings};
 use s2_particle_sim::op::prelude::*;
 
-pub static CLASS: ClassDef =
-    ClassDef { name: "C_OP_RenderSprites", list: List::Renderers, engine: &[0x2D4710, 0x2D70A0, 0x2CB730, 0x2C6520, 0x2D22F0, 0x2CA9C0], notes: &[], build };
+pub static CLASS: ClassDef = ClassDef {
+    name: "C_OP_RenderSprites",
+    list: List::Renderers,
+    engine: &[0x2D4710, 0x2D70A0, 0x2CB730, 0x2C6520, 0x2D22F0, 0x2CA9C0, 0x028B90],
+    notes: &[],
+    build,
+};
 
 struct Sprites {
     look: Look,
     seen: Option<Seen>,
+    camera_bias: f32,
     yaw_with_normal: bool,
     outline: Option<Outline>,
     soft_edges: Option<SoftEdges>,
@@ -20,10 +26,12 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     // The point is only named to those who ask which points an effect uses (`358F50`).
     b.ignore(&["m_flSubPixelAAScale", "m_nOrientationControlPoint"]);
     let yaw_with_normal = b.bool("m_bUseYawWithNormalAligned")?;
+    let (seen, camera_bias) = Seen::new(b)?;
     let whole = look.settings().alpha_reference.is_none();
     Ok(Built::renderer(Sprites {
         look,
-        seen: Seen::new(b)?,
+        seen,
+        camera_bias,
         yaw_with_normal,
         outline: outline(b)?.filter(|_| whole),
         soft_edges: soft_edges(b)?.filter(|_| whole),
@@ -76,7 +84,8 @@ impl Renderer for Sprites {
     }
 
     fn settings(&self) -> SpriteSettings {
-        let mut settings = SpriteSettings { outline: self.outline, soft_edges: self.soft_edges, ..self.look.settings().clone() };
+        let (outline, soft_edges, camera_bias) = (self.outline, self.soft_edges, self.camera_bias);
+        let mut settings = SpriteSettings { outline, soft_edges, camera_bias, ..self.look.settings().clone() };
         // `F_NORMAL_MAP` turns `F_REFRACT` off.
         if settings.normal_map.is_some() {
             settings.refraction = None;

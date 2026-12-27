@@ -35,6 +35,8 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     // Nor was a reader of this found; the game's files only ever turn it off.
     b.ignore(&["m_bProjectWater"]);
     b.ignore(&["m_bCannotBeRefracted"]);
+    // No code of the class reads them.
+    b.ignore(&["VisibilityInputs"]);
     Ok(Built::renderer(Projected {
         settings: ProjectedSettings {
             materials,

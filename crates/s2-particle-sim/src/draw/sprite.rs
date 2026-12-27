@@ -287,6 +287,9 @@ pub struct SpriteSettings {
     pub outline: Option<Outline>,
     /// As `outline`.
     pub soft_edges: Option<SoftEdges>,
+    /// How far each sprite stands nearer to the camera than its record says (`28B90`): p is drawn at
+    /// `p - unit(p - eye) * camera_bias`, with the radius it has.
+    pub camera_bias: f32,
 }
 
 /// A sprite renderer's values for one frame.
