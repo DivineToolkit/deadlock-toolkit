@@ -138,12 +138,14 @@ impl Found<'_> {
     // `394DD0`, `394ED0`
     fn add(&mut self, field: &str, point: i64, component: Option<i64>, kind: PointKind, does: Does) {
         let Ok(point) = usize::try_from(point) else { return };
-        let component = match component.map(usize::try_from) {
-            None => None,
-            Some(Ok(c)) if c < 3 => Some(c),
+        let Does { reads, sets, of_children } = does;
+        let (component, sets) = match component.map(usize::try_from) {
+            None => (None, sets),
+            Some(Ok(c)) if c < 3 => (Some(c), sets),
+            // It reads something, but not the number it names.
+            Some(Ok(_)) if reads => (None, false),
             Some(_) => return,
         };
-        let Does { reads, sets, of_children } = does;
         let point = point.min(POINTS - 1);
         let new = PointUse {
             point,
@@ -171,6 +173,11 @@ impl Found<'_> {
         self.add(field, self.int(field), Some(self.int(component)), kind, does);
     }
 
+    /// A part of which a negative component is read too, unlike others where it stands for none.
+    fn any_part(&mut self, field: &str, component: &str, kind: PointKind, does: Does) {
+        self.add(field, self.int(field), Some(self.int(component)).filter(|c| *c >= 0), kind, does);
+    }
+
     fn range(&mut self, field: &str, points: std::ops::Range<i64>, kind: PointKind, does: Does) {
         for p in points.start.max(0)..points.end.min(POINTS as i64) {
             self.add(field, p, None, kind, does);
@@ -187,7 +194,7 @@ impl Found<'_> {
     // `38CA00`
     fn float_input(&mut self, field: &str, source: &FloatSource, per_particle: bool) {
         match source {
-            FloatSource::ControlPoint { control_point, component } => self.input(field, *control_point, Some(*component), PointKind::Value),
+            FloatSource::ControlPoint { control_point, component } => self.input(field, *control_point, Some(*component).filter(|c| *c >= 0), PointKind::Value),
             FloatSource::ControlPointChangeAge { control_point }
             | FloatSource::ControlPointSpeed { control_point }
             | FloatSource::ControlPointDistance { control_point } => self.input(field, *control_point, None, PointKind::Position),

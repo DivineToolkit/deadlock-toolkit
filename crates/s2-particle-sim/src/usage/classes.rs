@@ -177,7 +177,6 @@ const PLAIN: &[(&[&str], &[Row])] = &[
     ),
     (&["C_OP_RemapAverageScalarValuetoCP"], &[part("m_nOutControlPointNumber", "m_nOutVectorField", Value, SETS)]),
     (&["C_OP_RemapBoundingVolumetoCP", "C_OP_RemapVectortoCP"], &[whole("m_nOutControlPointNumber", Value, SETS)]),
-    (&["C_OP_RemapCPtoCP"], &[whole("m_nInputControlPoint", Position, READS), part("m_nOutputControlPoint", "m_nOutputField", Value, BOTH)]),
     (&["C_OP_RemapControlPointOrientationToRotation"], &[whole("m_nCP", Orientation, READS)]),
     (
         &["C_OP_RemapDistanceToLineSegmentToScalar", "C_OP_RemapDistanceToLineSegmentToVector"],
@@ -348,12 +347,8 @@ fn conditional(f: &mut Found<'_>, class: &str, behavior_version: i64) {
             f.whole("m_nOutputCP", Value, SETS);
         }
         "C_OP_LagCompensation" => {
-            if f.int("m_nDesiredVelocityCPField") < 0 {
-                f.whole("m_nDesiredVelocityCP", Velocity, READS);
-            } else {
-                f.part("m_nDesiredVelocityCP", "m_nDesiredVelocityCPField", Velocity, READS);
-            }
-            f.part("m_nLatencyCP", "m_nLatencyCPField", Value, READS);
+            f.any_part("m_nDesiredVelocityCP", "m_nDesiredVelocityCPField", Velocity, READS);
+            f.any_part("m_nLatencyCP", "m_nLatencyCPField", Value, READS);
         }
         "C_OP_MoveToHitbox" | "C_OP_WorldCollideConstraint" => f.add("", 0, None, Position, READS),
         "C_OP_MovementPlaceOnGround" => {
@@ -367,7 +362,17 @@ fn conditional(f: &mut Found<'_>, class: &str, behavior_version: i64) {
             (true, false) => f.whole("m_nControlPointNumber", Orientation, READS),
             (false, _) => f.whole("m_nControlPointNumber", Placement, READS),
         },
-        "C_OP_RemapCPtoScalar" => f.part("m_nCPInput", "m_nField", PointKind::of(f.int("m_nFieldOutput")), READS),
+        "C_OP_RemapCPtoCP" => {
+            f.whole("m_nInputControlPoint", Position, READS);
+            // It blends from the number of the input's field (`288A70`).
+            if f.int("m_nInputField") == f.int("m_nOutputField") {
+                f.part("m_nOutputControlPoint", "m_nOutputField", Value, BOTH);
+            } else {
+                f.part("m_nOutputControlPoint", "m_nInputField", Value, READS);
+                f.part("m_nOutputControlPoint", "m_nOutputField", Value, SETS);
+            }
+        }
+        "C_OP_RemapCPtoScalar" => f.any_part("m_nCPInput", "m_nField", PointKind::of(f.int("m_nFieldOutput")), READS),
         "C_OP_RemapCPtoVector" => {
             f.whole("m_nCPInput", PointKind::of(f.int("m_nFieldOutput")), READS);
             f.whole("m_nLocalSpaceCP", Placement, READS);

@@ -31,7 +31,7 @@ fn a_function_names_its_points() {
         ("m_flInput1", point("PF_TYPE_CONTROL_POINT_COMPONENT", vec![("m_nControlPoint", int(5)), ("m_nVectorComponent", int(2))])),
     ];
     assert_eq!(uses("m_PreEmissionOperators", "C_OP_SetControlPointFieldToScalarExpression", members), ["m_nOutputCP 3.1 Value rw", "m_flInput1 5.2 Value r"]);
-    // A component the point does not have is no use of it.
+    // A negative component is none here.
     assert_eq!(uses("m_PreEmissionOperators", "C_OP_SetControlPointFieldToScalarExpression", vec![("m_nOutVectorField", int(-1))]), [""; 0]);
     let members = vec![("m_nFirstControlPoint", int(4)), ("m_nNumControlPoints", int(2)), ("m_bSetOrientation", yes())];
     assert_eq!(uses("m_Operators", "C_OP_SetChildControlPoints", members), ["m_nFirstControlPoint 4 Placement wc", "m_nFirstControlPoint 5 Placement wc"]);
@@ -41,6 +41,34 @@ fn a_function_names_its_points() {
     let between = [ends[0], ends[1], "m_PathParams 5 Position r"];
     assert_eq!(uses("m_Initializers", "C_INIT_CreateSequentialPathV2", members.clone()), between);
     assert_eq!(uses("m_Initializers", "C_INIT_CreateSequentialPath", members), ends);
+}
+
+#[test]
+fn a_component_that_is_none_reads_the_whole_point() {
+    let input = |c| {
+        let from = vec![("m_nControlPoint", int(5)), ("m_nVectorComponent", int(c))];
+        uses("m_Initializers", "C_INIT_InitFloat", vec![("m_InputValue", point("PF_TYPE_CONTROL_POINT_COMPONENT", from))])
+    };
+    assert_eq!([-1, 0, 2, 3].map(input).concat(), ["5", "5.0", "5.2", "5"].map(|p| format!("m_InputValue {p} Value r")));
+    let scalar = |c| uses("m_Operators", "C_OP_RemapCPtoScalar", vec![("m_nCPInput", int(4)), ("m_nField", int(c)), ("m_nFieldOutput", int(3))]);
+    assert_eq!([-1, 1, 3].map(scalar).concat(), ["4", "4.1", "4"].map(|p| format!("m_nCPInput {p} Value r")));
+    let lag = |c| uses("m_PreEmissionOperators", "C_OP_LagCompensation", vec![("m_nLatencyCP", int(2)), ("m_nLatencyCPField", int(c))]);
+    assert_eq!([-1, 1].map(lag).concat(), ["m_nLatencyCP 2 Value r", "m_nLatencyCP 2.1 Value r"]);
+    // Nothing is set by a number that is none.
+    let both = vec![("m_nOutputCP", int(3)), ("m_nOutVectorField", int(3))];
+    assert_eq!(uses("m_PreEmissionOperators", "C_OP_SetControlPointFieldToScalarExpression", both), ["m_nOutputCP 3 Value r"]);
+}
+
+#[test]
+fn a_remapped_part_blends_from_the_field_of_the_input() {
+    let remap = |from, to| {
+        let points = [("m_nInputControlPoint", int(1)), ("m_nOutputControlPoint", int(3))];
+        let fields = [("m_nInputField", int(from)), ("m_nOutputField", int(to))];
+        uses("m_PreEmissionOperators", "C_OP_RemapCPtoCP", points.into_iter().chain(fields).collect())
+    };
+    let input = "m_nInputControlPoint 1 Position r";
+    assert_eq!(remap(1, 1), [input, "m_nOutputControlPoint 3.1 Value rw"]);
+    assert_eq!(remap(2, 0), [input, "m_nOutputControlPoint 3.2 Value r", "m_nOutputControlPoint 3.0 Value w"]);
 }
 
 #[test]
