@@ -1,5 +1,6 @@
 //! What a renderer hands to the page that draws: fixed settings once, values and one record per particle each frame.
 
+mod beam;
 mod cable;
 mod lamp;
 mod light;
@@ -14,6 +15,7 @@ mod sprite;
 mod status;
 mod strip;
 
+pub use beam::{BeamBatch, BeamRecord, BeamSettings};
 pub use cable::{CableBatch, CableParams, CableSettings};
 pub use lamp::falloff_curve;
 #[doc(hidden)]
@@ -60,6 +62,7 @@ pub enum RendererSettings {
     Omni(OmniSettings),
     Status(StatusSettings),
     Shake(ShakeSettings),
+    Beam(BeamSettings),
 }
 
 /// One frame of one system. Reuse it: its buffers are kept.
@@ -80,6 +83,7 @@ pub struct DrawList {
     pub statuses: Vec<StatusBatch>,
     /// For the camera.
     pub shakes: Vec<ShakeBatch>,
+    pub beams: Vec<BeamBatch>,
 }
 
 /// What one renderer fills in for one frame: one kind of [`DrawList`]'s batches.
@@ -114,6 +118,8 @@ pub struct DrawCx<'a> {
     pub first: usize,
     /// Where they are asked for no more, though they draw random numbers for all behind too.
     pub last: usize,
+    /// Where float inputs end and draw no more; past the last particle for all there are.
+    pub end: usize,
 }
 
 impl<'a> DrawCx<'a> {
@@ -121,7 +127,19 @@ impl<'a> DrawCx<'a> {
         let (particles, time) = (&cx.particles, cx.time);
         let ran_past = particles.before(Attribute::POSITION, 0).is_some() && time.current > time.target && time.target >= time.previous;
         let between = ran_past.then(|| (time.target - time.previous) / (time.current - time.previous));
-        DrawCx { particles, points: &cx.points, models: &cx.models, time, random, reciprocal: cx.reciprocal, between, gate: None, first: 0, last: usize::MAX }
+        DrawCx {
+            particles,
+            points: &cx.points,
+            models: &cx.models,
+            time,
+            random,
+            reciprocal: cx.reciprocal,
+            between,
+            gate: None,
+            first: 0,
+            last: usize::MAX,
+            end: usize::MAX,
+        }
     }
 
     /// Evaluates the strength of the function once more, as some do in the step, and says whether it is above 0.
@@ -206,7 +224,7 @@ impl Scope for DrawCx<'_> {
             points: self.points,
             time: &self.time,
             random: self.random,
-            span: Span { first: self.first, asked: self.last, ..Span::default() },
+            span: Span { first: self.first, end: self.end, asked: self.last, ..Span::default() },
         }
     }
 
