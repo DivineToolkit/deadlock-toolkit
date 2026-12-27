@@ -206,6 +206,9 @@ fn settings(b: &mut Build<'_>, overbright: &FloatValue) -> Result<SpriteSettings
         2 => Animation::ManualFrames,
         _ => Animation::FixedRate,
     };
+    // `2D1AE0`: with that mode the test stays as it is.
+    let tests = [b.bool_or("m_bDisableZBuffering", false)?, b.bool_or("m_bReverseZBuffering", false)?];
+    let [off, reversed] = tests.map(|on| on && blend != BlendMode::Lighten);
     Ok(SpriteSettings {
         blend,
         orientation: orientation(b)?,
@@ -226,7 +229,8 @@ fn settings(b: &mut Build<'_>, overbright: &FloatValue) -> Result<SpriteSettings
             2 => Feathering::Required,
             _ => Feathering::Off,
         },
-        disable_depth_test: b.bool_or("m_bDisableZBuffering", false)?,
+        disable_depth_test: off,
+        reverse_depth_test: reversed && !off,
         only_in_glow: b.bool_or("m_bOnlyRenderInEffectsBloomPass", false)?,
         alpha_reference: alpha_reference(b)?,
         outline: None,
@@ -305,7 +309,7 @@ fn texture(b: &mut Build<'_>) -> Result<Option<(SpriteTexture, TextureInputs)>, 
 
 /// Fields that change the picture and are not passed on, each with the value for which it does nothing.
 fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
-    for off in ["m_bOnlyRenderInEffectsWaterPass", "m_bOnlyRenderInEffecsGameOverlay", "m_bReverseZBuffering"] {
+    for off in ["m_bOnlyRenderInEffectsWaterPass", "m_bOnlyRenderInEffecsGameOverlay"] {
         b.expect_false(off)?;
     }
     let shader = b.choice_or("m_nShaderType", 0)?;

@@ -112,6 +112,8 @@ pub struct StripSettings {
     pub end_fade_dot: f32,
     pub feathering: Feathering,
     pub disable_depth_test: bool,
+    /// See [`SpriteSettings::reverse_depth_test`].
+    pub reverse_depth_test: bool,
     /// Whether it is drawn only into the small picture that the bloom is made of, which adds it without a threshold: it is
     /// never seen sharp (`m_bOnlyRenderInEffectsBloomPass`).
     pub only_in_glow: bool,
@@ -148,6 +150,7 @@ impl StripSettings {
             end_fade_dot: look.end_fade_dot,
             feathering: look.feathering,
             disable_depth_test: look.disable_depth_test,
+            reverse_depth_test: look.reverse_depth_test,
             only_in_glow: look.only_in_glow,
             alpha_reference: look.alpha_reference,
             limits_size: false,

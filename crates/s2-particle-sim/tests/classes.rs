@@ -296,7 +296,7 @@ fn what_a_class_cannot_do_is_named() {
             "m_Renderers",
             class(
                 "C_OP_RenderSprites",
-                vec![("m_bOnlyRenderInEffectsWaterPass", yes()), ("m_bReverseZBuffering", Node::new(s2_kv3::WireType::False, s2_kv3::Val::None))]
+                vec![("m_bOnlyRenderInEffectsWaterPass", yes()), ("m_bOnlyRenderInEffecsGameOverlay", Node::new(s2_kv3::WireType::False, s2_kv3::Val::None))]
             )
         ),
         [field("m_bOnlyRenderInEffectsWaterPass")]
@@ -338,6 +338,29 @@ fn the_original_model_matters_only_when_the_game_gives_one() {
     assert_eq!(of(vec![]), []);
     let given = obj(vec![("m_nType", s("PM_TYPE_CONTROL_POINT")), ("m_nControlPoint", int(0))]);
     assert_eq!(of(vec![("m_modelInput", given)]), [Reason::Field { field: "m_bOriginalModel".into() }]);
+}
+
+// 2D1AE0
+#[test]
+fn the_depth_test_can_be_off_or_reversed() {
+    let of = |name, fields: &[&'static str], blend| {
+        let fields = fields.iter().map(|f| (*f, yes())).chain([("m_nOutputBlendMode", s(blend))]).collect();
+        let p = program(&effect(vec![("m_Renderers", arr(vec![class(name, fields)]))]));
+        assert!(p.report().is_exact(), "{:?}", p.report());
+        let (_, settings) = p.renderers().next().unwrap();
+        match settings {
+            RendererSettings::Sprite(s) => (s.disable_depth_test, s.reverse_depth_test),
+            RendererSettings::Strip(s) => (s.disable_depth_test, s.reverse_depth_test),
+            other => panic!("{other:?}"),
+        }
+    };
+    let (off, reversed, add) = ("m_bDisableZBuffering", "m_bReverseZBuffering", "PARTICLE_OUTPUT_BLEND_MODE_ADD");
+    for name in ["C_OP_RenderSprites", "C_OP_RenderRopes", "C_OP_RenderTrails"] {
+        assert_eq!(of(name, &[], add), (false, false));
+        assert_eq!(of(name, &[reversed], add), (false, true));
+        assert_eq!(of(name, &[off, reversed], add), (true, false));
+        assert_eq!(of(name, &[off, reversed], "PARTICLE_OUTPUT_BLEND_MODE_LIGHTEN"), (false, false));
+    }
 }
 
 // 2F9650

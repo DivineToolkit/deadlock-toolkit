@@ -279,6 +279,9 @@ pub struct SpriteSettings {
     pub end_fade_dot: f32,
     pub feathering: Feathering,
     pub disable_depth_test: bool,
+    /// Drawn only where something solid stands nearer to the camera, so never over an empty background nor level with it
+    /// (`m_bReverseZBuffering`). Never together with `disable_depth_test`.
+    pub reverse_depth_test: bool,
     /// Whether it is drawn only into the small picture that the bloom is made of, which adds it without a threshold: it is
     /// never seen sharp (`m_bOnlyRenderInEffectsBloomPass`).
     pub only_in_glow: bool,
