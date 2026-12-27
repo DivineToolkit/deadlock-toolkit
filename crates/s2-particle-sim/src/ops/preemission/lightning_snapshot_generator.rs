@@ -72,14 +72,14 @@ struct Shape {
 }
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
-    // Build 27678042 has them, the first in place of the points of both ends. Not traced.
-    b.expect_unset("m_PathParams");
-    b.expect_unset("m_bSaveOffset");
-    let mut point = |field: &str| {
-        let number = b.int(field)?;
+    let point = |b: &mut Build<'_>, field: &str, absent: i32| {
+        let number = b.int_or(field, absent)?;
         usize::try_from(number).map_err(|_| BuildError(Reason::Field { field: format!("{field} = {number}") }))
     };
-    let (snapshot, ends) = (point("m_nCPSnapshot")?, [point("m_nCPStartPnt")?, point("m_nCPEndPnt")?]);
+    let snapshot = point(b, "m_nCPSnapshot", 0)?;
+    // Everything else in it bends the bolt, which is not done here: it is reported as unread. This class alone ends at 1.
+    let ends = b.object("m_PathParams", |o| Ok([point(o, "m_nStartControlPointNumber", 0)?, point(o, "m_nEndControlPointNumber", 1)?]))?;
+    b.expect_false("m_bSaveOffset")?;
     Ok(Built::operator(Lightning {
         snapshot,
         ends,
@@ -207,7 +207,15 @@ impl Lightning {
         let uv = self.uv_offset.collection(cx);
         let radii = self.radii.each_ref().map(|r| r.collection(cx));
         let pool = truncate(self.pool.collection(cx));
-        let [start, end] = self.ends.map(|p| cx.points.get(p).position);
+        // Between the last frame and this one at its very end, which can differ from the point by rounding (`4D1A0`).
+        let [start, end] = self.ends.map(|p| {
+            let (now, before) = (cx.points.get(p).position, cx.points.previous(p).position);
+            if cx.time.dt == 0.0 {
+                now
+            } else {
+                std::array::from_fn(|k| (now[k] - before[k]) + before[k])
+            }
+        });
         let shape = Shape {
             end,
             uv_end: uv + uv_scale,

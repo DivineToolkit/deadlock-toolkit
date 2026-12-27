@@ -1240,13 +1240,6 @@ impl<'a> Build<'a> {
         }
     }
 
-    /// Reports a field of a newer game that the file has and that is not false, also when the class is not known to have it.
-    pub fn expect_unset(&mut self, field: &str) {
-        self.read.insert(field.to_owned());
-        let set = self.object.stored().any(|(name, node)| name == field && node.ty != s2_kv3::WireType::False);
-        self.expect(field, !set);
-    }
-
     /// Reports a difference to the game that the fields bring with them.
     pub fn differs(&mut self, reason: Reason) {
         self.reasons.push(reason);

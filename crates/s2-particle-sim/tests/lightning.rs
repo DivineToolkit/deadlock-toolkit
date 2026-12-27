@@ -4,12 +4,12 @@ mod common;
 
 use common::*;
 use s2_kv3::Node;
-use s2_particle_sim::{Attribute, ControlPoint, Reason, Sim};
+use s2_particle_sim::{Attribute, ControlPoint, Program, Reason, Sim};
 
 /// Particles that take the points of a bolt from (0, 0, 0) to (8, 0, 0), or as many of them as there are.
 fn bolt(more: Vec<(&str, Node)>) -> Sim {
-    let point = |name, n| (name, int(n));
-    let mut fields = vec![point("m_nCPSnapshot", 2), point("m_nCPStartPnt", 3), point("m_nCPEndPnt", 4)];
+    let ends = obj(vec![("m_nStartControlPointNumber", int(3)), ("m_nEndControlPointNumber", int(4))]);
+    let mut fields = vec![("m_nCPSnapshot", int(2)), ("m_PathParams", ends)];
     let plain = [("m_flSegments", 2.0), ("m_flOffset", 0.0), ("m_flOffsetDecay", 0.5), ("m_flRecalcRate", 0.0), ("m_flUVScale", 1.0)];
     fields.extend(plain.map(|(name, v)| (name, num(v))));
     fields.extend([("m_flSplitRate", 0.0), ("m_flRadiusStart", 1.0), ("m_flRadiusEnd", 3.0)].map(|(name, v)| (name, num(v))));
@@ -37,13 +37,49 @@ fn along(sim: &Sim) -> Vec<f32> {
     (0..sim.count()).map(|i| sim.particles().vector(Attribute::POSITION, i)[0]).collect()
 }
 
+// 2925E0 of build 27678042 bends the bolt when its middle is not halfway, or when the offset is saved.
 #[test]
-fn the_fields_of_a_newer_game_are_named() {
+fn only_what_bends_a_bolt_is_named() {
     let of = |field, value| reasons(&effect(vec![("m_PreEmissionOperators", arr(vec![class("C_OP_LightningSnapshotGenerator", vec![(field, value)])]))]));
-    let named = |field: &str| vec![Reason::Field { field: field.to_owned() }];
-    assert_eq!(of("m_PathParams", obj(vec![("m_nStartControlPointNumber", int(3))])), named("m_PathParams"));
-    assert_eq!(of("m_bSaveOffset", yes()), named("m_bSaveOffset"));
+    let path = |more: Vec<(&'static str, Node)>| {
+        let straight = vec![
+            ("m_nStartControlPointNumber", int(3)),
+            ("m_nEndControlPointNumber", int(4)),
+            ("m_nMidControlPointNumber", int(-1)),
+            ("m_flBulge", num(0.0)),
+            ("m_flMidPoint", num(0.5)),
+        ];
+        let kept = straight.into_iter().filter(|(name, _)| more.iter().all(|(other, _)| other != name)).collect::<Vec<_>>();
+        of("m_PathParams", obj([kept, more].concat()))
+    };
+    assert_eq!(path(vec![]), []);
     assert_eq!(of("m_bSaveOffset", Node::new(s2_kv3::WireType::False, s2_kv3::Val::None)), []);
+    let named = |field: &str| vec![Reason::Field { field: field.to_owned() }];
+    assert_eq!(of("m_bSaveOffset", yes()), named("m_bSaveOffset"));
+    for (field, value) in [("m_nMidControlPointNumber", int(5)), ("m_flBulge", num(2.0)), ("m_flMidPoint", num(0.25)), ("m_nStartControlPointNumber", int(-1))]
+    {
+        let told = if field == "m_nStartControlPointNumber" { format!("{field} = -1") } else { field.to_owned() };
+        assert_eq!(path(vec![(field, value)]), named(&format!("m_PathParams.{told}")));
+    }
+}
+
+/// The control points it asks for and the one it sets.
+#[test]
+fn the_points_of_a_bolt_are_found() {
+    let points = |fields| {
+        let mut file = effect(vec![("m_PreEmissionOperators", arr(vec![class("C_OP_LightningSnapshotGenerator", fields)]))]);
+        file.upgrade().unwrap();
+        assert_eq!(reasons(&file), []);
+        let program = Program::build(&file).unwrap();
+        let mut points: Vec<usize> = program.report().functions.iter().flat_map(|f| f.points.iter().map(|u| u.point)).collect();
+        points.sort_unstable();
+        points
+    };
+    let path = |fields| ("m_PathParams", obj(fields));
+    assert_eq!(points(vec![("m_nCPSnapshot", int(2)), path(vec![("m_nStartControlPointNumber", int(3)), ("m_nEndControlPointNumber", int(4))])]), [2, 3, 4]);
+    // Without a word of the file it goes from 0 to 1.
+    assert_eq!(points(vec![("m_nCPSnapshot", int(2))]), [0, 1, 2]);
+    assert_eq!(points(vec![("m_nCPSnapshot", int(2)), path(vec![("m_nStartControlPointNumber", int(3))])]), [1, 2, 3]);
 }
 
 // 291C80
