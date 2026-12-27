@@ -137,6 +137,11 @@ by `Definition::sort_bias` and `Definition::sort_point`.
 
 ### s2-vpk
 
+#### Added
+
+- `Layers::shared` stacks archives held in an `Arc`, so one open game archive can serve several `Layers`;
+  `Layers::top_arc` and `Layers::base_arc` hand them out.
+
 #### Fixed
 
 - `Layers::opened_game` is true only for `pak01_dir.vpk` in `game/citadel`, not in any folder named `citadel`, and

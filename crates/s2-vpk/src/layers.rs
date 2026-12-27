@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::{FolderInfo, Result, VpkArchive, VpkEntry, VpkError};
 
@@ -49,8 +50,8 @@ pub(crate) fn is_game_pak(path: &Path, cwd: &Path) -> bool {
 
 #[derive(Debug)]
 pub struct Layers {
-    top: VpkArchive,
-    base: Option<VpkArchive>,
+    top: Arc<VpkArchive>,
+    base: Option<Arc<VpkArchive>>,
     /// Entries of `base` that `top` does not have (indexes into `base.entries()`).
     base_only: Vec<usize>,
     /// Per folder of `base`: files below it that `top` also has.
@@ -60,6 +61,11 @@ pub struct Layers {
 impl Layers {
     /// `top` is what the user opened. `base` is the game VPK under it, if any.
     pub fn new(top: VpkArchive, base: Option<VpkArchive>) -> Self {
+        Self::shared(Arc::new(top), base.map(Arc::new))
+    }
+
+    /// [`Layers::new`] over archives that others may use too: the game's index is large, so one can serve many mods.
+    pub fn shared(top: Arc<VpkArchive>, base: Option<Arc<VpkArchive>>) -> Self {
         let (mut base_only, mut shadowed) = (Vec::new(), Vec::new());
         if let Some(b) = &base {
             let tree = b.dir_tree();
@@ -86,6 +92,14 @@ impl Layers {
         &self.top
     }
     pub fn base(&self) -> Option<&VpkArchive> {
+        self.base.as_deref()
+    }
+    /// The opened archive, to share it.
+    pub fn top_arc(&self) -> &Arc<VpkArchive> {
+        &self.top
+    }
+    /// The game's archive, to share it.
+    pub fn base_arc(&self) -> Option<&Arc<VpkArchive>> {
         self.base.as_ref()
     }
     pub fn has_base(&self) -> bool {
@@ -113,7 +127,7 @@ impl Layers {
         skip: impl Fn(&VpkArchive, VpkEntry<'_>, &[u8], bool) -> bool,
     ) -> Result<(PackedFiles, usize)> {
         let direct = self.opened_game();
-        let game = if direct { Some(&self.top) } else { self.base() };
+        let game = if direct { Some(self.top()) } else { self.base() };
         let is_default = |path: &str, data: &[u8], edited: bool| -> Result<bool> {
             let Some(game) = game else { return Ok(false) };
             let Some(entry) = game.get(path) else { return Ok(false) };
@@ -148,7 +162,7 @@ impl Layers {
 
     /// Same layers with a different (or no) game VPK under the opened one.
     pub fn with_base(self, base: Option<VpkArchive>) -> Self {
-        Self::new(self.top, base)
+        Self::shared(self.top, base.map(Arc::new))
     }
 
     /// Number of distinct files in the merged view.

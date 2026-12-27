@@ -406,6 +406,20 @@ mod tests {
     }
 
     #[test]
+    fn layers_share_an_archive() {
+        let (l, root, _) = layered("layers-shared");
+        let game = l.base_arc().unwrap().clone();
+        let alone = Layers::shared(game.clone(), None);
+        let again = Layers::shared(l.top_arc().clone(), Some(game));
+        assert!(std::ptr::eq(alone.top(), l.base().unwrap()) && std::ptr::eq(again.base().unwrap(), alone.top()));
+        assert_eq!((again.counts(), again.read("models/hero.vmdl_c").unwrap()), (l.counts(), b"MOD-MODEL".to_vec()));
+        drop((l, again));
+        assert_eq!(alone.read("models/hero.vmdl_c").unwrap(), b"GAME-MODEL");
+        drop(alone);
+        std::fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
     fn writer_round_trips_through_reader() {
         let dir = tmp_dir("writer");
         let out = dir.join("addons").join("pak99_dir.vpk");
