@@ -165,6 +165,32 @@ fn a_rope_is_cut_where_its_segments_change() {
     assert_eq!(segments(&cut), [([0.0, 0.0, 10.0, 10.0], [0.0, 10.0]), ([20.0, 20.0, 30.0, 30.0], [40.0, 50.0])]);
 }
 
+// 2E02F0: the groups stand in the order of their first particles.
+#[test]
+fn a_rope_takes_the_particles_of_a_segment_together() {
+    let two = vec![
+        ("m_nType", s("PF_TYPE_PARTICLE_NUMBER")),
+        ("m_nMapType", s("PF_MAP_TYPE_REMAP")),
+        ("m_nInputMode", s("PF_INPUT_MODE_LOOPED")),
+        ("m_flInput0", num(0.0)),
+        ("m_flInput1", num(2.0)),
+        ("m_flOutput0", num(0.0)),
+        ("m_flOutput1", num(2.0)),
+    ];
+    // Segments 0, 1, 0, 1.
+    let parts = init(Attribute::ROPE_SEGMENT_ID, obj(two));
+    let of = |more: Vec<(&str, Node)>| segments(&rope(4.0, 1, vec![long_life(), parts.clone()], more));
+    let grouped = || ("m_bSortBySegmentID", yes());
+    assert_eq!(of(vec![]), []);
+    assert_eq!(of(vec![grouped()]), [([0.0, 0.0, 20.0, 20.0], [0.0, 20.0]), ([10.0, 10.0, 30.0, 30.0], [50.0, 70.0])]);
+    // Turned round it takes the counterpart of each particle.
+    let back = [[30.0, 30.0, 10.0, 10.0], [20.0, 20.0, 0.0, 0.0]];
+    assert_eq!(of(vec![grouped(), ("m_bReverseOrder", yes())]).iter().map(|(x, _)| *x).collect::<Vec<_>>(), back);
+    // Nothing sets the field: one group.
+    let plain = |more| segments(&rope(4.0, 1, vec![long_life()], more));
+    assert_eq!(plain(vec![grouped()]), plain(vec![]));
+}
+
 // 2E1FA0
 #[test]
 fn the_texture_of_a_rope_stays_when_its_first_particle_dies() {

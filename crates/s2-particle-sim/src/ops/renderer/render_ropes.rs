@@ -3,11 +3,12 @@ use s2_particle_sim::draw::{
     scaled, tinted, Animation, DrawCx, Look, Orientation, Scales, Sort, SpriteParams, StripBatch, StripPoint, StripRecord, StripSettings, StripTexture,
 };
 use s2_particle_sim::op::prelude::*;
+use s2_particle_sim::Particles;
 
 pub static CLASS: ClassDef = ClassDef {
     name: "C_OP_RenderRopes",
     list: List::Renderers,
-    engine: &[0x2E1FA0, 0x33BB20, 0x33A700, 0x336850, 0x2E11C0, 0x2E3740, 0x2DFF20],
+    engine: &[0x2E1FA0, 0x33BB20, 0x33A700, 0x336850, 0x2E11C0, 0x2E3740, 0x2DFF20, 0x2E02F0],
     notes: &[],
     build,
 };
@@ -24,6 +25,8 @@ struct Ropes {
     closed: bool,
     /// Where it differs between neighbours, the rope is cut.
     split: Option<Attribute>,
+    /// Whether particles of one split value stand together.
+    grouped: bool,
     normal: Option<Attribute>,
 }
 
@@ -43,15 +46,17 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let look = Look::new(b)?;
     // Which particle's lifetime or frame a segment goes by is not read.
     b.expect("m_nAnimationType", look.settings().animation == Animation::FixedRate);
-    for off in ["m_bSortBySegmentID", "m_bDrawAsOpaque"] {
-        b.expect_false(off)?;
-    }
+    b.expect_false("m_bDrawAsOpaque")?;
     // The normals change no record, only a flag that no program of the shader looks at (`2E3740`).
     b.ignore(&["m_bGenerateNormals"]);
     b.ignore(&["m_flRadiusTaper", "m_flSubPixelAAScale", "m_nSortMethod"]);
     let normal = b.attribute_or("m_nVectorFieldForOrientation", Attribute::NORMAL)?;
     let split = b.int_or("m_nSplitField", 47)?;
     let split = if split == 19 { None } else { Some(b.attribute_or("m_nSplitField", Attribute::ROPE_SEGMENT_ID)?) };
+    let grouped = b.bool_or("m_bSortBySegmentID", false)?;
+    let closed = b.bool_or("m_bClosedLoop", false)?;
+    // A grouped rope closes only when nothing sets the field, which is not looked for.
+    b.expect("m_bClosedLoop", !(grouped && closed));
     let steps = [b.int_or("m_nMinTesselation", 1)?, b.int_or("m_nMaxTesselation", 128)?].map(|n| n.clamp(1, 128));
     let settings = StripSettings {
         limits_size: b.bool_or("m_bEnableFadingAndClamping", false)?,
@@ -69,8 +74,9 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         ],
         along: along(b)?,
         reverse: b.bool_or("m_bReverseOrder", false)?,
-        closed: b.bool_or("m_bClosedLoop", false)?,
+        closed,
         split,
+        grouped,
         normal: matches!(settings.orientation, Orientation::ParticleNormal | Orientation::ScreenAlignToNormal).then_some(normal),
         look,
         settings,
@@ -138,16 +144,35 @@ struct Segment {
 }
 
 impl Ropes {
+    /// The particles as a grouped rope takes them (`2E02F0`): the group of the first particle first.
+    fn order(&self, p: &Particles) -> Option<Vec<usize>> {
+        let split = self.split.filter(|_| self.grouped)?;
+        let mut groups = Vec::new();
+        let mut order = Vec::with_capacity(p.len());
+        for i in 0..p.len() {
+            let value = p.get(split, i);
+            let group = groups.iter().position(|g| *g == value).unwrap_or(groups.len());
+            if group == groups.len() {
+                groups.push(value);
+            }
+            order.push((group, i));
+        }
+        order.sort_unstable();
+        Some(order.into_iter().map(|(_, i)| i).collect())
+    }
+
     /// Goes along the rope as `33BB20` does and gives the length of the last segment of the first batch.
     fn walk(&self, cx: &DrawCx<'_>, start: f32, mut each: impl FnMut(Segment)) -> f32 {
         let p = cx.particles();
         let last = p.len() - 1;
-        let place = |i: isize| match i {
-            i if self.closed => i.rem_euclid(p.len() as isize) as usize,
-            i => i.clamp(0, last as isize) as usize,
+        let order = self.order(p);
+        let place = |i: isize| match &order {
+            Some(order) => order[i.clamp(0, last as isize) as usize],
+            None if self.closed => i.rem_euclid(p.len() as isize) as usize,
+            None => i.clamp(0, last as isize) as usize,
         };
-        let group = |i: usize| self.split.map(|a| p.get(a, i.min(last)));
-        let cuts = (0..last).filter(|i| group(*i) != group(i + 1)).count();
+        let group = |i: usize| self.split.map(|a| p.get(a, i));
+        let cuts = (0..last as isize).filter(|i| group(place(*i)) != group(place(i + 1))).count();
         let mut u = start;
         let (mut i, mut hold, mut last_length) = (0, 0, 0.0);
         for n in 0..last + usize::from(self.closed) + 3 * cuts {
