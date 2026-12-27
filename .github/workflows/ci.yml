@@ -18,7 +18,15 @@ jobs:
       - run: cargo clippy -p s2-kv3 --all-targets --all-features -- -D warnings
       - run: cargo clippy -p s2-resource --all-targets --all-features -- -D warnings
       - run: cargo clippy -p s2-texture --all-targets --all-features -- -D warnings
+      - run: cargo clippy -p s2-material --all-targets --all-features -- -D warnings
+      - run: cargo clippy -p s2-model --all-targets --all-features -- -D warnings
+      - run: cargo clippy -p s2-panorama --all-targets --all-features -- -D warnings
+      - run: cargo clippy -p s2-sound --all-targets --all-features -- -D warnings
       - run: cargo test
       - run: cargo test -p s2-kv3 --all-features
       - run: cargo test -p s2-resource --all-features
       - run: cargo test -p s2-texture --all-features
+      - run: cargo test -p s2-material --all-features
+      - run: cargo test -p s2-model --all-features
+      - run: cargo test -p s2-panorama --all-features
+      - run: cargo test -p s2-sound --all-features
