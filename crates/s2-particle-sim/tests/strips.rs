@@ -97,11 +97,14 @@ fn vector(field: Attribute, value: Node) -> Node {
     class("C_INIT_InitVec", vec![("m_nOutputField", int(field.index() as i64)), ("m_InputValue", value)])
 }
 
+// `BFFF0`: started one at a time, a particle's number counts twice in a vector.
+fn along_x() -> Node {
+    obj(vec![("m_nType", s("PVEC_TYPE_FLOAT_COMPONENTS")), ("m_FloatComponentX", by_number(5.0))])
+}
+
 /// Particles 10 apart along x, and the renderer's batch after so many frames.
 fn rope(count: f64, frames: usize, more: Vec<Node>, fields: Vec<(&str, Node)>) -> StripBatch {
-    // `BFFF0`: started one at a time, a particle's number counts twice in a vector.
-    let place = obj(vec![("m_nType", s("PVEC_TYPE_FLOAT_COMPONENTS")), ("m_FloatComponentX", by_number(5.0))]);
-    let inits = [vec![vector(Attribute::POSITION, place)], more].concat();
+    let inits = [vec![vector(Attribute::POSITION, along_x())], more].concat();
     let e = effect(vec![
         ("m_Emitters", arr(vec![burst(count)])),
         ("m_Initializers", arr(inits)),
@@ -165,10 +168,9 @@ fn a_rope_is_cut_where_its_segments_change() {
     assert_eq!(segments(&cut), [([0.0, 0.0, 10.0, 10.0], [0.0, 10.0]), ([20.0, 20.0, 30.0, 30.0], [40.0, 50.0])]);
 }
 
-// 2E02F0: the groups stand in the order of their first particles.
-#[test]
-fn a_rope_takes_the_particles_of_a_segment_together() {
-    let two = vec![
+/// Segments 0, 1, 0, 1.
+fn second_of_two() -> Vec<(&'static str, Node)> {
+    vec![
         ("m_nType", s("PF_TYPE_PARTICLE_NUMBER")),
         ("m_nMapType", s("PF_MAP_TYPE_REMAP")),
         ("m_nInputMode", s("PF_INPUT_MODE_LOOPED")),
@@ -176,9 +178,13 @@ fn a_rope_takes_the_particles_of_a_segment_together() {
         ("m_flInput1", num(2.0)),
         ("m_flOutput0", num(0.0)),
         ("m_flOutput1", num(2.0)),
-    ];
-    // Segments 0, 1, 0, 1.
-    let parts = init(Attribute::ROPE_SEGMENT_ID, obj(two));
+    ]
+}
+
+// 2E02F0: the groups stand in the order of their first particles.
+#[test]
+fn a_rope_takes_the_particles_of_a_segment_together() {
+    let parts = init(Attribute::ROPE_SEGMENT_ID, obj(second_of_two()));
     let of = |more: Vec<(&str, Node)>| segments(&rope(4.0, 1, vec![long_life(), parts.clone()], more));
     let grouped = || ("m_bSortBySegmentID", yes());
     assert_eq!(of(vec![]), []);
@@ -189,6 +195,28 @@ fn a_rope_takes_the_particles_of_a_segment_together() {
     // Nothing sets the field: one group.
     let plain = |more| segments(&rope(4.0, 1, vec![long_life()], more));
     assert_eq!(plain(vec![grouped()]), plain(vec![]));
+    let closed = || ("m_bClosedLoop", yes());
+    assert_eq!(plain(vec![grouped(), closed()]), plain(vec![closed()]));
+    // With a list a closed rope stops at its ends (33BB20).
+    assert_eq!(of(vec![grouped(), closed()]).len(), 2);
+}
+
+// 2E0E00, 2E0E30: the field all four share later puts them in no other order.
+#[test]
+fn a_rope_is_sorted_only_when_particles_come_or_go() {
+    let parts = init(Attribute::SCRATCH_FLOAT, obj(second_of_two()));
+    let later = {
+        let at = ["m_flOpStartFadeInTime", "m_flOpEndFadeInTime"].map(|f| (f, num(0.05)));
+        class("C_OP_SetFloat", [vec![("m_nOutputField", int(18)), ("m_InputValue", num(7.0))], at.to_vec()].concat())
+    };
+    let e = effect(vec![
+        ("m_Emitters", arr(vec![burst(4.0)])),
+        ("m_Initializers", arr(vec![long_life(), parts, vector(Attribute::POSITION, along_x())])),
+        ("m_Operators", arr(vec![later])),
+        ("m_Renderers", arr(vec![class("C_OP_RenderRopes", vec![("m_bSortBySegmentID", yes()), ("m_nSplitField", int(18))])])),
+    ]);
+    let ends: Vec<_> = segments(&last_strips(&e, 9)).iter().map(|(x, _)| [x[1], x[2]]).collect();
+    assert_eq!(ends, [[0.0, 20.0], [20.0, 10.0], [10.0, 30.0]]);
 }
 
 // 2E1FA0

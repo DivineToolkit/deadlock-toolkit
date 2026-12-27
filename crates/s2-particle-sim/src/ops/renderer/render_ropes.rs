@@ -8,7 +8,7 @@ use s2_particle_sim::Particles;
 pub static CLASS: ClassDef = ClassDef {
     name: "C_OP_RenderRopes",
     list: List::Renderers,
-    engine: &[0x2E1FA0, 0x33BB20, 0x33A700, 0x336850, 0x2E11C0, 0x2E3740, 0x2DFF20, 0x2E02F0],
+    engine: &[0x2E1FA0, 0x33BB20, 0x33A700, 0x336850, 0x2E11C0, 0x2E3740, 0x2DFF20, 0x2E0E00, 0x2E0E30, 0x2E02F0],
     notes: &[],
     build,
 };
@@ -56,8 +56,6 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let split = if split == 19 { None } else { Some(b.attribute_or("m_nSplitField", Attribute::ROPE_SEGMENT_ID)?) };
     let grouped = b.bool_or("m_bSortBySegmentID", false)?;
     let closed = b.bool_or("m_bClosedLoop", false)?;
-    // A grouped rope closes only when nothing sets the field, which is not looked for.
-    b.expect("m_bClosedLoop", !(grouped && closed));
     let steps = [b.int_or("m_nMinTesselation", 1)?, b.int_or("m_nMaxTesselation", 128)?].map(|n| n.clamp(1, 128));
     let settings = StripSettings {
         limits_size: b.bool_or("m_bEnableFadingAndClamping", false)?,
@@ -131,11 +129,54 @@ fn distance(a: Vec3, b: Vec3) -> f32 {
 }
 
 /// What a frame leaves to the next one, so that the texture stays where it is when the first particle dies.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 struct Lost {
     length: f32,
     last: f32,
     first_id: Option<i32>,
+    parts: Parts,
+}
+
+/// The segments, looked at only when particles came or went (`2E0E00`, `2E0E30`).
+#[derive(Debug, Clone, Default)]
+struct Parts {
+    /// The particles there were.
+    births: Vec<u64>,
+    /// The particles as a grouped rope takes them; none while it is not grouped.
+    order: Vec<usize>,
+    /// How often neighbours differ.
+    cuts: usize,
+}
+
+impl Parts {
+    /// `2E02F0`: the group of the first particle comes first. Read, never compared with the engine as a whole; the places it
+    /// also writes to ROPE_SEGMENT are not written yet.
+    fn new(p: &Particles, split: Attribute, grouped: bool, closed: bool) -> Parts {
+        let mut parts = Parts { births: (0..p.len()).map(|i| p.birth(i)).collect(), ..Parts::default() };
+        if grouped {
+            let mut groups: Vec<(Cell, Vec<usize>)> = Vec::new();
+            for i in 0..p.len() {
+                let value = p.get(split, i);
+                match groups.iter_mut().find(|g| g.0 == value) {
+                    Some(g) => g.1.push(i),
+                    None => groups.push((value, vec![i])),
+                }
+            }
+            parts.order = groups.into_iter().flat_map(|g| g.1).collect();
+        }
+        let differ = |i: isize| p.get(split, parts.place(i, p.len(), closed)) != p.get(split, parts.place(i + 1, p.len(), closed));
+        parts.cuts = (1..p.len() as isize).filter(|i| differ(i - 1)).count();
+        parts
+    }
+
+    /// The i-th particle of the rope, of n. With a list it stops at the ends, also when it is closed.
+    fn place(&self, i: isize, n: usize, closed: bool) -> usize {
+        match self.order.len() {
+            0 if closed => i.rem_euclid(n as isize) as usize,
+            0 => i.clamp(0, n as isize - 1) as usize,
+            many => self.order[i.clamp(0, many as isize - 1) as usize].min(n - 1),
+        }
+    }
 }
 
 /// One segment that is drawn: its four particles and where the texture is at both ends.
@@ -145,35 +186,13 @@ struct Segment {
 }
 
 impl Ropes {
-    /// The particles as a grouped rope takes them (`2E02F0`): the group of the first particle first.
-    fn order(&self, p: &Particles) -> Option<Vec<usize>> {
-        let split = self.split.filter(|_| self.grouped)?;
-        let mut groups = Vec::new();
-        let mut order = Vec::with_capacity(p.len());
-        for i in 0..p.len() {
-            let value = p.get(split, i);
-            let group = groups.iter().position(|g| *g == value).unwrap_or(groups.len());
-            if group == groups.len() {
-                groups.push(value);
-            }
-            order.push((group, i));
-        }
-        order.sort_unstable();
-        Some(order.into_iter().map(|(_, i)| i).collect())
-    }
-
     /// Goes along the rope as `33BB20` does and gives the length of the last segment of the first batch.
-    fn walk(&self, cx: &DrawCx<'_>, start: f32, mut each: impl FnMut(Segment)) -> f32 {
+    fn walk(&self, cx: &DrawCx<'_>, parts: &Parts, start: f32, mut each: impl FnMut(Segment)) -> f32 {
         let p = cx.particles();
         let last = p.len() - 1;
-        let order = self.order(p);
-        let place = |i: isize| match &order {
-            Some(order) => order[i.clamp(0, last as isize) as usize],
-            None if self.closed => i.rem_euclid(p.len() as isize) as usize,
-            None => i.clamp(0, last as isize) as usize,
-        };
+        let place = |i: isize| parts.place(i, p.len(), self.closed);
         let group = |i: usize| self.split.map(|a| p.get(a, i));
-        let cuts = (0..last as isize).filter(|i| group(place(*i)) != group(place(i + 1))).count();
+        let cuts = parts.cuts;
         let mut u = start;
         let (mut i, mut hold, mut last_length) = (0, 0, 0.0);
         for n in 0..last + usize::from(self.closed) + 3 * cuts {
@@ -255,9 +274,14 @@ impl Renderer for Ropes {
     }
 
     // `2E0E30`
-    fn follow(&self, _lost: &mut Lost, cx: &mut DrawCx<'_>, shown: bool, _most: usize) {
-        if shown {
-            cx.is_on_again();
+    fn follow(&self, lost: &mut Lost, cx: &mut DrawCx<'_>, shown: bool, _most: usize) {
+        if !shown || !cx.is_on_again() {
+            return;
+        }
+        let p = cx.particles();
+        let came_or_went = p.len() != lost.parts.births.len() || lost.parts.births.iter().enumerate().any(|(i, b)| p.birth(i) != *b);
+        if let Some(split) = self.split.filter(|a| came_or_went && p.is_stored(*a)) {
+            lost.parts = Parts::new(p, split, self.grouped, self.closed);
         }
     }
 
@@ -276,7 +300,7 @@ impl Renderer for Ropes {
         let s = self.look.scales(cx);
         if s.alpha != 0.0 && s.radius != 0.0 {
             let start = scroll * cx.time().current + lost.length;
-            lost.last = self.walk(cx, start, |_| ());
+            lost.last = self.walk(cx, &lost.parts, start, |_| ());
         }
     }
 
@@ -291,7 +315,7 @@ impl Renderer for Ropes {
             return;
         }
         let (p, now) = (cx.particles(), cx.time().current);
-        self.walk(cx, scroll * now + lost.length, |Segment { at, v }| {
+        self.walk(cx, &lost.parts, scroll * now + lost.length, |Segment { at, v }| {
             let [_, from, to, _] = at;
             out.records.push(StripRecord {
                 extra1: p.float(Attribute::EXTRA_DATA1, from),
