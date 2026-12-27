@@ -109,6 +109,15 @@ impl Curve {
         self.keys.last().map_or(0.0, |k| k.y)
     }
 
+    /// The same as the client runs it: with fewer than two keys it is `x` itself, in the domain (client `1822F45F0`).
+    pub(super) fn at_in_client(&self, x: f32) -> f32 {
+        if self.keys.len() < 2 {
+            x.max(self.low).min(self.high)
+        } else {
+            self.at(x)
+        }
+    }
+
     /// The value at `x` (`6F410`); a curve needs two keys to be one.
     pub(super) fn at(&self, x: f32) -> f32 {
         // The first key at or past `x`, but never the first of all; the last when there is none.

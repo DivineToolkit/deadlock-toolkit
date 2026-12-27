@@ -23,12 +23,12 @@ impl LightStyle {
         Ok(LightStyle { dimmer: curve, domain: [from, to - from], colors: colors.map(Gradient::new) })
     }
 
-    /// What it multiplies the linear colour of a light by (client `1813A9640`). That the client's curves and gradients run like
-    /// those of particles is inferred.
+    /// What it multiplies the linear colour of a light by (client `1813A9640`). That the client's gradients and
+    /// the slopes it gives a curve on load are those of particles is inferred.
     pub(crate) fn at(&self, time: f32) -> Vec3 {
         let [from, length] = self.domain;
         let time = if length > 0.0 { from + (time - from) % length } else { time };
-        let dimmed = self.dimmer.as_ref().map_or(1.0, |c| c.at(time));
+        let dimmed = self.dimmer.as_ref().map_or(1.0, |c| c.at_in_client(time));
         self.colors.as_ref().map_or([1.0; 3], |g| g.bytes(time).map(linear)).map(|v| v * dimmed)
     }
 }
@@ -44,6 +44,14 @@ mod tests {
         stored.domain_min = [1.0, 1.25];
         let style = LightStyle::new(&stored, None).unwrap();
         assert_eq!([1.0, 1.25, 2.0, 2.75, 3.25, 5.25].map(|t| style.at(t)[0]), [1.25, 1.5, 2.0, 1.5, 1.5, 1.5]);
+    }
+
+    #[test]
+    fn one_key_gives_the_time() {
+        let mut stored = curve::stored(&[(0.0, 5.0)], "LINEAR", [4.0, 2.0]);
+        stored.domain_min = [0.0, 0.5];
+        let style = LightStyle::new(&stored, None).unwrap();
+        assert_eq!([0.25, 1.5, 3.0, 5.0].map(|t| style.at(t)[0]), [0.5, 1.5, 2.0, 1.0]);
     }
 
     #[test]
