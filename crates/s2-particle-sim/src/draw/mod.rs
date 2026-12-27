@@ -7,6 +7,7 @@ mod lamp;
 mod light;
 mod look;
 mod model;
+mod nothing;
 mod omni;
 mod projected;
 mod record;
@@ -26,6 +27,8 @@ pub use light::{Falloff, LightBatch, LightKind, LightParams, LightRecord, LightS
 #[doc(hidden)]
 pub use look::Look;
 pub use model::{Meshes, ModelBatch, ModelRecord, ModelSettings, MODEL_LEN};
+#[doc(hidden)]
+pub use nothing::Nothing;
 pub use omni::{OmniBatch, OmniRecord, OmniSettings, OMNI_LEN};
 pub use projected::{ProjectedBatch, ProjectedRecord, ProjectedSettings, PROJECTED_LEN};
 #[doc(hidden)]
@@ -50,6 +53,7 @@ use crate::random::Random;
 use crate::step::Time;
 use crate::store::{Cell, Particles};
 use crate::value::{Now, Scope, Span};
+use crate::world::{View, World};
 
 /// What does not change while an effect plays.
 #[derive(Debug, Clone, PartialEq)]
@@ -66,6 +70,8 @@ pub enum RendererSettings {
     Shake(ShakeSettings),
     Beam(BeamSettings),
     Blob(BlobSettings),
+    /// It draws nothing: it changes the particles once a frame was shown.
+    Nothing,
 }
 
 /// One frame of one system. Reuse it: its buffers are kept.
@@ -88,6 +94,7 @@ pub struct DrawList {
     pub shakes: Vec<ShakeBatch>,
     pub beams: Vec<BeamBatch>,
     pub blobs: Vec<BlobBatch>,
+    nothing: Vec<Nothing>,
 }
 
 /// What one renderer fills in for one frame: one kind of [`DrawList`]'s batches.
@@ -112,6 +119,7 @@ pub struct DrawCx<'a> {
     particles: &'a Particles,
     points: &'a ControlPoints,
     models: &'a Models,
+    world: &'a dyn World,
     time: Time,
     pub random: &'a mut Random,
     pub reciprocal: Reciprocal,
@@ -135,6 +143,7 @@ impl<'a> DrawCx<'a> {
             particles,
             points: &cx.points,
             models: &cx.models,
+            world: &*cx.world,
             time,
             random,
             reciprocal: cx.reciprocal,
@@ -179,6 +188,11 @@ impl<'a> DrawCx<'a> {
     /// The control points as they are now.
     pub fn points(&self) -> &ControlPoints {
         self.points
+    }
+
+    /// See [`World::view`].
+    pub fn view(&self) -> View {
+        self.world.view()
     }
 
     /// Whether a control point has a model.

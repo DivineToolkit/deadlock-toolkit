@@ -452,6 +452,8 @@ pub trait Renderer: Send + Sync + 'static {
     /// where it draws; here it runs once at the end of each frame the caller asks for, so that drawing changes nothing, and
     /// not in frames simulated anew. A restart keeps it.
     fn remember(&self, _state: &mut Self::State, _cx: &mut DrawCx<'_>) {}
+    /// Changes the particles by what [`remember`](Self::remember) kept, once the frame was shown: before the next one.
+    fn change(&self, _state: &mut Self::State, _particles: &mut Particles) {}
     /// What the class does at the end of every step, also of those simulated anew: slot 48 when `shown`, slot 49 when its
     /// strength is 0. `most` is how many particles the system has had at once.
     fn follow(&self, _state: &mut Self::State, _cx: &mut DrawCx<'_>, _shown: bool, _most: usize) {}
@@ -474,6 +476,7 @@ pub(crate) trait AnyRenderer: Send + Sync {
     /// Whether it has anything to keep.
     fn remembers(&self) -> bool;
     fn remember_with(&self, state: &mut State, cx: &mut DrawCx<'_>);
+    fn change_with(&self, state: &mut State, particles: &mut Particles);
     fn follow_with(&self, state: &mut State, cx: &mut DrawCx<'_>, shown: bool, most: usize);
     fn measure_with(&self, state: &State, particles: &Particles) -> Option<[Vec3; 2]>;
     fn models_with(&self, state: &State, cx: &mut DrawCx<'_>) -> Vec<(usize, ModelRecord)>;
@@ -503,6 +506,12 @@ impl<T: Renderer> AnyRenderer for T {
     fn remember_with(&self, state: &mut State, cx: &mut DrawCx<'_>) {
         if let Some(s) = state.get_mut() {
             self.remember(s, cx);
+        }
+    }
+
+    fn change_with(&self, state: &mut State, particles: &mut Particles) {
+        if let Some(s) = state.get_mut() {
+            self.change(s, particles);
         }
     }
 

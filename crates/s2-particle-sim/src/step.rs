@@ -397,6 +397,7 @@ impl Sim {
     /// Of points it does not answer for, [`remarks`](Sim::remarks) tells.
     pub fn step_with(&mut self, dt: f32, models: &mut DrawnModels<'_>) -> u32 {
         let dt = if dt.is_finite() { dt.max(0.0) } else { 0.0 };
+        self.change();
         self.tick(f64::from(dt) * 1000.0);
         let steps = self.advance(dt, models);
         self.remember();
@@ -417,6 +418,17 @@ impl Sim {
             }
         });
         self.cx.each_child(Sim::remember);
+    }
+
+    /// Lets them change the particles, once the page has drawn the frame.
+    fn change(&mut self) {
+        let program = Arc::clone(&self.program);
+        for (i, def) in program.list(List::Renderers) {
+            if let (Some(Role::Renderer(r)), Some(state)) = (def.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) {
+                r.change_with(state, &mut self.cx.particles);
+            }
+        }
+        self.cx.each_child(Sim::change);
     }
 
     pub(crate) fn freeze(&mut self) {

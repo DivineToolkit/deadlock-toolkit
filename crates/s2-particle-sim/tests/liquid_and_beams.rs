@@ -1,10 +1,10 @@
-//! What blobs and light beams hand to the page.
+//! What blobs, light beams and turned sprites hand to the page.
 
 mod common;
 
 use common::*;
 use s2_kv3::Node;
-use s2_particle_sim::draw::{BeamRecord, BlobBatch, DrawList};
+use s2_particle_sim::draw::{BeamRecord, BlobBatch, DrawList, RendererSettings, SpriteRecord};
 use s2_particle_sim::{Attribute, Sim};
 
 /// Particles in a row, 10 apart along x.
@@ -97,4 +97,32 @@ fn several_lights_share_the_particles_out() {
     assert_eq!(beams(6, vec![("m_flNumberOfLightsToCreate", num(3.0)), ("m_nMaxAllowed", int(2))]).len(), 2);
     assert!(beams(1, vec![]).is_empty(), "one particle has no way to lie along");
     assert!(beams(6, vec![("m_flRenderFilter", num(0.5))]).is_empty());
+}
+
+fn sprite(sim: &Sim) -> SpriteRecord {
+    list(sim).sprites[0].records[0]
+}
+
+// 2E6CE0. That sprites show it a frame later is inferred.
+#[test]
+fn a_sprite_turns_the_way_it_moves_on_the_screen_a_frame_later_as_inferred() {
+    let renderers = vec![class("C_OP_RenderSprites", vec![]), class("C_OP_RenderScreenVelocityRotate", vec![("m_flForwardDegrees", num(0.0))])];
+    let mut sim = row(1, vec![], vec![class("C_OP_BasicMovement", vec![("m_Gravity", nums(&[0.0, 0.0, 900.0]))])], renderers);
+    let rolls: Vec<f32> = (0..4)
+        .map(|_| {
+            sim.step(FRAME);
+            // Drawing twice shows the same.
+            assert_eq!(sprite(&sim).roll, sprite(&sim).roll);
+            sprite(&sim).roll
+        })
+        .collect();
+    assert_eq!(rolls[0], 0.0);
+    // Up on the screen of a camera that looks along +X.
+    assert!((rolls[3] - std::f32::consts::FRAC_PI_2).abs() < 1e-6, "{rolls:?}");
+}
+
+#[test]
+fn what_only_turns_draws_nothing() {
+    let file = effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderScreenVelocityRotate", vec![("m_flRotateRateDegrees", num(90.0))])]))]);
+    assert_eq!(program(&file).renderers().next().map(|(_, s)| s), Some(RendererSettings::Nothing));
 }
