@@ -1,5 +1,7 @@
 // Draws a band from each particle to the next one.
-use s2_particle_sim::draw::{scaled, DrawCx, Look, Orientation, Scales, Sort, SpriteParams, StripBatch, StripPoint, StripRecord, StripSettings, StripTexture};
+use s2_particle_sim::draw::{
+    scaled, tinted, Animation, DrawCx, Look, Orientation, Scales, Sort, SpriteParams, StripBatch, StripPoint, StripRecord, StripSettings, StripTexture,
+};
 use s2_particle_sim::op::prelude::*;
 
 pub static CLASS: ClassDef = ClassDef {
@@ -39,6 +41,8 @@ struct Along {
 // The defaults are those of the constructor, `2DFF20`.
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let look = Look::new(b)?;
+    // Which particle's lifetime or frame a segment goes by is not read.
+    b.expect("m_nAnimationType", look.settings().animation == Animation::FixedRate);
     for off in ["m_bSortBySegmentID", "m_bDrawAsOpaque"] {
         b.expect_false(off)?;
     }
@@ -200,9 +204,9 @@ impl Ropes {
     // The colour is cut to a byte, the scale of the alpha counts twice.
     fn color(&self, cx: &DrawCx<'_>, i: usize, s: &Scales) -> [u8; 4] {
         let p = cx.particles();
-        let [r, g, b] = p.vector(Attribute::TINT, i).map(|v| truncate(v * 255.0) as u8);
+        let [r, g, b] = tinted(p.vector(Attribute::TINT, i).map(|v| truncate(v * 255.0) as u8), s.blend, s.color);
         let alpha = (s.alpha * 255.0 * p.float(s.alpha2, i) * p.float(Attribute::ALPHA, i)).clamp(0.0, 255.0);
-        [scaled(r, s.color[0]), scaled(g, s.color[1]), scaled(b, s.color[2]), scaled(truncate(alpha) as u8, s.alpha)]
+        [r, g, b, scaled(truncate(alpha) as u8, s.alpha)]
     }
 }
 

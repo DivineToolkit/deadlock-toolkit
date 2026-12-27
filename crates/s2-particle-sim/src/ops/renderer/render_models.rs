@@ -121,6 +121,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let settings = ModelSettings {
         interleaved: b.bool("m_bForceDrawInterlevedWithSiblings")?,
         always_in_turn: (only_in_glow || only_in_water || b.is_watched()?) && !apart,
+        only_in_glow,
         apart,
         models: list.into_iter().map(|(model, _)| model).collect(),
         point: b.model_input("m_modelInput")?,
@@ -193,13 +194,7 @@ fn animated(b: &mut Build<'_>) -> Result<Animated, BuildError> {
 }
 
 fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
-    for off in [
-        "m_bOnlyRenderInEffectsBloomPass",
-        "m_bOnlyRenderInEffectsWaterPass",
-        "m_bOnlyRenderInEffecsGameOverlay",
-        "m_bEnableClothSimulation",
-        "m_bOriginalModel",
-    ] {
+    for off in ["m_bOnlyRenderInEffectsWaterPass", "m_bOnlyRenderInEffecsGameOverlay", "m_bEnableClothSimulation", "m_bOriginalModel"] {
         b.expect_false(off)?;
     }
     for name in ["m_szRenderAttribute", "m_EconSlotName", "m_strLightStyle"] {

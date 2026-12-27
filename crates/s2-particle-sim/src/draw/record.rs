@@ -49,6 +49,8 @@ impl SpriteRecord {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scales {
     pub color: Vec3,
+    /// How `color` joins the particle's own.
+    pub blend: i64,
     pub alpha: f32,
     pub radius: f32,
     pub roll: f32,
@@ -57,12 +59,14 @@ pub struct Scales {
     pub alpha2: Attribute,
     /// Whether records carry the particle's normal (`358FA0`).
     pub normal: bool,
+    /// Whether they carry its yaw, otherwise 0 (`31710`).
+    pub yaw: bool,
 }
 
 pub(super) fn record(cx: &DrawCx<'_>, i: usize, s: &Scales) -> SpriteRecord {
     let p = cx.particles();
     let id = p.int(Attribute::ID, i);
-    let [r, g, b] = cx.vector(Attribute::TINT, i).map(byte);
+    let [r, g, b] = tinted(cx.vector(Attribute::TINT, i).map(byte), s.blend, s.color);
     let alpha = if cx.is_born(i) { saturate(cx.float(Attribute::ALPHA, i) * cx.float(s.alpha2, i)) } else { 0.0 };
     let sequence = |a| s.sequence.map_or_else(|| whole(p.float(a, i)), |n| n as f32);
     SpriteRecord {
@@ -72,10 +76,10 @@ pub(super) fn record(cx: &DrawCx<'_>, i: usize, s: &Scales) -> SpriteRecord {
         extra2: p.float(Attribute::EXTRA_DATA2, i),
         sequence: sequence(Attribute::SEQUENCE),
         sequence1: sequence(Attribute::SEQUENCE1),
-        color: [scaled(r, s.color[0]), scaled(g, s.color[1]), scaled(b, s.color[2]), scaled(byte(alpha), s.alpha)],
+        color: [r, g, b, scaled(byte(alpha), s.alpha)],
         position: cx.vector(Attribute::POSITION, i),
         roll: cx.float(Attribute::ROTATION, i) * s.roll,
-        yaw: cx.float(Attribute::YAW, i),
+        yaw: if s.yaw { cx.float(Attribute::YAW, i) } else { 0.0 },
         pitch: cx.float(Attribute::PITCH, i),
         radius: cx.float(Attribute::RADIUS, i) * s.radius,
         normal: if s.normal { cx.vector(Attribute::NORMAL, i) } else { [1.0; 3] },

@@ -66,6 +66,8 @@ pub struct ModelSettings {
     /// Has a turn whatever its models are: it is drawn only in the glow or only in the water, or its visibility inputs
     /// name a control point or a field of view (`2E8BC0`).
     pub always_in_turn: bool,
+    /// As [`SpriteSettings::only_in_glow`](super::SpriteSettings::only_in_glow).
+    pub only_in_glow: bool,
     /// Never has a turn (`m_bDoNotDrawInParticlePass`).
     pub apart: bool,
     /// The engine looks this name up in the first model of the list and plays the same number in the others.

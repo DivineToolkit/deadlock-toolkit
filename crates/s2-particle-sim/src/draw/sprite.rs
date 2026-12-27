@@ -279,6 +279,9 @@ pub struct SpriteSettings {
     pub end_fade_dot: f32,
     pub feathering: Feathering,
     pub disable_depth_test: bool,
+    /// Whether it is drawn only into the small picture that the bloom is made of, which adds it without a threshold: it is
+    /// never seen sharp (`m_bOnlyRenderInEffectsBloomPass`).
+    pub only_in_glow: bool,
     pub alpha_reference: Option<AlphaReference>,
     /// `None` also with an `alpha_reference`, which turns it off.
     pub outline: Option<Outline>,

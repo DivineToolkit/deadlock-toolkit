@@ -7,6 +7,7 @@ pub static CLASS: ClassDef =
 
 struct Sprites {
     look: Look,
+    yaw_with_normal: bool,
     outline: Option<Outline>,
     soft_edges: Option<SoftEdges>,
     sequence: FloatValue,
@@ -15,10 +16,13 @@ struct Sprites {
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let look = Look::new(b)?;
-    b.ignore(&["m_flSubPixelAAScale"]);
+    // The point is only named to those who ask which points an effect uses (`358F50`).
+    b.ignore(&["m_flSubPixelAAScale", "m_nOrientationControlPoint"]);
+    let yaw_with_normal = b.bool("m_bUseYawWithNormalAligned")?;
     let whole = look.settings().alpha_reference.is_none();
     Ok(Built::renderer(Sprites {
         look,
+        yaw_with_normal,
         outline: outline(b)?.filter(|_| whole),
         soft_edges: soft_edges(b)?.filter(|_| whole),
         sequence: b.float_input_or("m_nSequenceOverride", -1.0)?,
@@ -84,7 +88,12 @@ impl Renderer for Sprites {
         out.params = SpriteParams { min_size, max_size, start_fade_size, end_fade_size, ..self.look.params(cx, &mut out.textures) };
         // With a map of normals the light counts in every blend mode (`2D38B0` and the shader).
         out.lit = self.look.is_lit(&out.params) || self.look.settings().normal_map.is_some() && out.params.diffuse != 0.0;
-        let scales = Scales { sequence: Some(sequence).filter(|n| *n != -1), normal: self.shows_normal(), ..self.look.scales(cx) };
+        let scales = Scales {
+            sequence: Some(sequence).filter(|n| *n != -1),
+            normal: self.shows_normal(),
+            yaw: self.yaw_with_normal || !self.shows_normal(),
+            ..self.look.scales(cx)
+        };
         out.records.extend((0..cx.particles().len()).map(|i| cx.record(i, &scales)));
     }
 }

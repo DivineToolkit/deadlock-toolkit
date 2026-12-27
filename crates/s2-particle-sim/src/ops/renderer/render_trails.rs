@@ -45,7 +45,8 @@ struct End {
 // The defaults are those of the constructor, `2DA0C0`.
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let look = Look::new(b)?;
-    b.ignore(&["m_flSubPixelAAScale"]);
+    // The point is only named to those who ask which points an effect uses (`2D99F0`).
+    b.ignore(&["m_flSubPixelAAScale", "m_nOrientationControlPoint"]);
     let from = b.attribute_or("m_nPrevPntSource", Attribute::PREVIOUS_POSITION)?;
     let settings = StripSettings {
         limits_size: b.bool_or("m_bEnableFadingAndClamping", false)?,

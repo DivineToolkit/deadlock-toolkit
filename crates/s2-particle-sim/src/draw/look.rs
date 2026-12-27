@@ -14,6 +14,7 @@ pub struct Look {
     alpha_scale: FloatValue,
     roll_scale: FloatValue,
     color_scale: VectorValue,
+    color_blend: i64,
     alpha2: Attribute,
     center: [FloatValue; 2],
     hsv_point: Option<usize>,
@@ -45,7 +46,6 @@ struct TextureInputs {
 impl Look {
     pub fn new(b: &mut Build<'_>) -> Result<Look, BuildError> {
         let color_blend = b.choice_or("m_nColorBlendType", 0)?;
-        b.expect("m_nColorBlendType", color_blend == 0);
         let overbright = b.float_input_or("m_flOverbrightFactor", 1.0)?;
         let settings = settings(b, &overbright)?;
         let strength = b.float_or("m_flBumpStrength", 1.0)?;
@@ -66,6 +66,7 @@ impl Look {
             radius_scale: b.float_input_or("m_flRadiusScale", 1.0)?,
             alpha_scale: b.float_input_or("m_flAlphaScale", 1.0)?,
             roll_scale: b.float_input_or("m_flRollScale", 1.0)?,
+            color_blend,
             color_scale: b.vector_input_or("m_vecColorScale", [1.0; 3])?,
             alpha2: b.attribute_or("m_nAlpha2Field", Attribute::ALPHA2)?,
             center: [b.float_input_or("m_flCenterXOffset", 0.0)?, b.float_input_or("m_flCenterYOffset", 0.0)?],
@@ -157,9 +158,11 @@ impl Look {
             radius: self.radius_scale.collection(cx),
             roll: self.roll_scale.collection(cx),
             color: self.color_scale.collection(cx),
+            blend: self.color_blend,
             sequence: None,
             alpha2: self.alpha2,
             normal: false,
+            yaw: true,
         }
     }
 }
@@ -194,8 +197,6 @@ fn settings(b: &mut Build<'_>, overbright: &FloatValue) -> Result<SpriteSettings
         2 => Animation::ManualFrames,
         _ => Animation::FixedRate,
     };
-    // What the records lack for these two.
-    b.expect("m_nAnimationType", animation == Animation::FixedRate);
     Ok(SpriteSettings {
         blend,
         orientation: orientation(b)?,
@@ -217,6 +218,7 @@ fn settings(b: &mut Build<'_>, overbright: &FloatValue) -> Result<SpriteSettings
             _ => Feathering::Off,
         },
         disable_depth_test: b.bool_or("m_bDisableZBuffering", false)?,
+        only_in_glow: b.bool_or("m_bOnlyRenderInEffectsBloomPass", false)?,
         alpha_reference: alpha_reference(b)?,
         outline: None,
         soft_edges: None,
@@ -294,7 +296,6 @@ fn texture(b: &mut Build<'_>) -> Result<Option<(SpriteTexture, TextureInputs)>, 
 /// Fields that change the picture and are not passed on, each with the value for which it does nothing.
 fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
     for off in [
-        "m_bOnlyRenderInEffectsBloomPass",
         "m_bOnlyRenderInEffectsWaterPass",
         "m_bOnlyRenderInEffecsGameOverlay",
         "m_bReverseZBuffering",
