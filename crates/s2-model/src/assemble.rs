@@ -30,6 +30,9 @@ pub struct Part {
     pub tangents: Vec<[f32; 4]>,
     /// `TEXCOORD` 0 as stored.
     pub uv0: Vec<[f32; 2]>,
+    /// `TEXCOORD` 1 as stored, empty when no draw call of the part has it. Where only some have, the others repeat their
+    /// `uv0`: our choice, what the engine reads from a buffer without it was not traced.
+    pub uv1: Vec<[f32; 2]>,
     /// `COLOR` 0 (the packer's `VertexPaintTintColor`, or its older `color`) as stored, 0..=1 with no colour conversion:
     /// red, green and blue are an sRGB tint that multiplies the material's base colour. The environment shaders read
     /// alpha as the strength of that tint (0 leaves the base colour as it is), pbr as opacity; whether a material uses
@@ -47,16 +50,17 @@ pub struct Part {
     pub triangles: Vec<[u32; 3]>,
 }
 
-// A part being built: normals, tangents and UVs kept while every draw so far had them, colours once one has.
+// A part being built: normals, tangents and UVs kept while every draw so far had them, colours and second UVs once one has.
 struct Build {
     part: Part,
     rows: Vec<([u16; SLOTS], [f32; SLOTS])>,
-    has: [bool; 3],
+    has: [bool; 4],
     colored: bool,
+    second_uv: bool,
 }
 
-// Output bytes of one vertex: position, normal, tangent, uv, colour, slots of bone and weight.
-const VERTEX_BYTES: u64 = 12 + 12 + 16 + 8 + 16 + SLOTS as u64 * 6;
+// Output bytes of one vertex: position, normal, tangent, two uvs, colour, slots of bone and weight.
+const VERTEX_BYTES: u64 = 12 + 12 + 16 + 8 + 8 + 16 + SLOTS as u64 * 6;
 
 impl Model<'_> {
     /// What the game draws at LOD 0 with the default body groups: [`Model::parts`] of [`Model::default_draws`].
@@ -118,7 +122,13 @@ impl Model<'_> {
             let b = match builds.iter().position(|b| b.part.material == d.material && (b.part.influences > 0) == skinned) {
                 Some(i) => &mut builds[i],
                 None => {
-                    builds.push(Build { part: Part { material: d.material.clone(), ..Part::default() }, rows: Vec::new(), has: [true; 3], colored: false });
+                    builds.push(Build {
+                        part: Part { material: d.material.clone(), ..Part::default() },
+                        rows: Vec::new(),
+                        has: [true; 4],
+                        colored: false,
+                        second_uv: false,
+                    });
                     builds.last_mut().ok_or(Error::NoMeshes)?
                 }
             };
@@ -138,6 +148,7 @@ impl Model<'_> {
             normals: data.normals(),
             tangents: data.tangents(),
             uv0: data.uv(0),
+            uv1: data.uv(1),
             colors: data.color(0),
             skin: vertices_of(info, unpacked, budget)?,
         })
@@ -150,16 +161,19 @@ struct Source {
     normals: Option<Vec<[f32; 3]>>,
     tangents: Option<Vec<[f32; 4]>>,
     uv0: Option<Vec<[f32; 2]>>,
+    uv1: Option<Vec<[f32; 2]>>,
     colors: Option<Vec<[f32; 4]>>,
     skin: Vertices,
 }
 
 fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]], at: BufferAt, budget: &mut Budget) -> Result<()> {
-    let Source { positions, normals, tangents, uv0, colors, skin } = from;
-    for (k, present) in [normals.is_some(), tangents.is_some(), uv0.is_some()].into_iter().enumerate() {
+    let Source { positions, normals, tangents, uv0, uv1, colors, skin } = from;
+    let second = uv1.as_ref().or(uv0.as_ref());
+    for (k, present) in [normals.is_some(), tangents.is_some(), uv0.is_some(), second.is_some()].into_iter().enumerate() {
         b.has[k] &= present;
     }
     b.colored |= colors.is_some();
+    b.second_uv |= uv1.is_some();
     let mut map: HashMap<u32, u32> = HashMap::new();
     let p = &mut b.part;
     // Before the loop: a draw call without triangles also decides which part takes the next one.
@@ -186,6 +200,9 @@ fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]],
             if let Some(u) = uv0 {
                 p.uv0.push(*u.get(i).ok_or_else(short)?);
             }
+            if let Some(u) = second {
+                p.uv1.push(*u.get(i).ok_or_else(short)?);
+            }
             p.colors.push(match colors {
                 Some(c) => *c.get(i).ok_or_else(short)?,
                 None => [1.0; 4],
@@ -211,7 +228,7 @@ fn add(b: &mut Build, from: &Source, bones: &[Option<usize>], tris: &[[u32; 3]],
 
 fn finish(b: Build) -> Part {
     let mut p = b.part;
-    let [n, t, u] = b.has;
+    let [n, t, u, second] = b.has;
     if !n {
         p.normals.clear();
     }
@@ -220,6 +237,9 @@ fn finish(b: Build) -> Part {
     }
     if !u {
         p.uv0.clear();
+    }
+    if !second || !b.second_uv {
+        p.uv1.clear();
     }
     if !b.colored {
         p.colors.clear();
@@ -236,7 +256,7 @@ mod tests {
 
     use super::*;
     use crate::model::BufferList;
-    use crate::testutil::{buffer, field, one_mesh, skinned, two_meshes, MAT};
+    use crate::testutil::{buffer, field, field_at, one_mesh, skinned, two_meshes, MAT};
 
     #[test]
     fn a_skinned_draw_gives_one_part_with_model_bones() {
@@ -306,6 +326,47 @@ mod tests {
         assert_eq!(m.parts(&[]).unwrap(), []);
     }
 
+    // One mesh with three vertex buffers of three vertices: with two UV sets, with the first only, with none.
+    fn half_second_uv(draws: &[(u64, i64, i64)]) -> Vec<u8> {
+        let vertices: Vec<u8> = (0..3).flat_map(|_| [vec![0; 12], vec![0x00, 0x3C, 0x00, 0x38], vec![0x00, 0x40, 0x00, 0xBC]].concat()).collect();
+        let raw = (false, false);
+        let fields = || vec![field("POSITION", 6, 0), field_at("TEXCOORD", 0, 34, 12), field_at("TEXCOORD", 1, 34, 16)];
+        let buffers = (1..=3).rev().map(|n| buffer(0, 3, 20, raw, fields().into_iter().take(n).collect())).collect();
+        one_mesh(vertices, vec![0, 0, 1, 0, 2, 0], buffers, buffer(1, 3, 2, raw, vec![]), draws)
+    }
+
+    const FIRST: [f32; 2] = [1.0, 0.5];
+    const SECOND: [f32; 2] = [2.0, -1.0];
+
+    #[test]
+    fn a_second_uv_set_comes_as_stored() {
+        let f = half_second_uv(&[(0, 0, 3), (0, 0, 3)]);
+        let p = Model::parse(&f).unwrap().default_parts().unwrap().remove(0);
+        assert_eq!((p.uv0, p.uv1), (vec![FIRST; 6], vec![SECOND; 6]));
+    }
+
+    #[test]
+    fn a_part_without_a_second_uv_set_has_none() {
+        let f = half_second_uv(&[(1, 0, 3)]);
+        let p = Model::parse(&f).unwrap().default_parts().unwrap().remove(0);
+        assert_eq!((p.uv0, p.uv1), (vec![FIRST; 3], vec![]));
+    }
+
+    #[test]
+    fn a_draw_without_a_second_uv_set_repeats_its_first() {
+        let f = half_second_uv(&[(0, 0, 3), (1, 0, 3), (2, 0, 3)]);
+        let m = Model::parse(&f).unwrap();
+        let mut draws = m.draws().unwrap();
+        // A draw with neither set leaves the part without both.
+        let p = m.parts(&draws).unwrap().remove(0);
+        assert_eq!((p.positions.len(), p.uv0.len(), p.uv1.len()), (9, 0, 0));
+        draws.truncate(2);
+        let p = m.parts(&draws).unwrap().remove(0);
+        assert_eq!((p.positions.len(), p.uv1), (6, [[SECOND; 3], [FIRST; 3]].concat()));
+        draws.reverse();
+        assert_eq!(m.parts(&draws).unwrap().remove(0).uv1, [[FIRST; 3], [SECOND; 3]].concat());
+    }
+
     #[test]
     fn skinned_and_unskinned_draws_of_one_material_stay_apart() {
         let skin = vec![field("POSITION", 6, 0), field("BLENDINDICES", 30, 12), field("BLENDWEIGHT", 28, 16)];
@@ -328,7 +389,7 @@ mod tests {
 
     #[test]
     fn baked_light_is_not_a_vertex_colour() {
-        let fields = vec![field("POSITION", 6, 0), crate::testutil::field_at("COLOR", 1, 28, 12)];
+        let fields = vec![field("POSITION", 6, 0), field_at("COLOR", 1, 28, 12)];
         let f = skinned(16, fields, vec![0x7F; 32]);
         assert!(Model::parse(&f).unwrap().default_parts().unwrap()[0].colors.is_empty());
     }
@@ -375,9 +436,9 @@ mod tests {
 
     #[test]
     fn colours_count_against_the_limit() {
-        // Raw 48, decoded 3 * (12 + 16), positions 3 * 12, index buffer 6, triangle 12, bones 2, output 3 * 112.
+        // Raw 48, decoded 3 * (12 + 16), positions 3 * 12, index buffer 6, triangle 12, bones 2, output 3 * 120.
         let f = half_coloured(&[(0, 0, 3)]);
-        let need = 48 + 84 + 36 + 6 + 12 + 2 * size_of::<Option<usize>>() as u64 + 336;
+        let need = 48 + 84 + 36 + 6 + 12 + 2 * size_of::<Option<usize>>() as u64 + 360;
         let limited = |n| Model::parse_with(&f, crate::Limits::new(None).with_max_buffer_bytes(n)).unwrap().default_parts().map(|p| p.len());
         assert!(matches!(limited(need - 1), Err(Error::TooLarge { .. })));
         // Without colours the output would take 16 bytes a vertex less.
