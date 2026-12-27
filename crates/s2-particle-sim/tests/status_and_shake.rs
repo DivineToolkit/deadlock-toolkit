@@ -1,0 +1,63 @@
+//! `C_OP_RenderStatusEffectCitadel` and `C_OP_RenderScreenShake`: what they ask of the game.
+
+mod common;
+
+use common::*;
+use s2_kv3::Node;
+use s2_particle_sim::draw::{DrawList, RendererSettings};
+use s2_particle_sim::Sim;
+
+fn drawn_by(count: f64, inits: Vec<Node>, renderer: Node) -> Sim {
+    let members = vec![("m_Emitters", arr(vec![burst(count)])), ("m_Initializers", arr(inits)), ("m_Renderers", arr(vec![renderer]))];
+    sim(&effect(members), 1)
+}
+
+fn list(sim: &Sim) -> DrawList {
+    let mut list = DrawList::default();
+    sim.draw(&mut list);
+    list
+}
+
+#[test]
+fn a_status_effect_sets_the_materials_from_the_first_particle() {
+    let start = class("C_INIT_StatusEffectCitadel", vec![("m_flSFXSelfIllumAmount", num(0.5)), ("m_flSFXNormalAmount", num(-1.0))]);
+    let status = class("C_OP_RenderStatusEffectCitadel", vec![("m_pTextureDetail", res("a.vtex"))]);
+    let settings = program(&effect(vec![("m_Renderers", arr(vec![status.clone()]))])).renderers().next().map(|(_, s)| s);
+    let mut sim = drawn_by(1.0, vec![start], status);
+    assert!(list(&sim).statuses[0].values.is_empty(), "nothing is there yet");
+    sim.step(FRAME);
+    let seen = list(&sim).statuses.remove(0);
+    let value = |name: &str| seen.values.iter().find(|(n, _)| *n == name).map(|(_, v)| *v);
+    assert_eq!(value("$SFXSelfIllumAmount"), Some(0.5));
+    assert_eq!(value("$SFXNormalAmount"), None, "-1 leaves the material alone");
+    match settings {
+        Some(RendererSettings::Status(s)) => assert_eq!((s.detail.as_deref(), s.normal.as_deref()), (Some("a.vtex"), None)),
+        other => panic!("{other:?}"),
+    }
+}
+
+fn shakes(fields: Vec<(&str, Node)>, inits: Vec<Node>) -> Vec<Vec<u64>> {
+    let mut sim = drawn_by(2.0, inits, class("C_OP_RenderScreenShake", fields));
+    (0..4)
+        .map(|_| {
+            sim.step(FRAME);
+            list(&sim).shakes[0].records.iter().map(|r| r.particle).collect()
+        })
+        .collect()
+}
+
+// 2FF2C0
+#[test]
+fn every_particle_shakes_the_screen_once() {
+    let seen = shakes(vec![], vec![]);
+    assert_eq!(seen.iter().flatten().count(), 2, "{seen:?}");
+    let still = shakes(vec![("m_flAmplitudeScale", num(0.0))], vec![]);
+    assert!(still.iter().all(Vec::is_empty), "{still:?}");
+}
+
+#[test]
+fn a_status_and_a_shake_are_whole() {
+    for name in ["C_OP_RenderStatusEffectCitadel", "C_OP_RenderScreenShake"] {
+        assert_eq!(reasons(&effect(vec![("m_Renderers", arr(vec![class(name, vec![])]))])), [], "{name}");
+    }
+}

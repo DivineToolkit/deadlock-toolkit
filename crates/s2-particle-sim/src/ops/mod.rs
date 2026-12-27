@@ -245,8 +245,10 @@ mod renderer {
     pub mod render_omni2_light;
     pub mod render_projected;
     pub mod render_ropes;
+    pub mod render_screen_shake;
     pub mod render_sprites;
     pub mod render_standard_light;
+    pub mod render_status_effect_citadel;
     pub mod render_trails;
 }
 
@@ -477,7 +479,9 @@ pub static REGISTRY: &[&ClassDef] = &[
     &renderer::render_omni2_light::CLASS,
     &renderer::render_projected::CLASS,
     &renderer::render_ropes::CLASS,
+    &renderer::render_screen_shake::CLASS,
     &renderer::render_sprites::CLASS,
     &renderer::render_standard_light::CLASS,
+    &renderer::render_status_effect_citadel::CLASS,
     &renderer::render_trails::CLASS,
 ];

@@ -9,7 +9,9 @@ mod omni;
 mod projected;
 mod record;
 mod seeds;
+mod shake;
 mod sprite;
+mod status;
 mod strip;
 
 pub use cable::{CableBatch, CableParams, CableSettings};
@@ -26,10 +28,12 @@ pub use projected::{ProjectedBatch, ProjectedRecord, ProjectedSettings, PROJECTE
 pub use record::{scaled, tinted, Scales};
 pub use record::{SpriteRecord, RECORD_LEN};
 pub use seeds::{FactorSeeds, FACTOR_SEEDS, REFERENCE_SEEDS, SHEET_RATE_SEEDS};
+pub use shake::{ShakeBatch, ShakeRecord, ShakeSettings};
 pub use sprite::{
     AlphaReference, Animation, BlendMode, Factor, Feathering, NormalMap, Orientation, Outline, Refraction, SoftEdges, Sort, SpriteBatch, SpriteParams,
     SpriteSettings, SpriteTexture, TextureFactors, TextureParams,
 };
+pub use status::{StatusBatch, StatusSettings};
 pub use strip::{StripBatch, StripPoint, StripRecord, StripSettings, StripTexture, STRIP_LEN};
 
 use crate::attribute::Attribute;
@@ -54,6 +58,8 @@ pub enum RendererSettings {
     Projected(ProjectedSettings),
     Light(LightSettings),
     Omni(OmniSettings),
+    Status(StatusSettings),
+    Shake(ShakeSettings),
 }
 
 /// One frame of one system. Reuse it: its buffers are kept.
@@ -70,6 +76,10 @@ pub struct DrawList {
     pub projected: Vec<ProjectedBatch>,
     pub lights: Vec<LightBatch>,
     pub omni: Vec<OmniBatch>,
+    /// For the materials of the model the effect is on.
+    pub statuses: Vec<StatusBatch>,
+    /// For the camera.
+    pub shakes: Vec<ShakeBatch>,
 }
 
 /// What one renderer fills in for one frame: one kind of [`DrawList`]'s batches.
