@@ -325,6 +325,7 @@ fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
     b.ignore(&["m_bTintByFOW", "m_bTintByGlobalLight", "m_bMaxLuminanceBlendingSequence0"]);
     // How much of the map's fog lies on it (`2CB730`), and nothing here has fog. An amount that is no number may draw one.
     b.ignore(&["m_nFogType"]);
+    // It is read like any input, as the engine stores what each of them asks for: new ids for some random ones.
     let fog = b.float_input_or("m_flFogAmount", 1.0)?;
     b.expect("m_flFogAmount", fog.literal().is_some());
     let lighting = b.int_or("m_nLightingControlPoint", -1)?;
