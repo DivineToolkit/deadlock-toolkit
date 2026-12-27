@@ -61,6 +61,7 @@ mod initializer {
     pub mod normal_align_to_cp;
     pub mod normal_offset;
     pub mod orient_2d_rel_to_cp;
+    pub mod point_list;
     pub mod position_offset;
     pub mod position_place_on_ground;
     pub mod position_warp;
@@ -289,6 +290,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::normal_align_to_cp::CLASS,
     &initializer::normal_offset::CLASS,
     &initializer::orient_2d_rel_to_cp::CLASS,
+    &initializer::point_list::CLASS,
     &initializer::position_offset::CLASS,
     &initializer::position_place_on_ground::CLASS,
     &initializer::position_warp::CLASS,
