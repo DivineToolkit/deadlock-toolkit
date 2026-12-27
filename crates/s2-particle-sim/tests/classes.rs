@@ -240,6 +240,23 @@ fn renderer_scales_go_into_the_records() {
     assert_eq!(mapped, [[5.0, 0.0], [0.0, 0.0], [0.0, 0.0]]);
 }
 
+// 2D5415
+#[test]
+fn raw_sequence_numbers_are_places_in_the_sheet() {
+    let sprites = class("C_OP_RenderSprites", vec![("m_bSequenceNumbersAreRawSequenceIndices", yes())]);
+    let inits = arr(vec![init(Attribute::SEQUENCE, num(2.0))]);
+    let e = vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Initializers", inits), ("m_Renderers", arr(vec![sprites]))];
+    assert_eq!(reasons(&effect(e.clone())), []);
+    let mut list = DrawList::default();
+    run(e, 1).draw(&mut list);
+    let shown = [vec![9, 8, 7], vec![9, 8]].map(|sheet| {
+        let mut batch = list.sprites[0].clone();
+        batch.map_sequences(&sheet);
+        batch.records[0].sequence
+    });
+    assert_eq!(shown, [2.0, 0.0]);
+}
+
 #[test]
 fn a_renderer_that_is_gated_off_draws_nothing() {
     let sim = run(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_flOpStrength", num(0.0))])]))], 1);

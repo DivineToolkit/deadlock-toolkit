@@ -353,14 +353,18 @@ pub struct SpriteBatch {
     pub lit: bool,
     /// One per entry of [`SpriteSettings::textures`].
     pub textures: Vec<TextureParams>,
+    /// Whether the sequence numbers are places in the sheet already (`m_bSequenceNumbersAreRawSequenceIndices`).
+    pub raw_sequences: bool,
     /// In storage order: the page sorts by its own camera.
     pub records: Vec<SpriteRecord>,
 }
 
 impl SpriteBatch {
     /// Replaces every sequence number by what the texture's sheet has at it, 0 past its end and below 0 (`2D5478`,
-    /// `291CD`). Leave the numbers alone when the texture has no sheet.
+    /// `291CD`). Leave the numbers alone when the texture has no sheet. With `raw_sequences` only those past the end change.
     pub fn map_sequences(&mut self, sheet: &[i32]) {
+        let raw: Vec<i32> = if self.raw_sequences { (0..sheet.len() as i32).collect() } else { Vec::new() };
+        let sheet = if self.raw_sequences { &raw } else { sheet };
         for r in &mut self.records {
             place_in_sheet(sheet, [&mut r.sequence, &mut r.sequence1]);
         }
@@ -383,6 +387,7 @@ impl Batch for SpriteBatch {
         self.renderer = renderer;
         self.params = SpriteParams::default();
         self.lit = false;
+        self.raw_sequences = false;
         self.textures.clear();
         self.records.clear();
     }

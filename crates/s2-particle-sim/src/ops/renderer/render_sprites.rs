@@ -15,6 +15,7 @@ struct Sprites {
     seen: Option<Seen>,
     camera_bias: f32,
     yaw_with_normal: bool,
+    raw_sequences: bool,
     outline: Option<Outline>,
     soft_edges: Option<SoftEdges>,
     sequence: FloatValue,
@@ -33,6 +34,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         seen,
         camera_bias,
         yaw_with_normal,
+        raw_sequences: b.bool_or("m_bSequenceNumbersAreRawSequenceIndices", false)?,
         outline: outline(b)?.filter(|_| whole),
         soft_edges: soft_edges(b)?.filter(|_| whole),
         sequence: b.float_input_or("m_nSequenceOverride", -1.0)?,
@@ -99,6 +101,7 @@ impl Renderer for Sprites {
         out.params = SpriteParams { min_size, max_size, start_fade_size, end_fade_size, ..self.look.params(cx, &mut out.textures) };
         // With a map of normals the light counts in every blend mode (`2D38B0` and the shader).
         out.lit = self.look.is_lit(&out.params) || self.look.settings().normal_map.is_some() && out.params.diffuse != 0.0;
+        out.raw_sequences = self.raw_sequences;
         let scales = Scales {
             sequence: Some(sequence).filter(|n| *n != -1),
             normal: self.shows_normal(),
