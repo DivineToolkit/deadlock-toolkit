@@ -1,11 +1,11 @@
-//! What light beams hand to the page.
+//! What blobs and light beams hand to the page.
 
 mod common;
 
 use common::*;
 use s2_kv3::Node;
-use s2_particle_sim::draw::{BeamRecord, DrawList};
-use s2_particle_sim::Sim;
+use s2_particle_sim::draw::{BeamRecord, BlobBatch, DrawList};
+use s2_particle_sim::{Attribute, Sim};
 
 /// Particles in a row, 10 apart along x.
 fn row(count: i64, inits: Vec<Node>, operators: Vec<Node>, renderers: Vec<Node>) -> Sim {
@@ -26,6 +26,46 @@ fn list(sim: &Sim) -> DrawList {
     let mut list = DrawList::default();
     sim.draw(&mut list);
     list
+}
+
+fn blob(fields: Vec<(&'static str, Node)>, inits: Vec<Node>) -> BlobBatch {
+    let mut fields = fields;
+    if !fields.iter().any(|(name, _)| *name == "m_hMaterial") {
+        fields.push(("m_hMaterial", res("a.vmat")));
+    }
+    let liquid = class("C_OP_RenderBlobs", fields);
+    let mut sim = row(3, inits, vec![], vec![liquid]);
+    sim.place_point(4, [2.0, 3.0, 0.5]);
+    sim.step(FRAME);
+    list(&sim).blobs.remove(0)
+}
+
+// 2E4720
+#[test]
+fn a_liquid_has_its_sizes_and_places() {
+    let plain = blob(vec![], vec![]);
+    assert_eq!([plain.cube, plain.cutoff, plain.radius], [1.0, 3.3, 1.3]);
+    assert_eq!(plain.points, [[0.0; 3], [10.0, 0.0, 0.0], [20.0, 0.0, 0.0]]);
+    let path = || vec![("m_cubeWidth", num(37.0)), ("m_cutoffRadius", num(88.0)), ("m_renderRadius", num(50.0))];
+    let scaled = blob([path(), vec![("m_nScaleCP", int(4))]].concat(), vec![]);
+    assert_eq!([scaled.cube, scaled.cutoff, scaled.radius], [74.0, 264.0, 25.0]);
+    // The surface stays inside of what the particles reach.
+    assert_eq!(blob(vec![("m_cutoffRadius", num(2.0)), ("m_renderRadius", num(5.0))], vec![]).radius, 2.0 * 0.999);
+}
+
+#[test]
+fn a_liquid_without_a_size_or_a_material_is_not_drawn() {
+    for none in [vec![("m_cutoffRadius", num(0.005))], vec![("m_renderRadius", num(0.0))], vec![("m_hMaterial", res(""))]] {
+        assert!(blob(none, vec![]).points.is_empty());
+    }
+}
+
+#[test]
+fn a_liquid_s_material_goes_by_the_first_particle() {
+    let var = |name, field: Attribute| obj(vec![("m_strVariable", s(name)), ("m_nVariableField", int(field.index() as i64)), ("m_flScale", num(2.0))]);
+    let vars = arr(vec![var("$TINT", Attribute::POSITION), var("$OPACITY", Attribute::RADIUS)]);
+    let inits = vec![init(Attribute::RADIUS, num(7.0))];
+    assert_eq!(blob(vec![("m_MaterialVars", vars)], inits).variables, [[0.0; 4], [14.0; 4]]);
 }
 
 fn beams(count: i64, fields: Vec<(&'static str, Node)>) -> Vec<BeamRecord> {

@@ -247,6 +247,7 @@ mod preemission {
 }
 
 mod renderer {
+    pub mod render_blobs;
     pub mod render_cables;
     pub mod render_deferred_light;
     pub mod render_light_beam;
@@ -490,6 +491,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &preemission::set_random_control_point_position::CLASS,
     &preemission::set_single_control_point_position::CLASS,
     &preemission::stop_after_cp_duration::CLASS,
+    &renderer::render_blobs::CLASS,
     &renderer::render_cables::CLASS,
     &renderer::render_deferred_light::CLASS,
     &renderer::render_light_beam::CLASS,

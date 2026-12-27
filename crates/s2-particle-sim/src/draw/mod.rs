@@ -1,6 +1,7 @@
 //! What a renderer hands to the page that draws: fixed settings once, values and one record per particle each frame.
 
 mod beam;
+mod blob;
 mod cable;
 mod lamp;
 mod light;
@@ -16,6 +17,7 @@ mod status;
 mod strip;
 
 pub use beam::{BeamBatch, BeamRecord, BeamSettings};
+pub use blob::{BlobBatch, BlobSettings};
 pub use cable::{CableBatch, CableParams, CableSettings};
 pub use lamp::falloff_curve;
 #[doc(hidden)]
@@ -63,6 +65,7 @@ pub enum RendererSettings {
     Status(StatusSettings),
     Shake(ShakeSettings),
     Beam(BeamSettings),
+    Blob(BlobSettings),
 }
 
 /// One frame of one system. Reuse it: its buffers are kept.
@@ -84,6 +87,7 @@ pub struct DrawList {
     /// For the camera.
     pub shakes: Vec<ShakeBatch>,
     pub beams: Vec<BeamBatch>,
+    pub blobs: Vec<BlobBatch>,
 }
 
 /// What one renderer fills in for one frame: one kind of [`DrawList`]'s batches.
