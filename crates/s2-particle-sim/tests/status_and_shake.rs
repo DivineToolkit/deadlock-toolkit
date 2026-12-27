@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use s2_kv3::Node;
 use s2_particle_sim::draw::{DrawList, RendererSettings};
-use s2_particle_sim::{Attribute, Sim};
+use s2_particle_sim::{Attribute, Reason, Sim};
 
 fn drawn_by(count: f64, inits: Vec<Node>, renderer: Node) -> Sim {
     let members = vec![("m_Emitters", arr(vec![burst(count)])), ("m_Initializers", arr(inits)), ("m_Renderers", arr(vec![renderer]))];
@@ -48,6 +48,18 @@ fn a_status_effect_leaves_out_only_what_is_minus_1() {
     let scroll = ["X", "Y", "Z"].map(|part| value(&format!("$SFXDetailTextureScroll{part}")));
     assert_eq!(scroll, [Some(0.0), None, Some(2.5)]);
     assert_eq!(value("$SFXDetailBlendMode"), Some(1.5));
+}
+
+#[test]
+fn sounds_and_physics_say_what_they_do_instead_of_drawing() {
+    for name in ["C_OP_RenderSound", "C_OP_ClientPhysics"] {
+        let e = effect(vec![("m_Renderers", arr(vec![class(name, vec![])]))]);
+        assert!(matches!(reasons(&e)[..], [Reason::Unseen(_)]), "{name}");
+        assert_eq!(program(&e).renderers().next().map(|(_, s)| s), Some(RendererSettings::Nothing));
+    }
+    let named = class("C_OP_ClientPhysics", vec![("m_strPhysicsType", s("debris"))]);
+    let found = reasons(&effect(vec![("m_Renderers", arr(vec![named]))]));
+    assert!(found.contains(&Reason::Field { field: "m_strPhysicsType".into() }), "{found:?}");
 }
 
 fn shakes(fields: Vec<(&str, Node)>, inits: Vec<Node>) -> Vec<Vec<u64>> {

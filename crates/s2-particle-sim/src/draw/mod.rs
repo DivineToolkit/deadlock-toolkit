@@ -73,7 +73,7 @@ pub enum RendererSettings {
     Shake(ShakeSettings),
     Beam(BeamSettings),
     Blob(BlobSettings),
-    /// It draws nothing: it changes the particles once a frame was shown.
+    /// It draws nothing. It may change the particles once a frame was shown.
     Nothing,
 }
 

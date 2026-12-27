@@ -247,6 +247,7 @@ mod preemission {
 }
 
 mod renderer {
+    pub mod client_physics;
     pub mod render_blobs;
     pub mod render_cables;
     pub mod render_deferred_light;
@@ -257,6 +258,7 @@ mod renderer {
     pub mod render_ropes;
     pub mod render_screen_shake;
     pub mod render_screen_velocity_rotate;
+    pub mod render_sound;
     pub mod render_sprites;
     pub mod render_standard_light;
     pub mod render_status_effect_citadel;
@@ -492,6 +494,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &preemission::set_random_control_point_position::CLASS,
     &preemission::set_single_control_point_position::CLASS,
     &preemission::stop_after_cp_duration::CLASS,
+    &renderer::client_physics::CLASS,
     &renderer::render_blobs::CLASS,
     &renderer::render_cables::CLASS,
     &renderer::render_deferred_light::CLASS,
@@ -502,6 +505,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &renderer::render_ropes::CLASS,
     &renderer::render_screen_shake::CLASS,
     &renderer::render_screen_velocity_rotate::CLASS,
+    &renderer::render_sound::CLASS,
     &renderer::render_sprites::CLASS,
     &renderer::render_standard_light::CLASS,
     &renderer::render_status_effect_citadel::CLASS,
