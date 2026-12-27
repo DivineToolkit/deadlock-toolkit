@@ -5,10 +5,10 @@ use std::fmt;
 /// Numbers in the random table.
 pub const RANDOM_LEN: usize = 4096;
 
-/// Where the table starts in the `particles.dll` of build 27545739, as a file offset.
-pub const RANDOM_FILE_OFFSET: usize = 0x547520;
+/// Where the table starts in the `particles.dll` of build 27678042, as a file offset.
+pub const RANDOM_FILE_OFFSET: usize = 0x547920;
 
-// FNV-1a over the table's 16,384 bytes in build 27545739.
+// FNV-1a over the table's 16,384 bytes, the same in builds 27545739 and 27678042.
 const RANDOM_HASH: u64 = 0x4DC3_12E6_FD5B_1CC8;
 
 /// Bytes of the noise tables: 256 vectors, then three orders of 0 to 255 as 32-bit integers.
@@ -16,7 +16,7 @@ pub const NOISE_BYTES: usize = NOISE_LEN * (3 + 3) * 4;
 
 const NOISE_LEN: usize = 256;
 
-// FNV-1a over the noise tables' bytes in build 27545739.
+// FNV-1a over the noise tables' bytes, the same in both.
 const NOISE_HASH: u64 = 0x86EF_FACD_10FF_DEBE;
 
 /// Where a table comes from.
