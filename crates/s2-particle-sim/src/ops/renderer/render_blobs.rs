@@ -17,7 +17,7 @@ struct Blobs {
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let variables =
         b.objects("m_MaterialVars", |b| Ok((b.text_or("m_strVariable", String::new())?, b.attribute("m_nVariableField")?, b.float_or("m_flScale", 1.0)?)))?;
-    // Room on the graphics card.
+    // Nothing reads them.
     b.ignore(&["m_nVertexCountKb", "m_nIndexCountKb"]);
     Ok(Built::renderer(Blobs {
         settings: BlobSettings { material: b.resource_or_none("m_hMaterial")?, variables: variables.iter().map(|(name, ..)| name.clone()).collect() },
