@@ -118,6 +118,10 @@ What only the caller knows is asked for or can be given, and `Sim::remarks` name
   (`Reason::Unnumbered`).
 - `Sim::nested` gives control points and models to one system of an effect apart from the others.
 - `Sim::change_snapshot` replaces the contents of a snapshot while the effect runs.
+- `World::view`, `is_in_sight`, `visible_share`, `wind`, `wind_in_volumes` and `object_scale` answer what a few classes ask of
+  the game. Without them the answers are those of the game outside its main world.
+
+`DrawList` also has `statuses`, `shakes`, `beams` (lights along a run of particles) and `blobs` (liquids).
 
 `Sim::sort_place` and `Sim::sort_distance` say where a whole effect stands among others when they are drawn far to near,
 by `Definition::sort_bias` and `Definition::sort_point`.
