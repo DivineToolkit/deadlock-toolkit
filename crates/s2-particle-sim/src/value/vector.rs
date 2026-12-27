@@ -156,6 +156,11 @@ impl VectorValue {
         }
     }
 
+    /// Whether it is something each particle has of its own, types 3 to 6 (`396050`).
+    pub fn is_of_particle(&self) -> bool {
+        matches!(self.kind, Kind::Particle(_))
+    }
+
     /// The value for the system as a whole; what only a particle has is 0.
     pub fn collection(&self, cx: &mut impl Scope) -> Vec3 {
         match &self.kind {

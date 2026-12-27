@@ -23,6 +23,8 @@ mod emitter {
 mod force {
     pub mod attract_to_control_point;
     pub mod curl_noise_force;
+    pub mod external_game_impulse_force;
+    pub mod external_wind_force;
     pub mod intra_particle_force;
     pub mod local_acceleration_force;
     pub mod per_particle_force;
@@ -70,6 +72,7 @@ mod initializer {
     pub mod position_warp;
     pub mod position_warp_scalar;
     pub mod quantize_float;
+    pub mod radius_from_cp_object;
     pub mod random_color;
     pub mod random_named_model_sequence;
     pub mod random_second_sequence;
@@ -105,10 +108,13 @@ mod operator {
     pub mod clamp_vector;
     pub mod color_interpolate;
     pub mod color_interpolate_random;
+    pub mod controlpoint_light;
+    pub mod cp_offset_to_percentage_between_cps;
     pub mod cycle_scalar;
     pub mod dampen_to_cp;
     pub mod decay;
     pub mod decay_maintain_count;
+    pub mod decay_offscreen;
     pub mod distance_between_transforms;
     pub mod distance_cull;
     pub mod distance_to_transform;
@@ -210,7 +216,9 @@ mod operator {
 
 mod preemission {
     pub mod choose_random_children_in_group;
+    pub mod control_point_to_radial_screen_space;
     pub mod distance_between_cps_to_cp;
+    pub mod enable_children_from_parent_particle_count;
     pub mod force_control_point_stub;
     pub mod hsv_shift_to_cp;
     pub mod lightning_snapshot_generator;
@@ -269,6 +277,8 @@ pub static REGISTRY: &[&ClassDef] = &[
     &emitter::noise_emitter::CLASS,
     &force::attract_to_control_point::CLASS,
     &force::curl_noise_force::CLASS,
+    &force::external_game_impulse_force::CLASS,
+    &force::external_wind_force::CLASS,
     &force::intra_particle_force::CLASS,
     &force::local_acceleration_force::CLASS,
     &force::per_particle_force::CLASS,
@@ -313,6 +323,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &initializer::position_warp::CLASS,
     &initializer::position_warp_scalar::CLASS,
     &initializer::quantize_float::CLASS,
+    &initializer::radius_from_cp_object::CLASS,
     &initializer::random_color::CLASS,
     &initializer::random_named_model_sequence::CLASS,
     &initializer::random_second_sequence::CLASS,
@@ -345,10 +356,13 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::clamp_vector::CLASS,
     &operator::color_interpolate::CLASS,
     &operator::color_interpolate_random::CLASS,
+    &operator::controlpoint_light::CLASS,
+    &operator::cp_offset_to_percentage_between_cps::CLASS,
     &operator::cycle_scalar::CLASS,
     &operator::dampen_to_cp::CLASS,
     &operator::decay::CLASS,
     &operator::decay_maintain_count::CLASS,
+    &operator::decay_offscreen::CLASS,
     &operator::distance_between_transforms::CLASS,
     &operator::distance_cull::CLASS,
     &operator::distance_to_transform::CLASS,
@@ -447,7 +461,9 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::velocity_decay::CLASS,
     &operator::velocity_matching_force::CLASS,
     &preemission::choose_random_children_in_group::CLASS,
+    &preemission::control_point_to_radial_screen_space::CLASS,
     &preemission::distance_between_cps_to_cp::CLASS,
+    &preemission::enable_children_from_parent_particle_count::CLASS,
     &preemission::force_control_point_stub::CLASS,
     &preemission::hsv_shift_to_cp::CLASS,
     &preemission::lightning_snapshot_generator::CLASS,

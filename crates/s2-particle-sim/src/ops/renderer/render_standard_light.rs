@@ -1,6 +1,6 @@
 // Each particle is a light of the scene.
 use s2_particle_sim::draw::{
-    facing, falloff_curve, shine, tinted, DrawCx, Falloff, LightBatch, LightKind, LightParams, LightRecord, LightSettings, LightSlots,
+    facing, falloff_curve, reach, shine, tinted, DrawCx, Falloff, LightBatch, LightKind, LightParams, LightRecord, LightSettings, LightSlots,
 };
 use s2_particle_sim::op::prelude::*;
 use s2_particle_sim::Particles;
@@ -187,29 +187,6 @@ impl Light {
                 way.map(|v| v * (1.0 / moved) * length)
             }
         }
-    }
-}
-
-/// The range, cut where the light is down to a thousandth (`37F930`).
-fn reach([r, g, b]: Vec3, near: f32, linearity: f32, square: f32, range: f32) -> f32 {
-    let seen = near * g * 0.7152 + near * r * 0.2126 + near * b * 0.0722;
-    let mut far = 0.0;
-    if seen > 0.0 {
-        let share = 0.001 / seen;
-        let (a, b) = (share * square, share * linearity);
-        let c = -1.0;
-        far = if a == 0.0 {
-            -c / b
-        } else {
-            let root = (b * b - a * 4.0 * c).sqrt();
-            ((root - b) / (a + a)).max((-b - root) / (a + a))
-        }
-        .max(0.0);
-    }
-    if range > 0.0 {
-        far.min(range)
-    } else {
-        far
     }
 }
 

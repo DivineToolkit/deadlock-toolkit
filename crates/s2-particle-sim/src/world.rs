@@ -3,7 +3,7 @@
 use std::fmt::Debug;
 use std::sync::Arc;
 
-use crate::math::{self, Vec3};
+use crate::math::{self, Quat, Vec3};
 use crate::op::{Build, BuildError, StepCx};
 use crate::step::Sim;
 
@@ -12,7 +12,8 @@ mod planes;
 #[doc(hidden)]
 pub use planes::{Again, Look, Plane, Planes};
 
-/// The world a simulation plays in, set with [`Sim::set_world`]. The engine's classes only ever ask for lines.
+/// The world a simulation plays in, set with [`Sim::set_world`]. What it does not answer is as in the
+/// game outside its main world.
 pub trait World: Debug + Send + Sync {
     /// What the line meets first; `None` when nothing.
     fn trace(&self, ray: &Ray) -> Option<Hit>;
@@ -29,6 +30,46 @@ pub trait World: Debug + Send + Sync {
     /// they get an answer, so set the world before the first step.
     fn sequence_times(&self, _texture: &str) -> Option<Vec<f32>> {
         None
+    }
+
+    /// The wind at a place, in units a second. The game has none outside its main world (client `186F530`).
+    fn wind(&self, _at: Vec3) -> Vec3 {
+        [0.0; 3]
+    }
+
+    /// The sum of the winds whose volumes the place is in; the same holds for it (client `186B030`).
+    fn wind_in_volumes(&self, _at: Vec3) -> Vec3 {
+        [0.0; 3]
+    }
+
+    /// How large the object of a control point is; 1 without one, and for a number below 0 (client `186E940`).
+    fn object_scale(&self, _point: i32) -> f32 {
+        1.0
+    }
+
+    /// Where the effect is seen from. Without a player the game answers the origin, looking along +X (client `186DD60`,
+    /// `186DB20`).
+    fn view(&self) -> View {
+        View::default()
+    }
+
+    /// Whether the box from `min` to `max` can be seen. Without a player nothing is (client `1873B40`).
+    fn is_in_sight(&self, _min: Vec3, _max: Vec3) -> bool {
+        false
+    }
+}
+
+/// A camera.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct View {
+    pub eye: Vec3,
+    /// Turns +X to where it looks, +Y to its left and +Z to its top.
+    pub rotation: Quat,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        View { eye: [0.0; 3], rotation: math::IDENTITY }
     }
 }
 
@@ -156,6 +197,32 @@ impl StepCx {
         let times = self.world.sequence_times(texture);
         self.untimed |= times.is_none();
         times
+    }
+
+    /// See [`World::wind`].
+    pub fn wind(&self, at: Vec3) -> Vec3 {
+        self.world.wind(at)
+    }
+
+    /// See [`World::wind_in_volumes`].
+    pub fn wind_in_volumes(&self, at: Vec3) -> Vec3 {
+        self.world.wind_in_volumes(at)
+    }
+
+    /// See [`World::object_scale`].
+    pub fn object_scale(&self, point: i32) -> f32 {
+        self.world.object_scale(point)
+    }
+
+    /// See [`World::view`].
+    pub fn view(&self) -> View {
+        self.world.view()
+    }
+
+    /// Whether the [box](StepCx::bounds) round the system can be seen. The class must ask for that box.
+    pub fn is_in_sight(&self) -> bool {
+        let [min, max] = self.bounds;
+        self.world.is_in_sight(min, max)
     }
 
     /// The planes of one kind, 0 to 2, that the topmost system keeps for all below it (+216).

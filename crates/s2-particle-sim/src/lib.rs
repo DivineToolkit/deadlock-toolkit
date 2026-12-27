@@ -69,4 +69,4 @@ pub use tables::{Source, Tables};
 pub use traits::Traits;
 pub use tree::{Events, Parent};
 pub use usage::{PointKind, PointUse};
-pub use world::World;
+pub use world::{View, World};
