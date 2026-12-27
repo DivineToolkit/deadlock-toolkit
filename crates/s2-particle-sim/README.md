@@ -170,6 +170,8 @@ what it needs as plain data:
 - `sim.set_pose(point, pose)` says where that model and its bones are, in the space of the control points. Call it before a
   `step`, as often as the model moves; `Pose::rest` is the model as it was built. A pose moves no control point: set those at
   attachments from the same pose.
+- `sim.set_light_style(name, style)` gives one of the game's light styles, by which an omni light flickers. A light that names one says
+  so in its settings, and without it shines evenly.
 - `sim.set_model_box(name, corners)` says how large a model is that the effect draws itself. Only a few effects need it, those
   that ask for the middle of all they show; `sim.remarks()` then has `Reason::ModelBox` until it is given. An animated model
   is as large as the sequence it plays: `sim.set_model_sequences(name, sequences)` gives theirs.

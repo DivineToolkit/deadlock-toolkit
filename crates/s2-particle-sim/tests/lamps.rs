@@ -4,8 +4,10 @@ mod common;
 
 use common::*;
 use s2_kv3::{Node, Val, WireType};
+use s2_particle::typed;
 use s2_particle_sim::draw::{falloff_curve, DrawList, LightKind, LightRecord, OmniRecord, ProjectedRecord, RendererSettings};
-use s2_particle_sim::{Attribute, Reason};
+use s2_particle_sim::value::LightStyle;
+use s2_particle_sim::{Attribute, Reason, Sim};
 
 fn shown(renderer: Node, inits: Vec<Node>, emitter: Node, operators: Vec<Node>, frames: usize) -> Vec<DrawList> {
     let e = effect(vec![
@@ -208,6 +210,40 @@ fn an_omni_light_spreads_its_lumens() {
     assert!((half.color[0] - 20000.0).abs() < 0.1 && half.cone == [90.0; 2], "{half:?}");
     let [candelas] = omni(vec![("m_nBrightnessUnit", s("PARTICLE_LIGHT_UNIT_CANDELAS")), ("m_flBrightnessCandelas", num(1.0))], vec![]).try_into().unwrap();
     assert!((candelas.color[0] - 125.66371).abs() < 1e-3, "{candelas:?}");
+}
+
+// client 1813A9640
+#[test]
+fn an_omni_light_flickers_by_its_style() {
+    let light = |fields| class("C_OP_RenderOmni2Light", fields);
+    let of = |fields| effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(vec![light(fields)]))]);
+    let key = |x, y| typed::CurveKey { x, y, slope_in: 0.0, slope_out: 0.0 };
+    let linear = || ("CURVE_TANGENT_LINEAR".to_owned(), "CURVE_TANGENT_LINEAR".to_owned());
+    let curve = typed::Curve { keys: vec![key(0.0, 0.0), key(1.0, 1.0)], tangents: vec![linear(), linear()], domain_min: [0.0; 2], domain_max: [1.0; 2] };
+    let shine = |sim: &Sim| {
+        let mut list = DrawList::default();
+        sim.draw(&mut list);
+        list.omni[0].records[0].color[0]
+    };
+    let mut even = sim(&of(vec![]), 1);
+    let mut late = sim(&of(vec![("m_strLightStyle", s("flicker_2")), ("m_flLightStyleTime", num(2.25))]), 1);
+    let mut aged = sim(&of(vec![("m_strLightStyle", s("flicker_2"))]), 1);
+    assert!(late.program().report().is_exact(), "{:?}", late.program().report());
+    even.step(FRAME);
+    late.step(FRAME);
+    assert_eq!((late.remarks(), shine(&late)), (vec![Reason::LightStyle], shine(&even)));
+    for sim in [&mut late, &mut aged] {
+        sim.set_light_style("flicker_2", LightStyle::new(&curve, None).unwrap());
+    }
+    late.step(FRAME);
+    assert_eq!((late.remarks(), shine(&late)), (vec![], shine(&even) * 0.25));
+    // Left out, the time is the particle's age.
+    let shares = [(); 3].map(|()| {
+        aged.step(FRAME);
+        shine(&aged) / shine(&even)
+    });
+    let ages = [shares[1] - shares[0], shares[2] - shares[1]];
+    assert!(ages.iter().all(|d| (d - FRAME).abs() < 1e-5), "{shares:?}");
 }
 
 #[test]

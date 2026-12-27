@@ -43,6 +43,9 @@ pub struct OmniSettings {
     /// A sphere of the record's radius, otherwise a point.
     pub sphere: bool,
     pub shadows: bool,
+    /// The game's light style by which it flickers (`m_strLightStyle`); it is in the records once
+    /// [`Sim::set_light_style`](crate::Sim::set_light_style) gave it.
+    pub style: Option<String>,
 }
 
 /// What one omni light renderer adds in a frame.

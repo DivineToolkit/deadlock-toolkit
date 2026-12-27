@@ -31,7 +31,7 @@ impl Gradient {
         color(self.bytes(t))
     }
 
-    fn bytes(&self, t: f32) -> [u8; 3] {
+    pub(super) fn bytes(&self, t: f32) -> [u8; 3] {
         let (Some(first), Some(last)) = (self.stops.first(), self.stops.last()) else { return [255; 3] };
         let Some(left) = self.search(t) else { return first.1 };
         let (Some(&(p0, c0)), Some(&(p1, c1))) = (self.stops.get(left), self.stops.get(left + 1)) else { return last.1 };

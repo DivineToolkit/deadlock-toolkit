@@ -178,6 +178,12 @@ impl<'a> DrawCx<'a> {
         self.models.size(name)
     }
 
+    /// What a named light style multiplies a light by at a time; 1 when
+    /// [`Sim::set_light_style`](crate::Sim::set_light_style) did not give it.
+    pub fn light_style(&self, name: &str, time: f32) -> Vec3 {
+        self.models.style(name).map_or([1.0; 3], |s| s.at(time))
+    }
+
     /// The sequences of a model, if [`Sim::set_model_sequences`](crate::Sim::set_model_sequences) told them.
     pub fn model_sequences(&self, name: &str) -> &[ModelSequence] {
         self.models.sequences(name)

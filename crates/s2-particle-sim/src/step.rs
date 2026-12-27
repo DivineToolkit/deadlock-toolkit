@@ -345,6 +345,7 @@ impl Sim {
             (unmeasured, Reason::ModelBox),
             (self.cx.held.unanswered, Reason::DrawnModel),
             (self.cx.untimed, Reason::SheetTimes),
+            (self.lacks_a_style(), Reason::LightStyle),
         ]
         .into_iter()
         .filter_map(|(is, reason)| is.then_some(reason))
@@ -357,6 +358,10 @@ impl Sim {
             RendererSettings::Model(m) => self.cx.models.has(m.point) || m.models.iter().flatten().any(|name| self.cx.models.size(name).is_none()),
             _ => false,
         })
+    }
+
+    fn lacks_a_style(&self) -> bool {
+        self.program.renderers().any(|(_, r)| matches!(r, RendererSettings::Omni(o) if o.style.as_ref().is_some_and(|s| self.cx.models.style(s).is_none())))
     }
 
     pub fn particles(&self) -> &Particles {

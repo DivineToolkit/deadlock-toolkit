@@ -26,6 +26,7 @@ struct Omni {
     radius: FloatValue,
     /// Inner and outer.
     cone: [FloatValue; 2],
+    style_time: FloatValue,
     bounce: FloatValue,
     /// What is not used, but may draw random numbers: before the bounce and after it.
     idle: [Vec<FloatValue>; 2],
@@ -49,7 +50,6 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         _ => Towards::Angles,
     };
     let style = b.text_or("m_strLightStyle", String::new())?;
-    b.expect("m_strLightStyle", style.is_empty());
     let cookie = b.resource("m_hLightCookie")?;
     b.expect("m_hLightCookie", cookie.is_none());
     b.expect_false("m_bDynamicBounce")?;
@@ -59,15 +59,14 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let spherical = b.bool("m_bSphericalCookie")?;
     b.expect("m_bSphericalCookie", spherical);
     b.expect_false("m_bIgnoreParticleLightsDisabled")?;
+    let style_time = b.float_input("m_flLightStyleTime")?;
     let bounce = b.float_input("m_flBounceScale")?;
     b.expect("m_flBounceScale", bounce.literal() == Some(1.0));
     let mut inputs = |fields: &[&str]| fields.iter().map(|f| b.float_input(f)).collect::<Result<Vec<_>, _>>();
-    let idle = [
-        inputs(&["m_flFogScale", "m_flLightStyleTime"])?,
-        inputs(&["m_flFOVAngle", "m_flBarnShape", "m_flBarnSoftX", "m_flBarnSoftY", "m_flBarnNearSizeX", "m_flBarnNearSizeY"])?,
-    ];
+    let idle =
+        [inputs(&["m_flFogScale"])?, inputs(&["m_flFOVAngle", "m_flBarnShape", "m_flBarnSoftX", "m_flBarnSoftY", "m_flBarnNearSizeX", "m_flBarnNearSizeY"])?];
     Ok(Built::renderer(Omni {
-        settings: OmniSettings { sphere: kind == 1, shadows: b.bool_or("m_bCastShadows", false)? },
+        settings: OmniSettings { sphere: kind == 1, shadows: b.bool_or("m_bCastShadows", false)?, style: (!style.is_empty()).then_some(style) },
         barn: kind == 2,
         max: b.int_or("m_nMaxAllowed", 32)? as u16 as usize,
         color: b.vector_input_or("m_vColorBlend", [1.0; 3])?,
@@ -83,6 +82,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         skirt: b.float_input("m_flSkirt")?,
         radius: b.float_input("m_flLuminaireRadius")?,
         cone: [b.float_input("m_flInnerConeAngle")?, b.float_input("m_flOuterConeAngle")?],
+        style_time,
         bounce,
         idle,
     }))
@@ -145,6 +145,7 @@ impl Renderer for Omni {
         let [range, skirt, radius, inner, outer, lumens, candelas] =
             [&self.range, &self.skirt, &self.radius, &self.cone[0], &self.cone[1], &self.lumens, &self.candelas].map(|v| v.reader(cx));
         self.idle[0].iter().for_each(|v| _ = v.reader(cx));
+        let style_time = self.style_time.reader(cx);
         self.bounce.collection(cx);
         let (mut target, mut normal) = (self.target.reader(cx), self.normal.reader(cx));
         self.idle[1].iter().for_each(|v| _ = v.reader(cx));
@@ -176,6 +177,10 @@ impl Renderer for Omni {
             let position = p.vector(Attribute::POSITION, i);
             let range = range.at(cx, i);
             let color = shine(tinted(p.vector(Attribute::TINT, i).map(byte), self.blend, scale), p.float(Attribute::ALPHA, i), strength);
+            let color = match &self.settings.style {
+                Some(name) => math::mul(color, cx.light_style(name, style_time.at(cx, i))),
+                None => color,
+            };
             let direction = match self.towards {
                 Towards::Angles => facing(p, i),
                 Towards::Normal => math::unit(towards),

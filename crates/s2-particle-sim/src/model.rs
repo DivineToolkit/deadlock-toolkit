@@ -16,6 +16,7 @@ use crate::point::{ControlPoints, Transform, POINTS};
 use crate::report::Reason;
 use crate::step::Sim;
 use crate::tree::Parent;
+use crate::value::LightStyle;
 pub(crate) use held::Held;
 #[doc(hidden)]
 pub use held::Hold;
@@ -264,6 +265,8 @@ pub(crate) struct Models {
     boxes: Arc<BTreeMap<String, [Vec3; 2]>>,
     sequences: Arc<BTreeMap<String, Vec<ModelSequence>>>,
     translucent: Arc<BTreeSet<String>>,
+    /// By name; they belong to no model but are given the same way.
+    styles: Arc<BTreeMap<String, LightStyle>>,
     /// Whether particles got a hitbox whose number the game leaves unset.
     pub(crate) unnumbered: bool,
 }
@@ -345,6 +348,10 @@ impl Models {
 
     pub(crate) fn sequences(&self, name: &str) -> &[ModelSequence] {
         self.sequences.get(name).map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn style(&self, name: &str) -> Option<&LightStyle> {
+        self.styles.get(name)
     }
 
     pub(crate) fn is_translucent(&self, name: &str) -> bool {
@@ -476,6 +483,13 @@ impl Sim {
     pub fn set_model_box(&mut self, name: &str, corners: [Vec3; 2]) {
         self.cx.each_child(|c| c.set_model_box(name, corners));
         Arc::make_mut(&mut self.cx.models.boxes).insert(name.to_owned(), corners);
+    }
+
+    /// Gives one of the game's light styles, for the lights here and below that name it in
+    /// [`OmniSettings::style`](crate::draw::OmniSettings::style). Without it they shine evenly.
+    pub fn set_light_style(&mut self, name: &str, style: LightStyle) {
+        self.cx.each_child(|c| c.set_light_style(name, style.clone()));
+        Arc::make_mut(&mut self.cx.models.styles).insert(name.to_owned(), style);
     }
 
     /// Gives the sequences of such a model, all and in its order. While it is animated the box of the one that plays counts
