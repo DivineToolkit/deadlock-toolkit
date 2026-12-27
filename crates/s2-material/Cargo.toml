@@ -4,6 +4,7 @@ description = "Reader and writer for Source 2 compiled materials (vmat_c)"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 # Shader parameter info from the game's shader files.

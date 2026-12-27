@@ -4,6 +4,7 @@ description = "Facts about the shipped Deadlock game that change with patches, o
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 serde = { workspace = true, features = ["derive"] }

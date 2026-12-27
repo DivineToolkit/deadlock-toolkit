@@ -4,6 +4,7 @@ description = "Corpus tests over the installed game: iterate its VPKs and loose 
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 publish = false
 
 [dependencies]

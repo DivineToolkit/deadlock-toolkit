@@ -4,6 +4,7 @@ description = "Read and write Source 2 compiled Panorama UI files (styles, layou
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 # The layout tree (`LaCo` block) read and edited as KeyValues3.

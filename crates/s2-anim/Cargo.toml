@@ -4,6 +4,7 @@ description = "Reader and writer for Source 2 compiled animation skeletons (vnms
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 s2-kv3.workspace = true

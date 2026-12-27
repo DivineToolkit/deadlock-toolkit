@@ -4,6 +4,7 @@ description = "Lossless reader and writer for Valve's text KeyValues (KV1)"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 thiserror.workspace = true

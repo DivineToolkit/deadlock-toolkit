@@ -4,6 +4,7 @@ description = "Read and edit Source 2 localization files exactly as the engine's
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [dependencies]
 s2-kv1.workspace = true

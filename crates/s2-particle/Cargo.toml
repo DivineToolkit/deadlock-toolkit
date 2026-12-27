@@ -4,6 +4,7 @@ description = "Reader and writer for Source 2 compiled particle systems (vpcf_c)
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 # The generated class table, the schema-checked view and defaults.

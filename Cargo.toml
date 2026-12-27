@@ -6,6 +6,7 @@ members = ["crates/*"]
 edition = "2021"
 version = "0.1.0"
 license = "Apache-2.0"
+repository = "https://github.com/DivineToolkit/deadlock-toolkit"
 
 [workspace.dependencies]
 dl-game = { path = "crates/dl-game" }

@@ -4,6 +4,7 @@ description = "Simulates Source 2 particle systems (vpcf_c) by the engine's own 
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 # Compiles `tests/one_class.rs`, which tests the class file named by `S2_SIM_CLASS` on its own.

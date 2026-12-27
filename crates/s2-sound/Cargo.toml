@@ -4,6 +4,7 @@ description = "Reader and writer for Source 2 compiled sounds (vsnd_c) and sound
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 # MP3 decoding (pure Rust, MPL-2.0): samples for previews and the envelope of a new MP3 stream.

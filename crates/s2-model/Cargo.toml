@@ -4,6 +4,7 @@ description = "Reader and writer for Source 2 compiled models (vmdl_c)"
 edition.workspace = true
 version.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 mesh = ["dep:zstd-safe"]
