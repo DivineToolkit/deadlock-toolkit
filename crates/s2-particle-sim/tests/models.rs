@@ -190,6 +190,16 @@ fn only_sprites_move_to_the_camera() {
 }
 
 #[test]
+fn cloth_moves_animated_models_only() {
+    let of = |more: Vec<(&'static str, Node)>| {
+        let fields = [vec![("m_bEnableClothSimulation", yes())], more].concat();
+        reasons(&effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderModels", fields)]))]))
+    };
+    assert_eq!(of(vec![]), []);
+    assert_eq!(of(vec![("m_bAnimated", yes())]), [Reason::Field { field: "m_bEnableClothSimulation".into() }]);
+}
+
+#[test]
 fn a_model_stops_being_translucent_when_told() {
     let mut sim = drawn_as(1.0, vec![], vec![]);
     sim.set_model_sequences("models/a.vmdl", vec![ModelSequence::new("idle", [[0.0; 3]; 2])]);

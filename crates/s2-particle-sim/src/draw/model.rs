@@ -86,6 +86,9 @@ pub struct ModelSettings {
     pub variables: Vec<String>,
     /// Whether the models cast shadows.
     pub shadows: bool,
+    /// Whether models that have cloth move it, which this crate does not: without it they are where their sequence has
+    /// them. A model without cloth looks the same either way.
+    pub cloth: bool,
 }
 
 /// What one model renderer draws in a frame.

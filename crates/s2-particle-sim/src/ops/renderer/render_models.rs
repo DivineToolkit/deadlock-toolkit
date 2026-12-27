@@ -135,7 +135,10 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         replaces_all: b.bool("m_bOverrideTranslucentMaterials")?,
         variables: variables.iter().map(|(name, ..)| name.clone()).collect(),
         shadows: !b.bool_or("m_bDisableShadows", false)?,
+        cloth: b.bool_or("m_bEnableClothSimulation", false)? && b.bool_or("m_bAnimated", false)?,
     };
+    // Cloth moves the bones of animated models only (scene system `17F7B0`).
+    b.expect("m_bEnableClothSimulation", !settings.cloth);
     b.ignore_unwatched()?;
     unsupported(b)?;
     let place = placing(b)?;
@@ -195,7 +198,7 @@ fn animated(b: &mut Build<'_>) -> Result<Animated, BuildError> {
 }
 
 fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
-    for off in ["m_bOnlyRenderInEffectsWaterPass", "m_bOnlyRenderInEffecsGameOverlay", "m_bEnableClothSimulation", "m_bOriginalModel"] {
+    for off in ["m_bOnlyRenderInEffectsWaterPass", "m_bOnlyRenderInEffecsGameOverlay", "m_bOriginalModel"] {
         b.expect_false(off)?;
     }
     for name in ["m_szRenderAttribute", "m_EconSlotName", "m_strLightStyle"] {
