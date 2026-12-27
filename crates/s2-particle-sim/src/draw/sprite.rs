@@ -208,7 +208,10 @@ pub struct SpriteTexture {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct NormalMap {
+    /// Empty with a gradient.
     pub texture: String,
+    /// Stands for the texture: 64 RGBA texels in one row, not sRGB, blended between texels (`2CD270`).
+    pub gradient: Option<Box<[[u8; 4]; 64]>>,
     /// `m_flBumpStrength`.
     pub strength: f32,
 }

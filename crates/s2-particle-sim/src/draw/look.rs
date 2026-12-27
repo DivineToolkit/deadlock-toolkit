@@ -62,7 +62,10 @@ impl Look {
             b.expect(scale, v.literal() == Some(0.0) || others.iter().all(|(t, _)| t.kind != MOTION));
         }
         // 2C88D0
-        let normal_map = others.into_iter().filter(|(t, _)| t.kind == NORMAL_MAP).find_map(|(t, _)| t.name).map(|texture| NormalMap { texture, strength });
+        let normal_map = others.into_iter().filter(|(t, _)| t.kind == NORMAL_MAP).find_map(|(t, _)| {
+            let texture = t.name.or_else(|| t.gradient.is_some().then(String::new))?;
+            Some(NormalMap { texture, gradient: t.gradient, strength })
+        });
         // 2CFA80
         let crops = match b.choice_or("m_nCropTextureOverride", -1)? {
             -1 => textures.iter().skip(1).all(|t| t.kind == 2),
@@ -272,7 +275,7 @@ fn texture(b: &mut Build<'_>) -> Result<Option<(SpriteTexture, TextureInputs)>, 
     let kind = b.choice("m_nTextureType")?;
     // Light that was worked out before.
     b.expect("m_nTextureType", kind <= MOTION);
-    b.expect("m_bReplaceTextureWithGradient", kind < NORMAL_MAP || gradient.is_none());
+    b.expect("m_bReplaceTextureWithGradient", kind <= NORMAL_MAP || gradient.is_none());
     let mut entry = SpriteTexture {
         name: b.resource("m_hTexture")?.filter(|_| gradient.is_none()),
         gradient,

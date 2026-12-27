@@ -439,6 +439,27 @@ fn only_kind_5_is_a_map_of_normals() {
     assert_eq!((map.texture.as_str(), map.strength, settings.textures.len()), ("n.vtex", 1.0, 0));
 }
 
+// 2CD270, 2C88D0
+#[test]
+fn normals_can_come_from_a_gradient() {
+    let entry = |more: Vec<(&'static str, Node)>| obj([vec![("m_nTextureType", s("SPRITECARD_TEXTURE_NORMALMAP"))], more].concat());
+    let stop = obj(vec![("m_flPosition", num(0.0)), ("m_Color", ints(&[122, 122, 255]))]);
+    let gradient = vec![("m_bReplaceTextureWithGradient", yes()), ("m_Gradient", obj(vec![("m_Stops", arr(vec![stop]))]))];
+    let named = |name| entry(vec![("m_hTexture", res(name))]);
+    let first = |layers: Vec<Node>| {
+        let p = program(&effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderSprites", vec![("m_vecTexturesInput", arr(layers))])]))]));
+        assert!(p.report().is_exact(), "{:?}", p.report());
+        let RendererSettings::Sprite(s) = p.renderers().next().unwrap().1 else { panic!("no sprites") };
+        assert!(s.textures.is_empty());
+        s.normal_map.unwrap()
+    };
+    // One without a texture is passed over.
+    let map = first(vec![named(""), entry(gradient.clone()), named("n.vtex")]);
+    assert_eq!((map.texture.as_str(), map.gradient.as_deref()), ("", Some(&[[122, 122, 255, 255]; 64])));
+    let map = first(vec![named("n.vtex"), entry(gradient)]);
+    assert_eq!((map.texture.as_str(), map.gradient), ("n.vtex", None));
+}
+
 // 2CB730, 2C88D0, 2D1AE0
 #[test]
 fn what_bends_the_picture_behind_changes_with_time() {
