@@ -145,6 +145,9 @@ fn an_owner_gives_its_path_an_end() {
     // An absent path has it too.
     f.reset("m_PathParams").unwrap();
     assert_eq!(end(&p), Some(Value::Int(1)));
+    assert_eq!(at(&p, END), [1]);
+    assert_eq!(p.renumber_points(&[(1, 9)]), Ok(1));
+    assert_eq!((at(&p, END), end(&p)), (vec![9], Some(Value::Int(9))));
 }
 
 /// A path that runs through the points between two ends.
