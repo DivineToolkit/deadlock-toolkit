@@ -4,7 +4,7 @@ use std::fmt;
 
 use s2_kv3::Guid;
 
-/// A particle format version, `vpcf1` to `vpcf66`, or a GUID that names none of them.
+/// A particle format version, `vpcf1` to `vpcf67`, or a GUID that names none of them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Format {
     Vpcf(u8),
@@ -23,7 +23,7 @@ impl Format {
         }
     }
 
-    /// The GUID stored for this format, `None` for a number outside `vpcf1..=vpcf66`.
+    /// The GUID stored for this format, `None` for a number outside `vpcf1..=vpcf67`.
     pub fn guid(self) -> Option<Guid> {
         match self {
             Format::Vpcf(n) => GUIDS.get(usize::from(n).checked_sub(1)?).map(|g| Guid(*g)),
@@ -58,7 +58,7 @@ impl fmt::Display for Format {
 }
 
 /// The newest format `tier0.dll` names.
-pub const LATEST: u8 = 66;
+pub const LATEST: u8 = 67;
 
 // `tier0.dll` table of format names and GUIDs, `vpcf1` first.
 const GUIDS: [[u8; 16]; LATEST as usize] = [
@@ -128,6 +128,7 @@ const GUIDS: [[u8; 16]; LATEST as usize] = [
     [0x34, 0x34, 0x5f, 0xc9, 0xef, 0xdf, 0x35, 0x4a, 0x99, 0x13, 0x02, 0x4b, 0xed, 0xdb, 0x41, 0x6a],
     [0xa9, 0x06, 0xe8, 0x48, 0x10, 0xc2, 0xd8, 0x4c, 0x81, 0x1a, 0x38, 0xb5, 0xef, 0x63, 0xb1, 0x95],
     [0xe4, 0x1b, 0x57, 0xdd, 0x6e, 0x58, 0x41, 0x4f, 0x8b, 0x2d, 0x5b, 0xbc, 0x96, 0x9e, 0x1c, 0x53],
+    [0x9c, 0x81, 0x26, 0xc7, 0x3b, 0x1f, 0x66, 0x4d, 0x89, 0x45, 0xf1, 0xbf, 0x0f, 0x03, 0xbe, 0x4e],
 ];
 
 #[cfg(test)]
@@ -136,14 +137,14 @@ mod tests {
 
     #[test]
     fn guids_name_their_versions() {
-        let current = Guid([0xe4, 0x1b, 0x57, 0xdd, 0x6e, 0x58, 0x41, 0x4f, 0x8b, 0x2d, 0x5b, 0xbc, 0x96, 0x9e, 0x1c, 0x53]);
+        let current = Guid([0x9c, 0x81, 0x26, 0xc7, 0x3b, 0x1f, 0x66, 0x4d, 0x89, 0x45, 0xf1, 0xbf, 0x0f, 0x03, 0xbe, 0x4e]);
         assert_eq!(Format::of(current), Format::CURRENT);
         assert_eq!(Format::CURRENT.guid(), Some(current));
         assert_eq!(Format::of(Guid::GENERIC), Format::Unknown(Guid::GENERIC));
         for n in 1..=LATEST {
             assert_eq!(Format::of(Format::Vpcf(n).guid().unwrap()), Format::Vpcf(n));
         }
-        assert_eq!((Format::Vpcf(0).guid(), Format::Vpcf(67).guid(), Format::Vpcf(67).number()), (None, None, None));
+        assert_eq!((Format::Vpcf(0).guid(), Format::Vpcf(LATEST + 1).guid(), Format::Vpcf(LATEST + 1).number()), (None, None, None));
         assert_eq!(Format::Vpcf(61).to_string(), "vpcf61");
         assert!(Format::Unknown(Guid::GENERIC).to_string().starts_with("unknown format 7c161274"));
     }

@@ -52,6 +52,7 @@ const STALE: &[(&str, &str)] = &[
     ("CParticleCollectionFloatInput", "m_bAbsoluteValue"),
     ("CParticleCollectionRendererFloatInput", "m_bAbsoluteValue"),
     ("CParticleFloatInput", "m_bAbsoluteValue"),
+    ("CParticleRemapFloatInput", "m_bAbsoluteValue"),
     ("CParticleSystemDefinition", "m_nMinCPULevel"),
     ("CParticleSystemDefinition", "m_nMinGPULevel"),
     ("CPerParticleFloatInput", "m_bAbsoluteValue"),
@@ -59,6 +60,8 @@ const STALE: &[(&str, &str)] = &[
     ("C_INIT_CreateSpiralSphere", "m_nDensity"),
     ("C_INIT_CreateSpiralSphere", "m_nOverrideCP"),
     ("C_INIT_CreateWithinSphereTransform", "m_flEndCPGrowthTime"),
+    ("C_OP_LightningSnapshotGenerator", "m_nCPEndPnt"),
+    ("C_OP_LightningSnapshotGenerator", "m_nCPStartPnt"),
     ("C_OP_MaxVelocity", "m_nOverrideCP"),
     ("C_OP_RenderSprites", "m_nSelfIllumPerParticle"),
 ];
@@ -69,6 +72,8 @@ const CONVERTED_AWAY: &[(&str, &str)] = &[
     ("C_INIT_CreateSpiralSphere", "m_nControlPointNumber"),
     ("C_INIT_CreateSpiralSphere", "m_nDensity"),
     ("C_INIT_CreateSpiralSphere", "m_nOverrideCP"),
+    ("C_OP_LightningSnapshotGenerator", "m_nCPEndPnt"),
+    ("C_OP_LightningSnapshotGenerator", "m_nCPStartPnt"),
     ("C_OP_MaxVelocity", "m_nOverrideCP"),
 ];
 
@@ -292,7 +297,7 @@ fn every_value_reads_and_writes_back_identical() {
     }
     unknown_class.assert_all_pass();
     assert!(t.failures.is_empty(), "{} kinds of failure", t.failures.len());
-    // The converters read and remove four stale keys; the rest the engine never looks up.
+    // The converters read and remove six stale keys; the rest the engine never looks up.
     let stale: Vec<(&str, &str)> = t.stale.keys().map(|(c, f)| (c.as_str(), f.as_str())).collect();
     let kept: Vec<(&str, &str)> = STALE.iter().copied().filter(|p| !CONVERTED_AWAY.contains(p)).collect();
     assert_eq!(stale, kept);

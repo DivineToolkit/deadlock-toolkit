@@ -3,10 +3,10 @@
 Read and write Source 2 compiled particle systems (`vpcf_c`) exactly as the game ships them and as `particles.dll` reads them.
 
 - Default: `ParticleFile` reads the container and the DATA block (KV3 v4 or v5) and writes them back byte for byte; `format()`
-  names the particle format version from the DATA GUID (`vpcf1` to `vpcf66`; the engine asks for `vpcf66`); `system()` lists
+  names the particle format version from the DATA GUID (`vpcf1` to `vpcf67`; the engine asks for `vpcf67`); `system()` lists
   the seven function lists as class-plus-fields nodes, the children and every resource reference.
-  - `upgrade()` runs the engine's format converters (`tier0.dll`, `vpcf61` to `vpcf66`, one step each) on the tree, as the
-    game does on load, and marks it `vpcf66`; a format the engine cannot convert is an error. `convert::step` runs one step.
+  - `upgrade()` runs the engine's format converters (`tier0.dll`, `vpcf61` to `vpcf67`, one step each) on the tree, as the
+    game does on load, and marks it `vpcf67`; a format the engine cannot convert is an error. `convert::step` runs one step.
   - `write()` rebuilds what the compiler derives from DATA: RERL from the flagged references (added before RED2 when the
     first reference appears, dropped with the last) and, from `vpcf63` on, RED2's particle entries (`particle_maxcount`,
     group, sleep time, draw distance, features, and one `particle_operator` count per enabled function, as
@@ -96,7 +96,7 @@ update, a directory holding `game/citadel/steam.inf` and `DumpSource2/schemas`);
 3. Check the table against the installed game: `cargo test -p s2-particle --features schema --release --test drift -- --ignored`
    (the installed build is the one the table was last checked on, every class, field and enum value name is a string in
    `particles.dll`, the DLL's `C_OP_`/`C_INIT_` names equal the table's and its other `m_` names did not change, `tier0.dll`
-   names no format newer than `vpcf66`, `particles.dll` asks for `vpcf66`), and against the game's files:
+   names no format newer than `vpcf67`, `particles.dll` asks for `vpcf67`), and against the game's files:
    `cargo test -p s2-particle --all-features --release --test corpus --test convert --test validate -- --ignored` (every
    class and field the game uses is in the table, apart from a short list of stale keys the engine ignores; every file
    converts, reads, writes back and validates without an error).

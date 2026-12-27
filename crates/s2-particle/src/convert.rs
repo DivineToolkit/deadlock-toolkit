@@ -1,4 +1,4 @@
-//! The engine's format converters `vpcf61` → `vpcf66` (`tier0.dll`), run on the KV3 tree as `LoadKV3` runs them.
+//! The engine's format converters `vpcf61` → `vpcf67` (`tier0.dll`), run on the KV3 tree as `LoadKV3` runs them.
 //!
 //! Each step walks every node (`sub_180214C70`) and acts on objects whose `_class` equals one name (case-sensitive
 //! `strcmp`). The member helpers follow `tier0`'s KV3 accessors: an absent or wrongly typed member reads as the given
@@ -23,7 +23,7 @@ pub struct Upgraded {
     pub objects: usize,
 }
 
-/// Runs one step, `from` to `from + 1` (61 to 65), over the whole tree; returns how many objects it acted on.
+/// Runs one step, `from` to `from + 1` (61 to 66), over the whole tree; returns how many objects it acted on.
 pub fn step(from: u8, root: &mut Node, version: Version) -> Result<usize> {
     let f: Step = match from {
         61 => step61,
@@ -31,6 +31,7 @@ pub fn step(from: u8, root: &mut Node, version: Version) -> Result<usize> {
         63 => step63,
         64 => step64,
         65 => step65,
+        66 => step66,
         _ => return Err(Error::Unconvertible(Format::Vpcf(from))),
     };
     let mut count = 0usize;
@@ -508,6 +509,21 @@ fn step65(m: &mut Members, version: Version) -> std::result::Result<bool, &'stat
     }
     // The engine removes a misspelt key, so `m_nOverrideCPField` stays.
     remove(m, "nOverrideCPField");
+    Ok(true)
+}
+
+/// 66 → 67 (`0x18011AB70`): `C_OP_LightningSnapshotGenerator`'s two control points move into path parameters.
+fn step66(m: &mut Members, version: Version) -> std::result::Result<bool, &'static str> {
+    if !class_is(m, "C_OP_LightningSnapshotGenerator") {
+        return Ok(false);
+    }
+    let (start, end) = (get_int(m, "m_nCPStartPnt", 0), get_int(m, "m_nCPEndPnt", 1));
+    remove(m, "m_nCPStartPnt");
+    remove(m, "m_nCPEndPnt");
+    with_slot(m, "m_PathParams", |t| {
+        set_int(t, "m_nStartControlPointNumber", start, version);
+        set_int(t, "m_nEndControlPointNumber", end, version);
+    });
     Ok(true)
 }
 

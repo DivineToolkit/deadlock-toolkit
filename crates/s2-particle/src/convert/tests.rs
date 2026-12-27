@@ -242,6 +242,23 @@ fn max_velocity_override_becomes_a_control_point_input() {
 }
 
 #[test]
+fn lightning_points_become_path_parameters() {
+    const C: &str = "C_OP_LightningSnapshotGenerator";
+    let ends = |start: i64, end: i64| obj(vec![("m_nStartControlPointNumber", int(start)), ("m_nEndControlPointNumber", int(end))]).to_value();
+    let out = run(66, class(C, vec![("m_nCPSnapshot", int(2)), ("m_nCPStartPnt", int(3)), ("m_nCPEndPnt", int(-1)), ("m_flOffset", dbl(8.0))]));
+    assert_eq!(keys(&out), ["_class", "m_nCPSnapshot", "m_flOffset", "m_PathParams"]);
+    assert_eq!(out.get("m_PathParams"), Some(&ends(3, -1)));
+    // Absent points are written with their defaults.
+    assert_eq!(run(66, class(C, vec![])).get("m_PathParams"), Some(&ends(0, 1)));
+    // Path parameters already there keep their other members, not their ends.
+    let path = obj(vec![("m_nEndControlPointNumber", int(9)), ("m_flBulge", dbl(0.5))]);
+    let out = run(66, class(C, vec![("m_PathParams", path), ("m_nCPEndPnt", int(5))]));
+    let path = out.get("m_PathParams").unwrap();
+    assert_eq!(keys(path), ["m_nEndControlPointNumber", "m_flBulge", "m_nStartControlPointNumber"]);
+    assert_eq!((path.get("m_nStartControlPointNumber"), path.get("m_nEndControlPointNumber")), (Some(&Value::Int(0)), Some(&Value::Int(5))));
+}
+
+#[test]
 fn values_convert_as_tier0_reads_them() {
     let n = |v| to_int(&v);
     assert_eq!([n(s("12abc")), n(s(" -7")), n(s("99999999999")), n(s("x")), n(s(""))], [12, -7, 0, 0, 0]);
@@ -258,7 +275,7 @@ fn values_convert_as_tier0_reads_them() {
 fn only_the_game_steps_exist() {
     let mut root = system(obj(vec![]));
     assert!(matches!(step(60, &mut root, Version::V5), Err(Error::Unconvertible(Format::Vpcf(60)))));
-    assert!(matches!(step(66, &mut root, Version::V5), Err(Error::Unconvertible(Format::Vpcf(66)))));
+    assert!(matches!(step(67, &mut root, Version::V5), Err(Error::Unconvertible(Format::Vpcf(67)))));
     assert!(matches!(upgrade(&mut root, Format::Vpcf(60), Version::V5), Err(Error::Unconvertible(_))));
-    assert_eq!(upgrade(&mut root, Format::Vpcf(66), Version::V5).unwrap(), 0);
+    assert_eq!(upgrade(&mut root, Format::Vpcf(67), Version::V5).unwrap(), 0);
 }

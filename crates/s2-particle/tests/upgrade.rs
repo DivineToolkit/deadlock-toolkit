@@ -46,6 +46,33 @@ fn formats_the_engine_cannot_convert_are_refused_and_left_alone() {
     }
 }
 
+#[test]
+fn a_file_keeps_its_format_until_it_is_upgraded() {
+    let path = obj(vec![("m_nMidControlPointNumber", int(7)), ("m_flBulge", dbl(0.5))]);
+    let bolt = class("C_OP_LightningSnapshotGenerator", vec![("m_PathParams", path), ("m_bSaveOffset", int(1))]);
+    let bytes = |format| file(definition(vec![("m_PreEmissionOperators", typed_objects(vec![bolt.clone()]))]), Version::V5, format);
+    let old = ParticleFile::read(&bytes(Format::Vpcf(66))).unwrap();
+    assert_eq!(old.write().unwrap(), bytes(Format::Vpcf(66)));
+    // What only vpcf67 has is written back as it was.
+    let mut new = ParticleFile::read(&bytes(Format::Vpcf(67))).unwrap();
+    assert_eq!(new.upgrade().unwrap().objects, 0);
+    assert_eq!(new.write().unwrap(), bytes(Format::Vpcf(67)));
+}
+
+#[cfg(feature = "schema")]
+#[test]
+fn an_upgraded_bolt_reads_and_renumbers_its_points() {
+    let bolt = class("C_OP_LightningSnapshotGenerator", vec![("m_nCPSnapshot", int(2)), ("m_nCPStartPnt", int(3)), ("m_nCPEndPnt", int(4))]);
+    let root = definition(vec![("m_PreEmissionOperators", typed_objects(vec![bolt]))]);
+    let mut p = ParticleFile::read(&file(root, Version::V5, Format::Vpcf(66))).unwrap();
+    p.upgrade().unwrap();
+    p.renumber_points(&[(3, 13), (4, 14)]).unwrap();
+    let again = ParticleFile::read(&p.write().unwrap()).unwrap();
+    let path = again.system().functions(List::PreEmission)[0].function().unwrap().get("m_PathParams").unwrap().to_value();
+    let end = |k: &str| path.get(k).cloned();
+    assert_eq!((end("m_nStartControlPointNumber"), end("m_nEndControlPointNumber")), (Some(Value::Int(13)), Some(Value::Int(14))));
+}
+
 #[cfg(feature = "schema")]
 #[test]
 fn the_typed_view_needs_the_current_format() {

@@ -168,7 +168,7 @@ impl ParticleFile {
         Format::of(self.doc.header.format)
     }
 
-    /// Runs the engine's format converters on the tree, as the game does on load, and marks it `vpcf66`; a current
+    /// Runs the engine's format converters on the tree, as the game does on load, and marks it `vpcf67`; a current
     /// file is left as it is. Fails, changing nothing, for a format the engine cannot convert.
     pub fn upgrade(&mut self) -> Result<Upgraded> {
         let from = self.format();

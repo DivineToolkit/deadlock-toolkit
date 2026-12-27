@@ -6,12 +6,18 @@ use std::collections::hash_map::DefaultHasher;
 use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 
-use s2_kv3::{Node, Value};
-use s2_particle::{Format, List, ParticleFile};
+use s2_kv3::{same_values, Node, Val, Value};
+use s2_particle::{Format, List, ParticleFile, LATEST};
 use s2_testkit::{Corpus, Filter};
 
-const CLASSES: [&str; 5] =
-    ["C_INIT_CreateWithinSphereTransform", "C_OP_RemapAverageScalarValuetoCP", "C_INIT_PositionPlaceOnGround", "C_INIT_CreateSpiralSphere", "C_OP_MaxVelocity"];
+const CLASSES: [&str; 6] = [
+    "C_INIT_CreateWithinSphereTransform",
+    "C_OP_RemapAverageScalarValuetoCP",
+    "C_INIT_PositionPlaceOnGround",
+    "C_INIT_CreateSpiralSphere",
+    "C_OP_MaxVelocity",
+    "C_OP_LightningSnapshotGenerator",
+];
 
 fn filter() -> Filter {
     Filter { extensions: vec!["vpcf_c".into()], every_nth: 1, max_per_extension: None }
@@ -68,7 +74,7 @@ fn every_older_file_converts_as_the_engine_does() {
             if after != before {
                 failures.push(format!("{}: a current file changed", item.path));
             }
-            newer.entry(hash(&after.root.to_value())).or_default().push((item.path.to_owned(), 66));
+            newer.entry(hash(&after.root.to_value())).or_default().push((item.path.to_owned(), LATEST));
             return;
         }
         if let Format::Vpcf(n) = from {
@@ -79,10 +85,10 @@ fn every_older_file_converts_as_the_engine_does() {
             Ok(Ok(back)) if back.document().root == after.root && back.format() == Format::CURRENT => {}
             _ => failures.push(format!("{}: the converted file does not read back", item.path)),
         }
-        // Only the five converter classes may differ, and nothing outside the function lists.
-        let (b, a) = (before.root.to_value(), after.root.to_value());
-        for ((k, bv), (_, av)) in b.as_object().unwrap().iter().zip(a.as_object().unwrap()) {
-            if List::from_key(k).is_none() && bv != av {
+        // Only the converter classes may differ, and nothing outside the function lists.
+        let (Val::Object(b), Val::Object(a)) = (&before.root.value, &after.root.value) else { panic!("{}: no object", item.path) };
+        for ((k, bv), (_, av)) in b.iter().zip(a) {
+            if List::from_key(k).is_none() && !same_values(bv, av) {
                 failures.push(format!("{}: root member {k} changed", item.path));
             }
         }

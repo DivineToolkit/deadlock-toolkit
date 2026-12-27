@@ -472,7 +472,7 @@ mod tests {
     fn every_integer_of_the_schema_is_known() {
         let fields = || schema().classes.iter().flat_map(|c| c.fields).filter(|f| f.ty == Type::Int32).map(|f| f.name);
         let points: BTreeSet<&str> = fields().filter(|f| names_a_point(f)).collect();
-        assert_eq!(points.len(), 117, "{points:?}");
+        assert_eq!(points.len(), 115, "{points:?}");
         let others: BTreeSet<&str> = fields().filter(|f| !names_a_point(f) && ["CP", "Point", "Location"].iter().any(|n| f.contains(n))).collect();
         let components = others.iter().filter(|f| f.contains("Field")).count();
         let rest: Vec<&str> = others.into_iter().filter(|f| !f.contains("Field")).collect();

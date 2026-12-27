@@ -67,6 +67,8 @@ The whole workspace moves to version 0.2.0 when this is released.
   inserting, removing and moving children; adding, inserting, moving and removing list items.
 - Carrying a function or an object between files as a `Part`.
 - Listing, renumbering and merging control points.
+- The particle format `vpcf67` of game build 6965. `ParticleFile::upgrade` converts to it, and an upgraded file is
+  written in it; a file that is not upgraded keeps its format.
 - `Value` has the new variants `List`, `Object` and `Null`; `ValueError` and `Error` have new variants for the new
   refusals.
 
@@ -80,6 +82,7 @@ The whole workspace moves to version 0.2.0 when this is released.
 - `insert_function` refuses a CPU class in a GPU system.
 - Inserting or removing a function keeps the initializer override of older behavior versions on the same functions.
 - `set` and `set_color` keep the stored form of a value where it can hold the new one exactly.
+- `C_OP_LightningSnapshotGenerator` has `m_PathParams` in place of `m_nCPStartPnt` and `m_nCPEndPnt`, and `m_bSaveOffset`.
 - Fields that hold lists, objects or pointers read as values instead of failing.
 - Recolouring is faster.
 
