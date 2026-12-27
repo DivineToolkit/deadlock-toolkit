@@ -18,8 +18,9 @@ pub struct BlobSettings {
 /// radius r and near ones melt together. Its normal at p is `unit(sum(f(p, q) * (p - q)))` over the particles q, f being
 /// what each adds.
 ///
-/// The sizes and places are the engine's. The field, the normal and the triangles were read from one of the shader's 16
-/// programs and never compared with a picture, and that there is no surface without particles is inferred.
+/// The sizes and places are the engine's. The field, the normal and the triangles were read from the shader and never
+/// compared with a picture: of its 16 programs the engine picks four, which all make this surface. That there is none without
+/// particles is inferred.
 ///
 /// It is made of triangles by marching cubes. The cubes are `max(cube, 0.15)` wide and start at the smallest coordinate of
 /// the particles minus `R + 0.01 * cube`, on each axis; they reach as far beyond the largest. On an edge between two corners
@@ -29,11 +30,12 @@ pub struct BlobSettings {
 pub struct BlobBatch {
     /// The renderer's position in `m_Renderers`.
     pub renderer: usize,
+    /// 0 counts as 0.15.
     pub cube: f32,
     pub cutoff: f32,
     /// Always below `cutoff`.
     pub radius: f32,
-    /// Where the particles are; empty when there is nothing to draw. Their own size and colour do not count.
+    /// Where the particles are; empty when there is nothing to draw, as with a `cutoff` or `radius` below 0.01. Their own size and colour do not count.
     pub points: Vec<Vec3>,
     pub variables: Vec<[f32; 4]>,
 }
