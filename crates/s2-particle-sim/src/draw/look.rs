@@ -171,6 +171,7 @@ impl Look {
             alpha2: self.alpha2,
             normal: false,
             yaw: true,
+            seen: [1.0; 2],
         }
     }
 }

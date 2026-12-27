@@ -57,6 +57,11 @@ pub trait World: Debug + Send + Sync {
     fn is_in_sight(&self, _min: Vec3, _max: Vec3) -> bool {
         false
     }
+
+    /// How much of a ball can be seen, from 0 to 1. The game asks the graphics card; nothing hides it unless told.
+    fn visible_share(&self, _at: Vec3, _radius: f32) -> f32 {
+        1.0
+    }
 }
 
 /// A camera.

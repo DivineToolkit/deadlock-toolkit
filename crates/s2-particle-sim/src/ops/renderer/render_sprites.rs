@@ -1,12 +1,13 @@
 // Draws each particle as a flat square.
-use s2_particle_sim::draw::{linear, DrawCx, Look, Orientation, Outline, Scales, SoftEdges, Sort, SpriteBatch, SpriteParams, SpriteSettings};
+use s2_particle_sim::draw::{linear, DrawCx, Look, Orientation, Outline, Scales, Seen, SoftEdges, Sort, SpriteBatch, SpriteParams, SpriteSettings};
 use s2_particle_sim::op::prelude::*;
 
 pub static CLASS: ClassDef =
-    ClassDef { name: "C_OP_RenderSprites", list: List::Renderers, engine: &[0x2D4710, 0x2D70A0, 0x2CB730, 0x2C6520, 0x2D22F0], notes: &[], build };
+    ClassDef { name: "C_OP_RenderSprites", list: List::Renderers, engine: &[0x2D4710, 0x2D70A0, 0x2CB730, 0x2C6520, 0x2D22F0, 0x2CA9C0], notes: &[], build };
 
 struct Sprites {
     look: Look,
+    seen: Option<Seen>,
     yaw_with_normal: bool,
     outline: Option<Outline>,
     soft_edges: Option<SoftEdges>,
@@ -22,6 +23,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let whole = look.settings().alpha_reference.is_none();
     Ok(Built::renderer(Sprites {
         look,
+        seen: Seen::new(b)?,
         yaw_with_normal,
         outline: outline(b)?.filter(|_| whole),
         soft_edges: soft_edges(b)?.filter(|_| whole),
@@ -92,6 +94,7 @@ impl Renderer for Sprites {
             sequence: Some(sequence).filter(|n| *n != -1),
             normal: self.shows_normal(),
             yaw: self.yaw_with_normal || !self.shows_normal(),
+            seen: self.seen.as_ref().map_or([1.0; 2], |s| s.scales(cx)),
             ..self.look.scales(cx)
         };
         out.records.extend((0..cx.particles().len()).map(|i| cx.record(i, &scales)));

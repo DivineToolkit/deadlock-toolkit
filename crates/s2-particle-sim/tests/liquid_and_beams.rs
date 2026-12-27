@@ -1,10 +1,13 @@
-//! What blobs, light beams and turned sprites hand to the page.
+//! What blobs, light beams, turned sprites and the watching of a control point hand to the page.
 
 mod common;
+
+use std::sync::Arc;
 
 use common::*;
 use s2_kv3::Node;
 use s2_particle_sim::draw::{BeamRecord, BlobBatch, DrawList, RendererSettings, SpriteRecord};
+use s2_particle_sim::world::{Hit, Ray, View, World};
 use s2_particle_sim::{Attribute, Sim};
 
 /// Particles in a row, 10 apart along x.
@@ -99,6 +102,23 @@ fn several_lights_share_the_particles_out() {
     assert!(beams(6, vec![("m_flRenderFilter", num(0.5))]).is_empty());
 }
 
+#[derive(Debug)]
+struct Camera(View, f32);
+
+impl World for Camera {
+    fn trace(&self, _: &Ray) -> Option<Hit> {
+        None
+    }
+
+    fn view(&self) -> View {
+        self.0
+    }
+
+    fn visible_share(&self, _: [f32; 3], _: f32) -> f32 {
+        self.1
+    }
+}
+
 fn sprite(sim: &Sim) -> SpriteRecord {
     list(sim).sprites[0].records[0]
 }
@@ -125,4 +145,33 @@ fn a_sprite_turns_the_way_it_moves_on_the_screen_a_frame_later_as_inferred() {
 fn what_only_turns_draws_nothing() {
     let file = effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderScreenVelocityRotate", vec![("m_flRotateRateDegrees", num(90.0))])]))]);
     assert_eq!(program(&file).renderers().next().map(|(_, s)| s), Some(RendererSettings::Nothing));
+}
+
+// 2CA9C0, with the values of `assassinate_laser_src_glow`.
+#[test]
+fn a_sprite_goes_by_how_much_of_a_point_is_seen() {
+    let shown = |share: f32, more: Vec<(&'static str, Node)>| {
+        let fields = vec![
+            ("m_nCPin", int(0)),
+            ("m_flProxyRadius", num(2.25)),
+            ("m_flAlphaScaleMax", num(10.0)),
+            ("m_flRadiusScaleMin", num(0.5)),
+            ("m_flRadiusScaleMax", num(1.25)),
+        ];
+        let sprites = class("C_OP_RenderSprites", vec![("VisibilityInputs", obj([fields, more].concat()))]);
+        assert_eq!(reasons(&effect(vec![("m_Renderers", arr(vec![sprites.clone()]))])), []);
+        let mut sim = row(1, vec![init(Attribute::ALPHA, num(0.05)), init(Attribute::RADIUS, num(8.0))], vec![], vec![sprites]);
+        let view = View { eye: [-100.0, 0.0, 0.0], ..View::default() };
+        sim.set_world(Arc::new(Camera(view, share)));
+        sim.step(FRAME);
+        let r = sprite(&sim);
+        (r.color[3], r.radius)
+    };
+    assert_eq!([1.0, 0.5, 0.0, -1.0].map(|q| shown(q, vec![])), [(128, 10.0), (64, 7.0), (0, 4.0), (0, 4.0)]);
+    // 100 away: half of the way from 50 to 150.
+    let far = vec![("m_flDistanceInputMin", num(50.0)), ("m_flDistanceInputMax", num(150.0))];
+    assert_eq!(shown(1.0, far), (64, 7.0));
+    // The point looks along +X as the way to it does.
+    let turned = |min: f64, max: f64| shown(1.0, vec![("m_flDotInputMin", num(min)), ("m_flDotInputMax", num(max))]);
+    assert_eq!([turned(0.0, 2.0), turned(1.0, 2.0)], [(64, 7.0), (0, 4.0)]);
 }

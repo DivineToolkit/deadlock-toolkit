@@ -12,6 +12,7 @@ mod omni;
 mod projected;
 mod record;
 mod seeds;
+mod seen;
 mod shake;
 mod sprite;
 mod status;
@@ -35,6 +36,8 @@ pub use projected::{ProjectedBatch, ProjectedRecord, ProjectedSettings, PROJECTE
 pub use record::{scaled, tinted, Scales};
 pub use record::{SpriteRecord, RECORD_LEN};
 pub use seeds::{FactorSeeds, FACTOR_SEEDS, REFERENCE_SEEDS, SHEET_RATE_SEEDS};
+#[doc(hidden)]
+pub use seen::Seen;
 pub use shake::{ShakeBatch, ShakeRecord, ShakeSettings};
 pub use sprite::{
     AlphaReference, Animation, BlendMode, Factor, Feathering, NormalMap, Orientation, Outline, Refraction, SoftEdges, Sort, SpriteBatch, SpriteParams,
@@ -193,6 +196,11 @@ impl<'a> DrawCx<'a> {
     /// See [`World::view`].
     pub fn view(&self) -> View {
         self.world.view()
+    }
+
+    /// See [`World::visible_share`].
+    pub fn visible_share(&self, at: Vec3, radius: f32) -> f32 {
+        self.world.visible_share(at, radius)
     }
 
     /// Whether a control point has a model.

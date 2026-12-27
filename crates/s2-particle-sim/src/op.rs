@@ -1194,7 +1194,7 @@ impl<'a> Build<'a> {
     }
 
     /// Whether what a renderer draws hangs on how much of a control point is seen or on the field of view (`2E8BC0`). The
-    /// inputs themselves are not run and stay reported.
+    /// inputs themselves run only for sprites and stay reported elsewhere.
     #[doc(hidden)]
     pub fn is_watched(&self) -> Result<bool, BuildError> {
         let inputs = self.object.object("VisibilityInputs")?;

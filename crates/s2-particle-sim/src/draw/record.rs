@@ -61,13 +61,15 @@ pub struct Scales {
     pub normal: bool,
     /// Whether they carry its yaw, otherwise 0 (`31710`).
     pub yaw: bool,
+    /// What the alpha is times before it is cut to 0 to 1, and the radius too: by how much of a control point is seen.
+    pub seen: [f32; 2],
 }
 
 pub(super) fn record(cx: &DrawCx<'_>, i: usize, s: &Scales) -> SpriteRecord {
     let p = cx.particles();
     let id = p.int(Attribute::ID, i);
     let [r, g, b] = tinted(cx.vector(Attribute::TINT, i).map(byte), s.blend, s.color);
-    let alpha = if cx.is_born(i) { saturate(cx.float(Attribute::ALPHA, i) * cx.float(s.alpha2, i)) } else { 0.0 };
+    let alpha = if cx.is_born(i) { saturate(cx.float(Attribute::ALPHA, i) * cx.float(s.alpha2, i) * s.seen[0]) } else { 0.0 };
     let sequence = |a| s.sequence.map_or_else(|| whole(p.float(a, i)), |n| n as f32);
     SpriteRecord {
         random: cx.random.at(id.wrapping_add(cx.random.seed()).wrapping_add(235)),
@@ -81,7 +83,7 @@ pub(super) fn record(cx: &DrawCx<'_>, i: usize, s: &Scales) -> SpriteRecord {
         roll: cx.float(Attribute::ROTATION, i) * s.roll,
         yaw: if s.yaw { cx.float(Attribute::YAW, i) } else { 0.0 },
         pitch: cx.float(Attribute::PITCH, i),
-        radius: cx.float(Attribute::RADIUS, i) * s.radius,
+        radius: cx.float(Attribute::RADIUS, i) * s.seen[1] * s.radius,
         normal: if s.normal { cx.vector(Attribute::NORMAL, i) } else { [1.0; 3] },
     }
 }
