@@ -123,6 +123,8 @@ fn a_part_of_a_vector_and_the_way_to_a_line() {
         to(),
     ];
     assert_eq!(of(class("C_OP_RemapDistanceToLineSegmentToScalar", range)), [0.0, 0.5, 1.0]);
+    // What a file leaves out: from the point 0 to itself, up to 100 away (`272300`).
+    assert_eq!(of(class("C_OP_RemapDistanceToLineSegmentToScalar", vec![("m_nFieldOutput", field(Attribute::RADIUS))])), [0.0, 0.1, 0.2]);
 }
 
 // 200CA0

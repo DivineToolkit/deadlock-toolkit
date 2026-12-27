@@ -2,7 +2,7 @@
 use s2_particle_sim::op::prelude::*;
 
 pub static CLASS: ClassDef =
-    ClassDef { name: "C_OP_RemapDistanceToLineSegmentToScalar", list: List::Operators, engine: &[0x26D8E0, 0x374540, 0x374640], notes: &[], build };
+    ClassDef { name: "C_OP_RemapDistanceToLineSegmentToScalar", list: List::Operators, engine: &[0x26D8E0, 0x374540, 0x374640, 0x272300], notes: &[], build };
 
 struct Remap {
     ends: [usize; 2],
@@ -17,11 +17,11 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     if field.kind() != AttributeKind::Float {
         return Err(BuildError(Reason::Field { field: format!("m_nFieldOutput = {field}") }));
     }
-    let output = [b.float("m_flMinOutputValue")?, b.float("m_flMaxOutputValue")?];
-    let mut point = |field| b.int(field).map(|p| usize::try_from(p).unwrap_or(usize::MAX));
+    let output = [b.float_or("m_flMinOutputValue", 0.0)?, b.float("m_flMaxOutputValue")?];
+    let mut point = |field| b.int_or(field, 0).map(|p| usize::try_from(p).unwrap_or(usize::MAX));
     let ends = [point("m_nCP0")?, point("m_nCP1")?];
-    let input = [b.float("m_flMinInputValue")?, b.float("m_flMaxInputValue")?];
-    let infinite = b.bool("m_bInfiniteLine")?;
+    let input = [b.float_or("m_flMinInputValue", 0.0)?, b.float_or("m_flMaxInputValue", 100.0)?];
+    let infinite = b.bool_or("m_bInfiniteLine", false)?;
     Ok(Built::operator(Remap { ends, input, infinite, field, output }))
 }
 
