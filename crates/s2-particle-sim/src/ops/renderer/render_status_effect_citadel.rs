@@ -63,6 +63,7 @@ impl Renderer for Status {
 
     fn draw(&self, (): &(), cx: &mut DrawCx<'_>, out: &mut StatusBatch) {
         let p = cx.particles();
+        // The engine does not look whether there is one and takes what its memory holds. Not compared with it.
         if p.is_empty() {
             return;
         }

@@ -44,6 +44,7 @@ impl Renderer for Turn {
         let [_, left, up] = math::to_axes(view.rotation);
         // From the world to the view, without a projection.
         let rows = [math::scale(left, -1.0), up].map(|axis| (axis, -dot(axis, view.eye)));
+        // The engine goes by its list for drawing, which here holds every particle, also those behind the camera (`22230`, `23160`).
         let p = cx.particles();
         let place = |a, i| rows.map(|(axis, shift)| dot(axis, p.vector(a, i)) + shift);
         *turned = Some(

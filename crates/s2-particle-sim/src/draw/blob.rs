@@ -18,6 +18,9 @@ pub struct BlobSettings {
 /// radius r and near ones melt together. Its normal at p is `unit(sum(f(p, q) * (p - q)))` over the particles q, f being
 /// what each adds.
 ///
+/// The sizes and places are the engine's. The field, the normal and the triangles were read from one of the shader's 16
+/// programs and never compared with a picture, and that there is no surface without particles is inferred.
+///
 /// It is made of triangles by marching cubes. The cubes are `max(cube, 0.15)` wide and start at the smallest coordinate of
 /// the particles minus `R + 0.01 * cube`, on each axis; they reach as far beyond the largest. On an edge between two corners
 /// the vertex is at `a / (a - b)`, where a and b are what the field lacks there.
