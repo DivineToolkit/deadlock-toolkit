@@ -34,6 +34,9 @@ pub struct Look {
 /// The kind of a texture entry that is no layer but bends the light.
 const NORMAL_MAP: i64 = 5;
 
+/// Another: how a sheet moves between two frames.
+const MOTION: i64 = 6;
+
 struct TextureInputs {
     blend: FloatValue,
     scale: [FloatValue; 2],
@@ -53,6 +56,11 @@ impl Look {
         let entries = b.objects("m_vecTexturesInput", texture)?;
         let (colors, others): (Vec<_>, Vec<_>) = entries.into_iter().flatten().partition(|(t, _)| t.kind < NORMAL_MAP);
         let (textures, texture_inputs): (Vec<SpriteTexture>, _) = colors.into_iter().unzip();
+        // Times this the vectors count; at 0 the sheet's frames are mixed as they are (`2CCF49`).
+        for scale in ["m_flMotionVectorScaleU", "m_flMotionVectorScaleV"] {
+            let v = b.float_input_or(scale, 0.0)?;
+            b.expect(scale, v.literal() == Some(0.0) || others.iter().all(|(t, _)| t.kind != MOTION));
+        }
         // 2C88D0
         let normal_map = others.into_iter().filter(|(t, _)| t.kind == NORMAL_MAP).find_map(|(t, _)| t.name).map(|texture| NormalMap { texture, strength });
         // 2CFA80
@@ -256,9 +264,9 @@ fn texture(b: &mut Build<'_>) -> Result<Option<(SpriteTexture, TextureInputs)>, 
     let gradient = b.gradient_texels("m_Gradient")?;
     let gradient = b.bool("m_bReplaceTextureWithGradient")?.then(|| Box::new(gradient));
     let kind = b.choice("m_nTextureType")?;
-    // Motion vectors and light that was worked out before.
-    b.expect("m_nTextureType", kind <= NORMAL_MAP);
-    b.expect("m_bReplaceTextureWithGradient", kind != NORMAL_MAP || gradient.is_none());
+    // Light that was worked out before.
+    b.expect("m_nTextureType", kind <= MOTION);
+    b.expect("m_bReplaceTextureWithGradient", kind < NORMAL_MAP || gradient.is_none());
     let mut entry = SpriteTexture {
         name: b.resource("m_hTexture")?.filter(|_| gradient.is_none()),
         gradient,

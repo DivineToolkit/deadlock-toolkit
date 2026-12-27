@@ -281,11 +281,14 @@ fn what_a_class_cannot_do_is_named() {
         ),
         [field("m_bTintByFOW")]
     );
-    let layer = obj(vec![("m_nTextureType", s("SPRITECARD_TEXTURE_ANIMMOTIONVEC"))]);
-    assert_eq!(
-        one("m_Renderers", class("C_OP_RenderSprites", vec![("m_vecTexturesInput", arr(vec![layer]))])),
-        [field("m_vecTexturesInput[0].m_nTextureType")]
-    );
+    let layer = |kind| ("m_vecTexturesInput", arr(vec![obj(vec![("m_nTextureType", s(kind))])]));
+    let sprites = |fields| one("m_Renderers", class("C_OP_RenderSprites", fields));
+    // Motion vectors do nothing until something scales them (`2CCF49`).
+    let motion = || layer("SPRITECARD_TEXTURE_ANIMMOTIONVEC");
+    assert_eq!(sprites(vec![motion()]), []);
+    assert_eq!(sprites(vec![motion(), ("m_flMotionVectorScaleU", num(1.0))]), [field("m_flMotionVectorScaleU")]);
+    assert_eq!(sprites(vec![("m_flMotionVectorScaleU", num(1.0))]), []);
+    assert_eq!(sprites(vec![layer("SPRITECARD_TEXTURE_SPHERICAL_HARMONICS_A")]), [field("m_vecTexturesInput[0].m_nTextureType")]);
 }
 
 // 2D22F0
