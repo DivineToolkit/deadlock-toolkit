@@ -62,6 +62,20 @@ fn sounds_and_physics_say_what_they_do_instead_of_drawing() {
     assert!(found.contains(&Reason::Field { field: "m_strPhysicsType".into() }), "{found:?}");
 }
 
+// 2FFE60, 308340
+#[test]
+fn sounds_and_physics_have_their_particles_numbered() {
+    let stores = |renderer: Vec<Node>, a: Attribute| {
+        let e = effect(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(renderer))]);
+        sim(&e, 1).particles().is_stored(a)
+    };
+    assert!(!stores(vec![], Attribute::ID));
+    for name in ["C_OP_RenderSound", "C_OP_ClientPhysics"] {
+        assert!(stores(vec![class(name, vec![])], Attribute::ID), "{name}");
+    }
+    assert!(stores(vec![class("C_OP_ClientPhysics", vec![])], Attribute::BOX_FLAGS));
+}
+
 fn shakes(fields: Vec<(&str, Node)>, inits: Vec<Node>) -> Vec<Vec<u64>> {
     let mut sim = drawn_by(2.0, inits, class("C_OP_RenderScreenShake", fields));
     (0..4)

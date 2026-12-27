@@ -38,7 +38,9 @@ impl Renderer for Physics {
     type State = ();
 
     fn access(&self) -> Access {
-        Access::default()
+        let writes = Attribute::ID.set().with(Attribute::BOX_FLAGS);
+        let reads = [0, 1, 8].into_iter().filter_map(Attribute::new).fold(writes, AttributeSet::with);
+        Access { reads, writes, live: Attribute::BOX_FLAGS.set(), ..Access::default() }
     }
 
     fn settings(&self) -> Nothing {

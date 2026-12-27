@@ -112,6 +112,7 @@ impl Attribute {
     pub const MANUAL_ANIMATION_FRAME: Attribute = Attribute(38);
     pub const EXTRA_DATA1: Attribute = Attribute(39);
     pub const EXTRA_DATA2: Attribute = Attribute(40);
+    pub const BOX_FLAGS: Attribute = Attribute(44);
     pub const EVENT_STATES: Attribute = Attribute(45);
     pub const PARENT_ID: Attribute = Attribute(46);
     pub const ROPE_SEGMENT_ID: Attribute = Attribute(47);

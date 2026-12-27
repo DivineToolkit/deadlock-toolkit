@@ -4,7 +4,8 @@ use s2_particle_sim::op::prelude::*;
 
 pub static CLASS: ClassDef = ClassDef { name: "C_OP_RenderSound", list: List::Renderers, engine: &[0x2FFF50, 0x2FFE60, 0x2FFCF0], notes: &[], build };
 
-struct Sound;
+/// The attributes that a sound's level, length, pitch and volume come from.
+struct Sound([Attribute; 4]);
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     b.ignore(&[
@@ -14,17 +15,15 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         "m_flSndLvlScale",
         "m_flPitchScale",
         "m_flVolumeScale",
-        "m_nSndLvlField",
-        "m_nDurationField",
-        "m_nPitchField",
-        "m_nVolumeField",
         "m_nChannel",
         "m_nCPReference",
         "m_pszSoundName",
         "m_bSuppressStopSoundEvent",
     ]);
     b.differs(Reason::Unseen("plays a sound at its particles"));
-    Ok(Built::renderer(Sound))
+    let fields = ["m_nSndLvlField", "m_nDurationField", "m_nPitchField", "m_nVolumeField"];
+    let [level, duration, pitch, volume] = fields.map(|f| b.attribute(f));
+    Ok(Built::renderer(Sound([level?, duration?, pitch?, volume?])))
 }
 
 impl Renderer for Sound {
@@ -32,7 +31,8 @@ impl Renderer for Sound {
     type State = ();
 
     fn access(&self) -> Access {
-        Access { keep_order: true, ..Access::default() }
+        let own = Attribute::ID.set().with(Attribute::POSITION);
+        Access { reads: self.0.into_iter().fold(own, AttributeSet::with), writes: Attribute::ID.set(), keep_order: true, ..Access::default() }
     }
 
     fn settings(&self) -> Nothing {
