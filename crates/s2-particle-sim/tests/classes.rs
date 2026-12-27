@@ -303,11 +303,14 @@ fn what_a_class_cannot_do_is_named() {
     );
     let layer = |kind| ("m_vecTexturesInput", arr(vec![obj(vec![("m_nTextureType", s(kind))])]));
     let sprites = |fields| one("m_Renderers", class("C_OP_RenderSprites", fields));
-    // Motion vectors do nothing until something scales them (`2CCF49`).
+    // Motion vectors count unless both scales are 0 (`2CCF49`, `2C6520`).
     let motion = || layer("SPRITECARD_TEXTURE_ANIMMOTIONVEC");
-    assert_eq!(sprites(vec![motion()]), []);
-    assert_eq!(sprites(vec![motion(), ("m_flMotionVectorScaleU", num(1.0))]), [field("m_flMotionVectorScaleU")]);
-    assert_eq!(sprites(vec![("m_flMotionVectorScaleU", num(1.0))]), []);
+    let scales = |u, v| [("m_flMotionVectorScaleU", num(u)), ("m_flMotionVectorScaleV", num(v))];
+    let kind = || [field("m_vecTexturesInput[0].m_nTextureType")];
+    assert_eq!(sprites(vec![motion()]), kind());
+    assert_eq!(sprites([vec![motion()], scales(0.0, 1.0).to_vec()].concat()), kind());
+    assert_eq!(sprites([vec![motion()], scales(0.0, 0.0).to_vec()].concat()), []);
+    assert_eq!(sprites(scales(2.0, 2.0).to_vec()), []);
     assert_eq!(sprites(vec![layer("SPRITECARD_TEXTURE_SPHERICAL_HARMONICS_A")]), [field("m_vecTexturesInput[0].m_nTextureType")]);
 }
 

@@ -52,15 +52,13 @@ impl Look {
         let overbright = b.float_input_or("m_flOverbrightFactor", 1.0)?;
         let settings = settings(b, &overbright)?;
         let strength = b.float_or("m_flBumpStrength", 1.0)?;
+        // Times this the vectors count (`2CCF49`); they are 1 when the file says nothing (`2C6520`).
+        let motion = [b.float_input_or("m_flMotionVectorScaleU", 1.0)?, b.float_input_or("m_flMotionVectorScaleV", 1.0)?];
+        let is_still = motion.iter().all(|v| v.literal() == Some(0.0));
         // The engine's list of colour textures has nothing else (`2CD270`).
-        let entries = b.objects("m_vecTexturesInput", texture)?;
+        let entries = b.objects("m_vecTexturesInput", |b| texture(b, is_still))?;
         let (colors, others): (Vec<_>, Vec<_>) = entries.into_iter().flatten().partition(|(t, _)| t.kind < NORMAL_MAP);
         let (textures, texture_inputs): (Vec<SpriteTexture>, _) = colors.into_iter().unzip();
-        // Times this the vectors count; at 0 the sheet's frames are mixed as they are (`2CCF49`).
-        for scale in ["m_flMotionVectorScaleU", "m_flMotionVectorScaleV"] {
-            let v = b.float_input_or(scale, 0.0)?;
-            b.expect(scale, v.literal() == Some(0.0) || others.iter().all(|(t, _)| t.kind != MOTION));
-        }
         // 2C88D0
         let normal_map = others.into_iter().filter(|(t, _)| t.kind == NORMAL_MAP).find_map(|(t, _)| {
             let texture = t.name.or_else(|| t.gradient.is_some().then(String::new))?;
@@ -262,8 +260,8 @@ fn factor(b: &mut Build<'_>, field: &str) -> Result<Factor, BuildError> {
     Ok(Factor(b.choice_or(field, 0)?.try_into().unwrap_or(0)))
 }
 
-/// `None` for an entry that is off.
-fn texture(b: &mut Build<'_>) -> Result<Option<(SpriteTexture, TextureInputs)>, BuildError> {
+/// `None` for an entry that is off. `is_still` when motion vectors move nothing.
+fn texture(b: &mut Build<'_>, is_still: bool) -> Result<Option<(SpriteTexture, TextureInputs)>, BuildError> {
     let enabled = b.bool("m_bEnabled")?;
     if !enabled {
         let all: Vec<&str> = s2_particle::schema::schema().fields("TextureGroup_t").into_iter().map(|(_, f)| f.name).collect();
@@ -273,8 +271,8 @@ fn texture(b: &mut Build<'_>) -> Result<Option<(SpriteTexture, TextureInputs)>, 
     let gradient = b.gradient_texels("m_Gradient")?;
     let gradient = b.bool("m_bReplaceTextureWithGradient")?.then(|| Box::new(gradient));
     let kind = b.choice("m_nTextureType")?;
-    // Light that was worked out before.
-    b.expect("m_nTextureType", kind <= MOTION);
+    // Beyond the vectors is light that was worked out before.
+    b.expect("m_nTextureType", kind < MOTION || kind == MOTION && is_still);
     b.expect("m_bReplaceTextureWithGradient", kind <= NORMAL_MAP || gradient.is_none());
     let mut entry = SpriteTexture {
         name: b.resource("m_hTexture")?.filter(|_| gradient.is_none()),
