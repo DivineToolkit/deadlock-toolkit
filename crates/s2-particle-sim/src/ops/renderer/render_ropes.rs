@@ -145,13 +145,14 @@ struct Parts {
     births: Vec<u64>,
     /// The particles as a grouped rope takes them; none while it is not grouped.
     order: Vec<usize>,
+    /// For each particle its place in the group, how far along that is and the last place; until they are stored.
+    data: Vec<Vec3>,
     /// How often neighbours differ.
     cuts: usize,
 }
 
 impl Parts {
-    /// `2E02F0`: the group of the first particle comes first. Read, never compared with the engine as a whole; the places it
-    /// also writes to ROPE_SEGMENT are not written yet.
+    /// `2E02F0`: the group of the first particle comes first. Read, never compared with the engine as a whole.
     fn new(p: &Particles, split: Attribute, grouped: bool, closed: bool) -> Parts {
         let mut parts = Parts { births: (0..p.len()).map(|i| p.birth(i)).collect(), ..Parts::default() };
         if grouped {
@@ -161,6 +162,14 @@ impl Parts {
                 match groups.iter_mut().find(|g| g.0 == value) {
                     Some(g) => g.1.push(i),
                     None => groups.push((value, vec![i])),
+                }
+            }
+            parts.data = vec![[0.0; 3]; p.len()];
+            for (_, group) in &groups {
+                let last = (group.len() - 1) as f32;
+                for (k, i) in group.iter().enumerate() {
+                    let k = k as f32;
+                    parts.data[*i] = [k, if last > 0.0 { k / last } else { 0.0 }, last];
                 }
             }
             parts.order = groups.into_iter().flat_map(|g| g.1).collect();
@@ -283,6 +292,12 @@ impl Renderer for Ropes {
         let came_or_went = p.len() != lost.parts.births.len() || lost.parts.births.iter().enumerate().any(|(i, b)| p.birth(i) != *b);
         if let Some(split) = self.split.filter(|a| came_or_went && p.is_stored(*a)) {
             lost.parts = Parts::new(p, split, self.grouped, self.closed);
+        }
+    }
+
+    fn mark(&self, lost: &mut Lost, particles: &mut Particles) {
+        for (i, v) in lost.parts.data.drain(..).enumerate() {
+            particles.set_vector(Attribute::ROPE_SEGMENT, i, v);
         }
     }
 

@@ -126,7 +126,6 @@ impl FloatValue {
             FloatSource::ParticleNumber { reverse } => Source::Particle(OfParticle::Number { reverse: *reverse, initializing: setup.initializing() }),
             FloatSource::ParticleNumberNormalized => Source::Particle(OfParticle::NumberNormalized { below_one: setup.behavior_version < 12 }),
             FloatSource::RopeSegmentNormalized => {
-                setup.unproven.push("rope segments are not numbered");
                 setup.reads |= Attribute::ROPE_SEGMENT.set();
                 Source::Particle(OfParticle::RopeSegment)
             }
