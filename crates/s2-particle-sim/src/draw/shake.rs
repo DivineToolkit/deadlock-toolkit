@@ -5,7 +5,8 @@ use crate::math::Vec3;
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 #[non_exhaustive]
 pub struct ShakeRecord {
-    /// The number of the particle that shakes, which it does once in its life. No other of the system has it.
+    /// The number of the particle that shakes, which it does once unless something else writes its scratch
+    /// attribute, where the engine marks it. No other of the system has it.
     pub particle: u64,
     pub position: Vec3,
     pub amplitude: f32,

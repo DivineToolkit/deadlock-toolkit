@@ -1,8 +1,7 @@
 // Every particle shakes the screen once.
-use std::collections::HashSet;
-
 use s2_particle_sim::draw::{DrawCx, ShakeBatch, ShakeRecord, ShakeSettings};
 use s2_particle_sim::op::prelude::*;
+use s2_particle_sim::Particles;
 
 pub static CLASS: ClassDef =
     ClassDef { name: "C_OP_RenderScreenShake", list: List::Renderers, engine: &[0x2FF2C0, 0x2F2570, 0x2FF1C0, 0x2FF200, 0x1CE330], notes: &[], build };
@@ -31,12 +30,12 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     Ok(Built::renderer(Shake { duration, radius, frequency, amplitude, only_at }))
 }
 
-/// The engine marks a particle that has shaken in its scratch attribute.
 #[derive(Debug, Clone, Default)]
 struct Shaken {
     /// Whether a frame was drawn since the last step: only then a step shakes.
     drawn: bool,
-    shaken: HashSet<u64>,
+    /// The particles that have just shaken.
+    marked: Vec<usize>,
     started: Vec<ShakeRecord>,
 }
 
@@ -64,11 +63,9 @@ impl Renderer for Shake {
         }
         state.started.clear();
         let p = cx.particles();
-        let alive: HashSet<u64> = (0..p.len()).map(|i| p.birth(i)).collect();
-        state.shaken.retain(|birth| alive.contains(birth));
         for i in 0..p.len() {
-            let particle = p.birth(i);
-            if state.shaken.contains(&particle) {
+            // The mark of one that has shaken. The game's files also keep the amplitude there.
+            if p.float(Attribute::SCRATCH_FLOAT, i) == 1.0 {
                 continue;
             }
             let [amplitude, frequency, duration, radius] = [self.amplitude, self.frequency, self.duration, self.radius].map(|(a, scale)| p.float(a, i) * scale);
@@ -76,8 +73,14 @@ impl Renderer for Shake {
             if amplitude == 0.0 || frequency == 0.0 || radius == 0.0 {
                 continue;
             }
-            state.shaken.insert(particle);
-            state.started.push(ShakeRecord { particle, position: p.vector(Attribute::POSITION, i), amplitude, frequency, duration, radius });
+            state.marked.push(i);
+            state.started.push(ShakeRecord { particle: p.birth(i), position: p.vector(Attribute::POSITION, i), amplitude, frequency, duration, radius });
+        }
+    }
+
+    fn mark(&self, state: &mut Shaken, particles: &mut Particles) {
+        for i in state.marked.drain(..) {
+            particles.set_float(Attribute::SCRATCH_FLOAT, i, 1.0);
         }
     }
 

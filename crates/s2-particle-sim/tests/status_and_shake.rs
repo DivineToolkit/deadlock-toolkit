@@ -83,6 +83,31 @@ fn every_particle_shakes_the_screen_once() {
     assert!(drawn_by(2.0, vec![], class("C_OP_RenderScreenShake", vec![])).particles().is_stored(Attribute::SCRATCH_FLOAT));
 }
 
+// 2FF2C0: the mark is the attribute that many files take the amplitude from.
+#[test]
+fn a_particle_shakes_again_when_its_mark_is_overwritten() {
+    let run = |start: f64, operators: Vec<Node>| {
+        let e = effect(vec![
+            ("m_Emitters", arr(vec![burst(1.0)])),
+            ("m_Initializers", arr(vec![init(Attribute::SCRATCH_FLOAT, num(start))])),
+            ("m_Operators", arr(operators)),
+            ("m_Renderers", arr(vec![class("C_OP_RenderScreenShake", vec![("m_nAmplitudeField", int(18))])])),
+        ]);
+        let mut sim = sim(&e, 1);
+        let seen = (0..5).map(|_| {
+            sim.step(FRAME);
+            list(&sim).shakes[0].records.iter().map(|r| r.amplitude).collect::<Vec<_>>()
+        });
+        seen.collect::<Vec<_>>().concat()
+    };
+    assert_eq!(run(15.0, vec![]).len(), 1);
+    // What starts at 1 counts as one that has shaken.
+    assert_eq!(run(1.0, vec![]), []);
+    let again = class("C_OP_SetFloat", vec![("m_nOutputField", int(18)), ("m_InputValue", num(3.0))]);
+    let seen = run(15.0, vec![again]);
+    assert!(seen.len() > 2 && seen[1..].iter().all(|a| *a == seen[1]), "{seen:?}");
+}
+
 #[test]
 fn a_status_and_a_shake_are_whole() {
     for name in ["C_OP_RenderStatusEffectCitadel", "C_OP_RenderScreenShake"] {

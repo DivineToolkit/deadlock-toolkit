@@ -457,6 +457,8 @@ pub trait Renderer: Send + Sync + 'static {
     /// What the class does at the end of every step, also of those simulated anew: slot 48 when `shown`, slot 49 when its
     /// strength is 0. `most` is how many particles the system has had at once.
     fn follow(&self, _state: &mut Self::State, _cx: &mut DrawCx<'_>, _shown: bool, _most: usize) {}
+    /// Writes to the particles what [`follow`](Self::follow) left for them, right after it.
+    fn mark(&self, _state: &mut Self::State, _particles: &mut Particles) {}
     /// The box round what it has the scene draw.
     fn measure(&self, _state: &Self::State, _particles: &Particles) -> Option<[Vec3; 2]> {
         None
@@ -478,6 +480,7 @@ pub(crate) trait AnyRenderer: Send + Sync {
     fn remember_with(&self, state: &mut State, cx: &mut DrawCx<'_>);
     fn change_with(&self, state: &mut State, particles: &mut Particles);
     fn follow_with(&self, state: &mut State, cx: &mut DrawCx<'_>, shown: bool, most: usize);
+    fn mark_with(&self, state: &mut State, particles: &mut Particles);
     fn measure_with(&self, state: &State, particles: &Particles) -> Option<[Vec3; 2]>;
     fn models_with(&self, state: &State, cx: &mut DrawCx<'_>) -> Vec<(usize, ModelRecord)>;
     /// Adds the batch of the renderer at `index` to `out`, with the buffers of one in `spare`.
@@ -518,6 +521,12 @@ impl<T: Renderer> AnyRenderer for T {
     fn follow_with(&self, state: &mut State, cx: &mut DrawCx<'_>, shown: bool, most: usize) {
         if let Some(s) = state.get_mut() {
             self.follow(s, cx, shown, most);
+        }
+    }
+
+    fn mark_with(&self, state: &mut State, particles: &mut Particles) {
+        if let Some(s) = state.get_mut() {
+            self.mark(s, particles);
         }
     }
 

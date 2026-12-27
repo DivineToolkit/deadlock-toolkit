@@ -645,6 +645,7 @@ impl Sim {
             cx.gate = Some(&f.gate);
             if let (Some(Role::Renderer(r)), Some(state)) = (f.built.as_ref().map(|b| &b.role), self.states.get_mut(i)) {
                 r.follow_with(state, &mut cx, shown, self.most);
+                r.mark_with(state, &mut self.cx.particles);
             }
         }
         self.cx.random = random;
