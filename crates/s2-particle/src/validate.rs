@@ -10,7 +10,7 @@ use s2_kv3::{NodeRef, Path, Val};
 use crate::schema::{schema, Type};
 use crate::typed::{ObjectRef, Value, ValueError};
 use crate::view::List;
-use crate::{Error, ParticleFile, System};
+use crate::{Error, Format, ParticleFile, System};
 
 pub use effect::{validate_effect, EffectFile, EffectProblem, EffectReport, EffectRule, Steering, MAX_EFFECT_DEPTH};
 
@@ -27,8 +27,10 @@ pub enum Severity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[non_exhaustive]
 pub enum Rule {
-    /// The format GUID has no conversion to the current format: the file fails to load.
+    /// The format is too old for the engine to convert: the file fails to load.
     Unconvertible,
+    /// The format GUID names no format the crate knows: the game is newer than the crate, and nothing else is checked.
+    UnknownFormat,
     /// The engine's own converter would fail (or crash) on the file.
     Conversion,
     /// A `_class` the engine does not know or cannot create: the file fails to load.
@@ -131,7 +133,8 @@ pub fn validate(file: &ParticleFile, resolve: Option<&dyn Fn(&str) -> bool>) -> 
         match converted.upgrade() {
             Ok(_) => &converted,
             Err(Error::Unconvertible(f)) => {
-                report.push(Rule::Unconvertible, Path::root(), format!("{f}: the engine has no conversion from it and refuses the file"));
+                let rule = if matches!(f, Format::Unknown(_)) { Rule::UnknownFormat } else { Rule::Unconvertible };
+                report.push(rule, Path::root(), crate::error::unconvertible(&f));
                 return report;
             }
             Err(e) => {

@@ -20,7 +20,7 @@ pub enum Error {
     NotAnObject { path: Path, ty: WireType },
     #[error("{path} has no `_class` string, so the engine refuses the whole file")]
     MissingClass { path: Path },
-    #[error("the engine has no conversion from {0} to the current format, so it refuses the whole file")]
+    #[error("{}", unconvertible(.0))]
     Unconvertible(crate::Format),
     #[error("converting vpcf{from} at {path}: {reason}")]
     Conversion { from: u8, path: Path, reason: &'static str },
@@ -34,6 +34,16 @@ pub enum Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+/// Why a format cannot be upgraded.
+pub(crate) fn unconvertible(format: &crate::Format) -> String {
+    match format {
+        crate::Format::Unknown(_) => {
+            format!("{format}: the game is newer than this version of the tool, which knows the particle formats up to {}", crate::Format::CURRENT)
+        }
+        _ => format!("the engine has no conversion from {format} to the current format, so it refuses the whole file"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -42,6 +52,9 @@ mod tests {
     fn messages_name_the_place() {
         let path = Path::root().key("m_Operators").index(2);
         assert_eq!(Error::MissingClass { path }.to_string(), "m_Operators[2] has no `_class` string, so the engine refuses the whole file");
+        let unknown = Error::Unconvertible(crate::Format::Unknown(s2_kv3::Guid([0xab; 16]))).to_string();
+        assert!(unknown.ends_with("the game is newer than this version of the tool, which knows the particle formats up to vpcf67"), "{unknown}");
+        assert!(Error::Unconvertible(crate::Format::Vpcf(60)).to_string().contains("no conversion from vpcf60"));
         assert_eq!(Error::ResourceVersion(0).to_string(), "resource version 0: the particle loader reads only version 1");
     }
 }

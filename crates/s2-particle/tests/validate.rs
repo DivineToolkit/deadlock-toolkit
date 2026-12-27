@@ -32,7 +32,7 @@ fn what_fails_the_whole_file_is_an_error() {
     let unflagged = class("C_OP_RenderSprites", vec![("m_vecTexturesInput", typed_objects(vec![obj(vec![("m_hTexture", s("a.vtex"))])]))]);
     let root = definition(vec![("m_Renderers", typed_objects(vec![unflagged]))]);
     assert_eq!(rules(root, Format::CURRENT), [(Rule::Unflagged, "m_Renderers[0].m_vecTexturesInput[0].m_hTexture".into())]);
-    assert_eq!(rules(sample(), Format::Unknown(Guid::GENERIC)), [(Rule::Unconvertible, String::new())]);
+    assert_eq!(rules(sample(), Format::Unknown(Guid::GENERIC)), [(Rule::UnknownFormat, String::new())]);
     assert_eq!(rules(sample(), Format::Vpcf(60)), [(Rule::Unconvertible, String::new())]);
 }
 

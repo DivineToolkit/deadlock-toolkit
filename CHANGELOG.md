@@ -69,6 +69,7 @@ The whole workspace moves to version 0.2.0 when this is released.
 - Listing, renumbering and merging control points.
 - The particle format `vpcf67` of game build 6965. `ParticleFile::upgrade` converts to it, and an upgraded file is
   written in it; a file that is not upgraded keeps its format.
+- `validate::Rule::UnknownFormat`: the format is none the crate knows, so the game is newer than the crate.
 - `Value` has the new variants `List`, `Object` and `Null`; `ValueError` and `Error` have new variants for the new
   refusals.
 
