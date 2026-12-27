@@ -84,6 +84,29 @@ pub fn default_node(owner: &'static Class, field: &'static Field) -> Option<(Nod
     }
 }
 
+/// Defaults an owner gives fields of an object inside it, over those of the object's class.
+pub(super) type Given = &'static [(&'static str, DefaultValue)];
+
+fn given(own: Given, field: &Field) -> Option<&'static DefaultValue> {
+    own.iter().find(|(k, _)| *k == field.name).map(|(_, d)| d)
+}
+
+/// [`default_node`] for a field of an object whose owner gives it `own`.
+pub(super) fn default_in(own: Given, owner: &'static Class, field: &'static Field) -> Option<(Node, DefaultSource)> {
+    match given(own, field) {
+        Some(d) => from_default(field.ty, d).map(|n| (n, DefaultSource::Dump)),
+        None => default_node(owner, field),
+    }
+}
+
+/// What the field gives the object it embeds. Inputs have their own reading of absent members.
+pub(super) fn given_inside(own: Given, field: &'static Field) -> Given {
+    match (field.ty, given(own, field).or(field.default.as_ref())) {
+        (Type::Class(_), Some(DefaultValue::Members(m))) => m,
+        _ => &[],
+    }
+}
+
 /// The value an absent field reads as, or why it is not known.
 pub(crate) fn default_value(owner: &'static Class, field: &'static Field) -> Result<Value, ValueError> {
     let (node, _) = default_node(owner, field).ok_or(ValueError::UnknownDefault { class: owner.name, field: field.name })?;

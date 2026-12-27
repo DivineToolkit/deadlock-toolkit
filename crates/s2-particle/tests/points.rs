@@ -119,6 +119,34 @@ fn a_range_moves_whole_or_not_at_all() {
     }
 }
 
+#[test]
+fn an_owner_gives_its_path_an_end() {
+    let path = obj(vec![("m_nStartControlPointNumber", int(3))]);
+    let bolt = class("C_OP_LightningSnapshotGenerator", vec![("m_nCPSnapshot", int(2)), ("m_PathParams", path)]);
+    let mut p = read(definition(vec![("m_PreEmissionOperators", typed_objects(vec![bolt]))]));
+    let end = |p: &ParticleFile| {
+        let f = p.system().functions(List::PreEmission)[0].function().unwrap().typed().unwrap();
+        f.object("m_PathParams").unwrap().effective("m_nEndControlPointNumber").unwrap().value().cloned()
+    };
+    const END: &str = "m_PreEmissionOperators[0].m_PathParams.m_nEndControlPointNumber";
+    assert_eq!((at(&p, END), end(&p)), (vec![1], Some(Value::Int(1))));
+    assert_eq!(p.renumber_points(&[(1, 9)]), Ok(1));
+    assert_eq!((at(&p, END), end(&p)), (vec![9], Some(Value::Int(9))));
+
+    let mut f = p.function_mut(List::PreEmission, 0).unwrap();
+    let mut path = f.object("m_PathParams").unwrap();
+    path.reset("m_nEndControlPointNumber").unwrap();
+    // The default of the class is no default here.
+    path.set("m_nEndControlPointNumber", &Value::Int(1)).unwrap();
+    assert_eq!(path.as_ref().get("m_nEndControlPointNumber"), Ok(None));
+    path.set("m_nEndControlPointNumber", &Value::Int(0)).unwrap();
+    assert_eq!(path.as_ref().get("m_nEndControlPointNumber"), Ok(Some(Value::Int(0))));
+
+    // An absent path has it too.
+    f.reset("m_PathParams").unwrap();
+    assert_eq!(end(&p), Some(Value::Int(1)));
+}
+
 /// A path that runs through the points between two ends.
 fn path_file(class_name: &str, start: i64, end: i64) -> ParticleFile {
     let int64 = |v| Node::new(WireType::Int64, Val::Int(v));
