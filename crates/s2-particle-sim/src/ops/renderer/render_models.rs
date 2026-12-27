@@ -140,6 +140,9 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     // Cloth moves the bones of animated models only (scene system `17F7B0`).
     b.expect("m_bEnableClothSimulation", !settings.cloth);
     b.ignore_unwatched()?;
+    // Only a model that the game gives can be another than the original (`A12F0`).
+    let original = b.bool_or("m_bOriginalModel", false)?;
+    b.expect("m_bOriginalModel", !original || settings.point.is_none());
     unsupported(b)?;
     let place = placing(b)?;
     let animation = animated(b)?;
@@ -198,7 +201,7 @@ fn animated(b: &mut Build<'_>) -> Result<Animated, BuildError> {
 }
 
 fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
-    for off in ["m_bOnlyRenderInEffectsWaterPass", "m_bOnlyRenderInEffecsGameOverlay", "m_bOriginalModel"] {
+    for off in ["m_bOnlyRenderInEffectsWaterPass", "m_bOnlyRenderInEffecsGameOverlay"] {
         b.expect_false(off)?;
     }
     for name in ["m_szRenderAttribute", "m_EconSlotName", "m_strLightStyle"] {

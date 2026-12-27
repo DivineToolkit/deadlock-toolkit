@@ -7,6 +7,9 @@ use crate::attribute::Attribute;
 use crate::math::Vec3;
 use crate::store::Particles;
 
+/// What a light with a share in fog lacks (`2F9650`, `2F6A80`).
+pub const IN_FOG: &str = "it brightens the air in the map's fog and nothing else";
+
 /// A byte of an sRGB colour as linear light (the table at `45EB20`).
 pub fn linear(byte: u8) -> f32 {
     let v = f32::from(byte) * (1.0 / 255.0);

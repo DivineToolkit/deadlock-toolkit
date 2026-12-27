@@ -1,7 +1,7 @@
 // Each particle is a light of the scene that is as bright as so many lumens or candelas.
 use std::collections::HashMap;
 
-use s2_particle_sim::draw::{facing, shine, tinted, DrawCx, LightSlots, OmniBatch, OmniRecord, OmniSettings};
+use s2_particle_sim::draw::{facing, shine, tinted, DrawCx, LightSlots, OmniBatch, OmniRecord, OmniSettings, IN_FOG};
 use s2_particle_sim::op::prelude::*;
 
 pub static CLASS: ClassDef =
@@ -53,7 +53,9 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let cookie = b.resource("m_hLightCookie")?;
     b.expect("m_hLightCookie", cookie.is_none());
     b.expect_false("m_bDynamicBounce")?;
-    b.expect_false("m_bFog")?;
+    if b.bool_or("m_bFog", false)? {
+        b.differs(Reason::Unproven(IN_FOG));
+    }
     let spherical = b.bool("m_bSphericalCookie")?;
     b.expect("m_bSphericalCookie", spherical);
     b.expect_false("m_bIgnoreParticleLightsDisabled")?;

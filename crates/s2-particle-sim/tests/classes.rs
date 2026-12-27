@@ -277,9 +277,12 @@ fn what_a_class_cannot_do_is_named() {
     assert_eq!(
         one(
             "m_Renderers",
-            class("C_OP_RenderSprites", vec![("m_bTintByFOW", yes()), ("m_bReverseZBuffering", Node::new(s2_kv3::WireType::False, s2_kv3::Val::None))])
+            class(
+                "C_OP_RenderSprites",
+                vec![("m_bOnlyRenderInEffectsWaterPass", yes()), ("m_bReverseZBuffering", Node::new(s2_kv3::WireType::False, s2_kv3::Val::None))]
+            )
         ),
-        [field("m_bTintByFOW")]
+        [field("m_bOnlyRenderInEffectsWaterPass")]
     );
     let layer = |kind| ("m_vecTexturesInput", arr(vec![obj(vec![("m_nTextureType", s(kind))])]));
     let sprites = |fields| one("m_Renderers", class("C_OP_RenderSprites", fields));
@@ -289,6 +292,43 @@ fn what_a_class_cannot_do_is_named() {
     assert_eq!(sprites(vec![motion(), ("m_flMotionVectorScaleU", num(1.0))]), [field("m_flMotionVectorScaleU")]);
     assert_eq!(sprites(vec![("m_flMotionVectorScaleU", num(1.0))]), []);
     assert_eq!(sprites(vec![layer("SPRITECARD_TEXTURE_SPHERICAL_HARMONICS_A")]), [field("m_vecTexturesInput[0].m_nTextureType")]);
+}
+
+#[test]
+fn settings_that_change_nothing_leave_no_remark() {
+    let of = |name, fields| reasons(&effect(vec![("m_Renderers", arr(vec![class(name, fields)]))]));
+    let field = |f: &str| Reason::Field { field: f.to_owned() };
+    // 2D1AE0 and the programs of the shader.
+    for f in ["m_bTintByFOW", "m_bTintByGlobalLight", "m_bMaxLuminanceBlendingSequence0", "m_bStencilTestExclude", "m_bWriteStencilOnDepthPass"] {
+        assert_eq!(of("C_OP_RenderSprites", vec![(f, yes())]), [], "{f}");
+    }
+    assert_eq!(of("C_OP_RenderTrails", vec![("m_nFogType", s("PARTICLE_FOG_DISABLED"))]), []);
+    assert_eq!(of("C_OP_RenderSprites", vec![("m_flFogAmount", varying(0.0, 1.0))]), [field("m_flFogAmount")]);
+    // 2CFA80: with a name there is a test.
+    let named = vec![("m_stencilTestID", s("hero")), ("m_bStencilTestExclude", yes())];
+    assert_eq!(of("C_OP_RenderSprites", named), [field("m_stencilTestID")]);
+    assert_eq!(of("C_OP_RenderRopes", vec![("m_bDrawAsOpaque", yes())]), []);
+    let no = || Node::new(s2_kv3::WireType::False, s2_kv3::Val::None);
+    assert_eq!(of("C_OP_RenderProjected", vec![("m_bProjectCharacter", yes()), ("m_bProjectWorld", no())]), []);
+}
+
+#[test]
+fn the_original_model_matters_only_when_the_game_gives_one() {
+    let of = |fields: Vec<(&'static str, Node)>| {
+        let fields = [vec![("m_bOriginalModel", yes())], fields].concat();
+        reasons(&effect(vec![("m_Renderers", arr(vec![class("C_OP_RenderModels", fields)]))]))
+    };
+    assert_eq!(of(vec![]), []);
+    let given = obj(vec![("m_nType", s("PM_TYPE_CONTROL_POINT")), ("m_nControlPoint", int(0))]);
+    assert_eq!(of(vec![("m_modelInput", given)]), [Reason::Field { field: "m_bOriginalModel".into() }]);
+}
+
+// 2F9650
+#[test]
+fn a_light_in_fog_says_so() {
+    let of = |name, field, value| reasons(&effect(vec![("m_Renderers", arr(vec![class(name, vec![(field, value)])]))]));
+    assert!(matches!(of("C_OP_RenderOmni2Light", "m_bFog", yes())[..], [Reason::Unproven(_)]));
+    assert!(matches!(of("C_OP_RenderStandardLight", "m_nFogLightingMode", int(2))[..], [Reason::Unproven(_)]));
 }
 
 // 2D22F0

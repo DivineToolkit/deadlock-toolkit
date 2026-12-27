@@ -1,6 +1,6 @@
 // Each particle is a light of the scene.
 use s2_particle_sim::draw::{
-    facing, falloff_curve, reach, shine, tinted, DrawCx, Falloff, LightBatch, LightKind, LightParams, LightRecord, LightSettings, LightSlots,
+    facing, falloff_curve, reach, shine, tinted, DrawCx, Falloff, LightBatch, LightKind, LightParams, LightRecord, LightSettings, LightSlots, IN_FOG,
 };
 use s2_particle_sim::op::prelude::*;
 use s2_particle_sim::Particles;
@@ -101,7 +101,9 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     let cookie = b.text_or("m_lightCookie", String::new())?;
     b.expect("m_lightCookie", cookie.is_empty());
     let fog = b.choice_or("m_nFogLightingMode", 0)?;
-    b.expect("m_nFogLightingMode", fog == 0);
+    if fog != 0 {
+        b.differs(Reason::Unproven(IN_FOG));
+    }
     b.expect_false("m_bDynamicBounce")?;
     b.expect_false("m_bIgnoreParticleLightsDisabled")?;
     let bounce = b.float_input_or("m_flBounceScale", 1.0)?;

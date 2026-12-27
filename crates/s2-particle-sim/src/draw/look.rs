@@ -305,23 +305,23 @@ fn texture(b: &mut Build<'_>) -> Result<Option<(SpriteTexture, TextureInputs)>, 
 
 /// Fields that change the picture and are not passed on, each with the value for which it does nothing.
 fn unsupported(b: &mut Build<'_>) -> Result<(), BuildError> {
-    for off in [
-        "m_bOnlyRenderInEffectsWaterPass",
-        "m_bOnlyRenderInEffecsGameOverlay",
-        "m_bReverseZBuffering",
-        "m_bTintByFOW",
-        "m_bTintByGlobalLight",
-        "m_bMaxLuminanceBlendingSequence0",
-        "m_bStencilTestExclude",
-        "m_bWriteStencilOnDepthPass",
-        "m_bWriteStencilOnDepthFail",
-    ] {
+    for off in ["m_bOnlyRenderInEffectsWaterPass", "m_bOnlyRenderInEffecsGameOverlay", "m_bReverseZBuffering"] {
         b.expect_false(off)?;
     }
-    for (field, none) in [("m_nShaderType", 0), ("m_nFogType", 0)] {
-        let v = b.choice_or(field, none)?;
-        b.expect(field, v == none);
+    let shader = b.choice_or("m_nShaderType", 0)?;
+    b.expect("m_nShaderType", shader == 0);
+    // Without a name nothing is asked of the stencil (`2CFA80`).
+    for name in ["m_stencilTestID", "m_stencilWriteID"] {
+        let id = b.text_or(name, String::new())?;
+        b.expect(name, id.is_empty());
     }
+    b.ignore(&["m_bStencilTestExclude", "m_bWriteStencilOnDepthPass", "m_bWriteStencilOnDepthFail"]);
+    // Bits the shader is given (`2D1AE0`) and none of its programs tests.
+    b.ignore(&["m_bTintByFOW", "m_bTintByGlobalLight", "m_bMaxLuminanceBlendingSequence0"]);
+    // How much of the map's fog lies on it (`2CB730`), and nothing here has fog. An amount that is no number may draw one.
+    b.ignore(&["m_nFogType"]);
+    let fog = b.float_input_or("m_flFogAmount", 1.0)?;
+    b.expect("m_flFogAmount", fog.literal().is_some());
     let lighting = b.int_or("m_nLightingControlPoint", -1)?;
     b.expect("m_nLightingControlPoint", lighting == -1);
     // Fields of effects that are off, that no shader reads, or that only change the speed.

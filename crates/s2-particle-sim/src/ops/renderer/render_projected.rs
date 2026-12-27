@@ -28,12 +28,8 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         b.objects("m_MaterialVars", |b| Ok((b.text_or("m_strVariable", String::new())?, b.attribute("m_nVariableField")?, b.float_or("m_flScale", 1.0)?)))?;
     let range = [b.float_or("m_flMinProjectionDepth", -128.0)?, b.float_or("m_flMaxProjectionDepth", 128.0)?];
     let depth = b.bool_or("m_bEnableProjectedDepthControls", false)?.then_some(range[1] - range[0]);
-    // The scene keeps what it may fall on, and nothing was found that reads it.
-    b.expect_false("m_bProjectCharacter")?;
-    let world = b.bool_or("m_bProjectWorld", true)?;
-    b.expect("m_bProjectWorld", world);
-    // Nor was a reader of this found; the game's files only ever turn it off.
-    b.ignore(&["m_bProjectWater"]);
+    // The client keeps what it may fall on, and no code was found that reads it: the material decides.
+    b.ignore(&["m_bProjectCharacter", "m_bProjectWorld", "m_bProjectWater"]);
     b.ignore(&["m_bCannotBeRefracted"]);
     // No code of the class reads them.
     b.ignore(&["VisibilityInputs"]);

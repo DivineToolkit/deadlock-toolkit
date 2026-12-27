@@ -47,7 +47,8 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
     b.ignore_unwatched()?;
     // Which particle's lifetime or frame a segment goes by is not read.
     b.expect("m_nAnimationType", look.settings().animation == Animation::FixedRate);
-    b.expect_false("m_bDrawAsOpaque")?;
+    // Asks the material for a feature that the sprite shader does not have (`2E3740`).
+    b.ignore(&["m_bDrawAsOpaque"]);
     // The normals change no record, only a flag that no program of the shader looks at (`2E3740`).
     b.ignore(&["m_bGenerateNormals"]);
     b.ignore(&["m_flRadiusTaper", "m_flSubPixelAAScale", "m_nSortMethod"]);
