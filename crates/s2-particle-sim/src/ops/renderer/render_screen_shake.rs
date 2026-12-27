@@ -46,7 +46,8 @@ impl Renderer for Shake {
 
     fn access(&self) -> Access {
         let fields = [self.duration.0, self.radius.0, self.frequency.0, self.amplitude.0, Attribute::POSITION];
-        Access { reads: fields.into_iter().fold(AttributeSet::EMPTY, AttributeSet::with), ..Access::default() }
+        let mark = Attribute::SCRATCH_FLOAT.set();
+        Access { reads: fields.into_iter().fold(mark, AttributeSet::with), writes: mark, ..Access::default() }
     }
 
     fn settings(&self) -> ShakeSettings {

@@ -95,6 +95,7 @@ impl Attribute {
     pub const HITBOX: Attribute = Attribute(14);
     pub const HITBOX_RELATIVE: Attribute = Attribute(15);
     pub const ALPHA2: Attribute = Attribute(16);
+    pub const SCRATCH_FLOAT: Attribute = Attribute(18);
     /// What a function writes to when it should write nothing.
     pub const UNUSED: Attribute = Attribute(19);
     /// What the model renderers of a system keep each particle's model in, one each.

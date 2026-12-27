@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use s2_kv3::Node;
 use s2_particle_sim::draw::{DrawList, RendererSettings};
-use s2_particle_sim::Sim;
+use s2_particle_sim::{Attribute, Sim};
 
 fn drawn_by(count: f64, inits: Vec<Node>, renderer: Node) -> Sim {
     let members = vec![("m_Emitters", arr(vec![burst(count)])), ("m_Initializers", arr(inits)), ("m_Renderers", arr(vec![renderer]))];
@@ -53,6 +53,8 @@ fn every_particle_shakes_the_screen_once() {
     assert_eq!(seen.iter().flatten().count(), 2, "{seen:?}");
     let still = shakes(vec![("m_flAmplitudeScale", num(0.0))], vec![]);
     assert!(still.iter().all(Vec::is_empty), "{still:?}");
+    // The engine keeps its mark there (`2FF200`).
+    assert!(drawn_by(2.0, vec![], class("C_OP_RenderScreenShake", vec![])).particles().is_stored(Attribute::SCRATCH_FLOAT));
 }
 
 #[test]
