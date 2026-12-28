@@ -760,6 +760,10 @@ impl Sim {
             }
             self.cx.pending = self.cx.pending & !f.writes;
         }
+        // What an operator stores from creation on is set, also where a renderer writes it.
+        let stored = [List::PreEmission, List::Operators].into_iter().flat_map(|l| program.list(l)).fold(AttributeSet::EMPTY, |set, (_, f)| set | f.live);
+        self.fill(self.cx.pending & live & stored, &new);
+        self.cx.pending = self.cx.pending & !stored;
         // What only a renderer writes starts with what is left there.
         for (_, f) in program.list(List::Renderers) {
             self.cx.pending = self.cx.pending & !f.writes;

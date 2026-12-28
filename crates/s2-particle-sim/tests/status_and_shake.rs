@@ -154,6 +154,31 @@ fn a_particle_shakes_again_when_its_mark_is_overwritten() {
     assert!(seen.len() > 2 && seen[1..].iter().all(|a| *a == seen[1]), "{seen:?}");
 }
 
+// 1A2C0
+#[test]
+fn what_an_operator_stores_is_set_at_birth_though_a_renderer_writes_it() {
+    let shaken = |operators: Vec<Node>| {
+        let at = |start: f64| class("C_OP_InstantaneousEmitter", vec![("m_nParticlesToEmit", num(1.0)), ("m_flStartTime", num(start))]);
+        let e = effect(vec![
+            ("m_Emitters", arr(vec![at(0.0), at(0.3)])),
+            ("m_Initializers", arr(vec![init(Attribute::LIFETIME, num(0.1))])),
+            ("m_Operators", arr([vec![decay()], operators].concat())),
+            ("m_Renderers", arr(vec![class("C_OP_RenderScreenShake", vec![])])),
+        ]);
+        let mut sim = sim(&e, 1);
+        let seen = (0..30).map(|_| {
+            sim.step(FRAME);
+            assert!(sim.particles().len() < 2);
+            list(&sim).shakes[0].records.len()
+        });
+        seen.sum::<usize>()
+    };
+    // The second one gets the place of the first, and its mark.
+    assert_eq!(shaken(vec![]), 1);
+    let stores = class("C_OP_LerpEndCapScalar", vec![("m_nFieldOutput", int(18)), ("m_flOutput", num(5.0))]);
+    assert_eq!(shaken(vec![stores]), 2);
+}
+
 #[test]
 fn a_status_and_a_shake_are_whole() {
     for name in ["C_OP_RenderStatusEffectCitadel", "C_OP_RenderScreenShake"] {

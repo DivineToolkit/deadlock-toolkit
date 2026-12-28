@@ -166,6 +166,8 @@ pub(crate) struct Function {
     pub(crate) built: Option<Built>,
     pub(crate) reads: AttributeSet,
     pub(crate) writes: AttributeSet,
+    /// See [`Access::live`].
+    pub(crate) live: AttributeSet,
     /// The emitter this one is, or the one an initializer belongs to; -1 for any.
     pub(crate) emitter: i32,
     pub(crate) run_once: bool,
@@ -493,6 +495,7 @@ fn compile_function(
         built,
         reads: access.reads,
         writes: access.writes,
+        live: access.live,
         emitter,
         run_once,
         plain: b.setup.plain,
