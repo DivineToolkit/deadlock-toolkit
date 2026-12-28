@@ -218,16 +218,18 @@ pub struct NormalMap {
 
 /// A texture of how a sheet's picture moves between two frames (`2C8160`, `2CB730` and the shader).
 ///
-/// Only the first of [`SpriteSettings::textures`] moves by it, where t is the part of the way from its frame a to its frame
-/// b. With m as `2 * rg - 1` of this texture, stored and not sRGB, frame a is read at its place minus `m(a) * strength * t`
-/// and frame b at its place plus `m(b) * strength * (1 - t)`. They are blended by t as without it.
+/// The first two of [`SpriteSettings::textures`] move by it, later ones do not. With t the part of the way from a texture's
+/// own frame a to its frame b, and m as 2 times this texture minus 1, its green across and its alpha down, stored and not
+/// sRGB, frame a is read at its place minus `m(a) * strength * t` and frame b at its place plus `m(b) * strength * (1 - t)`.
+/// The two textures share both m and the strength, but each has its own t. The frames are blended as without it: without
+/// [`SpriteSettings::blend_frames`] only frame a shows, and it moves all the same.
 ///
 /// `strength` is the distance in the file of this texture, a signed number, times [`SpriteParams::motion_scale`] over the
-/// width and height of all of that first texture. Without a first texture nothing moves.
+/// width and height of all of the first texture. Without a first texture nothing moves.
 ///
 /// It has a sheet of its own and shows that one's two frames for the same sequence number and time, at the place in a frame
-/// that the first texture has, with that one's offset and scale. Nothing moves where the first texture does not blend two
-/// frames: without a sheet, or without [`SpriteSettings::blend_frames`].
+/// that the first texture has, with that one's offset and scale. A texture without a sheet does not move. Where only the
+/// second has one, the shader leaves open what it moves by.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct MotionVectors {
