@@ -32,9 +32,6 @@ fn input_type(prefix: &str) -> Option<Type> {
     })
 }
 
-/// The one mode the files use that reads as `Other`.
-const UNTYPED: &str = r#"float Other EnumValue { value: 28, name: Some("PF_TYPE_PARTICLE_ROPE_SEGMENT") }"#;
-
 /// Build 6965: every table that names its type, then the bare values and tables without one.
 const EXPECTED: &[(&str, usize)] = &[
     ("float CollectionAge", 9459),
@@ -46,7 +43,6 @@ const EXPECTED: &[(&str, usize)] = &[
     ("float Invalid", 84),
     ("float Literal", 230989),
     ("float Noise", 650),
-    (UNTYPED, 2),
     ("float ParticleAge", 105),
     ("float ParticleAgeNormalized", 15463),
     ("float ParticleFloat", 980),
@@ -57,6 +53,7 @@ const EXPECTED: &[(&str, usize)] = &[
     ("float ParticleVectorComponent", 15),
     ("float Random", 29087),
     ("float RandomBiased", 3552),
+    ("float RopeSegment", 2),
     ("float RopeSegmentNormalized", 4),
     ("map Curve", 23606),
     ("map Direct", 239173),
@@ -219,6 +216,6 @@ fn every_input_table_of_the_game_is_typed() {
     }
     files.assert_all_pass();
     assert_eq!(t.failures, Counts::new());
-    assert!(!t.counts.keys().any(|k| k.contains("Other") && k != UNTYPED), "a mode the game uses is not typed");
+    assert!(!t.counts.keys().any(|k| k.contains("Other")), "a mode the game uses is not typed");
     assert_eq!(t.counts, EXPECTED.iter().map(|(k, n)| ((*k).to_owned(), *n)).collect::<Counts>());
 }

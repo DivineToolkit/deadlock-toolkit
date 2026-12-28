@@ -55,6 +55,8 @@ fn every_float_source_the_game_uses_is_typed() {
     assert_eq!(source("PF_TYPE_PARTICLE_NUMBER_NORMALIZED", vec![]), S::ParticleNumberNormalized);
     assert_eq!(source("PF_TYPE_PARTICLE_ROPE_SEGMENT_NORMALIZED", vec![]), S::RopeSegmentNormalized);
     assert_eq!(source("PF_TYPE_PARTICLE_NUMBER", vec![("m_bReverseOrder", yes())]), S::ParticleNumber { reverse: true });
+    assert_eq!(source("PF_TYPE_PARTICLE_ROPE_SEGMENT", vec![]), S::RopeSegment { reverse: false });
+    assert_eq!(source("PF_TYPE_PARTICLE_ROPE_SEGMENT", vec![("m_bReverseOrder", yes())]), S::RopeSegment { reverse: true });
     let cp = || vec![("m_nControlPoint", int(3))];
     assert_eq!(source("PF_TYPE_CONTROL_POINT_CHANGE_AGE", cp()), S::ControlPointChangeAge { control_point: 3 });
     assert_eq!(source("PF_TYPE_CONTROL_POINT_SPEED", cp()), S::ControlPointSpeed { control_point: 3 });

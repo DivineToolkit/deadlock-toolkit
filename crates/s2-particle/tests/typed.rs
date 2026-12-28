@@ -56,6 +56,19 @@ fn float_inputs_read_every_form() {
 }
 
 #[test]
+fn a_reversed_rope_segment_is_written_back_the_same() {
+    let place = obj(vec![("m_nType", s("PF_TYPE_PARTICLE_ROPE_SEGMENT")), ("m_bReverseOrder", Node::new(WireType::True, Val::None))]);
+    let set = |value| obj(vec![("_class", s("C_OP_SetFloat")), ("m_InputValue", value)]);
+    let stored = file(definition(vec![("m_Operators", arr(vec![set(place)]))]), Version::V5, Format::CURRENT);
+    let mut p = ParticleFile::read(&stored).unwrap();
+    let value = p.function_mut(List::Operators, 0).unwrap().as_ref().get("m_InputValue").unwrap().unwrap();
+    let Value::FloatInput(input) = &value else { panic!("{value:?}") };
+    assert_eq!(input.source, FloatSource::RopeSegment { reverse: true });
+    p.function_mut(List::Operators, 0).unwrap().set("m_InputValue", &value).unwrap();
+    assert_eq!(p.write().unwrap(), stored);
+}
+
+#[test]
 fn curves_and_gradients_read() {
     let curve = obj(vec![
         ("m_spline", arr(vec![obj(vec![("x", dbl(0.0)), ("y", dbl(2.0)), ("m_flSlopeIncoming", dbl(0.5)), ("m_flSlopeOutgoing", dbl(0.25))])])),

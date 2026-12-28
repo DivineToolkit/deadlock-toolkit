@@ -112,6 +112,8 @@ pub enum FloatSource {
     ParticleNumber { reverse: bool },
     /// `PF_TYPE_PARTICLE_NUMBER_NORMALIZED`.
     ParticleNumberNormalized,
+    /// `PF_TYPE_PARTICLE_ROPE_SEGMENT`: the place in its rope, from the last when reversed.
+    RopeSegment { reverse: bool },
     /// `PF_TYPE_PARTICLE_ROPE_SEGMENT_NORMALIZED`.
     RopeSegmentNormalized,
     /// What reading gives for a type no game file uses; its members are reached through the object view. Not for
@@ -225,6 +227,7 @@ impl FloatInput {
             25 => FloatSource::ParticleSpeed,
             26 => FloatSource::ParticleNumber { reverse: flag("m_bReverseOrder")? },
             27 => FloatSource::ParticleNumberNormalized,
+            28 => FloatSource::RopeSegment { reverse: flag("m_bReverseOrder")? },
             29 => FloatSource::RopeSegmentNormalized,
             _ => FloatSource::Other(ty),
         };
@@ -279,6 +282,7 @@ impl FloatInput {
             S::ParticleSpeed => "PF_TYPE_PARTICLE_SPEED",
             S::ParticleNumber { .. } => "PF_TYPE_PARTICLE_NUMBER",
             S::ParticleNumberNormalized => "PF_TYPE_PARTICLE_NUMBER_NORMALIZED",
+            S::RopeSegment { .. } => "PF_TYPE_PARTICLE_ROPE_SEGMENT",
             S::RopeSegmentNormalized => "PF_TYPE_PARTICLE_ROPE_SEGMENT_NORMALIZED",
             S::Other(e) => return Ok(*e),
         };
@@ -329,7 +333,7 @@ impl FloatInput {
                 put("m_nVectorAttribute", Value::Int(*attribute))?;
                 put("m_nVectorComponent", Value::Int(*component))?;
             }
-            S::ParticleNumber { reverse } => put("m_bReverseOrder", Value::Bool(*reverse))?,
+            S::ParticleNumber { reverse } | S::RopeSegment { reverse } => put("m_bReverseOrder", Value::Bool(*reverse))?,
             S::Invalid
             | S::CollectionAge
             | S::EndcapAge
