@@ -145,6 +145,7 @@ mod operator {
     pub mod move_to_hitbox;
     pub mod movement_maintain_offset;
     pub mod movement_place_on_ground;
+    pub mod movement_rigid_attach_to_cp;
     pub mod movement_rotate_particle_around_axis;
     pub mod movement_skinned_position_from_cp_snapshot;
     pub mod noise;
@@ -177,6 +178,7 @@ mod operator {
     pub mod remap_distance_to_line_segment_to_scalar;
     pub mod remap_particle_count_on_scalar_end_cap;
     pub mod remap_scalar;
+    pub mod remap_scalar_once_timed;
     pub mod remap_speed;
     pub mod remap_transform_orientation_to_rotations;
     pub mod remap_transform_orientation_to_yaw;
@@ -398,6 +400,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::move_to_hitbox::CLASS,
     &operator::movement_maintain_offset::CLASS,
     &operator::movement_place_on_ground::CLASS,
+    &operator::movement_rigid_attach_to_cp::CLASS,
     &operator::movement_rotate_particle_around_axis::CLASS,
     &operator::movement_skinned_position_from_cp_snapshot::CLASS,
     &operator::noise::CLASS,
@@ -430,6 +433,7 @@ pub static REGISTRY: &[&ClassDef] = &[
     &operator::remap_distance_to_line_segment_to_scalar::CLASS,
     &operator::remap_particle_count_on_scalar_end_cap::CLASS,
     &operator::remap_scalar::CLASS,
+    &operator::remap_scalar_once_timed::CLASS,
     &operator::remap_speed::CLASS,
     &operator::remap_transform_orientation_to_rotations::CLASS,
     &operator::remap_transform_orientation_to_yaw::CLASS,
