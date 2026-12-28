@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use s2_kv3::{Path, Seg, Val};
 
-use super::defaults::{class_of, default_in, given_inside};
+use super::defaults::{class_of, default_node};
 use super::kv::node_ref;
 use super::{FloatSource, ObjectMut, ObjectRef, TransformInput, Value, ValueError};
 use crate::schema::{schema, Type};
@@ -293,14 +293,14 @@ impl Walk {
         if f.node.is_none() && f.field.default.is_none() && matches!(ty, Type::FloatInput(_) | Type::VecInput(_) | Type::ModelInput) {
             return;
         }
-        let default = if f.node.is_none() { default_in(o.given(), f.owner, f.field) } else { None };
+        let default = if f.node.is_none() { default_node(f.owner, f.field) } else { None };
         let Some(n) = f.node.or_else(|| default.as_ref().map(|(n, _)| node_ref(n))) else { return };
         let (at, stored) = (at.clone().key(name), stored && f.node.is_some());
         match (class_of(ty), n.value) {
             (Some(class), Val::Object(m)) => {
                 let Ok(inner) = ObjectRef::of(class, m) else { return };
                 if matches!(ty, Type::Class(_)) {
-                    self.object(&inner.with_given(given_inside(o.given(), f.field)), &at, stored);
+                    self.object(&inner, &at, stored);
                 } else {
                     self.input(ty, &inner, &at, stored);
                 }

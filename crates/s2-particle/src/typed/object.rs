@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use s2_kv3::{Node, NodeRef, Val, Version, MAX_DEPTH};
 
-use super::defaults::{class_of, default_in, given_inside, DefaultSource, Given};
+use super::defaults::{class_of, default_in, default_node, given_inside, DefaultSource, Given};
 use super::kv::{self, node_ref, Members};
 use super::value::set;
 use super::{edit, list, ObjectValue, Part, Value, ValueError};
@@ -67,6 +67,7 @@ pub struct ObjectRef<'a> {
     class: &'static Class,
     members: &'a [(String, Node)],
     origin: Origin,
+    /// Only an object that is not stored has these.
     given: Given,
 }
 
@@ -77,14 +78,6 @@ impl<'a> ObjectRef<'a> {
 
     pub(super) fn with_origin(self, origin: Origin) -> Self {
         ObjectRef { origin, ..self }
-    }
-
-    pub(super) fn with_given(self, given: Given) -> Self {
-        ObjectRef { given, ..self }
-    }
-
-    pub(super) fn given(&self) -> Given {
-        self.given
     }
 
     pub(super) fn origin(&self) -> Origin {
@@ -164,9 +157,9 @@ impl<'a> ObjectRef<'a> {
     pub fn object(&self, name: &str) -> Result<ObjectRef<'a>, ValueError> {
         let f = self.field(name)?;
         let c = class_of(f.field.ty).ok_or(ValueError::WrongType { field: f.field.name, ty: f.field.ty, wanted: "class or input" })?;
-        let inner = |m| ObjectRef::of(c, m).map(|o| self.around(o).with_given(given_inside(self.given, f.field)));
+        let inner = |m| ObjectRef::of(c, m).map(|o| self.around(o));
         match f.node.map(|n| n.value) {
-            None if matches!(f.field.ty, Type::Class(_)) => inner(&[]),
+            None if matches!(f.field.ty, Type::Class(_)) => inner(&[]).map(|o| ObjectRef { given: given_inside(self.given, f.field), ..o }),
             None => Err(ValueError::NotAnObject(format!("{name} (absent: read its default with `effective`)"))),
             Some(Val::Object(m)) => inner(m),
             Some(_) => Err(ValueError::NotAnObject(name.to_owned())),
@@ -204,12 +197,11 @@ pub struct ObjectMut<'a> {
     depth: usize,
     /// The behavior version of the system.
     behavior: i64,
-    given: Given,
 }
 
 impl<'a> ObjectMut<'a> {
     pub(crate) fn new(class: &'static Class, members: &'a mut Members, version: Version, depth: usize, behavior: i64) -> Self {
-        ObjectMut { class, members, version, depth, behavior, given: &[] }
+        ObjectMut { class, members, version, depth, behavior }
     }
 
     pub fn class(&self) -> &'static Class {
@@ -217,7 +209,7 @@ impl<'a> ObjectMut<'a> {
     }
 
     pub fn as_ref(&self) -> ObjectRef<'_> {
-        ObjectRef::new(self.class, self.members).with_origin(Origin { behavior: Some(self.behavior), skips: None }).with_given(self.given)
+        ObjectRef::new(self.class, self.members).with_origin(Origin { behavior: Some(self.behavior), skips: None })
     }
 
     /// Sets a field; nothing changes when it already reads as the value, stored or by default. The function lists of a
@@ -233,12 +225,6 @@ impl<'a> ObjectMut<'a> {
         let node = value.to_node(field.ty, current, self.version)?;
         if self.depth + kv::depth(&node) >= MAX_DEPTH {
             return Err(ValueError::TooDeep);
-        }
-        if current.is_none() && self.given.iter().any(|(k, _)| *k == name) {
-            if self.as_ref().effective(name)?.value() != Some(value) {
-                kv::put(self.members, name, node);
-            }
-            return Ok(());
         }
         set(self.members, self.class.name, name, value, self.version)
     }
@@ -275,16 +261,16 @@ impl<'a> ObjectMut<'a> {
             return Err(ValueError::TooDeep);
         }
         if !self.members.iter().any(|(k, _)| k == name) {
-            let seed = match default_in(self.given, owner, field) {
+            let seed = match default_node(owner, field) {
                 Some((n, _)) if matches!(n.value, Val::Object(_)) => n,
                 _ => return Err(ValueError::UnknownDefault { class: owner.name, field: field.name }),
             };
             self.members.push((name.to_owned(), seed));
         }
-        let (version, depth, behavior, given) = (self.version, self.depth + 1, self.behavior, given_inside(self.given, field));
+        let (version, depth, behavior) = (self.version, self.depth + 1, self.behavior);
         let node = self.members.iter_mut().find(|(k, _)| k == name).map(|(_, n)| n).ok_or_else(|| ValueError::NotAnObject(name.to_owned()))?;
         let Val::Object(m) = &mut node.value else { return Err(ValueError::NotAnObject(name.to_owned())) };
-        Ok(ObjectMut { class: class_for(c, m)?, members: m, version, depth, behavior, given })
+        Ok(ObjectMut { class: class_for(c, m)?, members: m, version, depth, behavior })
     }
 
     /// One object of a list field to edit.
@@ -309,7 +295,7 @@ impl<'a> ObjectMut<'a> {
             },
             _ => return Err(missing()),
         };
-        Ok(ObjectMut { class: class_for(c, m)?, members: m, version, depth, behavior, given: &[] })
+        Ok(ObjectMut { class: class_for(c, m)?, members: m, version, depth, behavior })
     }
 
     /// The class a list field declares for its items; the function lists have their own calls.

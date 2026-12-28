@@ -84,7 +84,7 @@ pub fn default_node(owner: &'static Class, field: &'static Field) -> Option<(Nod
     }
 }
 
-/// Defaults an owner gives fields of an object inside it, over those of the object's class.
+/// Defaults an owner gives fields of an object inside it that is not stored, over those of the object's class.
 pub(super) type Given = &'static [(&'static str, DefaultValue)];
 
 fn given(own: Given, field: &Field) -> Option<&'static DefaultValue> {
@@ -99,7 +99,7 @@ pub(super) fn default_in(own: Given, owner: &'static Class, field: &'static Fiel
     }
 }
 
-/// What the field gives the object it embeds. Inputs have their own reading of absent members.
+/// What the field gives the object it embeds when none is stored. Inputs have their own reading of absent members.
 pub(super) fn given_inside(own: Given, field: &'static Field) -> Given {
     match (field.ty, given(own, field).or(field.default.as_ref())) {
         (Type::Class(_), Some(DefaultValue::Members(m))) => m,

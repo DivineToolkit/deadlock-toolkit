@@ -89,8 +89,8 @@ The whole workspace moves to version 0.2.0 when this is released.
 
 #### Fixed
 
-- An embedded object reads its absent fields as its owner's defaults, where the owner has its own: the end of the path
-  of `C_OP_LightningSnapshotGenerator` is point 1.
+- An embedded object that is not stored reads as its owner's default, where the owner has its own: the path of
+  `C_OP_LightningSnapshotGenerator` ends at point 1. One stored without an end ends at 0.
 - A transform input reads even when a field its type ignores holds something unreadable.
 - An initializer carried as a `Part` out of a system of behavior version 5 or older that has no
   `m_nFirstMultipleOverride_BackwardCompat` stays one that the engine can skip.

@@ -119,35 +119,42 @@ fn a_range_moves_whole_or_not_at_all() {
     }
 }
 
+/// As the engine plays them: a path that is not stored ends at 1, a stored one without an end at 0.
 #[test]
-fn an_owner_gives_its_path_an_end() {
-    let path = obj(vec![("m_nStartControlPointNumber", int(3))]);
-    let bolt = class("C_OP_LightningSnapshotGenerator", vec![("m_nCPSnapshot", int(2)), ("m_PathParams", path)]);
-    let mut p = read(definition(vec![("m_PreEmissionOperators", typed_objects(vec![bolt]))]));
+fn only_an_absent_path_has_the_end_of_its_owner() {
+    let bolt = |more| class("C_OP_LightningSnapshotGenerator", [vec![("m_nCPSnapshot", int(2))], more].concat());
+    let of = |more| read(definition(vec![("m_PreEmissionOperators", typed_objects(vec![bolt(more)]))]));
     let end = |p: &ParticleFile| {
         let f = p.system().functions(List::PreEmission)[0].function().unwrap().typed().unwrap();
         f.object("m_PathParams").unwrap().effective("m_nEndControlPointNumber").unwrap().value().cloned()
     };
     const END: &str = "m_PreEmissionOperators[0].m_PathParams.m_nEndControlPointNumber";
+
+    let mut p = of(vec![]);
     assert_eq!((at(&p, END), end(&p)), (vec![1], Some(Value::Int(1))));
     assert_eq!(p.renumber_points(&[(1, 9)]), Ok(1));
     assert_eq!((at(&p, END), end(&p)), (vec![9], Some(Value::Int(9))));
 
+    for path in [vec![], vec![("m_nStartControlPointNumber", int(3))]] {
+        let mut p = of(vec![("m_PathParams", obj(path))]);
+        assert_eq!((at(&p, END), end(&p)), (vec![0], Some(Value::Int(0))));
+        assert_eq!(p.renumber_points(&[(0, 9)]).map(|n| n > 0), Ok(true));
+        assert_eq!((at(&p, END), end(&p)), (vec![9], Some(Value::Int(9))));
+    }
+
+    // Changing something else in an absent path stores its end with it.
+    let mut p = of(vec![]);
     let mut f = p.function_mut(List::PreEmission, 0).unwrap();
     let mut path = f.object("m_PathParams").unwrap();
+    path.set("m_flBulge", &Value::Float(2.0)).unwrap();
+    assert_eq!(path.as_ref().get("m_nEndControlPointNumber"), Ok(Some(Value::Int(1))));
+    // Without it the stored path ends at 0, so 1 has to be written.
     path.reset("m_nEndControlPointNumber").unwrap();
-    // The default of the class is no default here.
-    path.set("m_nEndControlPointNumber", &Value::Int(1)).unwrap();
-    assert_eq!(path.as_ref().get("m_nEndControlPointNumber"), Ok(None));
     path.set("m_nEndControlPointNumber", &Value::Int(0)).unwrap();
-    assert_eq!(path.as_ref().get("m_nEndControlPointNumber"), Ok(Some(Value::Int(0))));
-
-    // An absent path has it too.
-    f.reset("m_PathParams").unwrap();
-    assert_eq!(end(&p), Some(Value::Int(1)));
-    assert_eq!(at(&p, END), [1]);
-    assert_eq!(p.renumber_points(&[(1, 9)]), Ok(1));
-    assert_eq!((at(&p, END), end(&p)), (vec![9], Some(Value::Int(9))));
+    assert_eq!(path.as_ref().get("m_nEndControlPointNumber"), Ok(None));
+    path.set("m_nEndControlPointNumber", &Value::Int(1)).unwrap();
+    assert_eq!(path.as_ref().get("m_nEndControlPointNumber"), Ok(Some(Value::Int(1))));
+    assert_eq!((at(&p, END), end(&p)), (vec![1], Some(Value::Int(1))));
 }
 
 /// A path that runs through the points between two ends.
