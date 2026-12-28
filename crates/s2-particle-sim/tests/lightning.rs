@@ -22,7 +22,7 @@ fn bolt(more: Vec<(&str, Node)>) -> Sim {
         &effect(vec![
             ("m_nMaxParticles", int(200)),
             ("m_Emitters", arr(vec![late])),
-            ("m_Initializers", arr([0, 3, 16].map(take).to_vec())),
+            ("m_Initializers", arr([0, 3, 16, 15].map(take).to_vec())),
             ("m_PreEmissionOperators", arr(vec![class("C_OP_LightningSnapshotGenerator", fields)])),
         ]),
         1,
@@ -37,30 +37,56 @@ fn along(sim: &Sim) -> Vec<f32> {
     (0..sim.count()).map(|i| sim.particles().vector(Attribute::POSITION, i)[0]).collect()
 }
 
-// 2925E0 of build 27678042 bends the bolt when its middle is not halfway, or when the offset is saved.
 #[test]
-fn only_what_bends_a_bolt_is_named() {
-    let of = |field, value| reasons(&effect(vec![("m_PreEmissionOperators", arr(vec![class("C_OP_LightningSnapshotGenerator", vec![(field, value)])]))]));
-    let path = |more: Vec<(&'static str, Node)>| {
-        let straight = vec![
-            ("m_nStartControlPointNumber", int(3)),
-            ("m_nEndControlPointNumber", int(4)),
-            ("m_nMidControlPointNumber", int(-1)),
-            ("m_flBulge", num(0.0)),
-            ("m_flMidPoint", num(0.5)),
-        ];
-        let kept = straight.into_iter().filter(|(name, _)| more.iter().all(|(other, _)| other != name)).collect::<Vec<_>>();
-        of("m_PathParams", obj([kept, more].concat()))
-    };
-    assert_eq!(path(vec![]), []);
-    assert_eq!(of("m_bSaveOffset", Node::new(s2_kv3::WireType::False, s2_kv3::Val::None)), []);
-    let named = |field: &str| vec![Reason::Field { field: field.to_owned() }];
-    assert_eq!(of("m_bSaveOffset", yes()), named("m_bSaveOffset"));
-    for (field, value) in [("m_nMidControlPointNumber", int(5)), ("m_flBulge", num(2.0)), ("m_flMidPoint", num(0.25)), ("m_nStartControlPointNumber", int(-1))]
-    {
-        let told = if field == "m_nStartControlPointNumber" { format!("{field} = -1") } else { field.to_owned() };
-        assert_eq!(path(vec![(field, value)]), named(&format!("m_PathParams.{told}")));
+fn a_bolt_from_no_point_is_named() {
+    let of = |path| reasons(&effect(vec![("m_PreEmissionOperators", arr(vec![class("C_OP_LightningSnapshotGenerator", vec![("m_PathParams", obj(path))])]))]));
+    for field in ["m_nStartControlPointNumber", "m_nEndControlPointNumber"] {
+        assert_eq!(of(vec![(field, int(-1))]), [Reason::Field { field: format!("m_PathParams.{field} = -1") }]);
     }
+    assert_eq!(of(vec![("m_nMidControlPointNumber", int(-1))]), []);
+}
+
+/// A bolt with three corners between its ends, on a path with these fields.
+fn curved(path: Vec<(&str, Node)>, more: Vec<(&str, Node)>) -> Sim {
+    let ends = vec![("m_nStartControlPointNumber", int(3)), ("m_nEndControlPointNumber", int(4))];
+    bolt([vec![("m_PathParams", obj([ends, path].concat()))], more].concat())
+}
+
+fn vectors(sim: &Sim, a: Attribute, count: usize) -> Vec<[f32; 3]> {
+    (0..count).map(|i| sim.particles().vector(a, i)).collect()
+}
+
+// 2925E0 of build 27678042
+#[test]
+fn a_bolt_is_bent_onto_its_path() {
+    let sim = curved(vec![("m_vMidPointOffset", nums(&[0.0, 4.0, 0.0]))], vec![]);
+    let end = [8.0, 0.0, 0.0];
+    assert_eq!(vectors(&sim, Attribute::POSITION, 7), [[0.0; 3], [2.0, 1.5, 0.0], [4.0, 2.0, 0.0], [6.0, 1.5, 0.0], end, end, end]);
+    // With its middle a quarter of the way the corners are closer to the start.
+    assert_eq!(along(&curved(vec![("m_flMidPoint", num(0.25))], vec![]))[..5], [0.0, 1.25, 3.0, 5.25, 8.0]);
+}
+
+#[test]
+fn what_is_aside_turns_with_the_path() {
+    let of = |path| vectors(&curved(path, vec![("m_flOffset", num(1.0))]), Attribute::POSITION, 5);
+    let (flat, bent) = (of(vec![]), of(vec![("m_vMidPointOffset", nums(&[0.0, 0.0, 8.0]))]));
+    assert_eq!((bent[0], bent[4]), (flat[0], flat[4]));
+    for (flat, bent) in flat.iter().zip(&bent) {
+        // The place on the path, and which way it goes there.
+        let t = flat[0] / 8.0;
+        let (on, way) = ([8.0 * t, 0.0, 16.0 * t * (1.0 - t)], [8.0, 0.0, 16.0 - 32.0 * t]);
+        let off: [f32; 3] = std::array::from_fn(|k| bent[k] - on[k]);
+        assert!((off[0] * way[0] + off[2] * way[2]).abs() < 1e-4 && (off[1] - flat[1]).abs() < 1e-5, "{off:?}");
+        assert!((off[0].hypot(off[2]) - flat[2].abs()).abs() < 1e-5, "{off:?} {flat:?}");
+    }
+}
+
+#[test]
+fn a_bolt_saves_where_its_corners_lie() {
+    let sim = curved(vec![], vec![("m_bSaveOffset", yes()), ("m_flDedicatedPool", num(9.0))]);
+    let mut all = [0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0].map(|t| [t, 3.0, 4.0]).to_vec();
+    all.extend([[0.0; 3]; 2]);
+    assert_eq!(vectors(&sim, Attribute::HITBOX_RELATIVE, 9), all);
 }
 
 /// The control points it asks for and the one it sets.
@@ -77,9 +103,10 @@ fn the_points_of_a_bolt_are_found() {
     };
     let path = |fields| ("m_PathParams", obj(fields));
     assert_eq!(points(vec![("m_nCPSnapshot", int(2)), path(vec![("m_nStartControlPointNumber", int(3)), ("m_nEndControlPointNumber", int(4))])]), [2, 3, 4]);
-    // Without a word of the file it goes from 0 to 1.
+    assert_eq!(points(vec![("m_nCPSnapshot", int(2)), path(vec![("m_nMidControlPointNumber", int(7))])]), [0, 0, 2, 7]);
+    // Only without a path in the file does it end at 1.
     assert_eq!(points(vec![("m_nCPSnapshot", int(2))]), [0, 1, 2]);
-    assert_eq!(points(vec![("m_nCPSnapshot", int(2)), path(vec![("m_nStartControlPointNumber", int(3))])]), [1, 2, 3]);
+    assert_eq!(points(vec![("m_nCPSnapshot", int(2)), path(vec![("m_nStartControlPointNumber", int(3))])]), [0, 2, 3]);
 }
 
 // 291C80

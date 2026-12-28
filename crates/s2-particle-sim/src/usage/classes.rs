@@ -137,6 +137,7 @@ const PLAIN: &[(&[&str], &[Row])] = &[
         &[
             whole("m_PathParams.m_nStartControlPointNumber", Position, READS),
             whole("m_PathParams.m_nMidControlPointNumber", Position, READS),
+            whole("m_PathParams.m_nEndControlPointNumber", Position, READS),
             whole("m_nCPSnapshot", Snapshot, SETS),
         ],
     ),
@@ -289,13 +290,6 @@ fn conditional(f: &mut Found<'_>, class: &str, behavior_version: i64) {
         "C_INIT_CreateAlongPath" => path(f, f.is("m_bUseRandomCPs"), false),
         "C_INIT_CreateSequentialPath" | "C_OP_LockToSavedSequentialPath" => path(f, f.is("m_bCPPairs"), false),
         "C_INIT_CreateSequentialPathV2" | "C_OP_LockToSavedSequentialPathV2" => path(f, f.is("m_bCPPairs"), true),
-        // Its path ends at 1 when the file does not say where, unlike every other.
-        "C_OP_LightningSnapshotGenerator" => {
-            let end = "m_nEndControlPointNumber";
-            let stored = f.object.object("m_PathParams").is_ok_and(|p| p.stored().any(|(name, _)| name == end));
-            let end = format!("m_PathParams.{end}");
-            f.add(&end, if stored { f.int(&end) } else { 1 }, None, Position, READS);
-        }
         "C_INIT_CreateFromCPs" => f.range("m_nMinCP", f.int("m_nMinCP")..f.int("m_nMaxCP") + 1, Position, READS),
         "C_INIT_CreateOnGrid" | "C_INIT_CreateWithinBox" => f.whole("m_nControlPointNumber", place(f.is("m_bLocalSpace")), READS),
         "C_INIT_RemapScalarToVector" => f.whole("m_nControlPointNumber", place(f.is("m_bLocalCoords")), READS),
