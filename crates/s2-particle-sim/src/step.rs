@@ -760,6 +760,10 @@ impl Sim {
             }
             self.cx.pending = self.cx.pending & !f.writes;
         }
+        // What only a renderer writes starts with what is left there.
+        for (_, f) in program.list(List::Renderers) {
+            self.cx.pending = self.cx.pending & !f.writes;
+        }
         self.fill(self.cx.pending, &new);
         self.cx.pending = AttributeSet::EMPTY;
         self.cx.span = Span::default();

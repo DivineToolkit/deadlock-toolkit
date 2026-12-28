@@ -5,7 +5,7 @@ mod common;
 use common::*;
 use s2_kv3::Node;
 use s2_particle_sim::draw::{DrawList, RendererSettings};
-use s2_particle_sim::{Attribute, Reason, Sim};
+use s2_particle_sim::{Attribute, Cell, Reason, Sim};
 
 fn drawn_by(count: f64, inits: Vec<Node>, renderer: Node) -> Sim {
     let members = vec![("m_Emitters", arr(vec![burst(count)])), ("m_Initializers", arr(inits)), ("m_Renderers", arr(vec![renderer]))];
@@ -74,6 +74,21 @@ fn sounds_and_physics_have_their_particles_numbered() {
         assert!(stores(vec![class(name, vec![])], Attribute::ID), "{name}");
     }
     assert!(stores(vec![class("C_OP_ClientPhysics", vec![])], Attribute::BOX_FLAGS));
+}
+
+// 1A2C0
+#[test]
+fn what_only_a_renderer_writes_is_not_set_at_birth() {
+    let ids = |inits: Vec<Node>| {
+        let mut sim = drawn_by(3.0, inits, class("C_OP_RenderSound", vec![]));
+        sim.step(FRAME);
+        (0..3).map(|i| sim.particles().get(Attribute::ID, i)).collect::<Vec<_>>()
+    };
+    assert_eq!(ids(vec![]), [Cell::Int(0); 3]);
+    // A draw per particle reads the ids, so they are given out before.
+    let drawn = obj(vec![("m_nType", s("PF_TYPE_RANDOM_UNIFORM")), ("m_nRandomMode", s("PF_RANDOM_MODE_CONSTANT"))]);
+    let given = ids(vec![init(Attribute::RADIUS, drawn)]);
+    assert!(given[0] != given[1] && given[1] != given[2], "{given:?}");
 }
 
 fn shakes(fields: Vec<(&str, Node)>, inits: Vec<Node>) -> Vec<Vec<u64>> {
