@@ -208,8 +208,8 @@ leaves the lifetimes as they are, and `sim.remarks()` has `Reason::SheetTimes`.
 ## Inputs
 
 Every float source and map, vector kind and gradient the game's files use is evaluated; `coverage::VALUE_KINDS` lists
-them. A few follow a rule that is not proven; the report then says `UnprovenInput`: the invalid type (0), a control
-point's fourth component, and rope segments. A transform from a range of control points picks one at every use, for
+them. A few follow a rule that is not proven; the report then says `UnprovenInput`: the invalid type (0) and a control
+point's fourth component. A transform from a range of control points picks one at every use, for
 the class whose files have one (`AnyTransform`); the others report it. No name has a transform here, only the empty one.
 
 ## The engine's tables

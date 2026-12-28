@@ -61,7 +61,11 @@ enum OfParticle {
     NumberNormalized {
         below_one: bool,
     },
-    RopeSegment,
+    /// Its place in its rope as the last step left it (`6F5A0`).
+    RopeSegment {
+        reverse: bool,
+    },
+    RopeSegmentNormalized,
 }
 
 impl From<f32> for FloatValue {
@@ -125,9 +129,13 @@ impl FloatValue {
             }
             FloatSource::ParticleNumber { reverse } => Source::Particle(OfParticle::Number { reverse: *reverse, initializing: setup.initializing() }),
             FloatSource::ParticleNumberNormalized => Source::Particle(OfParticle::NumberNormalized { below_one: setup.behavior_version < 12 }),
+            FloatSource::RopeSegment { reverse } => {
+                setup.reads |= Attribute::ROPE_SEGMENT.set();
+                Source::Particle(OfParticle::RopeSegment { reverse: *reverse })
+            }
             FloatSource::RopeSegmentNormalized => {
                 setup.reads |= Attribute::ROPE_SEGMENT.set();
-                Source::Particle(OfParticle::RopeSegment)
+                Source::Particle(OfParticle::RopeSegmentNormalized)
             }
             other => return Err(float_source_name(other).to_owned()),
         };
@@ -336,7 +344,15 @@ impl OfParticle {
             OfParticle::Number { initializing: true, .. } => span.number.wrapping_add(i.saturating_sub(span.first) as i32) as f32,
             OfParticle::Number { .. } => i as f32,
             OfParticle::NumberNormalized { below_one } => i as f32 * (1.0 / (particles.len() - usize::from(!below_one && !particles.is_empty())).max(1) as f32),
-            OfParticle::RopeSegment => position(Attribute::ROPE_SEGMENT)[1],
+            OfParticle::RopeSegment { reverse } => {
+                let [place, _, last] = position(Attribute::ROPE_SEGMENT);
+                if reverse {
+                    last - place
+                } else {
+                    place
+                }
+            }
+            OfParticle::RopeSegmentNormalized => position(Attribute::ROPE_SEGMENT)[1],
         }
     }
 }

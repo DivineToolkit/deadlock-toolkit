@@ -222,9 +222,11 @@ fn a_rope_is_sorted_only_when_particles_come_or_go() {
 // 2E02F0: the place in the group, how far along it is and the last place, for the step after.
 #[test]
 fn a_grouped_rope_numbers_its_particles() {
-    let along = obj(vec![("m_nType", s("PF_TYPE_PARTICLE_ROPE_SEGMENT_NORMALIZED"))]);
-    let copy = class("C_OP_SetFloat", vec![("m_nOutputField", int(18)), ("m_InputValue", along)]);
-    let of = |fields: Vec<(&str, Node)>| {
+    let place = || vec![("m_nType", s("PF_TYPE_PARTICLE_ROPE_SEGMENT"))];
+    let from_last = || [place(), vec![("m_bReverseOrder", yes())]].concat();
+    let along = || vec![("m_nType", s("PF_TYPE_PARTICLE_ROPE_SEGMENT_NORMALIZED"))];
+    let of = |input: Vec<(&str, Node)>, fields: Vec<(&str, Node)>| {
+        let copy = class("C_OP_SetFloat", vec![("m_nOutputField", int(18)), ("m_InputValue", obj(input))]);
         let e = effect(vec![
             ("m_Emitters", arr(vec![burst(5.0)])),
             ("m_Initializers", arr(vec![long_life(), init(Attribute::ROPE_SEGMENT_ID, obj(second_of_two()))])),
@@ -239,10 +241,13 @@ fn a_grouped_rope_numbers_its_particles() {
             (0..5).map(|i| (p.vector(Attribute::ROPE_SEGMENT, i), p.float(Attribute::SCRATCH_FLOAT, i))).collect::<Vec<_>>()
         })
     };
-    let [first, second] = of(vec![("m_bSortBySegmentID", yes())]);
+    let sorted = || vec![("m_bSortBySegmentID", yes())];
+    let [first, second] = of(along(), sorted());
     assert_eq!(first.iter().map(|p| p.0).collect::<Vec<_>>(), [[0.0, 0.0, 2.0], [0.0, 0.0, 1.0], [1.0, 0.5, 2.0], [1.0; 3], [2.0, 1.0, 2.0]]);
     assert_eq!([first, second].map(|s| s.iter().map(|p| p.1).collect::<Vec<_>>()), [vec![0.0; 5], vec![0.0, 0.0, 0.5, 1.0, 1.0]]);
-    assert_eq!(of(vec![])[1], vec![([0.0; 3], 0.0); 5]);
+    assert_eq!(of(along(), vec![])[1], vec![([0.0; 3], 0.0); 5]);
+    let second = |input| of(input, sorted())[1].iter().map(|p| p.1).collect::<Vec<_>>();
+    assert_eq!([second(place()), second(from_last())], [[0.0, 0.0, 1.0, 1.0, 2.0], [2.0, 1.0, 1.0, 0.0, 0.0]]);
 }
 
 // 2E1FA0

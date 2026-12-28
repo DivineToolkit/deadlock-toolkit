@@ -32,6 +32,7 @@ pub(crate) fn float_source_name(s: &FloatSource) -> &'static str {
         FloatSource::ParticleSpeed => "PF_TYPE_PARTICLE_SPEED",
         FloatSource::ParticleNumber { .. } => "PF_TYPE_PARTICLE_NUMBER",
         FloatSource::ParticleNumberNormalized => "PF_TYPE_PARTICLE_NUMBER_NORMALIZED",
+        FloatSource::RopeSegment { .. } => "PF_TYPE_PARTICLE_ROPE_SEGMENT",
         FloatSource::RopeSegmentNormalized => "PF_TYPE_PARTICLE_ROPE_SEGMENT_NORMALIZED",
         FloatSource::Other(e) => e.name.unwrap_or("unnamed float type"),
         _ => "unnamed float type",
