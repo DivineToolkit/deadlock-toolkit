@@ -8,6 +8,12 @@ use s2_particle_sim::{Attribute, ControlPoint, Program, Reason, Sim};
 
 /// Particles that take the points of a bolt from (0, 0, 0) to (8, 0, 0), or as many of them as there are.
 fn bolt(more: Vec<(&str, Node)>) -> Sim {
+    let sim = any_bolt(more);
+    assert!(sim.program().report().is_exact(), "{:?}", sim.program().report());
+    sim
+}
+
+fn any_bolt(more: Vec<(&str, Node)>) -> Sim {
     let ends = obj(vec![("m_nStartControlPointNumber", int(3)), ("m_nEndControlPointNumber", int(4))]);
     let mut fields = vec![("m_nCPSnapshot", int(2)), ("m_PathParams", ends)];
     let plain = [("m_flSegments", 2.0), ("m_flOffset", 0.0), ("m_flOffsetDecay", 0.5), ("m_flRecalcRate", 0.0), ("m_flUVScale", 1.0)];
@@ -27,7 +33,6 @@ fn bolt(more: Vec<(&str, Node)>) -> Sim {
         ]),
         1,
     );
-    assert!(sim.program().report().is_exact(), "{:?}", sim.program().report());
     sim.set_point(4, ControlPoint { position: [8.0, 0.0, 0.0], ..ControlPoint::default() });
     (0..8).for_each(|_| _ = sim.step(FRAME));
     sim
@@ -83,10 +88,30 @@ fn what_is_aside_turns_with_the_path() {
 
 #[test]
 fn a_bolt_saves_where_its_corners_lie() {
-    let sim = curved(vec![], vec![("m_bSaveOffset", yes()), ("m_flDedicatedPool", num(9.0))]);
+    let sim = any_bolt(vec![("m_bSaveOffset", yes()), ("m_flDedicatedPool", num(9.0))]);
     let mut all = [0.0, 0.25, 0.5, 0.75, 1.0, 1.0, 1.0].map(|t| [t, 3.0, 4.0]).to_vec();
     all.extend([[0.0; 3]; 2]);
     assert_eq!(vectors(&sim, Attribute::HITBOX_RELATIVE, 9), all);
+}
+
+// 291C80: the game writes no place past the last corner.
+#[test]
+fn a_saved_bolt_that_is_filled_up_is_named() {
+    let named = |more: Vec<(&str, Node)>| {
+        let bolt = class("C_OP_LightningSnapshotGenerator", [vec![("m_bSaveOffset", yes())], more].concat());
+        match &reasons(&effect(vec![("m_PreEmissionOperators", arr(vec![bolt]))]))[..] {
+            [] => false,
+            [Reason::Unproven(_)] => true,
+            other => panic!("{other:?}"),
+        }
+    };
+    let whole = || vec![("m_flSegments", num(3.0)), ("m_flSplitRate", num(0.0)), ("m_flRecalcRate", num(0.1))];
+    assert!(!named(whole()));
+    assert!(!named(vec![("m_flDedicatedPool", num(4.0))]));
+    assert!(!named(vec![("m_flSplitRate", num(0.5)), ("m_flRecalcRate", num(-1.0))]));
+    assert!(named(vec![("m_flDedicatedPool", num(5.0))]));
+    assert!(named(vec![("m_flSplitRate", num(0.5)), ("m_flRecalcRate", num(0.1))]));
+    assert!(named([whole(), vec![("m_flDedicatedPool", uniform(1.0, 9.0))]].concat()));
 }
 
 /// The control points it asks for and the one it sets.

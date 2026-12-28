@@ -87,7 +87,7 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         let path = math::PathShape { offsets, bulge_control: o.int("m_nBulgeControl")?, bulge: o.float("m_flBulge")?, mid_point: o.float("m_flMidPoint")? };
         Ok((ends, o.int("m_nMidControlPointNumber")?, path))
     })?;
-    Ok(Built::operator(Lightning {
+    let bolt = Lightning {
         snapshot,
         ends,
         mid,
@@ -109,7 +109,11 @@ fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
         towards_end: b.choice("m_nBranchBehavior")? != 0,
         radii: [b.float_input("m_flRadiusStart")?, b.float_input("m_flRadiusEnd")?],
         pool: b.float_input("m_flDedicatedPool")?,
-    }))
+    };
+    if bolt.saves_offset && bolt.can_be_filled_up() {
+        b.differs(Reason::Unproven("past the last corner of the bolt the game saves whatever is in memory there"));
+    }
+    Ok(Built::operator(bolt))
 }
 
 /// Not above `most`; what is below 0 or no number is `least`.
@@ -247,6 +251,22 @@ fn arc(from: Vec3, to: Vec3) -> math::Quat {
 }
 
 impl Lightning {
+    /// Whether the snapshot can have more places than the bolt has corners.
+    fn can_be_filled_up(&self) -> bool {
+        match self.pool.literal().map(truncate) {
+            // A bolt has four at least.
+            Some(1..=4) => false,
+            Some(pool) if pool > 0 => true,
+            // As many as the first bolt had, which only a later one can be short of.
+            Some(_) => {
+                let once = self.recalculate.literal().is_some_and(|wait| wait < 0.0);
+                let same = self.segments.literal().is_some() && self.split_rate.literal().is_some_and(|rate| rate <= 0.0);
+                !once && !same
+            }
+            None => true,
+        }
+    }
+
     /// Between the last frame and this one at its very end, which can differ from the point by rounding (`4D1A0`).
     fn curve(&self, cx: &StepCx) -> [Vec3; 3] {
         let place = |p: usize| {
@@ -325,7 +345,6 @@ impl Operator for Lightning {
         let mut columns =
             vec![(0, Column::Vector(corners.iter().map(|c| c.at).collect())), (3, floats(|c| c.radius)), (16, floats(|c| c.alpha)), (18, floats(|c| c.uv))];
         columns.extend(saved.map(|mut saved| {
-            // Left over memory in the engine.
             saved.resize(corners.len(), [0.0; 3]);
             (15, Column::Vector(saved))
         }));
