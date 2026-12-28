@@ -216,6 +216,24 @@ pub struct NormalMap {
     pub strength: f32,
 }
 
+/// A texture of how a sheet's picture moves between two frames (`2C8160`, `2CB730` and the shader).
+///
+/// Only the first of [`SpriteSettings::textures`] moves by it, where t is the part of the way from its frame a to its frame
+/// b. With m as `2 * rg - 1` of this texture, stored and not sRGB, frame a is read at its place minus `m(a) * strength * t`
+/// and frame b at its place plus `m(b) * strength * (1 - t)`. They are blended by t as without it.
+///
+/// `strength` is the distance in the file of this texture, a signed number, times [`SpriteParams::motion_scale`] over the
+/// width and height of all of that first texture. Without a first texture nothing moves.
+///
+/// It has a sheet of its own and shows that one's two frames for the same sequence number and time, at the place in a frame
+/// that the first texture has, with that one's offset and scale. Nothing moves where the first texture does not blend two
+/// frames: without a sheet, or without [`SpriteSettings::blend_frames`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MotionVectors {
+    pub texture: String,
+}
+
 /// Shows the picture behind the particle, bent by its textures (`2C88D0`, `2D1AE0` and the shader).
 ///
 /// With p the textures as mixed, before the tint, and a their alpha before [`SpriteParams::alpha_to_zero`] and `alpha_to_one`,
@@ -266,6 +284,8 @@ pub struct SpriteSettings {
     pub textures: Vec<SpriteTexture>,
     /// The first enabled entry of `m_vecTexturesInput` of that kind; it is not one of `textures`.
     pub normal_map: Option<NormalMap>,
+    /// The first enabled entry of its kind that has a texture, and `None` when its scales are 0; it is not one of `textures`.
+    pub motion: Option<MotionVectors>,
     /// `None` without `m_bRefract`, and always with a `normal_map`.
     pub refraction: Option<Refraction>,
     /// Whether the quad shrinks to the part of the picture the base texture's sheet says is not empty (`m_nCropTextureOverride`).
@@ -327,6 +347,8 @@ pub struct SpriteParams {
     pub alpha_to_one: f32,
     /// For [`AlphaReference`].
     pub alpha_softness: f32,
+    /// For [`MotionVectors`], across and down.
+    pub motion_scale: [f32; 2],
     /// Changes the textures' colour times the particle's, before the desaturation: the hue goes on by the first, where 1 is a
     /// full turn, the saturation is times 1 + the second and the value times 1 + the third, each at most 1. The colour is
     /// divided by its largest part first, where that is above 1, and gets it back after. The place of

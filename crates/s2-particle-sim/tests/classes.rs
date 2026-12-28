@@ -303,13 +303,15 @@ fn what_a_class_cannot_do_is_named() {
     );
     let layer = |kind| ("m_vecTexturesInput", arr(vec![obj(vec![("m_nTextureType", s(kind))])]));
     let sprites = |fields| one("m_Renderers", class("C_OP_RenderSprites", fields));
-    // Motion vectors count unless both scales are 0 (`2CCF49`, `2C6520`).
+    // Sprites pass motion vectors on. For the others they count unless both scales are 0 (`2CCF49`, `2C6520`).
     let motion = || layer("SPRITECARD_TEXTURE_ANIMMOTIONVEC");
+    let trails = |fields| one("m_Renderers", class("C_OP_RenderTrails", fields));
     let scales = |u, v| [("m_flMotionVectorScaleU", num(u)), ("m_flMotionVectorScaleV", num(v))];
     let kind = || [field("m_vecTexturesInput[0].m_nTextureType")];
-    assert_eq!(sprites(vec![motion()]), kind());
-    assert_eq!(sprites([vec![motion()], scales(0.0, 1.0).to_vec()].concat()), kind());
-    assert_eq!(sprites([vec![motion()], scales(0.0, 0.0).to_vec()].concat()), []);
+    assert_eq!(sprites(vec![motion()]), []);
+    assert_eq!(trails(vec![motion()]), kind());
+    assert_eq!(trails([vec![motion()], scales(0.0, 1.0).to_vec()].concat()), kind());
+    assert_eq!(trails([vec![motion()], scales(0.0, 0.0).to_vec()].concat()), []);
     assert_eq!(sprites(scales(2.0, 2.0).to_vec()), []);
     assert_eq!(sprites(vec![layer("SPRITECARD_TEXTURE_SPHERICAL_HARMONICS_A")]), [field("m_vecTexturesInput[0].m_nTextureType")]);
 }
@@ -440,6 +442,36 @@ fn only_kind_5_is_a_map_of_normals() {
     let RendererSettings::Sprite(settings) = sim.program().renderers().next().unwrap().1 else { panic!("no sprites") };
     let map = settings.normal_map.unwrap();
     assert_eq!((map.texture.as_str(), map.strength, settings.textures.len()), ("n.vtex", 1.0, 0));
+}
+
+// 2C8160, 2CB730
+#[test]
+fn motion_vectors_are_no_layer() {
+    let entry = |name: &str, kind: &str, on: Vec<(&str, Node)>| obj([vec![("m_hTexture", res(name)), ("m_nTextureType", s(kind))], on].concat());
+    let motion = |name, on| entry(name, "SPRITECARD_TEXTURE_ANIMMOTIONVEC", on);
+    let of = |more: Vec<(&str, Node)>| {
+        let off = vec![("m_bEnabled", Node::new(s2_kv3::WireType::False, s2_kv3::Val::None))];
+        let layers = vec![
+            motion("off.vtex", off),
+            motion("", vec![]),
+            entry("base.vtex", "SPRITECARD_TEXTURE_DIFFUSE", vec![]),
+            motion("v.vtex", vec![]),
+            motion("w.vtex", vec![]),
+        ];
+        let fields = [vec![("m_vecTexturesInput", arr(layers))], more].concat();
+        let sim = run(vec![("m_Emitters", arr(vec![burst(1.0)])), ("m_Renderers", arr(vec![class("C_OP_RenderSprites", fields)]))], 1);
+        assert!(sim.program().report().is_exact(), "{:?}", sim.program().report());
+        let RendererSettings::Sprite(settings) = sim.program().renderers().next().unwrap().1 else { panic!("no sprites") };
+        let mut list = DrawList::default();
+        sim.draw(&mut list);
+        assert_eq!((settings.textures.len(), list.sprites[0].textures.len()), (1, 1));
+        (settings.motion.map(|m| m.texture), list.sprites[0].params.motion_scale)
+    };
+    let v = Some("v.vtex".to_owned());
+    assert_eq!(of(vec![]), (v.clone(), [1.0; 2]));
+    let age = obj(vec![("m_nType", s("PF_TYPE_COLLECTION_AGE")), ("m_nMapType", s("PF_MAP_TYPE_MULT")), ("m_flMultFactor", num(0.0))]);
+    assert_eq!(of(vec![("m_flMotionVectorScaleU", num(-2.0)), ("m_flMotionVectorScaleV", age)]), (v, [-2.0, 0.0]));
+    assert_eq!(of(vec![("m_flMotionVectorScaleU", num(0.0)), ("m_flMotionVectorScaleV", num(0.0))]).0, None);
 }
 
 // 2CD270, 2C88D0

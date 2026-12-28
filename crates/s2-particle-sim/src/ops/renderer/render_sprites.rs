@@ -23,7 +23,7 @@ struct Sprites {
 }
 
 fn build(b: &mut Build<'_>) -> Result<Built, BuildError> {
-    let look = Look::new(b)?;
+    let look = Look::new(b, true)?;
     // The point is only named to those who ask which points an effect uses (`358F50`).
     b.ignore(&["m_flSubPixelAAScale", "m_nOrientationControlPoint"]);
     let yaw_with_normal = b.bool("m_bUseYawWithNormalAligned")?;

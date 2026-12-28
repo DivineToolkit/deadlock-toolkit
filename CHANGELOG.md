@@ -109,6 +109,9 @@ What bends the picture behind it is passed on: `SpriteSettings::refraction` and 
 have the fixed settings, `SpriteParams::refract_amount` the amount in each frame. Such a renderer is not `lit`.
 A sprite with a map of normals has no `refraction`: the shader turns it off.
 
+The vectors a sprite's picture moves by between two frames are passed on: `SpriteSettings::motion` (`MotionVectors`) has
+the texture, `SpriteParams::motion_scale` the strength in each frame.
+
 `SpriteSettings::outline` (`Outline`) and `SpriteSettings::soft_edges` (`SoftEdges`) pass on `m_bOutline` and `m_bDistanceAlpha`
 with the fields that go with them.
 

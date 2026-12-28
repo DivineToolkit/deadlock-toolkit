@@ -40,8 +40,8 @@ pub use seeds::{FactorSeeds, FACTOR_SEEDS, REFERENCE_SEEDS, SHEET_RATE_SEEDS};
 pub use seen::Seen;
 pub use shake::{ShakeBatch, ShakeRecord, ShakeSettings};
 pub use sprite::{
-    AlphaReference, Animation, BlendMode, Factor, Feathering, NormalMap, Orientation, Outline, Refraction, SoftEdges, Sort, SpriteBatch, SpriteParams,
-    SpriteSettings, SpriteTexture, TextureFactors, TextureParams,
+    AlphaReference, Animation, BlendMode, Factor, Feathering, MotionVectors, NormalMap, Orientation, Outline, Refraction, SoftEdges, Sort, SpriteBatch,
+    SpriteParams, SpriteSettings, SpriteTexture, TextureFactors, TextureParams,
 };
 pub use status::{StatusBatch, StatusSettings};
 pub use strip::{StripBatch, StripPoint, StripRecord, StripSettings, StripTexture, STRIP_LEN};

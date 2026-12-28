@@ -1,6 +1,6 @@
 use super::{
-    AlphaReference, Animation, BlendMode, DrawCx, Factor, Feathering, NormalMap, Orientation, Refraction, Scales, Sort, SpriteParams, SpriteSettings,
-    SpriteTexture, TextureFactors, TextureParams,
+    AlphaReference, Animation, BlendMode, DrawCx, Factor, Feathering, MotionVectors, NormalMap, Orientation, Refraction, Scales, Sort, SpriteParams,
+    SpriteSettings, SpriteTexture, TextureFactors, TextureParams,
 };
 use crate::attribute::{Attribute, AttributeSet};
 use crate::op::{Build, BuildError};
@@ -28,6 +28,7 @@ pub struct Look {
     alpha_softness: FloatValue,
     feather: [FloatValue; 3],
     depth_bias: FloatValue,
+    motion_scale: [FloatValue; 2],
     textures: Vec<TextureInputs>,
 }
 
@@ -47,18 +48,22 @@ struct TextureInputs {
 }
 
 impl Look {
-    pub fn new(b: &mut Build<'_>) -> Result<Look, BuildError> {
+    /// `moves` for sprites, which pass motion vectors on.
+    pub fn new(b: &mut Build<'_>, moves: bool) -> Result<Look, BuildError> {
         let color_blend = b.choice_or("m_nColorBlendType", 0)?;
         let overbright = b.float_input_or("m_flOverbrightFactor", 1.0)?;
         let settings = settings(b, &overbright)?;
         let strength = b.float_or("m_flBumpStrength", 1.0)?;
         // Times this the vectors count (`2CCF49`); they are 1 when the file says nothing (`2C6520`).
-        let motion = [b.float_input_or("m_flMotionVectorScaleU", 1.0)?, b.float_input_or("m_flMotionVectorScaleV", 1.0)?];
-        let is_still = motion.iter().all(|v| v.literal() == Some(0.0));
+        let motion_scale = [b.float_input_or("m_flMotionVectorScaleU", 1.0)?, b.float_input_or("m_flMotionVectorScaleV", 1.0)?];
+        let is_still = motion_scale.iter().all(|v| v.literal() == Some(0.0));
         // The engine's list of colour textures has nothing else (`2CD270`).
-        let entries = b.objects("m_vecTexturesInput", |b| texture(b, is_still))?;
+        let entries = b.objects("m_vecTexturesInput", |b| texture(b, moves || is_still))?;
         let (colors, others): (Vec<_>, Vec<_>) = entries.into_iter().flatten().partition(|(t, _)| t.kind < NORMAL_MAP);
         let (textures, texture_inputs): (Vec<SpriteTexture>, _) = colors.into_iter().unzip();
+        // 2C8160
+        let named = |t: &SpriteTexture| t.kind == MOTION && t.name.is_some();
+        let motion = others.iter().map(|(t, _)| t).find(|t| named(t)).and_then(|t| t.name.clone()).filter(|_| moves && !is_still);
         // 2C88D0
         let normal_map = others.into_iter().filter(|(t, _)| t.kind == NORMAL_MAP).find_map(|(t, _)| {
             let texture = t.name.or_else(|| t.gradient.is_some().then(String::new))?;
@@ -71,7 +76,7 @@ impl Look {
         };
         unsupported(b)?;
         Ok(Look {
-            settings: SpriteSettings { textures, normal_map, crops, ..settings },
+            settings: SpriteSettings { textures, normal_map, motion: motion.map(|texture| MotionVectors { texture }), crops, ..settings },
             radius_scale: b.float_input_or("m_flRadiusScale", 1.0)?,
             alpha_scale: b.float_input_or("m_flAlphaScale", 1.0)?,
             roll_scale: b.float_input_or("m_flRollScale", 1.0)?,
@@ -93,6 +98,7 @@ impl Look {
                 b.float_input_or("m_flFeatheringFilter", 0.0)?,
             ],
             depth_bias: b.float_input_or("m_flDepthBias", 0.0)?,
+            motion_scale,
             hsv_point: usize::try_from(b.int_or("m_nHSVShiftControlPoint", -1)?).ok().map(|p| p.min(63)),
             textures: texture_inputs,
         })
@@ -141,6 +147,7 @@ impl Look {
             alpha_to_zero: get(&self.alpha_to[0]),
             alpha_to_one: get(&self.alpha_to[1]),
             alpha_softness: get(&self.alpha_softness),
+            motion_scale: self.motion_scale.each_ref().map(&mut get),
             hsv_shift,
             ..SpriteParams::default()
         };
@@ -216,6 +223,7 @@ fn settings(b: &mut Build<'_>, overbright: &FloatValue) -> Result<SpriteSettings
         sort: if b.choice_or("m_nSortMethod", 0)? == 1 { Sort::CreationTime } else { Sort::Nearest },
         textures: Vec::new(),
         normal_map: None,
+        motion: None,
         refraction: refraction(b)?,
         crops: true,
         gamma_correct_colors: b.bool_or("m_bGammaCorrectVertexColors", true)?,
@@ -260,8 +268,8 @@ fn factor(b: &mut Build<'_>, field: &str) -> Result<Factor, BuildError> {
     Ok(Factor(b.choice_or(field, 0)?.try_into().unwrap_or(0)))
 }
 
-/// `None` for an entry that is off. `is_still` when motion vectors move nothing.
-fn texture(b: &mut Build<'_>, is_still: bool) -> Result<Option<(SpriteTexture, TextureInputs)>, BuildError> {
+/// `None` for an entry that is off. `moves` when motion vectors are passed on or move nothing.
+fn texture(b: &mut Build<'_>, moves: bool) -> Result<Option<(SpriteTexture, TextureInputs)>, BuildError> {
     let enabled = b.bool("m_bEnabled")?;
     if !enabled {
         let all: Vec<&str> = s2_particle::schema::schema().fields("TextureGroup_t").into_iter().map(|(_, f)| f.name).collect();
@@ -272,7 +280,7 @@ fn texture(b: &mut Build<'_>, is_still: bool) -> Result<Option<(SpriteTexture, T
     let gradient = b.bool("m_bReplaceTextureWithGradient")?.then(|| Box::new(gradient));
     let kind = b.choice("m_nTextureType")?;
     // Beyond the vectors is light that was worked out before.
-    b.expect("m_nTextureType", kind < MOTION || kind == MOTION && is_still);
+    b.expect("m_nTextureType", kind < MOTION || kind == MOTION && moves);
     b.expect("m_bReplaceTextureWithGradient", kind <= NORMAL_MAP || gradient.is_none());
     let mut entry = SpriteTexture {
         name: b.resource("m_hTexture")?.filter(|_| gradient.is_none()),
