@@ -190,8 +190,12 @@ struct Counts {
 }
 
 /// One row per build, added after checking the numbers by hand; `scripts/regions.txt` lost 136 pairs in the second.
-const KNOWN: &[Counts] =
-    &[Counts { build: 27334807, files: 540, utf16: 2, pairs: 1_302_871 }, Counts { build: 27545739, files: 540, utf16: 2, pairs: 1_302_735 }];
+/// The third has 29 more files, `citadel_christmas_items` in each language, with 12,400 pairs; the rest are new lines in older ones.
+const KNOWN: &[Counts] = &[
+    Counts { build: 27334807, files: 540, utf16: 2, pairs: 1_302_871 },
+    Counts { build: 27545739, files: 540, utf16: 2, pairs: 1_302_735 },
+    Counts { build: 27678042, files: 569, utf16: 2, pairs: 1_355_485 },
+];
 
 fn walk(corpus: &Corpus, mut each: impl FnMut(&str, &Item<'_>)) {
     let filter = Filter { extensions: EXTENSIONS.iter().map(|e| e.to_string()).collect(), every_nth: 1, max_per_extension: None };

@@ -221,7 +221,7 @@ fn every_sheet_bakes_into_slots() {
         Sheets { sheets, sequences, images, clamped, single_frame, uneven, timeless_ends, cropped, outside, blank, unseen, wrapped: 0 }
     };
     let want = [
-        ("citadel".to_owned(), pinned([175, 1378, 13217, 979, 1073, 107, 97, 10525, 0, 187, 0])),
+        ("citadel".to_owned(), pinned([176, 1383, 13222, 984, 1078, 107, 97, 10530, 0, 187, 0])),
         ("core".to_owned(), pinned([42, 423, 1415, 344, 326, 35, 34, 827, 17, 2, 0])),
     ];
     assert_eq!(tallies.into_iter().collect::<Vec<_>>(), want);
@@ -615,7 +615,7 @@ fn a_packed_texture_is_shown_whole() {
     println!("{cut} shown at the fill size, {whole} whole, in {:.1} s", start.elapsed().as_secs_f64());
     report.print();
     report.assert_all_pass();
-    assert_eq!((cut, whole), (5563, 139));
+    assert_eq!((cut, whole), (5636, 139));
 }
 
 #[cfg(feature = "encode")]

@@ -192,7 +192,7 @@ fn every_expression_decodes_encodes_and_evaluates() {
     codec.assert_all_pass();
     attrs.assert_all_pass();
     synced.assert_all_pass();
-    assert_eq!(blobs, 1_536);
+    assert_eq!(blobs, 1_572);
     assert_eq!(panics, 0);
     assert!(outcomes.keys().all(|k| !k.contains("crate stops")), "an expression the engine runs stopped the crate");
 }

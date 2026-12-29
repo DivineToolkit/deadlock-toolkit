@@ -137,7 +137,7 @@ pub enum ColorSpace {
 }
 
 /// The game's metalness texture for metalness 0 everywhere: ATI1N, 4×4, one mip, R = 0, compiled with Box, and the
-/// `g_tMetalness` of 530 game materials (166 pbr alpha test, 363 pbr translucent, one zipline).
+/// `g_tMetalness` of 538 game materials (167 pbr alpha test, 370 pbr translucent, one zipline).
 pub const DEFAULT_METAL: &str = "materials/default/default_metal_tga_9e174e3d.vtex";
 
 /// The colour slot of a covered shader and what its alpha means for this material.

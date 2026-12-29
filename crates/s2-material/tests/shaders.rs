@@ -176,7 +176,7 @@ fn every_shader_loads_and_every_param_is_accounted_for() {
             *classes.entry((f("F_ALPHA_TEST"), f("F_TRANSLUCENT"))).or_default() += 1;
         }
         println!("  pbr materials with g_tColor by (F_ALPHA_TEST, F_TRANSLUCENT): {classes:?}");
-        assert_eq!(classes.get(&(0, 0)), Some(&2237));
+        assert_eq!(classes.get(&(0, 0)), Some(&2253));
     }
     load.assert_rate_at_least("shader", 0.0);
     assert_eq!(loaded.len(), 184, "184 of the 185 names resolve");

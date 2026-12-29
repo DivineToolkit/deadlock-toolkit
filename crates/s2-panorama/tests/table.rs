@@ -184,5 +184,5 @@ fn tables_rebuild_from_references() {
     assert_eq!(crc_fail, ["core:panorama/styles/context_menus/context_menu_base.vcss_c", "core:panorama/styles/tooltips/tooltip_base.vcss_c"]);
     assert_eq!(order_fail, [post_game]);
     assert_eq!(rebuilt_fail, [popup, post_game, tooltip]);
-    assert_eq!((entries, not_in_vpk, crc_same, crc_known), (3491, 1250, 2233, 2241));
+    assert_eq!((entries, not_in_vpk, crc_same, crc_known), (3505, 1250, 2247, 2255));
 }

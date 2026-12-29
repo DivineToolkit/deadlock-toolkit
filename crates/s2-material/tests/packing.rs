@@ -95,7 +95,7 @@ fn the_shader_files_build_these_slots_so() {
         ("simple_water.vfx", "g_tNormal", 1),
     ];
     assert_eq!(left, want);
-    assert_eq!(game.slots["pbr.vfx"]["g_tNormalRoughness"], 3249);
+    assert_eq!(game.slots["pbr.vfx"]["g_tNormalRoughness"], 3275);
 
     // The filter each texture was built with, by its own record.
     let mut textures = common::Textures::open(&corpus);
@@ -105,7 +105,7 @@ fn the_shader_files_build_these_slots_so() {
         *built.entry(format!("{packing:?}: {}", mips.join(", "))).or_default() += 1;
     }
     println!("{built:#?}");
-    let want = [("AlphaGreen: Box, Normals", 5), ("HemiOctRoughness: HemiOctAnisoRoughness, HemiOctIsoRoughness_RG_B", 3122)];
+    let want = [("AlphaGreen: Box, Normals", 5), ("HemiOctRoughness: HemiOctAnisoRoughness, HemiOctIsoRoughness_RG_B", 3145)];
     assert_eq!(built.iter().map(|(k, n)| (k.as_str(), *n)).collect::<Vec<_>>(), want);
 }
 
@@ -259,7 +259,7 @@ fn valve_s_mips_follow_this_packing() {
     let mut rows = rows.into_inner().unwrap();
     rows.sort_by(|a, b| a.texture.cmp(&b.texture));
     println!("{} normal textures, {} not shipped", list.len(), missing.load(Ordering::Relaxed));
-    assert_eq!((list.len(), missing.into_inner()), (3127, 0));
+    assert_eq!((list.len(), missing.into_inner()), (3150, 0));
     let (z, off) = rows.iter().fold((1.0f32, 0.0f32), |(z, o), r| (z.min(r.z), o.max(r.off)));
     println!("lowest z {z}, largest distance from unit length {off:e}");
     assert!(z >= 0.0 && off < 1e-6);
@@ -268,7 +268,7 @@ fn valve_s_mips_follow_this_packing() {
     // deciding texels it differs by 8.8 levels from its sibling of the same source, which follows this packing.
     const FOLLOWS_NONE: &str = "models/heroes_staging/shiv/materials/shiv_head_normal_psd_5419b64.vtex";
     // Textures, decided, won by this packing; most this packing may be off and least the next best must be worse, as medians.
-    let groups = [("hero pbr", [677, 108, 107], 4.5, 1.4), ("other pbr", [1704, 531, 525], 4.6, 1.3), ("environment and others", [772, 228, 222], 4.6, 1.2)];
+    let groups = [("hero pbr", [677, 108, 107], 4.5, 1.4), ("other pbr", [1726, 531, 525], 4.6, 1.3), ("environment and others", [774, 228, 222], 4.6, 1.2)];
     for (group, counts, off, margin) in groups {
         let all: Vec<&Row> = rows.iter().filter(|r| r.groups.contains(group)).collect();
         let decided: Vec<&Row> = all.iter().copied().filter(|r| r.score.texels >= 200).collect();

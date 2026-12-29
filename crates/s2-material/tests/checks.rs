@@ -84,7 +84,7 @@ fn checks_over_the_game() {
         }
     }
     println!("\nby severity: {severities:#?}");
-    assert_eq!(checked, 5_176);
+    assert_eq!(checked, 5_205);
     assert_eq!(classes.get("alpha packing").map(|c| c.0), Some(1));
     assert!(!classes.contains_key("alpha mips"));
     assert!(severities.keys().filter(|k| k.contains("feature rule")).all(|k| k.starts_with("Warning")));

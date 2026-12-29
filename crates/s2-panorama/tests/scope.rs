@@ -140,7 +140,7 @@ fn styles_in_their_layouts_scope() {
     }
     println!("styles no layout loads {}: refused values that may use an outside define {}, invalid {}", orphans.0, orphans.1, orphans.2);
     assert!(failures.is_empty());
-    assert_eq!((layouts.len(), loads, covered.len(), texts.len()), (470, 1128, 409, 471));
+    assert_eq!((layouts.len(), loads, covered.len(), texts.len()), (474, 1145, 412, 474));
     assert_eq!((dropped.len(), always.len()), (14, 14));
     assert_eq!(by_class.keys().collect::<Vec<_>>(), ["background-color (not a colour)"]);
     let purchased = "panorama/styles/citadel_mods_purchased_panel.vcss".to_owned();

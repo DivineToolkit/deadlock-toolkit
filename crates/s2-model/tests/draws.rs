@@ -267,13 +267,13 @@ fn every_draw_call_resolves_and_draws_triangles() {
         r.assert_all_pass();
     }
     let [along, against] = g.facing;
-    // Game build 27545739. Its 27 tints under their own semantic name are all drawn with materials the game does not ship.
+    // Game build 27678042. Its 27 tints under their own semantic name are all drawn with materials the game does not ship.
     let coloured: Vec<_> = g.coloured.iter().map(|(a, n)| (a.as_str(), *n)).collect();
-    assert_eq!(coloured, [("citadel", [10_124, 4_344, 36, 27]), ("core", [76, 0, 0, 0])]);
+    assert_eq!(coloured, [("citadel", [10_155, 4_358, 36, 27]), ("core", [76, 0, 0, 0])]);
     let n = |k: &str| g.n.get(k).copied().unwrap_or(0);
-    assert_eq!(["default parts", "default part vertices", "default part triangles"].map(n), [9_993, 30_200_403, 34_461_337]);
+    assert_eq!(["default parts", "default part vertices", "default part triangles"].map(n), [10_024, 30_374_977, 34_643_201]);
     assert_eq!(n("models with a material both skinned and unskinned"), 8);
-    assert_eq!(["default parts with colours true", "default parts mixing draw calls with and without colours"].map(n), [4_303, 0]);
+    assert_eq!(["default parts with colours true", "default parts mixing draw calls with and without colours"].map(n), [4_317, 0]);
     let share = along as f64 / (along + against).max(1) as f64;
     println!("default triangles wound along their normals: {along} of {}, {:.2} %", along + against, share * 100.0);
     assert!(share >= 0.98, "triangles wound against their normals: {:.2} %", (1.0 - share) * 100.0);

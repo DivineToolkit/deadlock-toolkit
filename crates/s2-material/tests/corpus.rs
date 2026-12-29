@@ -24,17 +24,17 @@ fn group(m: &Material<'_>) -> String {
 
 /// The census of the format note: items per list over the corpus.
 const CENSUS: [(Kind, usize); 11] = [
-    (Kind::Int, 42_574),
-    (Kind::Float, 42_992),
-    (Kind::Vector, 44_202),
-    (Kind::Texture, 25_330),
-    (Kind::Dynamic, 1_407),
-    (Kind::DynamicTexture, 129),
-    (Kind::IntAttribute, 12_132),
+    (Kind::Int, 43_214),
+    (Kind::Float, 43_299),
+    (Kind::Vector, 44_647),
+    (Kind::Texture, 25_509),
+    (Kind::Dynamic, 1_442),
+    (Kind::DynamicTexture, 130),
+    (Kind::IntAttribute, 12_208),
     (Kind::FloatAttribute, 499),
     (Kind::VectorAttribute, 28),
     (Kind::TextureAttribute, 0),
-    (Kind::StringAttribute, 1_523),
+    (Kind::StringAttribute, 1_529),
 ];
 
 #[test]

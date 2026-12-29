@@ -52,6 +52,6 @@ fn indexes_over_the_game() {
     assert!(i.errors.is_empty(), "{:?}", i.errors);
     let naming: std::collections::BTreeSet<&String> = i.images.values().flatten().map(|u| &u.file).collect();
     println!("files that name an image {}", naming.len());
-    // The first copy of each path: 951 styles and layouts are 941 paths (10 in both archives).
-    assert_eq!((i.files, i.tables, i.table_entries, i.tokens.len()), (941, 307, 3480, 1742));
+    // The first copy of each path: 958 styles and layouts are 948 paths (10 in both archives).
+    assert_eq!((i.files, i.tables, i.table_entries, i.tokens.len()), (948, 310, 3494, 1781));
 }

@@ -451,7 +451,7 @@ fn every_model_maps_views_and_edits() {
     }
     println!("\n{} models without an oddity; meshes the masks always hide: {:#?}", g.parse.passed(), g.hidden);
     g.parse.assert_all_pass();
-    assert_eq!(g.parse.passed(), 6689);
+    assert_eq!(g.parse.passed(), 6715);
     assert_eq!(
         g.hidden,
         [

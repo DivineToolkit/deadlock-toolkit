@@ -197,7 +197,7 @@ fn alpha_rules_match_the_game() {
         red2.mips
     );
     assert_eq!((h.format.name(), h.width, h.height, red.iter().all(|r| *r == 0), red2.mips), (Some("ATI1N"), 4, 4, true, vec!["Box".to_owned()]));
-    assert_eq!(named, 530);
+    assert_eq!(named, 538);
     // s2-texture makes a metalness texture of any size from it: ATI1N with its whole Box chain, R as given.
     let (w, hgt) = (64u32, 32u32);
     let src: Vec<u8> = (0..w * hgt).flat_map(|i| [if (i % w) < w / 2 { 0 } else { 255 }, 0, 0, 255]).collect();
@@ -222,9 +222,9 @@ fn alpha_rules_match_the_game() {
             assert_eq!(top, want, "{shader} {mode:?} {name}");
         }
     }
-    assert_eq!(meanings.get("pbr.vfx Metalness"), Some(&2237));
-    assert_eq!(meanings.get("pbr.vfx Translucency(AlphaTest)"), Some(&348));
-    assert_eq!(meanings.get("pbr.vfx Translucency(Translucent)"), Some(&664));
+    assert_eq!(meanings.get("pbr.vfx Metalness"), Some(&2253));
+    assert_eq!(meanings.get("pbr.vfx Translucency(AlphaTest)"), Some(&349));
+    assert_eq!(meanings.get("pbr.vfx Translucency(Translucent)"), Some(&673));
     // Translucency on opaque hero pbr materials: blocked by each rule as counted.
     let blocked = |k: &str| blockers.get(k).copied().unwrap_or(0);
     assert_eq!(
