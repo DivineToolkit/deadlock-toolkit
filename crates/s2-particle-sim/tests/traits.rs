@@ -82,6 +82,29 @@ fn what_ties_an_emitter_to_its_surroundings() {
 }
 
 #[test]
+fn a_snapshot_says_how_many_are_emitted() {
+    let at = |point: i64, name: &str, more: Vec<(&str, Node)>| {
+        let emitter = class(name, [vec![("m_nSnapshotControlPoint", int(point))], more].concat());
+        let e = Traits::read(&effect(vec![("m_Emitters", arr(vec![emitter]))])).unwrap().emits.remove(0);
+        (e.kind, e.by_parent)
+    };
+    let zero = Amount::Fixed(0.0);
+    let burst_at = |point, more| at(point, "C_OP_InstantaneousEmitter", [vec![("m_nParticlesToEmit", num(1.0))], more].concat());
+    let burst = |more| burst_at(6, more);
+    assert_eq!(burst(vec![]), (EmitKind::Burst { count: Amount::Varies }, false));
+    // It does not count for what the parent's particles bring about.
+    let one = EmitKind::Burst { count: Amount::Fixed(1.0) };
+    assert_eq!(burst(vec![("m_flInitFromKilledParentParticles", num(1.0))]), (one, true));
+    assert_eq!(burst_at(-1, vec![]), (one, false));
+    let stream = |more| at(6, "C_OP_ContinuousEmitter", [vec![("m_flEmitRate", num(9.0))], more].concat());
+    assert_eq!(stream(vec![]), (EmitKind::Stream { rate: Amount::Varies, duration: zero }, false));
+    assert_eq!(stream(vec![("m_bInitFromKilledParentParticles", yes())]), (EmitKind::Stream { rate: Amount::Fixed(9.0), duration: zero }, true));
+    let kept = |point| at(point, "C_OP_MaintainEmitter", vec![("m_nParticlesToMaintain", num(9.0)), ("m_flScale", num(2.0))]).0;
+    assert_eq!(kept(-1), EmitKind::Maintain { count: Amount::Fixed(18.0), duration: zero });
+    assert_eq!(kept(0), EmitKind::Maintain { count: Amount::Varies, duration: zero });
+}
+
+#[test]
 fn a_point_is_needed_until_it_is_surely_set() {
     let reads = || ("m_Initializers", arr(vec![init(Attribute::RADIUS, component(5, 0))]));
     let first = [true, false, false];

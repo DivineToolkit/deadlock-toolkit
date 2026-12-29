@@ -18,7 +18,7 @@ pub enum Amount {
     Fixed(f64),
     /// Drawn at random between the two.
     Between(f64, f64),
-    /// Worked out while the effect plays: from a control point, a curve, the age.
+    /// Worked out while the effect plays: from a control point, a snapshot, a curve, the age.
     Varies,
 }
 
@@ -341,17 +341,31 @@ fn amount(o: ObjectRef<'_>, name: &str) -> Amount {
 fn emits(path: Path, class: &str, o: ObjectRef<'_>) -> Emits {
     let nonzero = |name: &str, none: f64| amount(o, name) != Amount::Fixed(none);
     let strong = |name: &str| amount(o, name).at_strength(amount(o, "m_flOpStrength"));
+    // The entries of a snapshot count then.
+    let by_snapshot = matches!(value(o, "m_nSnapshotControlPoint"), Some(Value::Int(0..)));
+    let unless = |is: bool, a: Amount| if is { Amount::Varies } else { a };
     let (kind, by_parent) = match class {
         "C_OP_InstantaneousEmitter" => {
             let scaled = !matches!(amount(o, "m_flParentParticleScale"), Amount::Fixed(v) if v <= 0.0);
-            (EmitKind::Burst { count: strong("m_nParticlesToEmit") }, nonzero("m_flInitFromKilledParentParticles", 0.0) || scaled)
+            let answers = nonzero("m_flInitFromKilledParentParticles", 0.0);
+            let from_entries = by_snapshot && !answers;
+            (EmitKind::Burst { count: unless(from_entries, strong("m_nParticlesToEmit")) }, answers || scaled && !from_entries)
         }
         "C_OP_ContinuousEmitter" => (
-            EmitKind::Stream { rate: strong("m_flEmitRate"), duration: amount(o, "m_flEmissionDuration") },
+            EmitKind::Stream {
+                rate: unless(by_snapshot && !is(o, "m_bInitFromKilledParentParticles"), strong("m_flEmitRate")),
+                duration: amount(o, "m_flEmissionDuration"),
+            },
             is(o, "m_bInitFromKilledParentParticles") || nonzero("m_flScalePerParentParticle", 0.0),
         ),
         "C_OP_NoiseEmitter" => (EmitKind::Stream { rate: Amount::Varies, duration: amount(o, "m_flEmissionDuration") }, false),
-        "C_OP_MaintainEmitter" => (EmitKind::Maintain { count: amount(o, "m_nParticlesToMaintain"), duration: amount(o, "m_flEmissionDuration") }, false),
+        "C_OP_MaintainEmitter" => (
+            EmitKind::Maintain {
+                count: unless(by_snapshot, amount(o, "m_nParticlesToMaintain").at_strength(amount(o, "m_flScale"))),
+                duration: amount(o, "m_flEmissionDuration"),
+            },
+            false,
+        ),
         _ => (EmitKind::Other, false),
     };
     Emits { path, class: class.to_owned(), kind, start: amount(o, "m_flStartTime"), by_parent }
