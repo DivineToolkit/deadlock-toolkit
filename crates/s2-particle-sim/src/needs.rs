@@ -83,6 +83,25 @@ struct Set {
 
 type Points = [Set; crate::point::POINTS];
 
+/// What of the points of a system is set when its functions run.
+struct Seen {
+    /// After those of the step before emission.
+    now: Points,
+    /// When it answers its parent, which can be before them.
+    told: Points,
+}
+
+/// Whether the function runs when the system answers an event of its parent's particles.
+fn is_told(p: &Program, f: Option<usize>) -> bool {
+    let Some(place) = f.and_then(|i| p.report().functions.get(i)).map(|f| f.place()) else { return false };
+    let Some(f) = p.functions.iter().find(|x| (x.list, x.index) == place) else { return false };
+    match f.list {
+        List::Emitters => !f.events().is_empty(),
+        List::Initializers => p.functions.iter().any(|e| !e.events().is_empty() && (f.emitter == -1 || f.emitter == e.emitter)),
+        _ => false,
+    }
+}
+
 /// The uses of control points by what the engine runs, with the function's place in the report and whether what it sets is
 /// there before anything else reads it.
 fn uses(p: &Program) -> impl Iterator<Item = (Option<usize>, &PointUse, bool)> {
@@ -106,21 +125,24 @@ impl Effect {
     /// configuration or, for a child, the systems above must give. By number. Points not listed can hold anything.
     ///
     /// In its first frame a point still goes from what it was before to where the effect sets it.
+    /// A system that answers an event of its parent's particles emits during the parent's step, before it sets its own points
+    /// (`36FE0`): for that they hold what they were given last.
     /// The configurations do not count: only that of the topmost file is used in the game.
     pub fn needs(&self) -> Vec<Need> {
         let mut all: Vec<Need> = Vec::new();
-        let mut set: Vec<Points> = Vec::with_capacity(self.systems().len());
+        let mut set: Vec<Seen> = Vec::with_capacity(self.systems().len());
         for (i, s) in self.systems().iter().enumerate() {
             let p = &*s.program;
-            let mut now = self.set_above(i, &set);
+            let Seen { mut now, told } = self.set_above(i, &set);
             // What the system sets later in the frame also counts, but not as surely there.
             let mut later = now;
             for (_, u, _) in uses(p).filter(|(_, u, _)| u.sets && !u.of_children) {
                 later.iter_mut().skip(u.point).take(1).for_each(|s| s.at_all.add(u));
             }
             for (f, u, first) in uses(p).filter(|(_, u, _)| !u.of_children) {
-                let (Some(now), Some(later)) = (now.get_mut(u.point), later.get(u.point)) else { continue };
-                if let Some(kind) = now.surely.missing(u).filter(|_| u.reads) {
+                let (Some(now), Some(told), Some(later)) = (now.get_mut(u.point), told.get(u.point), later.get(u.point)) else { continue };
+                let seen = if is_told(p, f) { told } else { &*now };
+                if let Some(kind) = seen.surely.missing(u).filter(|_| u.reads) {
                     let also_set = later.at_all.cover(u);
                     let new = NeedUse { system: i, function: path(p, f), field: u.field.clone(), kind, component: u.component, also_set };
                     match all.iter_mut().find(|n| n.point == u.point) {
@@ -135,18 +157,18 @@ impl Effect {
             for (own, later) in now.iter_mut().zip(&later) {
                 own.at_all = later.at_all;
             }
-            set.push(now);
+            set.push(Seen { now, told });
         }
         all.sort_by_key(|n| n.point);
         all
     }
 
     /// What system `i` has from those above when it starts a frame.
-    fn set_above(&self, i: usize, set: &[Points]) -> Points {
-        let mut points = [Set::default(); crate::point::POINTS];
-        let Some(s) = self.systems().get(i) else { return points };
-        let Some((above, given)) = s.parent.and_then(|p| Some((self.systems().get(p)?, set.get(p)?))) else { return points };
-        points = *given;
+    fn set_above(&self, i: usize, set: &[Seen]) -> Seen {
+        let none = [Set::default(); crate::point::POINTS];
+        let above = self.systems().get(i).and_then(|s| s.parent).and_then(|p| Some((self.systems().get(p)?, set.get(p)?)));
+        let Some((above, given)) = above else { return Seen { now: none, told: none } };
+        let mut points = given.now;
         for (_, u, first) in uses(&above.program).filter(|(_, u, _)| u.of_children && u.sets) {
             if self.reaches(i, u) {
                 points.iter_mut().skip(u.point).take(1).for_each(|s| {
@@ -157,7 +179,8 @@ impl Effect {
                 });
             }
         }
-        points
+        // One that answers its own parent tells of what it makes then.
+        Seen { told: if above.program.events.is_empty() { points } else { given.told }, now: points }
     }
 
     /// Whether what the parent sets for its children is for child `i`.

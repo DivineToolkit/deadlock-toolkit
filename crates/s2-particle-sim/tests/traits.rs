@@ -149,6 +149,31 @@ fn a_child_needs_what_no_one_above_sets() {
     assert_eq!(e.given(2, 0).len(), 1);
 }
 
+// 36FE0
+#[test]
+fn one_that_answers_its_parent_does_so_before_it_sets_its_points() {
+    let killed = || class("C_OP_InstantaneousEmitter", vec![("m_flInitFromKilledParentParticles", num(1.0))]);
+    let sets = |point| ("m_PreEmissionOperators", arr(vec![place(point, vec![("m_bUseWorldLocation", yes())])]));
+    let reads = |point| ("m_Initializers", arr(vec![init(Attribute::RADIUS, component(point, 0))]));
+    let below = |name: &str| ("m_Children", arr(vec![obj(vec![("m_ChildRef", res(name))])]));
+    let of = |emitters: [Node; 2]| {
+        let [middle, last] = emitters.map(|e| ("m_Emitters", arr(vec![e])));
+        let files = vec![
+            ("root", effect(vec![sets(4), below("middle")])),
+            ("middle", effect(vec![sets(5), middle, reads(5), below("last")])),
+            ("last", effect(vec![last, ("m_Initializers", arr(vec![init(Attribute::RADIUS, component(5, 0)), init(Attribute::ALPHA, component(4, 0))]))])),
+        ];
+        let e = load_effect(&files, EffectLimits::default()).unwrap();
+        // Each function that sets a point here starts from point 0.
+        e.needs().iter().filter(|n| n.point != 0).flat_map(|n| n.uses.iter().map(|u| (n.point, u.system, u.also_set))).collect::<Vec<_>>()
+    };
+    assert_eq!(of([burst(1.0), burst(1.0)]), []);
+    assert_eq!(of([killed(), burst(1.0)]), [(5, 1, true)]);
+    // The one in the middle tells of what it made in its own step.
+    assert_eq!(of([burst(1.0), killed()]), []);
+    assert_eq!(of([killed(), killed()]), [(5, 1, true), (5, 2, true)]);
+}
+
 #[test]
 fn a_full_group_gives_nothing_to_one_more() {
     let steer = class("C_OP_SetPerChildControlPoint", vec![("m_nNumControlPoints", int(1)), ("m_nFirstControlPoint", int(3))]);
