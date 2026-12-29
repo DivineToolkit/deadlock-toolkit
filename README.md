@@ -23,4 +23,4 @@ Dependencies keep their own licences. They are permissive except the MP3 decoder
 
 Building on Windows needs the Visual Studio C++ Build Tools: they link, and `lz4-sys` and `zstd-sys` compile C code with them.
 
-Corpus tests are `#[ignore]` and read the game at run time: `cargo test -- --ignored`, with `DEADLOCK_GAME_DIR` set to the install root or to a Steam folder (a set but wrong path fails the test); when it is unset, the install is discovered.
+Corpus tests are `#[ignore]` and read the game at run time: `cargo test --workspace --all-features -- --ignored`, with `DEADLOCK_GAME_DIR` set to the install root or to a Steam folder (a set but wrong path fails the test); when it is unset, the install is discovered.
