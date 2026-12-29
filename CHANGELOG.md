@@ -1,11 +1,12 @@
 # Changelog
 
-Changes to the crates of this repository since the last published state, grouped by crate. A crate not named here has
-no change to its code. **Breaking** marks a change that can stop a caller from compiling.
+Changes to the crates of this repository, grouped by crate. **Breaking** marks a change that can stop a caller from
+compiling.
 
-## [Unreleased]
+## 0.2.0
 
-The whole workspace moves to version 0.2.0 when this is released.
+The first tagged release. The changes below are those since the workspace stood at version 0.1.0, which was not
+tagged. A crate not named here has no change to its code since then.
 
 ### s2-anim
 
@@ -50,6 +51,7 @@ The whole workspace moves to version 0.2.0 when this is released.
 
 - Hitboxes: `Hitbox`, `HitboxSet`, `HitboxShape`, `Model::hitbox_sets` and `Mesh::hitbox_sets`.
 - `Model::mesh_remap` is public.
+- `Part::uv1`: the second set of texture coordinates.
 
 #### Fixed
 
@@ -67,6 +69,7 @@ The whole workspace moves to version 0.2.0 when this is released.
   inserting, removing and moving children; adding, inserting, moving and removing list items.
 - Carrying a function or an object between files as a `Part`.
 - Listing, renumbering and merging control points.
+- `FloatSource::RopeSegment`: a particle's place in its rope as an input.
 - The particle format `vpcf67` of game build 6965. `ParticleFile::upgrade` converts to it, and an upgraded file is
   written in it; a file that is not upgraded keeps its format.
 - `validate::Rule::UnknownFormat`: the format is none the crate knows, so the game is newer than the crate.
