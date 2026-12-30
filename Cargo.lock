@@ -114,7 +114,7 @@ dependencies = [
 
 [[package]]
 name = "dl-data"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv3",
  "s2-resource",
@@ -126,7 +126,7 @@ dependencies = [
 
 [[package]]
 name = "dl-game"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv1",
  "thiserror",
@@ -496,7 +496,7 @@ checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
 
 [[package]]
 name = "s2-anim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv3",
  "s2-model",
@@ -507,7 +507,7 @@ dependencies = [
 
 [[package]]
 name = "s2-kv1"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-testkit",
  "thiserror",
@@ -515,7 +515,7 @@ dependencies = [
 
 [[package]]
 name = "s2-kv3"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "lz4-sys",
  "s2-testkit",
@@ -527,7 +527,7 @@ dependencies = [
 
 [[package]]
 name = "s2-loc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv1",
  "s2-testkit",
@@ -536,7 +536,7 @@ dependencies = [
 
 [[package]]
 name = "s2-material"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv3",
  "s2-resource",
@@ -548,7 +548,7 @@ dependencies = [
 
 [[package]]
 name = "s2-model"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "meshopt",
  "s2-kv3",
@@ -560,7 +560,7 @@ dependencies = [
 
 [[package]]
 name = "s2-panorama"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crc32fast",
  "s2-kv1",
@@ -574,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "s2-particle"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv3",
  "s2-resource",
@@ -584,7 +584,7 @@ dependencies = [
 
 [[package]]
 name = "s2-particle-sim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-anim",
  "s2-kv3",
@@ -598,7 +598,7 @@ dependencies = [
 
 [[package]]
 name = "s2-resource"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv3",
  "s2-testkit",
@@ -608,7 +608,7 @@ dependencies = [
 
 [[package]]
 name = "s2-sound"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "s2-kv3",
  "s2-resource",
@@ -620,7 +620,7 @@ dependencies = [
 
 [[package]]
 name = "s2-testkit"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dl-game",
  "s2-vpk",
@@ -628,7 +628,7 @@ dependencies = [
 
 [[package]]
 name = "s2-texture"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bcdec_rs",
  "image",
@@ -643,7 +643,7 @@ dependencies = [
 
 [[package]]
 name = "s2-vpk"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "crc32fast",
  "dl-game",

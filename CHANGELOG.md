@@ -3,10 +3,17 @@
 Changes to the crates of this repository, grouped by crate. **Breaking** marks a change that can stop a caller from
 compiling.
 
-## 0.2.0
+## 0.2.0 - 2026-12-30
 
 The first tagged release. The changes below are those since the workspace stood at version 0.1.0, which was not
-tagged. A crate not named here has no change to its code since then.
+tagged. A crate not named here has no change to its code since then. The tests that read the installed game are run
+with `cargo test --workspace --all-features -- --ignored`.
+
+### dl-data
+
+#### Changed
+
+- The facts cover game build 27678042; none of them differs from the builds before.
 
 ### s2-anim
 
@@ -134,6 +141,10 @@ What only the caller knows is asked for or can be given, and `Sim::remarks` name
   the game. Without them the answers are those of the game outside its main world.
 
 `DrawList` also has `statuses`, `shakes`, `beams` (lights along a run of particles) and `blobs` (liquids).
+
+The traits of an effect tell a number of particles that a snapshot gives as one that varies (`Amount::Varies`), and
+`Effect::needs` also lists a point that a system reads, when it answers an event of its parent's particles, before it
+sets the point itself.
 
 `Sim::sort_place` and `Sim::sort_distance` say where a whole effect stands among others when they are drawn far to near,
 by `Definition::sort_bias` and `Definition::sort_point`.
